@@ -870,6 +870,23 @@ export function NodeForm({
         </Section>
       );
     }
+    case "strategy_hits": {
+      const sources = inputs.filter((input) => input.targetPortId === "in");
+      return (
+        <Section title="来源策略命中数">
+          <Field label="最少命中数">
+            <NumberInput aria-label="最少命中数" integer value={c.minimum_hits ?? 1}
+              onChange={(value) => onChange({ ...c, minimum_hits: value })} />
+          </Field>
+          <Field label="计数范围">
+            <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+              {sources.map((source, index) => <span key={source.edgeId ?? index}>{source.label}</span>)}
+              {!sources.length && <span>连接至少一个选股来源节点</span>}
+            </div>
+          </Field>
+        </Section>
+      );
+    }
     case "route":
       return (
         <RouteForm

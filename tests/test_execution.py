@@ -11,7 +11,7 @@ from typing import Literal
 import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
-from contracts.data import BookLevel, MarketData, Quote, SecurityFacts, Stamp
+from contracts.data import BookLevel, LimitEvents, MarketData, Quote, SecurityFacts, Stamp
 from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan
 from contracts.ledger import (
     AccountResources,
@@ -58,6 +58,12 @@ class Market(MarketData):
 
     def trading_day(self, day: date) -> Literal["open"]:
         return "open"
+
+    def previous_trading_days(self, as_of: date, count: int) -> tuple[date, ...]:
+        return tuple(as_of - timedelta(days=offset) for offset in reversed(range(count)))
+
+    def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
+        return LimitEvents(self.stamp("事件"), frozenset(days), (), frozenset())
 
     def cached_name(self, security: Security) -> str | None:
         return None

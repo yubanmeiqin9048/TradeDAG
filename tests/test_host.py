@@ -18,6 +18,7 @@ from app.plugin_api.sources import (
     StopSignal,
 )
 from contracts.data import Sources
+from factors.builtin_formulas import BUILTIN_FORMULAS
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
 
@@ -33,7 +34,7 @@ def test_official_assembly_has_builtin_formulas_but_no_account_evidence(tmp_path
         TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
     ):
         assert http.get("/openapi.json").json() == openapi_contract()
-        assert http.get("/api/workbench/formulas").json()["total"] == 23
+        assert http.get("/api/workbench/formulas").json()["total"] == len(BUILTIN_FORMULAS)
         result = http.get("/api/workbench/account")
         assert result.status_code == 503
         assert result.json()["code"] == "read_failed"

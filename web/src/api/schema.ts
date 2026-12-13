@@ -2954,6 +2954,11 @@ export interface components {
             matched_port_id?: string | null;
             /** @description 互斥匹配的停止原因，独立匹配为空 */
             stop_reason?: components["schemas"]["RouteStopReason"] | null;
+            /**
+             * Source Strategy Hits
+             * @description 同一证券命中的完整来源策略快照数
+             */
+            source_strategy_hits?: number | null;
         };
         /**
          * MemberTrace
@@ -3074,6 +3079,11 @@ export interface components {
              */
             shares?: number | null;
             /**
+             * Source Strategy Hits
+             * @description 同一证券命中的完整来源策略快照数
+             */
+            source_strategy_hits?: number | null;
+            /**
              * Trade Restricted
              * @description 成员在该节点离开时是否仍受交易资格限制
              * @default false
@@ -3134,8 +3144,8 @@ export interface components {
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Output"];
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["StrategyHitsNode"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["StrategyHitsNode"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -5171,6 +5181,23 @@ export interface components {
              * @default []
              */
             strategies: components["schemas"]["Strategy"][];
+        };
+        /**
+         * StrategyHitsNode
+         * @description 按完整来源策略快照计数，并交付达到最少命中数的证券。
+         */
+        StrategyHitsNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "strategy_hits";
+            /**
+             * Minimum Hits
+             * @description 最少命中的不同策略数
+             * @default 1
+             */
+            minimum_hits: number;
         };
         "Subject-Input": components["schemas"]["Security-Input"] | components["schemas"]["PositionKey-Input"];
         "Subject-Output": components["schemas"]["Security-Output"] | components["schemas"]["PositionKey-Output"];

@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import cast
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Subject, deadline_after
-from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
+from contracts.data import History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
@@ -59,6 +59,7 @@ class RoundCache:
     )
     definition_keys: dict[str, str] = field(default_factory=dict)
     names: dict[Security, str] = field(default_factory=dict)
+    limit_events: dict[int, LimitEvents] = field(default_factory=dict)
 
 
 def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
@@ -341,7 +342,15 @@ class _BatchEvaluator:
         if dep.history_fields or dep.minimum_bars:
             h = self._get_history(sec, spec, m)
             proof.add(h.stamp, self.ttl if any(not b.complete for b in h.bars) else None)
-        return FormulaInputs(sub, h, None, None, f)
+        events = None
+        if dep.event_days:
+            events = self.round_cache.limit_events.get(dep.event_days)
+            if events is None:
+                days = self.service.market.previous_trading_days(self.day, dep.event_days)
+                events = self.service.market.limit_events(days, self.now, self.evidence.deadline)
+                self.round_cache.limit_events[dep.event_days] = events
+            proof.add(events.stamp)
+        return FormulaInputs(sub, h, None, None, f, events)
 
     def _fetch_quotes_batch(self, rows: Iterable[Member], current_fields: tuple[str, ...], formula_id: str) -> None:
         if not current_fields:
@@ -380,6 +389,8 @@ class _BatchEvaluator:
             q = value
             live = needs_return or bool(set(dep.current_fields) & _LIVE_QUOTE_FIELDS)
             proof.add(q.stamp, self.ttl if live else None)
+            if "main_net_inflow" in dep.current_fields and q.flow_stamp is not None:
+                proof.add(q.flow_stamp, self.ttl)
         if dep.position_fields:
             # 保存图时已拒绝候选路径引用持仓字段，这里的成员必然是持仓。
             p = self._get_context(

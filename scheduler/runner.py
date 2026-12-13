@@ -25,10 +25,11 @@ from contracts.workflows import (
     SetNode,
     SortNode,
     SourceNode,
+    StrategyHitsNode,
     TakeNode,
 )
 from scheduler.calculation import BEIJING, Evidence, RoundCache, calculate, calculate_route
-from scheduler.collections import combine, order_key
+from scheduler.collections import combine, count_strategy_hits, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
 from scheduler.store import dump, identity
@@ -501,7 +502,7 @@ class Round:
         self._check(e)
         if isinstance(s.node.config, (SourceNode, PositionsNode)):
             input_total = len(result) + len(skipped)
-        elif isinstance(s.node.config, SetNode):
+        elif isinstance(s.node.config, (SetNode, StrategyHitsNode)):
             input_total = len(
                 {
                     m.subject
@@ -513,7 +514,7 @@ class Round:
         else:
             inp = s.inputs[0]
             input_total = sum(1 for m in rows[inp.source_node_id, inp.source_port_id] if m.problem is None)
-        if skipped and not result and not isinstance(s.node.config, (SetNode, TakeNode)):
+        if skipped and not result and not isinstance(s.node.config, (SetNode, StrategyHitsNode, TakeNode)):
             status = "not_computable"
             problem = skipped[0].problem
         else:
@@ -587,6 +588,13 @@ class Round:
             return combine(
                 c,
                 tuple((inp.target_port_id, rows[inp.source_node_id, inp.source_port_id]) for inp in s.inputs),
+            )
+        if isinstance(c, StrategyHitsNode):
+            groups = tuple(rows[inp.source_node_id, inp.source_port_id] for inp in s.inputs)
+            return tuple(
+                member
+                for member in count_strategy_hits(groups)
+                if member.source_strategy_hits is None or member.source_strategy_hits >= c.minimum_hits
             )
         inp = s.inputs[0]
         members = rows[inp.source_node_id, inp.source_port_id]

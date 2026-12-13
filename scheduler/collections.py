@@ -101,6 +101,29 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
     return tuple(rows)
 
 
+def count_strategy_hits(groups: Sequence[tuple[Member, ...]]) -> tuple[Member, ...]:
+    """
+    按完整来源策略输入计数，同一证券的重复策略身份只计一次。
+    """
+    known: dict[Subject, Member] = {}
+    unknown: dict[Subject, Member] = {}
+    hits: dict[Subject, set[str]] = {}
+    for group in groups:
+        for member in group:
+            target = known if member.problem is None else unknown
+            target.setdefault(member.subject, member)
+            if member.problem is None:
+                hits.setdefault(member.subject, set()).update(member.source_ids)
+    result = []
+    for subject in sorted(known.keys() | unknown.keys(), key=order_key):
+        if subject in unknown:
+            result.append(unknown[subject])
+            continue
+        sources = tuple(sorted(hits[subject]))
+        result.append(replace(known[subject], source_ids=sources, source_strategy_hits=len(sources)))
+    return tuple(result)
+
+
 def compare_value(
     operator: Literal["eq", "ne", "gt", "ge", "lt", "le", "between"],
     left: float,

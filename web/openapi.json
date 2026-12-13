@@ -13169,6 +13169,18 @@
               }
             ],
             "description": "互斥匹配的停止原因，独立匹配为空"
+          },
+          "source_strategy_hits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Strategy Hits",
+            "description": "同一证券命中的完整来源策略快照数"
           }
         },
         "type": "object",
@@ -13382,6 +13394,18 @@
             "title": "Shares",
             "description": "持仓成员在该节点携带的股数"
           },
+          "source_strategy_hits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Strategy Hits",
+            "description": "同一证券命中的完整来源策略快照数"
+          },
           "trade_restricted": {
             "type": "boolean",
             "title": "Trade Restricted",
@@ -13527,6 +13551,9 @@
             "$ref": "#/components/schemas/PositionsNode"
           },
           {
+            "$ref": "#/components/schemas/StrategyHitsNode"
+          },
+          {
             "$ref": "#/components/schemas/RouteNode-Input"
           },
           {
@@ -13556,6 +13583,9 @@
           },
           {
             "$ref": "#/components/schemas/PositionsNode"
+          },
+          {
+            "$ref": "#/components/schemas/StrategyHitsNode"
           },
           {
             "$ref": "#/components/schemas/RouteNode-Output"
@@ -17672,6 +17702,29 @@
         ],
         "title": "StrategyGroup",
         "description": "按选股来源插件分组的策略目录；不可用插件保留分组及脱敏原因供界面提示。"
+      },
+      "StrategyHitsNode": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "strategy_hits",
+            "title": "Kind"
+          },
+          "minimum_hits": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Minimum Hits",
+            "description": "最少命中的不同策略数",
+            "default": 1
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "StrategyHitsNode",
+        "description": "按完整来源策略快照计数，并交付达到最少命中数的证券。"
       },
       "Subject-Input": {
         "anyOf": [

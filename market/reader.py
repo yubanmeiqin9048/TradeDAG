@@ -2,18 +2,22 @@
 行情原始读取协议；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import Problem, Security
-from contracts.data import History, InputSpec, Quote, SecurityFacts
+from contracts.data import History, InputSpec, LimitEvents, Quote, SecurityFacts
 
 
 class MarketReader(Protocol):
     """
     行情能力原生读取契约；不包含交易日历、缓存或宿主新鲜度策略。
     """
+
+    def limit_events(
+        self, days: tuple[date, ...], as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
+    ) -> LimitEvents: ...
 
     def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
         """

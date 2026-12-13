@@ -33,6 +33,7 @@ from contracts.workflows import (
     SetNode,
     SortNode,
     SourceNode,
+    StrategyHitsNode,
     TakeNode,
     TradeRule,
     TriggerNode,
@@ -62,6 +63,7 @@ def node_types() -> tuple[NodeType, ...]:
         ("trigger", "触发入口", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
         ("source", "选股来源", (), SourceNode("source", "", "")),
         ("positions", "读取持仓", (), PositionsNode("positions", ())),
+        ("strategy_hits", "来源策略命中数", ("candidate",), StrategyHitsNode("strategy_hits")),
         (
             "route",
             "条件分流",

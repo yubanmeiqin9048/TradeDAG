@@ -42,6 +42,7 @@ from contracts.workflows import (
     SetNode,
     SortNode,
     SourceNode,
+    StrategyHitsNode,
     TakeNode,
     TriggerNode,
     Workflow,
@@ -465,6 +466,15 @@ def analyze(
             context = "position"
             if not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids):
                 invalid("须明确选择不同的交易单元", "unit_ids", k)
+        elif isinstance(c, StrategyHitsNode):
+            strategies = set()
+            for binding in ins:
+                source = nodes[binding.source_node_id].config
+                if not isinstance(source, SourceNode):
+                    invalid("来源策略命中数只接受直接连接的选股来源", "edges", k, edge=binding.edge_id)
+                strategies.add((source.plugin_id, source.strategy_id))
+            if not 1 <= c.minimum_hits <= len(strategies):
+                invalid("最少命中数须在 1 与不同来源策略数之间", "minimum_hits", k)
         elif isinstance(c, SetNode):
             in_states = [steps[inp.source_node_id].output_port(inp.source_port_id) for inp in ins]
             contexts = {st.context for st in in_states}

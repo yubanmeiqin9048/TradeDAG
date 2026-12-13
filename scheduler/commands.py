@@ -665,6 +665,7 @@ class WorkflowCommands:
                         rank=member.rank,
                         score=member.score,
                         shares=member.shares,
+                        source_strategy_hits=member.source_strategy_hits,
                         trade_restricted=member.trade_restricted,
                         problem=member.problem,
                     )

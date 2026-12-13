@@ -24,7 +24,7 @@ def _valid_plugin_source(
     plugin_id: str = "demo_multi",
     name: str = "综合示例插件",
     version: str = "1.2.3",
-    capabilities: str = '{"terminal": 1, "sources": 1, "market": 1}',
+    capabilities: str = '{"terminal": 1, "sources": 1, "market": 2}',
     marker: Path | None = None,
 ) -> str:
     touch_code = (
@@ -90,7 +90,7 @@ def test_check_plugin_passes_for_all_known_capabilities_without_calling_lifecycl
     assert "v1" in message
     assert "terminal:v1" in message
     assert "sources:v1" in message
-    assert "market:v1" in message
+    assert "market:v2" in message
     assert "尚未验证真实外部操作" in message
     assert not marker.exists()
 
@@ -113,7 +113,7 @@ def test_check_plugin_rejects_incompatible_capability_versions(tmp_path: Path) -
     cases = (
         ("bad_terminal", '{"terminal": 7}'),
         ("bad_sources", '{"sources": 2}'),
-        ("bad_market", '{"market": 2}'),
+        ("bad_market", '{"market": 1}'),
     )
     for plugin_id, caps in cases:
         plugin_dir = _write_plugin(
@@ -267,7 +267,7 @@ class Plugin(Plugin):
     name = "无效字段插件"
     version = "1.0.0"
     framework_version = FRAMEWORK_VERSION
-    capabilities = {"market": 1}
+    capabilities = {"market": 2}
 
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -470,7 +470,7 @@ def test_cli_main_checks_all_capabilities_and_optional_config(
     assert "demo_multi" in out_no_cfg
     assert "综合示例插件" in out_no_cfg
     assert "sources:v1" in out_no_cfg
-    assert "market:v1" in out_no_cfg
+    assert "market:v2" in out_no_cfg
     assert "terminal:v1" in out_no_cfg
     assert "尚未验证真实外部操作" in out_no_cfg
     assert not marker.exists()
@@ -591,7 +591,7 @@ class Plugin(Plugin):
     name = "异常返回插件"
     version = "1.0.0"
     framework_version = FRAMEWORK_VERSION
-    capabilities = {"market": 1}
+    capabilities = {"market": 2}
 
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:

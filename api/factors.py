@@ -70,6 +70,12 @@ def trial_formula(
         current = market.quote_many((sec,), deadline, fields=deps.current_fields)[sec] if deps.current_fields else None
         if isinstance(current, Problem):
             raise Rejected(current)
+        limit_events = None
+        if deps.event_days:
+            trading_days = market.previous_trading_days(
+                now.astimezone(ZoneInfo("Asia/Shanghai")).date(), deps.event_days
+            )
+            limit_events = market.limit_events(trading_days, now, deadline)
         position = None
         as_of = clock.now().astimezone(ZoneInfo("Asia/Shanghai")).date()
         if deps.position_fields and isinstance(subject, PositionKey):
@@ -82,13 +88,14 @@ def trial_formula(
                     need_held_days="held_days" in deps.position_fields,
                 )
         snapshot = FormulaSnapshot("", "", trial.definition, use)
-        inputs = FormulaInputs(subject, history, current, position, facts)
+        inputs = FormulaInputs(subject, history, current, position, facts, limit_events)
         return TrialValue(
             outputs=service.evaluate(snapshot, inputs) if use.outputs else {},
             matched=None if use.outputs else service.matches(snapshot, inputs),
             use=use,
             inputs=tuple(data.stamp for data in (history, current, facts) if data is not None)
-            + ((facts.finance_stamp,) if facts and facts.finance_stamp else ()),
+            + ((facts.finance_stamp,) if facts and facts.finance_stamp else ())
+            + ((current.flow_stamp,) if current and current.flow_stamp else ()),
         )
     except Rejected as exc:
         p = exc.problem

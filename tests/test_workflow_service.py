@@ -261,7 +261,7 @@ def test_management_routes_use_contract(workflow_setup):
     data = client.post(url, json={"name": "测试图"}).json()
     assert data["paused"] and not data["authorized"]
     assert client.get(url).json()["items"] == [data]
-    assert len(client.get("/api/workbench/node-types").json()) == 9
+    assert len(client.get("/api/workbench/node-types").json()) == 10
 
 
 @pytest.mark.parametrize("command", ["validate", "save"])

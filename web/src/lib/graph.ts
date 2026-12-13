@@ -170,6 +170,8 @@ export function defaultConfig(
       return { kind, plugin_id: "", strategy_id: "" };
     case "positions":
       return { kind, unit_ids: [] };
+    case "strategy_hits":
+      return { kind, minimum_hits: 1 };
     case "route":
       return {
         kind,
@@ -269,6 +271,11 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           max_edges: null,
           dynamic: false,
         },
+      ];
+    case "strategy_hits":
+      return [
+        { port_id: "in", direction: "in", edge_kind: "data", label: "来源策略", data_types: ["candidate"], min_edges: 1, max_edges: null, dynamic: false },
+        { port_id: "out", direction: "out", edge_kind: "data", label: "命中数", data_types: ["candidate"], min_edges: 0, max_edges: null, dynamic: false },
       ];
     case "set":
       if (config.operation === "difference") {

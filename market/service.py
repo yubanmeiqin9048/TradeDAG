@@ -10,7 +10,7 @@ from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
 
 from contracts.common import Clock, Problem, Rejected, Security
-from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
+from contracts.data import History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 
 from .calendar import XshgCalendar
 from .history import HistoryCache
@@ -20,7 +20,8 @@ from .values import Cache, fresh, stamp, symbol
 
 type Prices = tuple[Decimal | None, Decimal | None]
 
-_FINANCE_FIELDS = frozenset({"circulating_shares", "total_shares"})
+_CAPITAL_FIELDS = frozenset({"circulating_shares", "total_shares"})
+_FINANCE_FIELDS = _CAPITAL_FIELDS | {"listing_date"}
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,13 @@ class MarketService(XshgCalendar):
         if left <= 0:
             raise Rejected(Problem("timeout", "数据读取已截止。"))
         return left
+
+    def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
+        """
+        固定同批完整交易日与事件；公共读取故障保留原失败口径。
+        """
+        result = self._call(deadline, lambda reader, stop: reader.limit_events(days, as_of, deadline, stop=stop))
+        return replace(result, stamp=_retag_stamp(result.stamp, self._source))
 
     def _record_observation(self, ok: bool) -> None:
         with self._obs_lock:
@@ -184,7 +192,7 @@ class MarketService(XshgCalendar):
         needed: list[Security] = []
         for security in securities:
             full = self._quotes.get(security)
-            if full is not None and fresh(self.clock, full.stamp):
+            if full is not None and fresh(self.clock, full.stamp) and "main_net_inflow" not in requested_fields:
                 result[security] = full
                 continue
             cached = self._factor_quotes.get(security)
@@ -283,7 +291,7 @@ class MarketService(XshgCalendar):
             prior is not None
             and prior.facts.finance_stamp is not None
             and prior.facts.finance_stamp.trading_date == day
-            and prior.fields >= _FINANCE_FIELDS
+            and prior.fields >= _CAPITAL_FIELDS
         )
         fetch_financial = financial and not has_today_finance
 
@@ -293,7 +301,7 @@ class MarketService(XshgCalendar):
 
         result = self._call(deadline, read)
         if fetch_financial and result.finance_stamp is not None:
-            self._financial_facts.put(security, _CachedFacts(result, _FINANCE_FIELDS))
+            self._financial_facts.put(security, _CachedFacts(result, _CAPITAL_FIELDS))
         elif has_today_finance and prior is not None:
             result = replace(
                 result,
@@ -319,6 +327,7 @@ class MarketService(XshgCalendar):
         requested_fin = frozenset(f for f in fields if f in _FINANCE_FIELDS)
         financial = bool(requested_fin)
         need_name = "name" in fields
+        need_industry = "industry" in fields
         day = self.clock.now().astimezone(BEIJING).date()
 
         result: dict[Security, SecurityFacts | Problem] = {}
@@ -340,13 +349,20 @@ class MarketService(XshgCalendar):
                 result[security] = SecurityFacts(
                     security, stamp(self.clock, source=self._source), None, None, None, None
                 )
-            if need_name:
+            if need_name or need_industry:
                 named = self._named_facts.get(security)
-                if named is None or named.stamp.trading_date != day:
+                if (
+                    named is None
+                    or named.stamp.trading_date != day
+                    or need_name
+                    and named.name is None
+                    or need_industry
+                    and named.industry is None
+                ):
                     need_names.append(security)
 
         if not need_finance and not need_names:
-            if need_name:
+            if need_name or need_industry:
                 for security in securities:
                     named = self._named_facts.get(security)
                     existing = result[security]
@@ -357,6 +373,7 @@ class MarketService(XshgCalendar):
                                 stamp=named.stamp,
                                 name=named.name,
                                 ordinary_a_share=named.ordinary_a_share,
+                                industry=named.industry,
                             )
                             if financial
                             else named
@@ -395,7 +412,15 @@ class MarketService(XshgCalendar):
             fetched = fetch_batch(tuple(need_finance), tuple(dict.fromkeys(fields)))
             for security, entry in fetched.items():
                 if isinstance(entry, SecurityFacts):
-                    named_only = SecurityFacts(security, entry.stamp, entry.name, entry.ordinary_a_share, None, None)
+                    named_only = SecurityFacts(
+                        security,
+                        entry.stamp,
+                        entry.name,
+                        entry.ordinary_a_share,
+                        None,
+                        None,
+                        industry=entry.industry,
+                    )
                     self._named_facts.put(security, named_only)
                     entry = store_finance(security, entry)
                 result[security] = entry
@@ -409,14 +434,15 @@ class MarketService(XshgCalendar):
             if need_names:
                 valid_name_targets = tuple(s for s in need_names if isinstance(result.get(s), SecurityFacts))
                 if valid_name_targets:
-                    fetched_names = fetch_batch(valid_name_targets, ("name",))
+                    named_fields = tuple(field for field in ("name", "industry") if field in fields)
+                    fetched_names = fetch_batch(valid_name_targets, named_fields)
                     for security, entry in fetched_names.items():
                         if isinstance(entry, SecurityFacts):
                             self._named_facts.put(security, entry)
                         else:
                             result[security] = entry
 
-        if need_name:
+        if need_name or need_industry:
             for security in securities:
                 existing = result.get(security)
                 if isinstance(existing, SecurityFacts):
@@ -428,6 +454,7 @@ class MarketService(XshgCalendar):
                                 stamp=named.stamp,
                                 name=named.name,
                                 ordinary_a_share=named.ordinary_a_share,
+                                industry=named.industry,
                             )
                             if financial
                             else named

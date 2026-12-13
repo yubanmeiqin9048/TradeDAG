@@ -69,10 +69,17 @@ def _compile(
         where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
         if node.op in HISTORY:
             shape, bars = "series", 1
+        elif node.op == "上市自然日数":
+            shape = "snapshot"
         elif node.op in FACTS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
             # 通达信当前股本及名称/代码匹配在本次输入窗口中为常量，不代表逐日历史资料。
             shape = "constant"
         elif node.op in CURRENT or node.op in POSITION:
+            shape = "snapshot"
+        elif node.op in {"LIMITUPCOUNT", "LIMITUPSTREAK", "BROKENCOUNT"}:
+            n = node.args[0].value if node.args else 1
+            if n is None or not float(n).is_integer() or n < 1:
+                raise Rejected(replace(where, message="逐日事件窗口须为正整数"))
             shape = "snapshot"
         elif node.op == "CONST":
             if "snapshot" in shapes:
@@ -174,6 +181,7 @@ def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
         tuple(sorted({f for d in deps for f in d.position_fields})),
         max(d.minimum_bars for d in deps),
         tuple(sorted({f for d in deps for f in d.fact_fields})),
+        event_days=max(d.event_days for d in deps),
         constant_only=all(d.constant_only for d in deps),
         constant_outputs=tuple(
             sorted(name for name, plan in plans.items() if name is not None and plan.deps.constant_only)
@@ -223,12 +231,26 @@ def _select(
             todo.extend(node.args)
     hist, cur, pos = ({fields[op] for op in ops if op in fields} for fields in (HISTORY, CURRENT, POSITION))
     facts = {FACTS[op] for op in ops if op in FACTS}
+    if "上市自然日数" in ops:
+        facts.add("listing_date")
+    if "INDUSTRYIS" in ops:
+        facts.add("industry")
     if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
         facts.add("name")
+    if any(op.startswith("INDUSTRYIS:") for op in ops):
+        facts.add("industry")
     if "return_pct" in pos:
         cur.add("last")
     min_bars = spec.window if recursive else bars
-    has_member_data = bool(hist or cur or pos or facts or "BARSCOUNT" in ops) or any(
+    event_days = max(
+        (
+            int(node.args[0].value or 1) if node.args else 1
+            for node in seen
+            if node.op in {"LIMITUPCOUNT", "LIMITUPSTREAK", "BROKENCOUNT"}
+        ),
+        default=0,
+    )
+    has_member_data = bool(hist or cur or pos or facts or event_days or "BARSCOUNT" in ops) or any(
         op.startswith("CODELIKE:") for op in ops
     )
     is_constant = not has_member_data
@@ -238,6 +260,7 @@ def _select(
         tuple(sorted(pos)),
         min_bars,
         tuple(sorted(facts)),
+        event_days=event_days,
         constant_only=is_constant,
         constant_outputs=(name,) if (is_constant and name is not None) else (),
     )

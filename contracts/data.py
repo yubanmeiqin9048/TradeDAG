@@ -116,6 +116,10 @@ class Quote:
     amount: Decimal | None
     low: Decimal | None
     problems: tuple[Problem, ...]
+    auction_price: Decimal | None = None
+    auction_amount: Decimal | None = None
+    main_net_inflow: Decimal | None = None
+    flow_stamp: Stamp | None = None
 
 
 @dataclass(frozen=True)
@@ -151,7 +155,7 @@ class History:
 class SecurityFacts:
     """
     当前辅助事实；None 为未知，不以空名单证明正常。
-    股本按需读取，单位股；finance_stamp 保留财务资料的独立采集依据。
+    股本按需读取，单位股；finance_stamp 保留股本和上市日期的独立采集依据。
     """
 
     security: Security
@@ -163,6 +167,33 @@ class SecurityFacts:
     circulating_shares: Decimal | None = None
     total_shares: Decimal | None = None
     finance_stamp: Stamp | None = None
+    listing_date: date | None = None
+    industry: str | None = None
+
+
+@dataclass(frozen=True)
+class LimitEvent:
+    """
+    证券逐日涨停事件。封单额单位为元，缺值表示未知。
+    """
+
+    security: Security
+    trading_date: date
+    status: Literal["sealed", "broken"]
+    seal_amount: Decimal | None = None
+    broken_count: int | None = None
+
+
+@dataclass(frozen=True)
+class LimitEvents:
+    """
+    完整交易日与逐日事件。只有完整日期内缺席才表示没有涨停事件。
+    """
+
+    stamp: Stamp
+    complete_days: frozenset[date]
+    events: tuple[LimitEvent, ...]
+    complete_securities: frozenset[Security] | None = None
 
 
 class Sources(Protocol):
@@ -181,6 +212,7 @@ class MarketData(Protocol):
     """
 
     def quote(self, security: Security, deadline: datetime) -> Quote: ...
+    def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents: ...
     def quote_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, Quote | Problem]:
@@ -193,7 +225,7 @@ class MarketData(Protocol):
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, SecurityFacts | Problem]:
         """
-        按因子所需名称及股本批量读取；不附带停牌请求，缺证券与公共失败分别表达。
+        按因子所需名称、股本、上市日期及行业批量读取；不附带停牌请求，缺证券与公共失败分别表达。
         """
         ...
 
@@ -208,4 +240,5 @@ class MarketData(Protocol):
         ...
 
     def trading_day(self, day: date) -> Literal["open", "closed", "unknown"]: ...
+    def previous_trading_days(self, as_of: date, count: int) -> tuple[date, ...]: ...
     def held_days(self, bought: date, as_of: date) -> int: ...

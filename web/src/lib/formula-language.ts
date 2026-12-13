@@ -46,6 +46,7 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "CODELIKE", params: ["'前缀'"], summary: "证券代码以该文本开头" },
   { name: "NAMELIKE", params: ["'前缀'"], summary: "证券名称以该文本开头" },
   { name: "NAMEINCLUDE", params: ["'文本'"], summary: "证券名称包含该文本" },
+  { name: "INDUSTRYIS", params: ["'行业名'"], summary: "证券所属行业名称精确匹配" },
 ];
 
 export const FIELDS: readonly FieldSpec[] = [
@@ -62,6 +63,7 @@ export const FIELDS: readonly FieldSpec[] = [
   { name: "AMOUNT", group: "history", summary: "成交额（元）" },
   { name: "CAPITAL", group: "facts", summary: "流通股本（手）" },
   { name: "TOTALCAPITAL", group: "facts", summary: "总股本（手）" },
+  { name: "上市自然日数", group: "facts", summary: "上市日期起算的自然日数" },
   { name: "持仓成本价", group: "position", summary: "含费成本（元/股），仅持仓上下文" },
   { name: "持仓收益率", group: "position", summary: "百分数，5 表示 5%，仅持仓上下文" },
   { name: "持有交易日数", group: "position", summary: "买入当天为 0，仅持仓上下文" },

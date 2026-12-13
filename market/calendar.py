@@ -264,6 +264,18 @@ class XshgCalendar:
         position = bisect_left(sessions, day)
         return "open" if sessions[position] == day else "closed"
 
+    def previous_trading_days(self, as_of: date, count: int) -> tuple[date, ...]:
+        """
+        返回截至指定日期的最近完整交易日，日期超出本地日历覆盖时拒绝部分结果。
+        """
+        if count < 1 or self.trading_day(as_of) == "unknown":
+            raise Rejected(Problem("missing_input", "交易日历不能覆盖事件窗口。"))
+        sessions = _sessions()
+        end = bisect_right(sessions, as_of)
+        if end < count:
+            raise Rejected(Problem("missing_input", "交易日历不能覆盖事件窗口。"))
+        return tuple(sessions[end - count : end])
+
     def held_days(self, bought: date, as_of: date) -> int:
         """
         区间左开右闭，停牌不扣除；超界拒绝，不能返回部分天数。

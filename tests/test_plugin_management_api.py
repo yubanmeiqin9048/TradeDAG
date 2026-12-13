@@ -58,7 +58,7 @@ def _test_registry() -> CapabilityRegistry:
             CapabilitySpec(
                 capability_id="market",
                 name="行情来源",
-                api_version=1,
+                api_version=2,
                 selection="single",
                 interface=FakeMarketCap,
                 wrap=lambda _pid, cap, _clock: ManagedCapability(value=cap, drain=lambda: None),
@@ -90,7 +90,7 @@ class Plugin(BasePlugin):
     name = "全能插件"
     version = "2.0.0"
     framework_version = FRAMEWORK_VERSION
-    capabilities = {TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION, "sources": 1, "market": 1}
+    capabilities = {TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION, "sources": 1, "market": 2}
     dependencies = ("demo-sdk>=1.0",)
 
     @classmethod
@@ -124,7 +124,7 @@ class Plugin(BasePlugin):
     name = "缺依赖插件"
     version = "1.0.0"
     framework_version = FRAMEWORK_VERSION
-    capabilities = {"market": 1}
+    capabilities = {"market": 2}
     dependencies = ("missing-pkg>=2.0", "extra-lib")
 
     @classmethod
@@ -213,7 +213,7 @@ class Plugin(BasePlugin):
         combo_caps = {cap["capability_id"]: cap for cap in combo["capabilities"]}
         assert combo_caps["sources"]["declared_version"] == 1
         assert combo_caps["sources"]["state"] == "unselected"
-        assert combo_caps["market"]["declared_version"] == 1
+        assert combo_caps["market"]["declared_version"] == 2
         assert combo_caps["terminal"]["declared_version"] == 1
 
         broken = by_id["broken_dep"]
@@ -257,7 +257,7 @@ class _DualCapabilityPlugin(Plugin):
     name = "双能力插件"
     version = "1.1.0"
     framework_version = FRAMEWORK_VERSION
-    capabilities: ClassVar[dict[str, int]] = {"sources": 1, "market": 1}
+    capabilities: ClassVar[dict[str, int]] = {"sources": 1, "market": 2}
     dependencies: ClassVar[tuple[str, ...]] = ("dual-sdk>=1.0",)
     seen_configs: ClassVar[list[dict[str, ConfigValue]]] = []
 
@@ -674,7 +674,7 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
         name = "启动失败行情"
         version = "1.0.0"
         framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"market": 1}
+        capabilities: ClassVar[dict[str, int]] = {"market": 2}
         dependencies: ClassVar[tuple[str, ...]] = ("eltdx>=3.0",)
 
         @classmethod
@@ -859,7 +859,7 @@ class CustomPlugin(Plugin):
     name = "子模块失败插件"
     version = "1.0.0"
     framework_version = FRAMEWORK_VERSION
-    capabilities = {"market": 1}
+    capabilities = {"market": 2}
     dependencies: tuple[str, ...] = ("submod-dep>=3.1",)
 
     @classmethod
@@ -1027,7 +1027,7 @@ def test_plugins_api_reports_close_failed_when_startup_cleanup_close_fails(tmp_p
         name = "启动清理失败插件"
         version = "1.0.0"
         framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"market": 1}
+        capabilities: ClassVar[dict[str, int]] = {"market": 2}
 
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:

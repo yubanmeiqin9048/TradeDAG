@@ -29,6 +29,38 @@ def _formula(
 
 BUILTIN_FORMULAS = (
     _formula(
+        "builtin-limit-up-events",
+        "行情技术 · 涨停与炸板事件",
+        "{按最近 DAYS 个完整交易日的逐日事件计算；事件窗口不完整时不可计算。连板窗口内全日封板时因缺少前一日事件而不可确定真实连板高度。}\n"
+        "涨停次数:LIMITUPCOUNT(DAYS);\n连板数:LIMITUPSTREAK(DAYS);\n炸板次数:BROKENCOUNT(DAYS);",
+        ("涨停次数", "连板数", "炸板次数"),
+        parameters=(_period("DAYS", 5),),
+    ),
+    _formula(
+        "builtin-open-auction",
+        "行情技术 · 开盘集合竞价",
+        "{使用 9:25 最终撮合值；金额单位元。}\n价格:竞价最终价;\n金额:竞价成交额;\n涨幅:(竞价最终价/DYNAINFO(3)-1)*100;",
+        ("价格", "金额", "涨幅"),
+    ),
+    _formula(
+        "builtin-main-net-inflow",
+        "行情技术 · 主力净流入",
+        "{当日动态数据，金额单位元。}\n净流入:当日主力净流入;",
+        ("净流入",),
+    ),
+    _formula(
+        "builtin-listing-age",
+        "基础筛选 · 上市年龄",
+        "{按自然日计算，上市当日为 0；上市日期未知时不可计算。}\n天数:上市自然日数;",
+        ("天数",),
+    ),
+    _formula(
+        "builtin-industry",
+        "基础筛选 · 行业精确匹配",
+        "{行业名称精确匹配；行情来源未返回行业时不可计算。}\n行业匹配:INDUSTRYIS('银行');",
+        signals=("行业匹配",),
+    ),
+    _formula(
         "builtin-exclude-board",
         "基础筛选 · 板块排除",
         "{仅用于项目标的范围内的沪深 A 股；参数 1 排除、0 保留，末尾条件为真时保留。}\n"

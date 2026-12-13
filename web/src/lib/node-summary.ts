@@ -73,6 +73,8 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       return c.unit_ids.length <= 2
         ? `${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")} 持仓`
         : `${c.unit_ids.length} 个单元的持仓`;
+    case "strategy_hits":
+      return `至少命中 ${c.minimum_hits ?? 1} 个策略`;
     case "route": {
       if (c.rules.length === 1) {
         const rule = c.rules[0]!;

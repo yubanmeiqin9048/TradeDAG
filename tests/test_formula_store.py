@@ -129,7 +129,7 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     app.include_router(router)
     client = TestClient(app)
     prefix = "/api/workbench/formulas"
-    assert client.get(prefix, params={"limit": 1}).json()["total"] == 23
+    assert client.get(prefix, params={"limit": 1}).json()["total"] == len(BUILTIN_FORMULAS)
     draft = replace(BREAKOUT, text="放量突破:1;")
     body = TypeAdapter(Definition).dump_python(draft, mode="json")
     use = FormulaUse(draft.formula_id, ("放量突破",), {"N": 20, "MULT": 2}, InputSpec("day", "none", False, 21))

@@ -105,6 +105,8 @@ function canonicalConfig(config: NodeConfig): string {
       return canonicalJson(config);
     case "positions":
       return canonicalJson({ kind: "positions", unit_ids: [...config.unit_ids].sort() });
+    case "strategy_hits":
+      return canonicalJson(config);
     case "take":
       return canonicalJson(config);
     case "sort":

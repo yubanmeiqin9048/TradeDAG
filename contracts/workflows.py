@@ -120,6 +120,16 @@ class PositionsNode:
     unit_ids: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class StrategyHitsNode:
+    """
+    按完整来源策略快照计数，并交付达到最少命中数的证券。
+    """
+
+    kind: Literal["strategy_hits"]
+    minimum_hits: Annotated[int, Field(ge=1, description="最少命中的不同策略数")] = 1
+
+
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class ConstantOperand:
@@ -370,7 +380,16 @@ class SellNode:
 
 
 type NodeConfig = (
-    TriggerNode | SourceNode | PositionsNode | RouteNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+    TriggerNode
+    | SourceNode
+    | PositionsNode
+    | StrategyHitsNode
+    | RouteNode
+    | SetNode
+    | SortNode
+    | TakeNode
+    | BuyNode
+    | SellNode
 )
 
 _BOTH_DATA_TYPES: tuple[PortDataType, ...] = ("candidate", "position")
@@ -395,6 +414,11 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
         return (
             PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
             PortDescriptor("out", "out", "data", "持仓输出", ("position",), min_edges=0, max_edges=None),
+        )
+    if isinstance(config, StrategyHitsNode):
+        return (
+            PortDescriptor("in", "in", "data", "来源策略", ("candidate",), min_edges=1, max_edges=None),
+            PortDescriptor("out", "out", "data", "命中数", ("candidate",), min_edges=0, max_edges=None),
         )
     if isinstance(config, SetNode):
         if config.operation == "difference":
@@ -786,6 +810,7 @@ class Member:
         RouteStopReason | None,
         Field(description="互斥匹配的停止原因，独立匹配为空"),
     ] = None
+    source_strategy_hits: Annotated[int | None, Field(description="同一证券命中的完整来源策略快照数")] = None
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -830,6 +855,7 @@ class MemberTraceHop:
     rank: Annotated[int | None, Field(description="成员在该节点携带的名次")] = None
     score: Annotated[float | None, Field(description="成员在该节点携带的评分")] = None
     shares: Annotated[int | None, Field(description="持仓成员在该节点携带的股数")] = None
+    source_strategy_hits: Annotated[int | None, Field(description="同一证券命中的完整来源策略快照数")] = None
     trade_restricted: Annotated[
         bool,
         Field(description="成员在该节点离开时是否仍受交易资格限制"),

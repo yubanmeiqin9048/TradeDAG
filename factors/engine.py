@@ -260,6 +260,10 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
         raise Rejected(location)
     if plan.deps.fact_fields and inputs.facts is None:
         raise Rejected(replace(location, field="facts"))
+    if plan.deps.event_days and (
+        inputs.limit_events is None or len(inputs.limit_events.complete_days) < plan.deps.event_days
+    ):
+        raise Rejected(replace(location, field="limit_events"))
     if "return_pct" in plan.deps.position_fields and (inputs.current is None or inputs.current.last is None):
         raise Rejected(replace(location, field="last"))
     return bars
@@ -349,28 +353,93 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
             facts = inputs.facts
             if facts is None:
                 raise Rejected(replace(where, field=field))
-            v = getattr(facts, field)
-            if v is None or not math.isfinite(v) or v <= 0:
-                raise Rejected(replace(where, field=field))
-            # CAPITAL/TOTALCAPITAL 与 VOL 均以手为单位，行情合同中的股本以股为单位。
-            values = _Constant(float(v / 100), width)
+            if field == "listing_date":
+                listing = facts.listing_date
+                stamp = facts.finance_stamp
+                if listing is None or stamp is None or listing > stamp.trading_date:
+                    raise Rejected(replace(where, field=field))
+                values = _Constant(float((stamp.trading_date - listing).days), width)
+            else:
+                shares = getattr(facts, field)
+                if shares is None or not math.isfinite(shares) or shares <= 0:
+                    raise Rejected(replace(where, field=field))
+                values = _Constant(float(shares / 100), width)
         elif node.op.partition(":")[0] in TEXT_FUNCTIONS:
             function, _, text = node.op.partition(":")
             if function == "CODELIKE":
                 matched = security.code.startswith(text)
             else:
-                name = inputs.facts.name if inputs.facts else None
-                if not name:
-                    raise Rejected(replace(where, field="name"))
-                matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
+                if function == "INDUSTRYIS":
+                    industry = inputs.facts.industry if inputs.facts else None
+                    if not industry:
+                        raise Rejected(replace(where, field="industry"))
+                    matched = industry == text
+                else:
+                    name = inputs.facts.name if inputs.facts else None
+                    if not name:
+                        raise Rejected(replace(where, field="name"))
+                    matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
             values = _Constant(float(matched), width)
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
-            v = getattr(inputs.current if node.op in CURRENT else inputs.position, field)
+            owner = inputs.current if node.op in CURRENT else inputs.position
+            if node.op in CURRENT and field == "listing_date":
+                facts = inputs.facts
+                listing = facts.listing_date if facts else None
+                stamp = facts.finance_stamp if facts else None
+                if listing is None or stamp is None or listing > stamp.trading_date:
+                    raise Rejected(replace(where, field=field))
+                values = _Constant(float((stamp.trading_date - listing).days), width)
+                memo[node] = values
+                return values
+            v = getattr(owner, field)
             if v is None or not math.isfinite(v):
                 raise Rejected(replace(where, field=field))
             # DYNAINFO(8) 用手，(14) 用比例；合同用股和百分数，持仓收益率仍用百分数。
             value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)"} else float(v)
+            values = _Constant(value, width)
+        elif node.op in {"LIMITUPCOUNT", "LIMITUPSTREAK", "BROKENCOUNT"}:
+            assert inputs.limit_events is not None
+            raw_count = node.args[0].value if node.args else 1
+            if raw_count is None or not float(raw_count).is_integer() or raw_count < 1:
+                raise Rejected(replace(where, code="invalid", field="limit_events"))
+            count = int(raw_count)
+            days = tuple(sorted(inputs.limit_events.complete_days))[-count:]
+            records = {
+                event.trading_date: event
+                for event in inputs.limit_events.events
+                if event.security == security and event.trading_date in days
+            }
+            if (
+                inputs.limit_events.complete_securities is not None
+                and security not in inputs.limit_events.complete_securities
+            ):
+                raise Rejected(replace(where, field="limit_events"))
+            statuses = [records[day].status if day in records else None for day in days]
+            if node.op == "LIMITUPCOUNT":
+                value = float(sum(status == "sealed" for status in statuses))
+            elif node.op == "BROKENCOUNT":
+                relevant = [records.get(day) for day in days]
+                if any(
+                    event is not None and event.status == "broken" and event.broken_count is None for event in relevant
+                ):
+                    raise Rejected(replace(where, field="broken_count"))
+                value = float(
+                    sum(
+                        event.broken_count
+                        for event in relevant
+                        if event is not None and event.status == "broken" and event.broken_count is not None
+                    )
+                )
+            else:
+                streak = 0
+                for status in reversed(statuses):
+                    if status != "sealed":
+                        break
+                    streak += 1
+                if streak == count:
+                    raise Rejected(replace(where, code="missing_input", field="limit_events"))
+                value = float(streak)
             values = _Constant(value, width)
         elif node.value is not None:
             values = _Constant(float(node.value), width)

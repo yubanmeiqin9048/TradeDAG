@@ -12,7 +12,7 @@ import pytest
 
 from api.forms import Trial
 from contracts.common import PositionKey, Rejected
-from contracts.data import InputSpec, MarketData, Quote, SecurityFacts
+from contracts.data import InputSpec, LimitEvent, LimitEvents, MarketData, Quote, SecurityFacts
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workbench import Preset
 from contracts.workflows import (
@@ -40,6 +40,26 @@ from tests.test_formula_store import ReferencesView
 CATALOG = {d.formula_id.removeprefix("builtin-"): d for d in BUILTIN_FORMULAS}
 
 
+def test_listing_age_is_in_calendar_days_and_missing_is_not_zero():
+    snapshot, inputs = prepared("listing-age", "天数")
+    with pytest.raises(Rejected) as failure:
+        evaluate(snapshot, inputs)
+    assert failure.value.problem.code == "missing_input"
+    assert inputs.facts is not None
+    facts = replace(inputs.facts, listing_date=STAMP.trading_date - timedelta(days=63))
+    assert evaluate(snapshot, replace(inputs, facts=facts)) == {"天数": 63}
+
+
+def test_industry_formula_uses_exact_name_and_unknown_is_incomputable():
+    definition = CATALOG["industry"]
+    snapshot, inputs = fixture(definition, "行业匹配", 100, volume=40000)
+    with pytest.raises(Rejected):
+        evaluate(snapshot, inputs)
+    facts = SecurityFacts(SECURITY, STAMP, "普通股", True, False, False, industry="银行")
+    assert evaluate(snapshot, replace(inputs, facts=facts)) == {"行业匹配": 1}
+    assert evaluate(snapshot, replace(inputs, facts=replace(facts, industry="银行业"))) == {"行业匹配": 0}
+
+
 def prepared(key: str, output: str | None):
     definition = CATALOG[key]
     snapshot, inputs = fixture(definition, output, 100, volume=40000)
@@ -47,10 +67,18 @@ def prepared(key: str, output: str | None):
     quote = Quote(
         SECURITY, STAMP, D(12), D(10), D(10), D(20), D(11), D(9), (), (), None, D(15), D(200000), D(2400000), None, ()
     )
+    quote = replace(quote, auction_price=D(10), auction_amount=D(100000), main_net_inflow=D(5000), flow_stamp=STAMP)
     facts = SecurityFacts(SECURITY, STAMP, "普通股", True, False, False, D(10000000), D(20000000), STAMP)
     if key.startswith("position-"):
         subject = PositionKey("unit", SECURITY)
         inputs = replace(inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D(20)))
+    if key == "limit-up-events":
+        dates = tuple(NOW.date() - timedelta(days=offset) for offset in reversed(range(5)))
+        events = tuple(
+            LimitEvent(SECURITY, day, "broken" if index == 3 else "sealed", D(100), 2 if index == 3 else 0)
+            for index, day in enumerate(dates)
+        )
+        inputs = replace(inputs, limit_events=LimitEvents(STAMP, frozenset(dates), events))
     return snapshot, replace(inputs, history=history, current=quote, facts=facts)
 
 
@@ -61,7 +89,13 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
     if not definition.outputs:
         matches(*prepared(key, None))
     for output in definition.outputs:
-        evaluate(*prepared(key, output.name))
+        snapshot, inputs = prepared(key, output.name)
+        if key == "listing-age":
+            inputs = replace(inputs, facts=replace(inputs.facts, listing_date=STAMP.trading_date))
+            inputs = replace(inputs, facts=replace(inputs.facts, finance_stamp=STAMP))
+        if key == "industry":
+            inputs = replace(inputs, facts=replace(inputs.facts, industry="银行"))
+        evaluate(snapshot, inputs)
 
 
 @pytest.mark.parametrize(
@@ -585,7 +619,7 @@ def test_trial_collects_capital_and_reports_financial_evidence():
 def test_initialization_installs_builtins_and_reopen_preserves_edits_presets_and_snapshots(tmp_path):
     db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
     library = FormulaService(db, ReferencesView())
-    assert len(CATALOG) == 23 and len(library.list_formulas()) == 23
+    assert len(library.list_formulas()) == len(CATALOG)
     assert all(definition.formula_id.startswith("builtin-") for definition in BUILTIN_FORMULAS)
     for definition in BUILTIN_FORMULAS:
         assert library.get_formula(definition.formula_id) == definition
@@ -600,7 +634,7 @@ def test_initialization_installs_builtins_and_reopen_preserves_edits_presets_and
     assert reopened.get_formula(changed.formula_id) == changed
     assert reopened.get_snapshot(old.snapshot_id).definition == changed
     assert reopened.presets(changed.formula_id) == (preset,)
-    assert len(reopened.list_formulas()) == 23
+    assert len(reopened.list_formulas()) == len(CATALOG)
 
 
 @pytest.mark.parametrize("last_volume", [1, 999999])

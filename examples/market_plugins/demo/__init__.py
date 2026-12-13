@@ -149,7 +149,7 @@ class Plugin(BasePlugin):
     name = "行情来源开发示例（离线）"
     version = "1.0.0"
     framework_version = 1
-    capabilities: ClassVar[dict[str, int]] = {"market": 1}
+    capabilities: ClassVar[dict[str, int]] = {"market": 2}
 
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         super().__init__(config, context)

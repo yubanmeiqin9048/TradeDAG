@@ -5,24 +5,32 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import date, datetime
 
-from contracts.common import Problem, Security
-from contracts.data import History, InputSpec, Quote, SecurityFacts
+from contracts.common import Problem, Rejected, Security
+from contracts.data import History, InputSpec, LimitEvent, LimitEvents, Quote, SecurityFacts
 
 from .plugin import StopSignal
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 1
+MARKET_API_VERSION = 2
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v1）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v2）。
 
     仅承担原生读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
     """
+
+    def limit_events(
+        self, days: tuple[date, ...], as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
+    ) -> LimitEvents:
+        """
+        批量读取市场逐日事件。仅声明有完整性依据的交易日；无法读取时整体拒绝。
+        """
+        raise Rejected(Problem("read_failed", "行情来源未提供逐日涨停事件。"))
 
     @abstractmethod
     def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
@@ -127,6 +135,8 @@ class MarketCapability(ABC):
 __all__ = [
     "MARKET_API_VERSION",
     "MARKET_CAPABILITY_ID",
+    "LimitEvent",
+    "LimitEvents",
     "MarketCapability",
     "StopSignal",
 ]

@@ -37,6 +37,7 @@ from contracts.workflows import (
     TradeRule,
 )
 from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
+from scheduler.collections import count_strategy_hits
 from scheduler.store import WorkflowReferences, dump
 from storage.account_state import resource_revision
 from tests.test_execution import Clock
@@ -45,6 +46,19 @@ from tests.test_workflow_service import _finished, _ready
 USE = FormulaUse("factor", ("out",), {}, InputSpec("day", "none", False, 10))
 SKIP = replace(USE, formula_id="unused")
 SEC = Security("SH", "600000")
+
+
+def test_strategy_hit_count_deduplicates_each_complete_input_and_preserves_unknown():
+    other = Security("SZ", "000001")
+    a = Member(SEC, ("plugin/a",), {}, (), None, None, None, None)
+    b = replace(a, source_ids=("plugin/b",))
+    first = (a, a)
+    second = (b, replace(b, subject=other))
+    result = count_strategy_hits((first, second, first))
+    assert [(member.subject, member.source_strategy_hits) for member in result] == [(SEC, 2), (other, 1)]
+    incomplete = replace(first[0], problem=Problem("missing_input", "缺少成员"))
+    uncertain = count_strategy_hits((first, (incomplete,)))[0]
+    assert uncertain.subject == SEC and uncertain.source_strategy_hits is None and uncertain.problem is not None
 
 
 def _snap(tx, r, u):

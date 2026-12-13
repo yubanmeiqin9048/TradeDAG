@@ -29,6 +29,9 @@ HISTORY = {
     "AMOUNT": "amount",
 }
 CURRENT = {
+    "竞价最终价": "auction_price",
+    "竞价成交额": "auction_amount",
+    "当日主力净流入": "main_net_inflow",
     "DYNAINFO(3)": "previous_close",
     "DYNAINFO(4)": "open",
     "DYNAINFO(5)": "high",
@@ -42,15 +45,18 @@ CURRENT = {
 FACTS = {
     "CAPITAL": "circulating_shares",
     "TOTALCAPITAL": "total_shares",
+    "上市自然日数": "listing_date",
 }
-FINANCIAL_FIELDS = set(FACTS.values())
-TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE"}
+TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE", "INDUSTRYIS"}
 POSITION = {"持仓成本价": "cost_price", "持仓收益率": "return_pct", "持有交易日数": "held_days"}
 ARITY = {
     "MA": 2,
     "CROSS": 2,
     "LONGCROSS": 3,
     "BETWEEN": 3,
+    "LIMITUPCOUNT": 1,
+    "LIMITUPSTREAK": 1,
+    "BROKENCOUNT": 1,
     "BARSCOUNT": 1,
     "EMA": 2,
     "SMA": 3,

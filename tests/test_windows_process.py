@@ -11,6 +11,7 @@ from time import monotonic, sleep
 
 import httpx2
 
+from factors.builtin_formulas import BUILTIN_FORMULAS
 from storage.database import CONFIG_NAME, DATABASE_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +83,7 @@ sys.exit(main())
             assert (directory / CONFIG_NAME).is_file() and (directory / DATABASE_NAME).is_file()
             for asset in (ROOT / "web/static/assets").iterdir():
                 assert http.get("/assets/" + asset.name).content == asset.read_bytes()
-            assert http.get("/api/workbench/formulas").json()["total"] == 23
+            assert http.get("/api/workbench/formulas").json()["total"] == len(BUILTIN_FORMULAS)
             assert http.get("/", headers={"Host": "elsewhere.invalid"}).status_code == 403
             assert (
                 http.post("/api/workbench/backups", headers={"Origin": "http://elsewhere.invalid"}).status_code == 403

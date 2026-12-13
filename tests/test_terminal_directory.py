@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.host import open_workbench
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import PluginManager
+from factors.builtin_formulas import BUILTIN_FORMULAS
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
 from tests.test_execution import Clock
@@ -24,7 +25,7 @@ def test_empty_plugin_directory_keeps_workbench_available(tmp_path: Path) -> Non
         assert overview["plugins"] == []
         terminal = http.get("/api/workbench/terminal").json()
         assert terminal["plugin_id"] is None and terminal["session_ready"] is False and terminal["state"] == "limited"
-        assert http.get("/api/workbench/formulas").json()["total"] == 23
+        assert http.get("/api/workbench/formulas").json()["total"] == len(BUILTIN_FORMULAS)
         assert http.get("/api/workbench/account").status_code == 503
 
 

@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `terminal` | 终端接入 | `1` | 单选 | `app.plugin_api.terminal` |
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
-| `market` | 行情来源 | `1` | 单选 | `app.plugin_api.market` |
+| `market` | 行情来源 | `2` | 单选 | `app.plugin_api.market` |
 
 外部插件均作为独立仓库维护，安装时放入工作台忽略的 `plugins/<plugin_id>/` 目录中。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为"未选择/不可用"。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)。
 
@@ -115,10 +115,10 @@
   - `"failed"`：读取失败，保留脱敏后的 `problem` 并给出建议重试时刻 `next_check_at`。
 - 宿主选股来源服务负责共享在途读取、观测去重合并、快照持久化（按 `plugin_id + 配置摘要 + 交易日 + 策略` 区分，其中 `secret` 只取单向摘要且不包含插件 `version`）、来源截止后迟到响应隔离与 `pending` 不交付部分名单（见 [ADR-0006](adr/0006-shared-source-publications.md)）。插件只需表达外部协议与分批窗口完整性规则，并在网络等待前检查 `stop.is_set()`。
 
-### 行情来源能力（`market` v1）
+### 行情来源能力（`market` v2）
 
-- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`1`（单选）。
-- 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现五个原生读取方法：`quote`、`quote_many`、`facts`、`facts_many`、`history`。
+- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`2`（单选）。
+- 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现 `limit_events`、`quote`、`quote_many`、`facts`、`facts_many`、`history` 读取方法。
 - 插件自行决定分批上限、分页、涨跌停推算、内部串行与重试策略，并在等待/分页前检查协作停止信号 `stop.is_set()`。
 - 返回的 `contracts.data` 标准模型必须严格遵守以下业务口径：
   - 证券身份与请求完全一致；价格单位为 **元**，数量单位为 **股**；
