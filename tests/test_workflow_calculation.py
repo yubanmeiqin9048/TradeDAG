@@ -61,6 +61,13 @@ def test_strategy_hit_count_deduplicates_each_complete_input_and_preserves_unkno
     assert uncertain.subject == SEC and uncertain.source_strategy_hits is None and uncertain.problem is not None
 
 
+def test_strategy_hit_count_keeps_empty_complete_snapshot_and_excludes_failed_sources():
+    known = (Member(SEC, ("plugin/a",), {}, (), None, None, None, None),)
+    assert count_strategy_hits((known, ()))[0].source_strategy_hits == 1
+    failed = replace(known[0], source_ids=(), problem=Problem("read_failed", "来源失败"))
+    assert count_strategy_hits((known, (failed,)))[0].source_strategy_hits is None
+
+
 def _snap(tx, r, u):
     assert resource_revision(tx) >= 0
     return FormulaSnapshot(

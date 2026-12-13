@@ -90,7 +90,12 @@ class MarketService(XshgCalendar):
         固定同批完整交易日与事件；公共读取故障保留原失败口径。
         """
         result = self._call(deadline, lambda reader, stop: reader.limit_events(days, as_of, deadline, stop=stop))
-        return replace(result, stamp=_retag_stamp(result.stamp, self._source))
+        result = replace(result, requested_days=days)
+        return replace(
+            result,
+            stamp=_retag_stamp(result.stamp, self._source),
+            complete_days=result.complete_days.intersection(days),
+        )
 
     def _record_observation(self, ok: bool) -> None:
         with self._obs_lock:
@@ -173,6 +178,7 @@ class MarketService(XshgCalendar):
             raw,
             stamp=evidence,
             book_stamp=book_stamp,
+            flow_stamp=_retag_stamp(raw.flow_stamp, self._source) if raw.flow_stamp else None,
             open=opening,
             previous_close=previous,
             change_pct=change_pct,
@@ -192,11 +198,24 @@ class MarketService(XshgCalendar):
         needed: list[Security] = []
         for security in securities:
             full = self._quotes.get(security)
-            if full is not None and fresh(self.clock, full.stamp) and "main_net_inflow" not in requested_fields:
+            if (
+                full is not None
+                and fresh(self.clock, full.stamp)
+                and requested_fields.isdisjoint({"main_net_inflow", "auction_price", "auction_amount"})
+            ):
                 result[security] = full
                 continue
             cached = self._factor_quotes.get(security)
-            if cached is not None and fresh(self.clock, cached.quote.stamp) and requested_fields <= cached.fields:
+            if (
+                cached is not None
+                and fresh(self.clock, cached.quote.stamp)
+                and requested_fields <= cached.fields
+                and (
+                    "main_net_inflow" not in requested_fields
+                    or cached.quote.flow_stamp is not None
+                    and fresh(self.clock, cached.quote.flow_stamp)
+                )
+            ):
                 result[security] = cached.quote
             else:
                 needed.append(security)
@@ -269,6 +288,13 @@ class MarketService(XshgCalendar):
                     self._factor_quotes.put(security, _CachedQuote(entry, requested_fields))
             result[security] = entry
         for security, entry in list(result.items()):
+            if (
+                isinstance(entry, Quote)
+                and "main_net_inflow" in requested_fields
+                and entry.flow_stamp is not None
+                and not fresh(self.clock, entry.flow_stamp)
+            ):
+                result[security] = replace(entry, main_net_inflow=None, flow_stamp=None)
             if isinstance(entry, Quote) and not fresh(self.clock, entry.stamp):
                 result[security] = Problem("expired", "批量读取完成时该证券报价已过期。", subject=security)
         return result
@@ -325,6 +351,20 @@ class MarketService(XshgCalendar):
             return {}
         self._remaining(deadline)
         requested_fin = frozenset(f for f in fields if f in _FINANCE_FIELDS)
+        if "dragon_dates" in fields:
+            raw = self._call(
+                deadline, lambda reader, stop: reader.facts_many(securities, deadline, fields=fields, stop=stop)
+            )
+            reports: dict[Security, SecurityFacts | Problem] = {}
+            for security in securities:
+                report = raw.get(security, Problem("missing_input", "缺少龙虎榜资料。", subject=security))
+                if isinstance(report, SecurityFacts):
+                    report = replace(
+                        self._normalize_facts(security, report),
+                        dragon_stamp=_retag_stamp(report.dragon_stamp, self._source) if report.dragon_stamp else None,
+                    )
+                reports[security] = report
+            return reports
         financial = bool(requested_fin)
         need_name = "name" in fields
         need_industry = "industry" in fields

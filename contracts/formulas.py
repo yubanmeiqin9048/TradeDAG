@@ -111,6 +111,7 @@ class PositionContext:
     earliest_buy_date: date
     held_days: int | None
     return_pct: Decimal | None
+    holding_high: Decimal | None = None
 
 
 @dataclass(frozen=True)

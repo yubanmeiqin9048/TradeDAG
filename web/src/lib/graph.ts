@@ -758,6 +758,7 @@ export function removeEdge(g: Graph, edgeId: string): Graph {
 }
 
 export function connectionKind(source: NodeKind, target: NodeKind): Edge["kind"] | undefined {
+  if (target === "strategy_hits" && source !== "source") return undefined;
   if (source === "trigger") return isStart(target) ? "start" : undefined;
   if (!isTerminal(source) && target !== "trigger" && !isStart(target)) return "data";
 }
@@ -1595,6 +1596,17 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
         portEligibilities: new Map(),
       };
       step = { ...prev, portEligibilities: new Map() };
+      if (c.kind === "strategy_hits") {
+        const strategies = new Set<string>();
+        for (const input of ins) {
+          const source = nodes.get(input.source_node_id)?.config;
+          if (source?.kind === "source") strategies.add(JSON.stringify([source.plugin_id, source.strategy_id]));
+          else at("来源策略命中数只接受直接连接的选股来源", "edges");
+        }
+        const minimum = c.minimum_hits ?? 1;
+        if (!Number.isInteger(minimum) || minimum < 1 || minimum > strategies.size)
+          at("最少命中数须在 1 与不同来源策略数之间", "minimum_hits");
+      }
       configIssues(n, prev, out, byFormula);
       if (c.kind === "route") {
         if (c.show_other === false && (outgoingByPort.get(portKey(k, ROUTE_OTHER_PORT_ID))?.length ?? 0) > 0) {

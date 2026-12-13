@@ -123,6 +123,8 @@
 - 返回的 `contracts.data` 标准模型必须严格遵守以下业务口径：
   - 证券身份与请求完全一致；价格单位为 **元**，数量单位为 **股**；
   - 缺失字段用 `None` 或 `Problem` 表达，不补零；
+  - `limit_events` 只交付截至 `as_of` 已收盘的逐日事件；`complete_days` 仅含能证明全名单完整的日期。未声明完整的日期只能采信明确返回的事件。
+  - `dragon_dates` 表示已核实上榜日期，`dragon_stamp` 标明查询日；`dragon_complete_from` 表示从该日（含）到查询日前一天连续覆盖，无依据时为空。`flow_stamp` 独立记录当日资金流采集依据。
   - 报价、盘口、K 线与辅助事实各自保留采集依据（接收时点、来源时点、交易日），上游无来源时点时不补造；`Stamp.source` 记录提供数据的 `plugin_id`；
   - `quote_many` / `facts_many` 批量读取时，单个成员缺失逐项返回 `Problem`，公共读取失败整体抛出 `Rejected`；`history` 根数不足时抛出 `Rejected(Problem("history_short", ...))`。
 - 宿主行情服务统一负责缓存、5 秒报价新鲜度判断、总截止检查、调用方超时后的在途计数与关闭排空，以及 `cached_name`；交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供，不属于 `market` 插件能力。

@@ -24,6 +24,7 @@ from typing import Literal
 from urllib.request import Request, urlopen
 
 from contracts.common import Problem, Rejected
+from market.values import BEIJING
 
 SINA_URL = "https://finance.sina.com.cn/realstock/company/klc_td_sh.txt"
 CACHE_FILE = Path.home() / ".config" / "tradedag" / "xshg_sessions.txt"
@@ -247,6 +248,14 @@ _STORE = _SessionStore()
 
 def _sessions() -> tuple[date, ...]:
     return _STORE.sessions()
+
+
+def closed_session_cutoff(as_of: datetime) -> date:
+    """
+    北京时间收盘前只允许查询截至昨天的日终事件。
+    """
+    bj = as_of.astimezone(BEIJING)
+    return bj.date() - timedelta(days=int((bj.hour, bj.minute) < (15, 0)))
 
 
 class XshgCalendar:

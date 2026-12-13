@@ -10,6 +10,7 @@ from functools import lru_cache
 from contracts.common import Problem, Rejected
 from contracts.data import InputSpec
 from contracts.formulas import Definition, Dependencies, FormulaUse
+from factors.language import EVENT_FUNCTIONS
 
 from .language import CURRENT, FACTS, HISTORY, IDENT, POSITION, RESERVED, TEXT_FUNCTIONS, Expr, _Parser
 
@@ -76,10 +77,12 @@ def _compile(
             shape = "constant"
         elif node.op in CURRENT or node.op in POSITION:
             shape = "snapshot"
-        elif node.op in {"LIMITUPCOUNT", "LIMITUPSTREAK", "BROKENCOUNT"}:
+        elif node.op in EVENT_FUNCTIONS or node.op == "DRAGONBOARD":
             n = node.args[0].value if node.args else 1
-            if n is None or not float(n).is_integer() or n < 1:
+            if n is None or not float(n).is_integer() or not 1 <= n <= 10000:
                 raise Rejected(replace(where, message="逐日事件窗口须为正整数"))
+            if node.op == "SEALRATIO" and n != 1:
+                raise Rejected(replace(where, message="封成比只支持当前已收盘交易日"))
             shape = "snapshot"
         elif node.op == "CONST":
             if "snapshot" in shapes:
@@ -231,23 +234,19 @@ def _select(
             todo.extend(node.args)
     hist, cur, pos = ({fields[op] for op in ops if op in fields} for fields in (HISTORY, CURRENT, POSITION))
     facts = {FACTS[op] for op in ops if op in FACTS}
-    if "上市自然日数" in ops:
-        facts.add("listing_date")
-    if "INDUSTRYIS" in ops:
-        facts.add("industry")
     if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
         facts.add("name")
     if any(op.startswith("INDUSTRYIS:") for op in ops):
         facts.add("industry")
+    if "SEALRATIO" in ops:
+        cur.add("amount")
+    if "DRAGONBOARD" in ops:
+        facts.add("dragon_dates")
     if "return_pct" in pos:
         cur.add("last")
     min_bars = spec.window if recursive else bars
     event_days = max(
-        (
-            int(node.args[0].value or 1) if node.args else 1
-            for node in seen
-            if node.op in {"LIMITUPCOUNT", "LIMITUPSTREAK", "BROKENCOUNT"}
-        ),
+        (int(node.args[0].value or 1) if node.args else 1 for node in seen if node.op in EVENT_FUNCTIONS),
         default=0,
     )
     has_member_data = bool(hist or cur or pos or facts or event_days or "BARSCOUNT" in ops) or any(

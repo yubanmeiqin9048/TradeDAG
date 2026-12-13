@@ -6,12 +6,14 @@ import math
 import operator
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
+from datetime import timedelta
 from itertools import repeat
 from typing import overload
 
 from contracts.common import PositionKey, Problem, Rejected
 from contracts.data import Bar
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse
+from factors.language import EVENT_FUNCTIONS
 
 from .language import CURRENT, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
 from .rolling import Cell, longcross, rolling
@@ -260,9 +262,7 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
         raise Rejected(location)
     if plan.deps.fact_fields and inputs.facts is None:
         raise Rejected(replace(location, field="facts"))
-    if plan.deps.event_days and (
-        inputs.limit_events is None or len(inputs.limit_events.complete_days) < plan.deps.event_days
-    ):
+    if plan.deps.event_days and inputs.limit_events is None:
         raise Rejected(replace(location, field="limit_events"))
     if "return_pct" in plan.deps.position_fields and (inputs.current is None or inputs.current.last is None):
         raise Rejected(replace(location, field="last"))
@@ -383,58 +383,81 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
             owner = inputs.current if node.op in CURRENT else inputs.position
-            if node.op in CURRENT and field == "listing_date":
-                facts = inputs.facts
-                listing = facts.listing_date if facts else None
-                stamp = facts.finance_stamp if facts else None
-                if listing is None or stamp is None or listing > stamp.trading_date:
-                    raise Rejected(replace(where, field=field))
-                values = _Constant(float((stamp.trading_date - listing).days), width)
-                memo[node] = values
-                return values
+            if field == "main_net_inflow" and (
+                inputs.current is None
+                or inputs.current.flow_stamp is None
+                or inputs.current.flow_stamp.trading_date != inputs.current.stamp.trading_date
+            ):
+                raise Rejected(replace(where, field=field))
             v = getattr(owner, field)
             if v is None or not math.isfinite(v):
                 raise Rejected(replace(where, field=field))
             # DYNAINFO(8) 用手，(14) 用比例；合同用股和百分数，持仓收益率仍用百分数。
             value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)"} else float(v)
             values = _Constant(value, width)
-        elif node.op in {"LIMITUPCOUNT", "LIMITUPSTREAK", "BROKENCOUNT"}:
+        elif node.op == "DRAGONBOARD":
+            facts = inputs.facts
+            if facts is None or facts.dragon_stamp is None:
+                raise Rejected(replace(where, field="dragon_dates"))
+            end = facts.dragon_stamp.trading_date
+            start = end - timedelta(days=int(node.args[0].value or 1))
+            found = any(start <= day < end for day in facts.dragon_dates)
+            if not found and (facts.dragon_complete_from is None or facts.dragon_complete_from > start):
+                raise Rejected(replace(where, field="dragon_dates"))
+            values = _Constant(float(found), width)
+        elif node.op in EVENT_FUNCTIONS:
             assert inputs.limit_events is not None
             raw_count = node.args[0].value if node.args else 1
             if raw_count is None or not float(raw_count).is_integer() or raw_count < 1:
                 raise Rejected(replace(where, code="invalid", field="limit_events"))
             count = int(raw_count)
-            days = tuple(sorted(inputs.limit_events.complete_days))[-count:]
+            window = inputs.limit_events
+            days = window.requested_days[-count:]
+            if len(days) != count or tuple(sorted(set(days))) != days:
+                raise Rejected(replace(where, field="limit_events"))
             records = {
                 event.trading_date: event
                 for event in inputs.limit_events.events
                 if event.security == security and event.trading_date in days
             }
-            if (
-                inputs.limit_events.complete_securities is not None
-                and security not in inputs.limit_events.complete_securities
+            if node.op in {"LIMITUPCOUNT", "BROKENCOUNT"} and any(
+                day not in records and day not in window.complete_days for day in days
             ):
                 raise Rejected(replace(where, field="limit_events"))
             statuses = [records[day].status if day in records else None for day in days]
-            if node.op == "LIMITUPCOUNT":
+            if node.op == "SEALAMOUNT":
+                record = records.get(days[0])
+                if record is None or record.status != "sealed" or record.seal_amount is None:
+                    raise Rejected(replace(where, field="seal_amount"))
+                value = float(record.seal_amount)
+            elif node.op == "SEALRATIO":
+                if inputs.current is None or inputs.current.stamp.trading_date != days[0]:
+                    raise Rejected(replace(where, field="seal_ratio"))
+                record = records.get(days[0])
+                amount = inputs.current.amount if inputs.current else None
+                if (
+                    record is None
+                    or record.status != "sealed"
+                    or record.seal_amount is None
+                    or amount is None
+                    or amount <= 0
+                ):
+                    raise Rejected(replace(where, field="seal_ratio"))
+                value = float(record.seal_amount / amount)
+            elif node.op == "LIMITUPCOUNT":
                 value = float(sum(status == "sealed" for status in statuses))
             elif node.op == "BROKENCOUNT":
-                relevant = [records.get(day) for day in days]
-                if any(
-                    event is not None and event.status == "broken" and event.broken_count is None for event in relevant
-                ):
-                    raise Rejected(replace(where, field="broken_count"))
-                value = float(
-                    sum(
-                        event.broken_count
-                        for event in relevant
-                        if event is not None and event.status == "broken" and event.broken_count is not None
-                    )
-                )
+                value = 0.0
+                for event in records.values():
+                    if event.broken_count is None or event.broken_count < 0:
+                        raise Rejected(replace(where, field="broken_count"))
+                    value += event.broken_count
             else:
                 streak = 0
-                for status in reversed(statuses):
-                    if status != "sealed":
+                for day in reversed(days):
+                    if day not in records and day not in window.complete_days:
+                        raise Rejected(replace(where, field="limit_events"))
+                    if day not in records or records[day].status != "sealed":
                         break
                     streak += 1
                 if streak == count:

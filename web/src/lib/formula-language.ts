@@ -20,6 +20,12 @@ export interface FieldSpec {
 }
 
 export const FUNCTIONS: readonly FunctionSpec[] = [
+  { name: "DRAGONBOARD", params: ["N"], summary: "当前交易日前 N 个自然日是否上过龙虎榜" },
+  { name: "LIMITUPCOUNT", params: ["N"], summary: "最近 N 个收盘交易日的涨停次数" },
+  { name: "LIMITUPSTREAK", params: ["N"], summary: "在 N 日窗口内可确认的连续涨停天数" },
+  { name: "BROKENCOUNT", params: ["N"], summary: "最近 N 个收盘交易日的开板次数，含回封" },
+  { name: "SEALAMOUNT", params: ["N"], summary: "倒数第 N 个收盘交易日封单额（元）" },
+  { name: "SEALRATIO", params: ["1"], summary: "当前已收盘交易日封单额除以成交额" },
   { name: "MA", params: ["X", "N"], summary: "N 周期简单移动平均" },
   { name: "EMA", params: ["X", "N"], summary: "N 周期指数移动平均" },
   { name: "SMA", params: ["X", "N", "M"], summary: "加权移动平均，M 为 1 至 N" },
@@ -50,6 +56,10 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
 ];
 
 export const FIELDS: readonly FieldSpec[] = [
+  { name: "买入以来最高价", group: "position", summary: "最早剩余买入批次起的不复权最高价" },
+  { name: "竞价最终价", group: "facts", summary: "9:25 最终撮合价格" },
+  { name: "竞价成交额", group: "facts", summary: "9:25 最终成交额（元）" },
+  { name: "当日主力净流入", group: "facts", summary: "当日主力净流入（元）" },
   { name: "C", group: "history", summary: "收盘价" },
   { name: "CLOSE", group: "history", summary: "收盘价" },
   { name: "O", group: "history", summary: "开盘价" },

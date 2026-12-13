@@ -48,7 +48,13 @@ FACTS = {
     "上市自然日数": "listing_date",
 }
 TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE", "INDUSTRYIS"}
-POSITION = {"持仓成本价": "cost_price", "持仓收益率": "return_pct", "持有交易日数": "held_days"}
+POSITION = {
+    "持仓成本价": "cost_price",
+    "持仓收益率": "return_pct",
+    "持有交易日数": "held_days",
+    "买入以来最高价": "holding_high",
+}
+EVENT_FUNCTIONS = {"LIMITUPCOUNT", "LIMITUPSTREAK", "BROKENCOUNT", "SEALAMOUNT", "SEALRATIO"}
 ARITY = {
     "MA": 2,
     "CROSS": 2,
@@ -57,6 +63,9 @@ ARITY = {
     "LIMITUPCOUNT": 1,
     "LIMITUPSTREAK": 1,
     "BROKENCOUNT": 1,
+    "SEALAMOUNT": 1,
+    "SEALRATIO": 1,
+    "DRAGONBOARD": 1,
     "BARSCOUNT": 1,
     "EMA": 2,
     "SMA": 3,

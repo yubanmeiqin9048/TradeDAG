@@ -15,8 +15,10 @@ from contracts.data import MarketData
 from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, Reference, SavedFormula
 from contracts.ledger import Ledger
 from contracts.workbench import Preset
+from factors.holding import holding_peak
 from factors.service import FormulaService
 from factors.validation import dependencies, select, validate_definition
+from market.calendar import closed_session_cutoff
 
 Offset = Annotated[int, Query(ge=0)]
 Limit = Annotated[int, Query(ge=1)]
@@ -73,7 +75,7 @@ def trial_formula(
         limit_events = None
         if deps.event_days:
             trading_days = market.previous_trading_days(
-                now.astimezone(ZoneInfo("Asia/Shanghai")).date(), deps.event_days
+                closed_session_cutoff(now.astimezone(ZoneInfo("Asia/Shanghai"))), deps.event_days
             )
             limit_events = market.limit_events(trading_days, now, deadline)
         position = None
@@ -87,13 +89,19 @@ def trial_formula(
                     current.last if current else None,
                     need_held_days="held_days" in deps.position_fields,
                 )
+        peak_evidence = ()
+        if position and "holding_high" in deps.position_fields:
+            position, peak_stamp = holding_peak(market, position, now, deadline)
+            peak_evidence = (peak_stamp,)
         snapshot = FormulaSnapshot("", "", trial.definition, use)
         inputs = FormulaInputs(subject, history, current, position, facts, limit_events)
         return TrialValue(
             outputs=service.evaluate(snapshot, inputs) if use.outputs else {},
             matched=None if use.outputs else service.matches(snapshot, inputs),
             use=use,
-            inputs=tuple(data.stamp for data in (history, current, facts) if data is not None)
+            inputs=tuple(data.stamp for data in (history, current, facts, limit_events) if data is not None)
+            + peak_evidence
+            + ((facts.dragon_stamp,) if facts and facts.dragon_stamp else ())
             + ((facts.finance_stamp,) if facts and facts.finance_stamp else ())
             + ((current.flow_stamp,) if current and current.flow_stamp else ()),
         )

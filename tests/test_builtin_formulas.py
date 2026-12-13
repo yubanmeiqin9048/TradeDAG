@@ -71,15 +71,40 @@ def prepared(key: str, output: str | None):
     facts = SecurityFacts(SECURITY, STAMP, "普通股", True, False, False, D(10000000), D(20000000), STAMP)
     if key.startswith("position-"):
         subject = PositionKey("unit", SECURITY)
-        inputs = replace(inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D(20)))
-    if key == "limit-up-events":
+        inputs = replace(inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D(20), D(15)))
+    if key in {"limit-up-events", "seal", "seal-ratio"}:
         dates = tuple(NOW.date() - timedelta(days=offset) for offset in reversed(range(5)))
         events = tuple(
             LimitEvent(SECURITY, day, "broken" if index == 3 else "sealed", D(100), 2 if index == 3 else 0)
             for index, day in enumerate(dates)
         )
-        inputs = replace(inputs, limit_events=LimitEvents(STAMP, frozenset(dates), events))
+        inputs = replace(inputs, limit_events=LimitEvents(STAMP, frozenset(dates), events, dates))
+    if key == "dragon-board":
+        facts = replace(facts, dragon_dates=frozenset({STAMP.trading_date - timedelta(days=5)}), dragon_stamp=STAMP)
     return snapshot, replace(inputs, history=history, current=quote, facts=facts)
+
+
+def test_dragon_board_excludes_today_and_requires_complete_negative():
+    snapshot, inputs = prepared("dragon-board", "上榜")
+    assert evaluate(snapshot, inputs) == {"上榜": 1}
+    assert inputs.facts is not None
+    facts = replace(inputs.facts, dragon_dates=frozenset({STAMP.trading_date}))
+    with pytest.raises(Rejected):
+        evaluate(snapshot, replace(inputs, facts=facts))
+    complete = replace(facts, dragon_complete_from=STAMP.trading_date - timedelta(days=5))
+    assert evaluate(snapshot, replace(inputs, facts=complete)) == {"上榜": 0}
+
+
+def test_resealed_days_contribute_breaks_and_missing_counts_are_unknown():
+    snapshot, inputs = prepared("limit-up-events", "炸板次数")
+    window = inputs.limit_events
+    assert window is not None
+    changed = (*window.events[:-1], replace(window.events[-1], broken_count=3))
+    assert evaluate(snapshot, replace(inputs, limit_events=replace(window, events=changed))) == {"炸板次数": 5}
+    with pytest.raises(Rejected):
+        evaluate(
+            snapshot, replace(inputs, limit_events=replace(window, events=(replace(changed[-1], broken_count=None),)))
+        )
 
 
 @pytest.mark.parametrize("definition", CATALOG.values(), ids=lambda d: d.formula_id)

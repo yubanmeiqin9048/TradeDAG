@@ -31,6 +31,8 @@ from contracts.workflows import (
     ScalarOperand,
     SortNode,
 )
+from factors.holding import holding_peak
+from market.calendar import closed_session_cutoff
 from scheduler.collections import compare_value, not_evaluated_tree, rank
 from scheduler.commands import WorkflowCommands
 from scheduler.store import dump, identity
@@ -59,7 +61,7 @@ class RoundCache:
     )
     definition_keys: dict[str, str] = field(default_factory=dict)
     names: dict[Security, str] = field(default_factory=dict)
-    limit_events: dict[int, LimitEvents] = field(default_factory=dict)
+    limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
 
 
 def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
@@ -337,6 +339,8 @@ class _BatchEvaluator:
                 raise Rejected(value)
             f = value
             proof.add(f.stamp)
+            if f.dragon_stamp:
+                proof.add(f.dragon_stamp)
             if f.finance_stamp:
                 proof.add(f.finance_stamp)
         if dep.history_fields or dep.minimum_bars:
@@ -344,11 +348,12 @@ class _BatchEvaluator:
             proof.add(h.stamp, self.ttl if any(not b.complete for b in h.bars) else None)
         events = None
         if dep.event_days:
-            events = self.round_cache.limit_events.get(dep.event_days)
+            cutoff = closed_session_cutoff(self.now.astimezone(BEIJING))
+            days = self.service.market.previous_trading_days(cutoff, dep.event_days)
+            events = self.round_cache.limit_events.get(days)
             if events is None:
-                days = self.service.market.previous_trading_days(self.day, dep.event_days)
                 events = self.service.market.limit_events(days, self.now, self.evidence.deadline)
-                self.round_cache.limit_events[dep.event_days] = events
+                self.round_cache.limit_events[days] = events
             proof.add(events.stamp)
         return FormulaInputs(sub, h, None, None, f, events)
 
@@ -399,6 +404,9 @@ class _BatchEvaluator:
                 "held_days" in dep.position_fields,
                 proof,
             )
+            if "holding_high" in dep.position_fields:
+                p, peak_stamp = holding_peak(self.service.market, p, self.now, self.evidence.deadline)
+                proof.add(peak_stamp, self.ttl)
         return replace(base, current=q, position=p)
 
     def resolve_name(self, member: Member) -> str | None:

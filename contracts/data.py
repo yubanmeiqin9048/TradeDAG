@@ -98,6 +98,7 @@ class Quote:
     实际不复权报价；百分数字段 5 表示 5%。high/low 为当日最高/最低价（元），量额为当日累计股数、元。
     缺值不是零，分次读取单独保留依据。problems 随快照固定字段读取失败，field 为对应 Quote 字段名；
     消费方只检查实际依赖的字段，不能把来源失败降级为正常缺值。
+    竞价为当日 9:25 最终价格及金额（元）；主力净流入单位元，必须附独立的当日 flow_stamp。
     """
 
     security: Security
@@ -169,6 +170,9 @@ class SecurityFacts:
     finance_stamp: Stamp | None = None
     listing_date: date | None = None
     industry: str | None = None
+    dragon_dates: frozenset[date] = frozenset()
+    dragon_complete_from: date | None = None
+    dragon_stamp: Stamp | None = None
 
 
 @dataclass(frozen=True)
@@ -193,7 +197,7 @@ class LimitEvents:
     stamp: Stamp
     complete_days: frozenset[date]
     events: tuple[LimitEvent, ...]
-    complete_securities: frozenset[Security] | None = None
+    requested_days: tuple[date, ...] = ()
 
 
 class Sources(Protocol):
@@ -212,7 +216,12 @@ class MarketData(Protocol):
     """
 
     def quote(self, security: Security, deadline: datetime) -> Quote: ...
-    def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents: ...
+    def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
+        """
+        按升序请求已收盘交易日，只有完整名单才能证明未命中。
+        """
+        ...
+
     def quote_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, Quote | Problem]:
@@ -240,5 +249,10 @@ class MarketData(Protocol):
         ...
 
     def trading_day(self, day: date) -> Literal["open", "closed", "unknown"]: ...
-    def previous_trading_days(self, as_of: date, count: int) -> tuple[date, ...]: ...
+    def previous_trading_days(self, as_of: date, count: int) -> tuple[date, ...]:
+        """
+        返回截至指定日（含）的升序交易日，不足指定数量时拒绝。
+        """
+        ...
+
     def held_days(self, bought: date, as_of: date) -> int: ...
