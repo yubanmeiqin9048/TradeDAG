@@ -6,9 +6,22 @@ from collections.abc import Sequence
 from dataclasses import replace
 from math import fsum
 
-from contracts.common import PositionKey, Subject
+from contracts.common import PositionKey, Problem, Subject
 from contracts.formulas import FormulaSnapshot
-from contracts.workflows import Comparison, FormulaCondition, Member, RouteRule, SetNode, SortNode
+from contracts.workflows import (
+    Comparison,
+    ConditionEvaluation,
+    ConditionGroup,
+    ConditionNode,
+    ConditionStatus,
+    FormulaCondition,
+    Member,
+    RouteRule,
+    RuleEvaluation,
+    ScalarCondition,
+    SetNode,
+    SortNode,
+)
 from scheduler.store import dump
 
 
@@ -79,7 +92,7 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
                 chosen,
                 source_ids=tuple(sorted({s for m in merged for s in m.source_ids})),
                 outputs={k: v for m in merged for k, v in m.outputs.items()},
-                conditions=(),
+                evaluations=(),
                 score=None,
                 rank=None,
                 sort_node_id=None,
@@ -90,7 +103,14 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
     return tuple(rows)
 
 
-def _test(c: Comparison, value: float) -> bool:
+def compare_value(c: Comparison, value: float) -> bool:
+    """
+    按单个数值比较规则判断实际值是否满足阈值或闭区间要求。
+
+    :param c: 比较规则配置。
+    :param value: 待比较的有限数值。
+    :return: 满足返回 True，否则返回 False。
+    """
     match c.operator:
         case "eq":
             return value == c.threshold
@@ -108,6 +128,136 @@ def _test(c: Comparison, value: float) -> bool:
             return c.upper is not None and c.threshold <= value <= c.upper
 
 
+def not_evaluated_tree(node: ConditionNode) -> ConditionEvaluation:
+    """
+    构造与条件节点结构同构、全部标记为未求值（not_evaluated）的求值树快照。
+
+    :param node: 条件组或叶子条件配置。
+    :return: 全部状态为 not_evaluated 的求值节点。
+    """
+    if isinstance(node, ConditionGroup):
+        return ConditionEvaluation(
+            kind="group",
+            status="not_evaluated",
+            combine=node.combine,
+            items=tuple(not_evaluated_tree(item) for item in node.items),
+        )
+    if isinstance(node, FormulaCondition):
+        return ConditionEvaluation(
+            kind="formula",
+            status="not_evaluated",
+            combine=node.combine,
+            outputs={name: "not_evaluated" for name in node.use.outputs},
+        )
+    return ConditionEvaluation(kind="scalar", status="not_evaluated")
+
+
+def _eval_precomputed_node(
+    node: ConditionNode,
+    member: Member,
+    snapshots: dict[str, FormulaSnapshot],
+    matched: dict[tuple[Subject, str], bool],
+) -> ConditionEvaluation:
+    if isinstance(node, ConditionGroup):
+        child_evals: list[ConditionEvaluation] = []
+        unknown_problem: Problem | None = None
+        decided: ConditionStatus | None = None
+        for item in node.items:
+            if decided is not None:
+                child_evals.append(not_evaluated_tree(item))
+                continue
+            child = _eval_precomputed_node(item, member, snapshots, matched)
+            child_evals.append(child)
+            if child.status == "not_computable":
+                unknown_problem = unknown_problem or child.problem
+            elif node.combine == "all" and child.status == "not_matched":
+                decided = "not_matched"
+            elif node.combine == "any" and child.status == "matched":
+                decided = "matched"
+        if decided is not None:
+            status = decided
+            problem = None
+        elif unknown_problem is not None:
+            status = "not_computable"
+            problem = unknown_problem
+        else:
+            status = "matched" if node.combine == "all" else "not_matched"
+            problem = None
+        return ConditionEvaluation(
+            kind="group",
+            status=status,
+            combine=node.combine,
+            items=tuple(child_evals),
+            problem=problem,
+        )
+    if isinstance(node, FormulaCondition):
+        snapshot_id = snapshots[dump(node.use)].snapshot_id
+        if not node.use.outputs:
+            flag = matched.get((member.subject, snapshot_id))
+            if flag is None:
+                return ConditionEvaluation(
+                    kind="formula",
+                    status="not_computable",
+                    combine=node.combine,
+                    problem=Problem("missing_input", "缺少公式判断结果", subject=member.subject),
+                )
+            return ConditionEvaluation(
+                kind="formula",
+                status="matched" if flag else "not_matched",
+                combine=node.combine,
+            )
+        values = member.outputs.get(snapshot_id, {})
+        out_statuses: dict[str, ConditionStatus] = {}
+        unknown_problem = None
+        decided = None
+        for name in node.use.outputs:
+            if decided is not None:
+                out_statuses[name] = "not_evaluated"
+                continue
+            if name not in values:
+                out_statuses[name] = "not_computable"
+                unknown_problem = unknown_problem or Problem(
+                    "missing_input", "缺少公式输出值", subject=member.subject, output=name
+                )
+                continue
+            out_status: ConditionStatus = (
+                "matched" if compare_value(node.comparisons[name], values[name]) else "not_matched"
+            )
+            out_statuses[name] = out_status
+            if node.combine == "all" and out_status == "not_matched":
+                decided = "not_matched"
+            elif node.combine == "any" and out_status == "matched":
+                decided = "matched"
+        if decided is not None:
+            status = decided
+            problem = None
+        elif unknown_problem is not None:
+            status = "not_computable"
+            problem = unknown_problem
+        else:
+            status = "matched" if node.combine == "all" else "not_matched"
+            problem = None
+        return ConditionEvaluation(
+            kind="formula",
+            status=status,
+            combine=node.combine,
+            outputs=out_statuses,
+            problem=problem,
+        )
+    assert isinstance(node, ScalarCondition)
+    val = member.rank if node.value == "rank" else member.score
+    if val is None:
+        return ConditionEvaluation(
+            kind="scalar",
+            status="not_computable",
+            problem=Problem("missing_input", "缺少排序依据", subject=member.subject),
+        )
+    return ConditionEvaluation(
+        kind="scalar",
+        status="matched" if compare_value(node.comparison, val) else "not_matched",
+    )
+
+
 def evaluate_rule(
     rule: RouteRule,
     rows: tuple[Member, ...],
@@ -118,60 +268,34 @@ def evaluate_rule(
     lifted_other: set[Subject] | None = None,
 ) -> tuple[tuple[Member, ...], tuple[Member, ...]]:
     """
-    对当前尚未归属的有效成员逐项评估单条规则，按原顺序拆分为明确满足与明确不满足两组。
-    当传入 `real_flags`（各条件是否依赖真实数据而非纯常量）时，仅在独立真实条件实际决定命中或否决时
+    对已完成输入求值的成员按 Kleene 三值逻辑与短路顺序评估单条规则，按原顺序拆分为明确满足与明确不满足两组。
+    当传入 `real_flags`（与 `rule.condition.items` 一一对应的非纯常量标记）时，仅在独立真实条件实际决定命中或否决时
     才允许解除受限成员的交易资格限制。
 
     :param rule: 当前评估的条件分流规则。
-    :param rows: 尚未命中前序规则且非不可计算的有效成员元组。
+    :param rows: 尚未命中前序规则且已完成前置求值的有效成员元组。
     :param snapshots: 本轮公式引用规范键到公式快照的映射。
     :param matched: 仅筛选公式的 `(subject, snapshot_id) -> bool` 匹配结果映射。
-    :param real_flags: 与 `rule.conditions` 一一对应的非纯常量标记；省略时默认均视为有效条件。
+    :param real_flags: 与 `rule.condition.items` 一一对应的非纯常量标记；省略时默认均视为有效条件。
     :param lifted_other: 可选输出集合，记录本规则由真实条件明确否决从而允许在兜底「其他」解除受限的成员主体。
     :return: `(明确满足本规则的成员元组, 明确不满足本规则的成员元组)`。
     """
-    bindings = [
-        (item, snapshots[dump(item.use)].snapshot_id if isinstance(item, FormulaCondition) else None)
-        for item in rule.conditions
-    ]
-    flags = tuple(real_flags) if real_flags is not None else tuple(True for _ in rule.conditions)
-    passes = all if rule.combine == "all" else any
+    flags = tuple(real_flags) if real_flags is not None else tuple(True for _ in rule.condition.items)
     passed: list[Member] = []
     unmatched: list[Member] = []
     for m in rows:
-        checks = []
-        for item, snapshot_id in bindings:
-            if isinstance(item, FormulaCondition):
-                assert snapshot_id is not None
-                if item.use.outputs:
-                    values = m.outputs[snapshot_id]
-                    matches = [_test(item.comparisons[name], values[name]) for name in item.use.outputs]
-                    checks.append(all(matches) if item.combine == "all" else any(matches))
-                else:
-                    checks.append(matched[m.subject, snapshot_id])
-            else:
-                value = m.rank if item.value == "rank" else m.score
-                # 图校验保证路径上已有可用的排名或评分。
-                assert value is not None
-                checks.append(_test(item.comparison, value))
-        if passes(checks):
-            lifted = (
-                any(flags)
-                if rule.combine == "all"
-                else any(flag and ok for flag, ok in zip(flags, checks, strict=True))
-            )
+        cond_eval = _eval_precomputed_node(rule.condition, m, snapshots, matched)
+        rule_eval = RuleEvaluation(rule.port_id, cond_eval.status, cond_eval)
+        if cond_eval.status == "matched":
+            lifted = any(flag and child.status == "matched" for flag, child in zip(flags, cond_eval.items, strict=True))
             restricted = m.trade_restricted and not lifted
-            passed.append(replace(m, conditions=tuple(checks), trade_restricted=restricted))
-        else:
-            if lifted_other is not None:
-                false_is_real = (
-                    any(flags)
-                    if rule.combine == "any"
-                    else any(flag and not ok for flag, ok in zip(flags, checks, strict=True))
-                )
-                if false_is_real:
-                    lifted_other.add(m.subject)
-            unmatched.append(replace(m, conditions=tuple(checks)))
+            passed.append(replace(m, evaluations=(*m.evaluations, rule_eval), trade_restricted=restricted))
+        elif cond_eval.status == "not_matched":
+            if lifted_other is not None and any(
+                flag and child.status == "not_matched" for flag, child in zip(flags, cond_eval.items, strict=True)
+            ):
+                lifted_other.add(m.subject)
+            unmatched.append(replace(m, evaluations=(*m.evaluations, rule_eval)))
     return tuple(passed), tuple(unmatched)
 
 

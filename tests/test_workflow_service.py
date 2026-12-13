@@ -149,6 +149,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     from contracts.workflows import (
         BuyNode,
         Comparison,
+        ConditionGroup,
         Edge,
         Pricing,
         RouteNode,
@@ -182,7 +183,14 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         SortNode("sort", "weighted", (SortTerm(use, "ascending", 1), SortTerm(const, "descending", 1))),
         TakeNode("take", 2),
         RouteNode(
-            "route", (RouteRule("rule-1", "满足", (ScalarCondition("rank", Comparison("eq", 2, None)),), "all"),)
+            "route",
+            (
+                RouteRule(
+                    "rule-1",
+                    "满足",
+                    ConditionGroup("all", (ScalarCondition("rank", Comparison("eq", 2, None)),)),
+                ),
+            ),
         ),
         BuyNode("buy", "unit", TradeRule(0, Pricing("ask", rank=1))),
     ]
@@ -218,12 +226,12 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         other_members.total,
         other_members.items[0].rank,
         other_members.items[0].score,
-        other_members.items[0].conditions,
+        other_members.items[0].evaluations[0].status,
     ) == (
         1,
         1,
         75,
-        (False,),
+        "not_matched",
     )
     assert other_members.items[0].outputs and service.members(routed.result_id, 1, 1, port_id="other").items == ()
     assert service.members(routed.result_id, port_id="rule-1").items == (member,)

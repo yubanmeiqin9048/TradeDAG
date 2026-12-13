@@ -6,13 +6,15 @@
  */
 import type { Definition } from "@/api/resources";
 import {
-  emptyCondition,
+  emptyConditionGroup,
   newId,
   outputPorts,
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   ROUTE_RESERVED_PORT_IDS,
   type Comparison,
+  type ConditionGroup,
+  type ConditionNode,
   type Edge,
   type FormulaUse,
   type Graph,
@@ -22,7 +24,7 @@ import {
 } from "./graph";
 
 export type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
-export type RouteCondition = RouteRule["conditions"][number];
+export type RouteCondition = ConditionNode;
 
 /** 同一条件分流节点内禁止普通规则使用的固定特殊出口名称。 */
 export const ROUTE_RESERVED_RULE_NAMES: ReadonlySet<string> = new Set(["其他", "不可计算"]);
@@ -57,8 +59,15 @@ export function comparisonText(comparison: Comparison): string {
   return `${OP_SIGN[comparison.operator]} ${rhs}`;
 }
 
-/** 单条条件的一行可读摘要。 */
+/** 单条条件或嵌套条件组的一行可读摘要。 */
 export function conditionSummary(cond: RouteCondition, formulas: readonly Definition[]): string {
+  if (cond.kind === "group") {
+    if (!cond.items.length) return "空条件组";
+    const parts = cond.items.map((item) =>
+      item.kind === "group" ? `(${conditionSummary(item, formulas)})` : conditionSummary(item, formulas),
+    );
+    return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
+  }
   if (cond.kind === "scalar") {
     return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonText(cond.comparison)}`;
   }
@@ -77,18 +86,22 @@ export function conditionSummary(cond: RouteCondition, formulas: readonly Defini
 
 /** 整条规则的实时条件摘要。 */
 export function ruleSummary(
-  rule: Pick<RouteRule, "conditions" | "combine">,
+  rule: Pick<RouteRule, "condition">,
   formulas: readonly Definition[],
 ): string {
-  if (!rule.conditions.length) return "未配置条件";
-  return rule.conditions
-    .map((c) => conditionSummary(c, formulas))
-    .join(rule.combine === "all" ? " 且 " : " 或 ");
+  if (!rule.condition.items.length) return "未配置条件";
+  return conditionSummary(rule.condition, formulas);
+}
+
+function isGroupConfigured(group: ConditionGroup): boolean {
+  return group.items.some((c) =>
+    c.kind === "group" ? isGroupConfigured(c) : c.kind === "scalar" || Boolean(c.use.formula_id.trim()),
+  );
 }
 
 /** 判断规则是否已配置实质条件（已选公式或排序名次/得分）。 */
-export function isRuleConditionConfigured(rule: Pick<RouteRule, "conditions">): boolean {
-  return rule.conditions.some((c) => c.kind === "scalar" || Boolean(c.use.formula_id.trim()));
+export function isRuleConditionConfigured(rule: Pick<RouteRule, "condition">): boolean {
+  return isGroupConfigured(rule.condition);
 }
 
 /** 在给定已占用名称集合下生成同节点内唯一且不与固定出口重名的规则名称。 */
@@ -162,8 +175,7 @@ export function addRouteRule(
   const nextRule: RouteRule = {
     port_id: portId,
     name,
-    conditions: [emptyCondition()],
-    combine: "all",
+    condition: emptyConditionGroup("all"),
     custom_name: false,
   };
   return {
@@ -191,9 +203,8 @@ export function duplicateRouteRule(
   const cloned: RouteRule = {
     port_id: portId,
     name,
-    combine: orig.combine,
     custom_name: orig.custom_name,
-    conditions: structuredClone(orig.conditions),
+    condition: structuredClone(orig.condition),
   };
   const nextRules = [...config.rules];
   nextRules.splice(index + 1, 0, cloned);

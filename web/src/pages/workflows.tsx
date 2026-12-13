@@ -1709,10 +1709,32 @@ function comparisonLabel(c: Comparison): string {
   return `${OP_SIGN[c.operator]} ${rhs}`;
 }
 
+type RouteConditionGroup = Extract<GraphNode["config"], { kind: "route" }>["rules"][number]["condition"];
+type RouteConditionNode = RouteConditionGroup["items"][number];
+type RouteLeafCondition = Exclude<RouteConditionNode, { kind: "group" }>;
+
+function collectLeafConditions(group: RouteConditionGroup): RouteLeafCondition[] {
+  const leaves: RouteLeafCondition[] = [];
+  for (const item of group.items) {
+    if (item.kind === "group") {
+      leaves.push(...collectLeafConditions(item));
+    } else {
+      leaves.push(item);
+    }
+  }
+  return leaves;
+}
+
 function conditionLabel(
-  cond: Extract<GraphNode["config"], { kind: "route" }>["rules"][number]["conditions"][number],
+  cond: RouteConditionNode,
   snaps?: FormulaSnapshot[],
 ): string {
+  if (cond.kind === "group") {
+    const parts = cond.items.map((item) =>
+      item.kind === "group" ? `(${conditionLabel(item, snaps)})` : conditionLabel(item, snaps),
+    );
+    return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
+  }
   if (cond.kind === "scalar") {
     return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonLabel(cond.comparison)}`;
   }
@@ -1727,6 +1749,13 @@ function conditionLabel(
   );
   return `${head} ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
+
+const EVAL_STATUS_LABEL = {
+  matched: "满足",
+  not_matched: "不满足",
+  not_computable: "不可计算",
+  not_evaluated: "未求值",
+} as const;
 
 function sameUse(a: FormulaUse, b: FormulaUse): boolean {
   if (a.formula_id !== b.formula_id) return false;
@@ -1792,10 +1821,7 @@ function nodeConfigDetails(
       return {
         heading: "条件分流规则",
         items: [
-          ...c.rules.map((rule, idx) => {
-            const conds = rule.conditions.map((cond) => conditionLabel(cond, snaps)).join(rule.combine === "all" ? " 且 " : " 或 ");
-            return `${idx + 1}. ${rule.name}：${conds}`;
-          }),
+          ...c.rules.map((rule, idx) => `${idx + 1}. ${rule.name}：${conditionLabel(rule.condition, snaps)}`),
           "兜底：其他（全部规则明确不满足）",
         ],
       };
@@ -3033,11 +3059,12 @@ function Members({
     const sn = snaps.data?.find((x) => x?.snapshot_id === id);
     return sn?.definition.outputs.find((o) => o.name === output)?.kind === "signal";
   };
+  const activeLeafConditions = activeRouteRule ? collectLeafConditions(activeRouteRule.condition) : [];
   const outputComparison = (id: string, output: string): Comparison | undefined => {
     if (!activeRouteRule) return undefined;
     const sn = snaps.data?.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
-    for (const cond of activeRouteRule.conditions) {
+    for (const cond of activeLeafConditions) {
       if (cond.kind === "formula" && sameUse(cond.use, sn.use)) {
         return cond.comparisons[output];
       }
@@ -3057,8 +3084,8 @@ function Members({
   };
   const scalarHint = (field: "rank" | "score"): string | undefined => {
     if (!activeRouteRule) return undefined;
-    const rules = activeRouteRule.conditions
-      .filter((c): c is Extract<typeof c, { kind: "scalar" }> => c.kind === "scalar" && c.value === field)
+    const rules = activeLeafConditions
+      .filter((c): c is Extract<RouteLeafCondition, { kind: "scalar" }> => c.kind === "scalar" && c.value === field)
       .map((c) => comparisonLabel(c.comparison));
     return rules.length ? rules.join(" · ") : undefined;
   };
@@ -3066,7 +3093,7 @@ function Members({
   const scoreHint = scalarHint("score");
 
   // 按节点类型与本页数据共同决定展示列，既避免无意义空列，又突出当前节点的核心维度。
-  const hasConditions = isRoute ? list.some((m) => m.conditions.length > 0) : false;
+  const hasConditions = isRoute ? list.some((m) => m.evaluations.length > 0) : false;
   const hasRank = list.some((m) => m.rank !== null);
   const hasScore =
     sortConfig?.method === "lexicographic"
@@ -3079,7 +3106,7 @@ function Members({
   const showSeq = isTrade || nodeKind === "take";
 
   const conditionTitles = activeRouteRule
-    ? activeRouteRule.conditions.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
+    ? activeRouteRule.condition.items.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
     : [];
   const configDetails = nodeConfigDetails(node, nodes, edges, kindName, catalog, snaps.data);
 
@@ -3237,7 +3264,7 @@ function Members({
                 {hasSources && <th className="!text-left">来源策略</th>}
                 {hasConditions && (
                   <th className="!text-center">
-                    条件（{activeRouteRule?.combine === "any" ? "任一" : "全部"}）
+                    条件（{activeRouteRule?.condition.combine === "any" ? "任一" : "全部"}）
                   </th>
                 )}
                 {hasRank && (
@@ -3315,41 +3342,56 @@ function Members({
                   )}
                   {hasConditions && (
                     <td className="!text-center">
-                      {m.conditions.length ? (
-                        <Tip
-                          content={
-                            <div className="space-y-0.5 whitespace-pre-line">
-                              {m.conditions
-                                .map(
-                                  (p, idx) =>
-                                    `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${p ? "通过" : "未通过"}`,
-                                )
-                                .join("\n")}
-                            </div>
-                          }
-                        >
-                          <span className="inline-flex items-center justify-center gap-1">
-                            {m.conditions.map((p, idx) => (
-                              <span
-                                key={idx}
-                                aria-label={p ? "通过" : "未通过"}
-                                className={cn(
-                                  "inline-grid size-5 place-items-center rounded-md border",
-                                  p
-                                    ? "border-border-soft bg-inset text-body"
-                                    : "border-destructive/25 bg-destructive/8 text-fail-fg",
-                                )}
-                              >
-                                {p ? (
-                                  <Check aria-hidden className="size-3" strokeWidth={2.25} />
-                                ) : (
-                                  <X aria-hidden className="size-3" strokeWidth={2.25} />
-                                )}
-                              </span>
-                            ))}
-                          </span>
-                        </Tip>
-                      ) : (
+                      {m.evaluations.length ? (() => {
+                        const activeEval =
+                          (activeRouteRule
+                            ? m.evaluations.find((ev) => ev.port_id === activeRouteRule.port_id)
+                            : undefined) ?? m.evaluations[0]!;
+                        const items = activeEval.condition.items;
+                        return (
+                          <Tip
+                            content={
+                              <div className="space-y-0.5 whitespace-pre-line">
+                                {items
+                                  .map(
+                                    (item, idx) =>
+                                      `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${EVAL_STATUS_LABEL[item.status]}`,
+                                  )
+                                  .join("\n")}
+                              </div>
+                            }
+                          >
+                            <span className="inline-flex items-center justify-center gap-1">
+                              {items.map((item, idx) => (
+                                <span
+                                  key={idx}
+                                  aria-label={EVAL_STATUS_LABEL[item.status]}
+                                  className={cn(
+                                    "inline-grid size-5 place-items-center rounded-md border text-[10px] font-medium",
+                                    item.status === "matched"
+                                      ? "border-border-soft bg-inset text-body"
+                                      : item.status === "not_matched"
+                                        ? "border-destructive/25 bg-destructive/8 text-fail-fg"
+                                        : item.status === "not_computable"
+                                          ? "border-warn-border bg-warn-bg text-warn-fg"
+                                          : "border-border-soft bg-inset/40 text-faint",
+                                  )}
+                                >
+                                  {item.status === "matched" ? (
+                                    <Check aria-hidden className="size-3" strokeWidth={2.25} />
+                                  ) : item.status === "not_matched" ? (
+                                    <X aria-hidden className="size-3" strokeWidth={2.25} />
+                                  ) : item.status === "not_computable" ? (
+                                    <AlertTriangle aria-hidden className="size-3" strokeWidth={2.25} />
+                                  ) : (
+                                    <span aria-hidden>—</span>
+                                  )}
+                                </span>
+                              ))}
+                            </span>
+                          </Tip>
+                        );
+                      })() : (
                         <span className="text-faint">—</span>
                       )}
                     </td>

@@ -140,7 +140,12 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
           x: 320,
           y: 100,
           enabled: true,
-          config: { kind: "route", show_other: true, show_incomputable: false, rules: [{ port_id: "rule-1", name: "满足", combine: "all", conditions: [], custom_name: false }] },
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [] }, custom_name: false }],
+          },
         },
         { node_id: "n-take", x: 540, y: 100, enabled: true, config: { kind: "take", count: 2 } },
       ],
@@ -227,14 +232,24 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
           x: 320,
           y: 100,
           enabled: true,
-          config: { kind: "route", show_other: true, show_incomputable: false, rules: [{ port_id: "rule-1", name: "满足", combine: "all", conditions: [cond(-10)], custom_name: false }] },
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false }],
+          },
         },
         {
           node_id: "n-f2",
           x: 320,
           y: 200,
           enabled: true,
-          config: { kind: "route", show_other: true, show_incomputable: false, rules: [{ port_id: "rule-1", name: "满足", combine: "all", conditions: [cond(-10)], custom_name: false }] },
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false }],
+          },
         },
         { node_id: "n-t1", x: 540, y: 100, enabled: true, config: { kind: "take", count: 2 } },
         { node_id: "n-t2", x: 540, y: 200, enabled: true, config: { kind: "take", count: 3 } },
@@ -536,39 +551,45 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
                 port_id: "tier-20",
                 name: "收益率 ≥ 20%",
                 custom_name: false,
-                combine: "all",
-                conditions: [
-                  {
-                    kind: "formula",
-                    use: {
-                      formula_id: "f-ret",
-                      outputs: ["收益率"],
-                      parameters: { N: 10 },
-                      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "formula",
+                      use: {
+                        formula_id: "f-ret",
+                        outputs: ["收益率"],
+                        parameters: { N: 10 },
+                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+                      },
+                      comparisons: { 收益率: { operator: "ge", threshold: 20, upper: null } },
+                      combine: "all",
                     },
-                    comparisons: { 收益率: { operator: "ge", threshold: 20, upper: null } },
-                    combine: "all",
-                  },
-                ],
+                  ],
+                },
               },
               {
                 port_id: "tier-10",
                 name: "收益率 ≥ 10%",
                 custom_name: false,
-                combine: "all",
-                conditions: [
-                  {
-                    kind: "formula",
-                    use: {
-                      formula_id: "f-ret",
-                      outputs: ["收益率"],
-                      parameters: { N: 10 },
-                      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "formula",
+                      use: {
+                        formula_id: "f-ret",
+                        outputs: ["收益率"],
+                        parameters: { N: 10 },
+                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+                      },
+                      comparisons: { 收益率: { operator: "ge", threshold: 10, upper: null } },
+                      combine: "all",
                     },
-                    comparisons: { 收益率: { operator: "ge", threshold: 10, upper: null } },
-                    combine: "all",
-                  },
-                ],
+                  ],
+                },
               },
             ],
           },
@@ -745,21 +766,24 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
               {
                 port_id: "rule-1",
                 name: "均线",
-                combine: "all",
                 custom_name: false,
-                conditions: [
-                  {
-                    kind: "formula",
-                    combine: "all",
-                    use: {
-                      formula_id: "f-ma60",
-                      outputs: ["均线"],
-                      parameters: {},
-                      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 60 },
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "formula",
+                      combine: "all",
+                      use: {
+                        formula_id: "f-ma60",
+                        outputs: ["均线"],
+                        parameters: {},
+                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 60 },
+                      },
+                      comparisons: { 均线: { operator: "gt", threshold: 0, upper: null } },
                     },
-                    comparisons: { 均线: { operator: "gt", threshold: 0, upper: null } },
-                  },
-                ],
+                  ],
+                },
               },
             ],
           },
@@ -799,21 +823,24 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
               {
                 port_id: "rule-1",
                 name: "持有满5日",
-                combine: "all",
                 custom_name: false,
-                conditions: [
-                  {
-                    kind: "formula",
-                    combine: "all",
-                    use: {
-                      formula_id: "f-held",
-                      outputs: ["天数"],
-                      parameters: {},
-                      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "formula",
+                      combine: "all",
+                      use: {
+                        formula_id: "f-held",
+                        outputs: ["天数"],
+                        parameters: {},
+                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
+                      },
+                      comparisons: { 天数: { operator: "ge", threshold: 5, upper: null } },
                     },
-                    comparisons: { 天数: { operator: "ge", threshold: 5, upper: null } },
-                  },
-                ],
+                  ],
+                },
               },
             ],
           },
@@ -975,20 +1002,23 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
     port_id,
     name,
     custom_name: false,
-    combine: "all" as const,
-    conditions: [
-      {
-        kind: "formula" as const,
-        use: {
-          formula_id: "f-ma",
-          outputs: ["值"],
-          parameters: {},
-          inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
+    condition: {
+      kind: "group" as const,
+      combine: "all" as const,
+      items: [
+        {
+          kind: "formula" as const,
+          use: {
+            formula_id: "f-ma",
+            outputs: ["值"],
+            parameters: {},
+            inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
+          },
+          comparisons: { 值: { operator: "ge" as const, threshold, upper: null } },
+          combine: "all" as const,
         },
-        comparisons: { 值: { operator: "ge" as const, threshold, upper: null } },
-        combine: "all" as const,
-      },
-    ],
+      ],
+    },
   });
 
   const baseRev: Revision = {

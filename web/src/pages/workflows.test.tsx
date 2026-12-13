@@ -80,21 +80,24 @@ const FILTER_NODE: GraphNode = {
       {
         port_id: "rule-1",
         name: "满足",
-        combine: "all",
         custom_name: false,
-        conditions: [
-          {
-            kind: "formula",
-            combine: "all",
-            use: {
-              formula_id: "f1",
-              outputs: ["涨幅"],
-              parameters: { N: 5 },
-              inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: [
+            {
+              kind: "formula",
+              combine: "all",
+              use: {
+                formula_id: "f1",
+                outputs: ["涨幅"],
+                parameters: { N: 5 },
+                inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+              },
+              comparisons: { 涨幅: { operator: "gt", threshold: 3, upper: null } },
             },
-            comparisons: { 涨幅: { operator: "gt", threshold: 3, upper: null } },
-          },
-        ],
+          ],
+        },
       },
     ],
     show_incomputable: false,
@@ -463,7 +466,11 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
       name: "浦发银行",
       source_ids: ["auction_long"],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
-      conditions: [true],
+      evaluations: [{
+        port_id: "rule-1",
+        status: "matched",
+        condition: { kind: "group", status: "matched", combine: "all", items: [{ kind: "formula", status: "matched", combine: "all", items: [], outputs: { 涨幅: "matched" }, problem: null }], outputs: {}, problem: null },
+      }],
       score: null,
       rank: null,
       sort_node_id: null,
@@ -478,7 +485,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
       name: "浦发银行",
       source_ids: ["auction_long"],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
-      conditions: [],
+      evaluations: [],
       score: 100,
       rank: 1,
       sort_node_id: SORT_NODE.node_id,
@@ -555,7 +562,12 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "portMembers").mockResolvedValue({ items: [{
-    subject: { market: "SZ", code: "000001" }, name: "平安银行", source_ids: [], conditions: [true],
+    subject: { market: "SZ", code: "000001" }, name: "平安银行", source_ids: [],
+    evaluations: [{
+      port_id: "rule-1",
+      status: "matched",
+      condition: { kind: "group", status: "matched", combine: "all", items: [{ kind: "formula", status: "matched", combine: "all", items: [], outputs: { 涨幅: "matched" }, problem: null }], outputs: {}, problem: null },
+    }],
     outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
   }], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
@@ -580,7 +592,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
     subject: { market: "SZ", code: String(i).padStart(6, "0") }, name: `成员${i}`, source_ids: [],
-    conditions: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
+    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
   vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100 }) => {
@@ -961,7 +973,11 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
         name: "贵州茅台",
         source_ids: [],
         outputs: { [SNAP.snapshot_id]: { 涨幅: 4.5 } },
-        conditions: [true],
+        evaluations: [{
+          port_id: "rule-1",
+          status: "matched",
+          condition: { kind: "group", status: "matched", combine: "all", items: [{ kind: "formula", status: "matched", combine: "all", items: [], outputs: { 涨幅: "matched" }, problem: null }], outputs: {}, problem: null },
+        }],
         score: null,
         rank: null,
         sort_node_id: null,
@@ -1032,7 +1048,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       name: "九安医疗",
       source_ids: ["auction_long"],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 7.5 } },
-      conditions: [],
+      evaluations: [],
       score: 82.284,
       rank: 1,
       sort_node_id: "n-sort",
@@ -1045,7 +1061,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       name: "浦发银行",
       source_ids: ["auction_long"],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
-      conditions: [],
+      evaluations: [],
       score: 71.5,
       rank: 2,
       sort_node_id: "n-sort",
@@ -1392,17 +1408,20 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
         {
           port_id: "rule-1",
           name: "满足",
-          combine: "any",
           custom_name: false,
-          conditions: [
-            FILTER_NODE.config.kind === "route" ? FILTER_NODE.config.rules[0]!.conditions[0]! : { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
-            {
-              kind: "formula",
-              combine: "all",
-              use: signalSnap.use,
-              comparisons: { OUT: { operator: "eq", threshold: 1, upper: null } },
-            },
-          ],
+          condition: {
+            kind: "group",
+            combine: "any",
+            items: [
+              FILTER_NODE.config.kind === "route" ? FILTER_NODE.config.rules[0]!.condition.items[0]! : { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+              {
+                kind: "formula",
+                combine: "all",
+                use: signalSnap.use,
+                comparisons: { OUT: { operator: "eq", threshold: 1, upper: null } },
+              },
+            ],
+          },
         },
       ],
       show_incomputable: false,
@@ -1454,7 +1473,21 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       name: "古越龙山",
       source_ids: [],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 14.101 }, [signalSnap.snapshot_id]: { OUT: 1 } },
-      conditions: [true, true],
+      evaluations: [{
+        port_id: "rule-1",
+        status: "matched",
+        condition: {
+          kind: "group",
+          status: "matched",
+          combine: "any",
+          items: [
+            { kind: "formula", status: "matched", combine: "all", items: [], outputs: { 涨幅: "matched" }, problem: null },
+            { kind: "formula", status: "not_evaluated", combine: "all", items: [], outputs: { OUT: "not_evaluated" }, problem: null },
+          ],
+          outputs: {},
+          problem: null,
+        },
+      }],
       score: null,
       rank: null,
       sort_node_id: null,
@@ -1467,7 +1500,21 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       name: "中远海控",
       source_ids: [],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 1.5 }, [signalSnap.snapshot_id]: { OUT: 0 } },
-      conditions: [false, false],
+      evaluations: [{
+        port_id: "rule-1",
+        status: "not_matched",
+        condition: {
+          kind: "group",
+          status: "not_matched",
+          combine: "any",
+          items: [
+            { kind: "formula", status: "not_matched", combine: "all", items: [], outputs: { 涨幅: "not_matched" }, problem: null },
+            { kind: "formula", status: "not_computable", combine: "all", items: [], outputs: { OUT: "not_computable" }, problem: null },
+          ],
+          outputs: {},
+          problem: null,
+        },
+      }],
       score: null,
       rank: null,
       sort_node_id: null,
@@ -1482,7 +1529,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       name: "古越龙山",
       source_ids: [],
       outputs: { [signalSnap.snapshot_id]: { OUT: 1 } },
-      conditions: [],
+      evaluations: [],
       score: 85.382,
       rank: 1,
       sort_node_id: "n-sort",
@@ -1541,12 +1588,14 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   const drawer = within(await screen.findByRole("dialog"));
   await drawer.findByText("古越龙山");
 
-  // 通过条件与满足阈值的数值、信号不再使用绿色高饱和样式；未满足条件与阈值保留红色提示
-  const passIcon = drawer.getAllByLabelText("通过")[0];
+  // 满足条件与阈值不使用绿色高饱和样式；明确不满足保留红色提示，同时区分未求值与不可计算
+  const passIcon = drawer.getAllByLabelText("满足")[0];
   expect(passIcon.className).not.toContain("bg-ok");
   expect(passIcon.className).not.toContain("text-ok-fg");
-  const failIcon = drawer.getAllByLabelText("未通过")[0];
+  const failIcon = drawer.getAllByLabelText("不满足")[0];
   expect(failIcon.className).toContain("text-fail-fg");
+  expect(drawer.getAllByLabelText("未求值")[0]).toBeInTheDocument();
+  expect(drawer.getAllByLabelText("不可计算")[0]).toBeInTheDocument();
 
   const passNumCell = drawer.getByText("14.101").closest("td")!;
   expect(passNumCell.className).not.toContain("text-ok-fg");
@@ -1612,7 +1661,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SH", code: "600000" }, name: "浦发银行", source_ids: [],
-          conditions: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
         }],
         total: 1,
         refreshed_at: NOW,
@@ -1622,7 +1671,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SZ", code: "000002" }, name: "万科A", source_ids: [],
-          conditions: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
         }],
         total: 1,
         refreshed_at: NOW,
@@ -1676,7 +1725,7 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
       subject: { market: "SH", code: rid.startsWith("run-0001") ? "600000" : "600519" },
       name: rid.startsWith("run-0001") ? "旧入口标的" : "新入口标的",
       source_ids: [],
-      conditions: [],
+      evaluations: [],
       outputs: {},
       score: null,
       rank: null,
@@ -1731,7 +1780,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             subject: { market: "SH", code: "600001" },
             name: "邯郸钢铁",
             source_ids: [],
-            conditions: [],
+            evaluations: [],
             outputs: {},
             score: null,
             rank: null,
@@ -1744,7 +1793,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             subject: { market: "SH", code: "600002" },
             name: "齐鲁石化",
             source_ids: [],
-            conditions: [],
+            evaluations: [],
             outputs: {},
             score: null,
             rank: null,

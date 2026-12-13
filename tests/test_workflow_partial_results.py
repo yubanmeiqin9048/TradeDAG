@@ -15,6 +15,7 @@ from contracts.formulas import Definition, Dependencies, FormulaSnapshot, Formul
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
     Comparison,
+    ConditionGroup,
     Edge,
     FormulaCondition,
     Graph,
@@ -330,12 +331,14 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
             RouteRule(
                 "rule-1",
                 "满足",
-                (
-                    FormulaCondition(
-                        snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(
+                            snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"
+                        ),
                     ),
                 ),
-                "all",
             ),
         ),
     )
@@ -404,14 +407,22 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
     sell_rule = TradeRule(1, Pricing("previous_close"))
     route_ma60 = RouteNode(
         "route",
-        (RouteRule("rule-1", "高于均线", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "高于均线",
+                ConditionGroup("all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
         show_incomputable=True,
     )
     route_held = RouteNode(
         "route",
         (
             RouteRule(
-                "rule-1", "持有满5日", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),), "all"
+                "rule-1",
+                "持有满5日",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
             ),
         ),
         show_incomputable=False,
@@ -509,20 +520,34 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
     sell_rule = TradeRule(1, Pricing("previous_close"))
     route_ma60 = RouteNode(
         "route",
-        (RouteRule("rule-1", "均线", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "均线",
+                ConditionGroup("all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
         show_incomputable=True,
     )
     route_normal = RouteNode(
         "route",
         (
             RouteRule(
-                "rule-1", "正常路径", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),), "all"
+                "rule-1",
+                "正常路径",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
             ),
         ),
     )
     route_const = RouteNode(
         "route",
-        (RouteRule("rule-1", "纯常量", (FormulaCondition(const_use, {"常量": Comparison("gt", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "纯常量",
+                ConditionGroup("all", (FormulaCondition(const_use, {"常量": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
     )
     # 混合并集：正常路径（p0）与 不可计算->纯常量（p0, p1, p2）合并到卖出节点。
     graph = Graph(
@@ -578,12 +603,24 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
         sources.candidates.side_effect = Rejected(Problem("read_failed", "选股来源读取失败"))
         route_primary = RouteNode(
             "route",
-            (RouteRule("rule-1", "主条件", (FormulaCondition(ma_use, {"均线": Comparison("gt", 0)}, "all"),), "all"),),
+            (
+                RouteRule(
+                    "rule-1",
+                    "主条件",
+                    ConditionGroup("all", (FormulaCondition(ma_use, {"均线": Comparison("gt", 0)}, "all"),)),
+                ),
+            ),
             show_incomputable=True,
         )
         route_alt = RouteNode(
             "route",
-            (RouteRule("rule-1", "替代", (FormulaCondition(ma_use, {"均线": Comparison("gt", 1)}, "all"),), "all"),),
+            (
+                RouteRule(
+                    "rule-1",
+                    "替代",
+                    ConditionGroup("all", (FormulaCondition(ma_use, {"均线": Comparison("gt", 1)}, "all"),)),
+                ),
+            ),
         )
         graph = Graph(
             (
@@ -647,12 +684,24 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
     out_name = use.outputs[0]
     route_primary = RouteNode(
         "route",
-        (RouteRule("rule-1", "主条件", (FormulaCondition(use, {out_name: Comparison("gt", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "主条件",
+                ConditionGroup("all", (FormulaCondition(use, {out_name: Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
         show_incomputable=True,
     )
     route_alt = RouteNode(
         "route",
-        (RouteRule("rule-1", "替代", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 1)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "替代",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 1)}, "all"),)),
+            ),
+        ),
     )
     graph = Graph(
         (
@@ -731,18 +780,32 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
     sell_rule = TradeRule(1, Pricing("previous_close"))
     r1 = RouteNode(
         "route",
-        (RouteRule("rule-1", "均线达标", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "均线达标",
+                ConditionGroup("all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
     )
     r2 = RouteNode(
         "route",
-        (RouteRule("rule-1", "量比达标", (FormulaCondition(vol_use, {"量比": Comparison("gt", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "量比达标",
+                ConditionGroup("all", (FormulaCondition(vol_use, {"量比": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
         show_incomputable=True,
     )
     r3 = RouteNode(
         "route",
         (
             RouteRule(
-                "rule-1", "持有重判", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),), "all"
+                "rule-1",
+                "持有重判",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
             ),
         ),
     )
@@ -809,7 +872,11 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
     use = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
     route = RouteNode(
         "route",
-        (RouteRule("rule-1", "满足", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1", "满足", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),))
+            ),
+        ),
     )
     buy_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -885,7 +952,11 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
     use = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
     route = RouteNode(
         "route",
-        (RouteRule("rule-1", "满足", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1", "满足", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),))
+            ),
+        ),
     )
     sell_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -975,18 +1046,30 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
     r1 = RouteNode(
         "route",
         (
-            RouteRule("tier-20", "高档", (FormulaCondition(use, {"out": Comparison("ge", 20)}, "all"),), "all"),
-            RouteRule("tier-10", "中档", (FormulaCondition(use, {"out": Comparison("ge", 10)}, "all"),), "all"),
+            RouteRule(
+                "tier-20", "高档", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 20)}, "all"),))
+            ),
+            RouteRule(
+                "tier-10", "中档", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 10)}, "all"),))
+            ),
         ),
     )
     # 嵌套分流 r2 对 tier-20 要求 >= 50（零命中，产生成功空集）
     r2_nested = RouteNode(
         "route",
-        (RouteRule("ultra", "超高档", (FormulaCondition(use, {"out": Comparison("ge", 50)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "ultra", "超高档", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 50)}, "all"),))
+            ),
+        ),
     )
     r_empty = RouteNode(
         "route",
-        (RouteRule("hit", "命中", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "hit", "命中", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),))
+            ),
+        ),
     )
     buy_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -1082,7 +1165,9 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
         "route",
         (
             RouteRule(
-                "r-long", "持有>=5日", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),), "all"
+                "r-long",
+                "持有>=5日",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
             ),
         ),
     )
@@ -1090,7 +1175,9 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
         "route",
         (
             RouteRule(
-                "r-mid", "持有>=3日", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 3)}, "all"),), "all"
+                "r-mid",
+                "持有>=3日",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 3)}, "all"),)),
             ),
         ),
     )
@@ -1181,16 +1268,34 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
     sell_rule = TradeRule(1, Pricing("previous_close"))
     r_ma = RouteNode(
         "route",
-        (RouteRule("rule-1", "均线", (FormulaCondition(ma_use, {"均线": Comparison("gt", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "均线",
+                ConditionGroup("all", (FormulaCondition(ma_use, {"均线": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
         show_incomputable=True,
     )
     r_held = RouteNode(
         "route",
-        (RouteRule("rule-1", "持有", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "持有",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
+            ),
+        ),
     )
     r_const = RouteNode(
         "route",
-        (RouteRule("rule-1", "纯常量", (FormulaCondition(const_use, {"常量": Comparison("gt", 0)}, "all"),), "all"),),
+        (
+            RouteRule(
+                "rule-1",
+                "纯常量",
+                ConditionGroup("all", (FormulaCondition(const_use, {"常量": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
     )
     graph = Graph(
         (

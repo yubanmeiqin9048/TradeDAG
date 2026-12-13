@@ -42,7 +42,7 @@ const edge = (
 const use = { ...emptyUse(), formula_id: "f", outputs: ["o"] };
 
 const route = (
-  conditions: Extract<NodeConfig, { kind: "route" }>["rules"][number]["conditions"],
+  items: Extract<NodeConfig, { kind: "route" }>["rules"][number]["condition"]["items"],
   combine: "all" | "any" = "all",
   port_id = "rule-1",
   name = "满足",
@@ -50,8 +50,8 @@ const route = (
 ): NodeConfig => ({
   kind: "route",
   show_other: true,
-  rules: [{ port_id, name, conditions, combine, custom_name: false }],
   show_incomputable,
+  rules: [{ port_id, name, condition: { kind: "group", combine, items }, custom_name: false }],
 });
 
 function chain(): Graph {
@@ -129,6 +129,46 @@ describe("图本地校验", () => {
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
     g.nodes[2] = node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));
+  });
+
+  it("条件分流递归校验嵌套条件组，拒绝空子组与嵌套无效条件", () => {
+    const g = chain();
+    g.nodes[2] = node(
+      "flt",
+      route([
+        { kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } },
+        { kind: "group", combine: "any", items: [] },
+      ]),
+    );
+    expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "conditions" }));
+
+    g.nodes[2] = node(
+      "flt",
+      route([
+        {
+          kind: "group",
+          combine: "any",
+          items: [
+            { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+          ],
+        },
+      ]),
+    );
+    expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "value" }));
+
+    g.nodes[2] = node(
+      "flt",
+      route([
+        {
+          kind: "group",
+          combine: "any",
+          items: [
+            { kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } },
+          ],
+        },
+      ]),
+    );
+    expect(validate(g)).toEqual([]);
   });
 
   it("不可计算出口默认隐藏、已连不可隐藏，且阻止未经有效替代判断的交易连线", () => {
@@ -562,20 +602,23 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
     port_id,
     name,
     custom_name: false,
-    combine: "all" as const,
-    conditions: [
-      {
-        kind: "formula" as const,
-        use: {
-          formula_id: "ma",
-          outputs: ["值"],
-          parameters: {},
-          inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
+    condition: {
+      kind: "group" as const,
+      combine: "all" as const,
+      items: [
+        {
+          kind: "formula" as const,
+          use: {
+            formula_id: "ma",
+            outputs: ["值"],
+            parameters: {},
+            inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
+          },
+          comparisons: { 值: { operator: "ge" as const, threshold, upper: null } },
+          combine: "all" as const,
         },
-        comparisons: { 值: { operator: "ge" as const, threshold, upper: null } },
-        combine: "all" as const,
-      },
-    ],
+      ],
+    },
   });
   const baseGraph: Graph = {
     nodes: [

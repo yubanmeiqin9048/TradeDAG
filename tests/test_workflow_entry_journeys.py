@@ -936,15 +936,18 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
                     {
                         "port_id": "rule-1",
                         "name": "满足",
-                        "conditions": [
-                            {
-                                "kind": "formula",
-                                "use": use,
-                                "comparisons": {"值": {"operator": op, "threshold": threshold, "upper": None}},
-                                "combine": "all",
-                            }
-                        ],
-                        "combine": "all",
+                        "condition": {
+                            "kind": "group",
+                            "combine": "all",
+                            "items": [
+                                {
+                                    "kind": "formula",
+                                    "use": use,
+                                    "comparisons": {"值": {"operator": op, "threshold": threshold, "upper": None}},
+                                    "combine": "all",
+                                }
+                            ],
+                        },
                         "custom_name": False,
                     }
                 ],
@@ -1192,15 +1195,13 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                             {
                                 "port_id": "rule-a",
                                 "name": "达标",
-                                "conditions": [cond(ma_use, "gt", 0)],
-                                "combine": "all",
+                                "condition": {"kind": "group", "combine": "all", "items": [cond(ma_use, "gt", 0)]},
                                 "custom_name": False,
                             },
                             {
                                 "port_id": "rule-b",
                                 "name": "零命中",
-                                "conditions": [cond(ma_use, "lt", 0)],
-                                "combine": "all",
+                                "condition": {"kind": "group", "combine": "all", "items": [cond(ma_use, "lt", 0)]},
                                 "custom_name": False,
                             },
                         ],
@@ -1215,8 +1216,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                             {
                                 "port_id": "nested-zero",
                                 "name": "超高",
-                                "conditions": [cond(ma_use, "gt", 9999)],
-                                "combine": "all",
+                                "condition": {"kind": "group", "combine": "all", "items": [cond(ma_use, "gt", 9999)]},
                                 "custom_name": False,
                             },
                         ],
@@ -1230,8 +1230,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                             {
                                 "port_id": "empty-hit",
                                 "name": "空来源命中",
-                                "conditions": [cond(ma_use, "gt", 0)],
-                                "combine": "all",
+                                "condition": {"kind": "group", "combine": "all", "items": [cond(ma_use, "gt", 0)]},
                                 "custom_name": False,
                             },
                         ],
@@ -1245,8 +1244,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                             {
                                 "port_id": "const-pass",
                                 "name": "纯常量",
-                                "conditions": [cond(const_use, "gt", 0)],
-                                "combine": "all",
+                                "condition": {"kind": "group", "combine": "all", "items": [cond(const_use, "gt", 0)]},
                                 "custom_name": False,
                             },
                         ],
@@ -1260,8 +1258,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                             {
                                 "port_id": "held-ok",
                                 "name": "满5日",
-                                "conditions": [cond(held_use, "ge", 5)],
-                                "combine": "all",
+                                "condition": {"kind": "group", "combine": "all", "items": [cond(held_use, "ge", 5)]},
                                 "custom_name": False,
                             },
                         ],

@@ -52,6 +52,7 @@ import {
   ROUTE_OTHER_PORT_ID,
   defaultComparison,
   emptyCondition,
+  emptyConditionGroup,
   emptyUse,
   type Comparison,
   type FormulaUse,
@@ -89,7 +90,8 @@ export interface Catalog {
 
 type Of<K extends NodeConfig["kind"]> = Extract<NodeConfig, { kind: K }>;
 type RouteRuleCfg = Of<"route">["rules"][number];
-type Cond = RouteRuleCfg["conditions"][number];
+type GroupCfg = RouteRuleCfg["condition"];
+type CondNode = GroupCfg["items"][number];
 type Pricing = TradeRule["pricing"];
 type Mode = Pricing["mode"];
 
@@ -983,6 +985,241 @@ export function NodeForm({
   }
 }
 
+function ConditionGroupEditor({
+  group,
+  onChange,
+  formulas,
+  depth = 0,
+  pathLabel = "",
+  onRemove,
+}: {
+  group: GroupCfg;
+  onChange: (next: GroupCfg) => void;
+  formulas: Definition[];
+  depth?: number;
+  pathLabel?: string;
+  onRemove?: () => void;
+}) {
+  const [open, setOpen] = useState<number | null>(null);
+  const putItem = (idx: number, nextItem: CondNode) =>
+    onChange({
+      ...group,
+      items: group.items.map((x, j) => (j === idx ? nextItem : x)),
+    });
+  const removeItem = (idx: number) => {
+    setOpen(shiftOpen(open, idx));
+    onChange({
+      ...group,
+      items: group.items.filter((_, j) => j !== idx),
+    });
+  };
+  const addCondition = () => {
+    setOpen(group.items.length);
+    onChange({
+      ...group,
+      items: [...group.items, emptyCondition()],
+    });
+  };
+  const addSubGroup = () => {
+    const childCombine: "all" | "any" = group.combine === "all" ? "any" : "all";
+    onChange({
+      ...group,
+      items: [...group.items, emptyConditionGroup(childCombine, true)],
+    });
+  };
+
+  const combineLabel = depth === 0 ? "条件组合" : `条件组 ${pathLabel} 组合`;
+  const combineControl = (
+    <Segmented
+      label={combineLabel}
+      value={group.combine}
+      options={[
+        ["all", "全部满足（且）"],
+        ["any", "任一满足（或）"],
+      ]}
+      onChange={(combine) => onChange({ ...group, combine })}
+    />
+  );
+
+  const body = (
+    <>
+      {depth === 0 && (
+        <Section title="组合逻辑" aside={`${group.items.length} 项`}>
+          <Field
+            label="条件之间"
+            hint="按配置顺序三值求值：全部满足遇否即否，任一满足遇是即是；未知不短路"
+          >
+            {combineControl}
+          </Field>
+        </Section>
+      )}
+      {!group.items.length && <Empty>尚无分流条件，点击下方按钮添加</Empty>}
+      <div className="flex flex-col gap-2">
+        {group.items.map((item, i) => {
+          const itemPath = pathLabel ? `${pathLabel}.${i + 1}` : `${i + 1}`;
+          if (item.kind === "group") {
+            return (
+              <ConditionGroupEditor
+                key={`group-${i}`}
+                group={item}
+                onChange={(nextChild) => putItem(i, nextChild)}
+                formulas={formulas}
+                depth={depth + 1}
+                pathLabel={itemPath}
+                onRemove={() => removeItem(i)}
+              />
+            );
+          }
+          const source = item.kind === "scalar" ? item.value : "formula";
+          return (
+            <Item
+              key={`cond-${i}`}
+              index={i}
+              title={`条件 ${itemPath}`}
+              summary={conditionSummary(item, formulas)}
+              open={open === i}
+              onToggle={() => setOpen(open === i ? null : i)}
+              removeLabel="删除条件"
+              onRemove={() => removeItem(i)}
+            >
+              <Field label="判断依据">
+                <Segmented
+                  label="判断依据"
+                  value={source}
+                  options={[
+                    ["formula", "公式"],
+                    ["score", "排序得分"],
+                    ["rank", "排序名次"],
+                  ]}
+                  onChange={(v) =>
+                    v !== source &&
+                    putItem(
+                      i,
+                      v === "formula"
+                        ? emptyCondition()
+                        : { kind: "scalar", value: v, comparison: defaultComparison() },
+                    )
+                  }
+                />
+              </Field>
+              {item.kind === "formula" ? (
+                <>
+                  <FormulaPicker
+                    use={item.use}
+                    forFilter
+                    formulas={formulas}
+                    onChange={(use) => {
+                      const def = formulas.find((f) => f.formula_id === use.formula_id);
+                      const sameFormula = use.formula_id === item.use.formula_id;
+                      const signal = sameFormula ? undefined : uniqueSignalOutput(def);
+                      putItem(i, {
+                        ...item,
+                        use,
+                        combine: def?.outputs.length === 0 ? "all" : item.combine,
+                        comparisons: Object.fromEntries(
+                          use.outputs.map((name): [string, Comparison] => [
+                            name,
+                            name === signal?.name
+                              ? { operator: "eq", threshold: 1, upper: null }
+                              : (sameFormula ? item.comparisons[name] : undefined) ?? defaultComparison(),
+                          ]),
+                        ),
+                      });
+                    }}
+                  />
+                  {item.use.outputs.length > 1 && (
+                    <Field
+                      label="所选输出之间"
+                      hint="各输出按配置顺序三值求值；全部满足遇否即否，任一满足遇是即是，独立于所属条件组组合。"
+                    >
+                      <Segmented
+                        label="输出组合"
+                        value={item.combine}
+                        options={[
+                          ["all", "全部满足"],
+                          ["any", "任一满足"],
+                        ]}
+                        onChange={(combine) => putItem(i, { ...item, combine })}
+                      />
+                    </Field>
+                  )}
+                  {item.use.outputs.map((name) => (
+                    <div
+                      key={`${item.use.formula_id}:${name}`}
+                      className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
+                        <span className="rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                          {comparisonText(item.comparisons[name])}
+                        </span>
+                      </div>
+                      <ComparisonForm
+                        label={name}
+                        comparison={item.comparisons[name]}
+                        onChange={(comparison) =>
+                          putItem(i, {
+                            ...item,
+                            comparisons: { ...item.comparisons, [name]: comparison },
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <ComparisonForm
+                  label={item.value === "score" ? "排序得分" : "排序名次"}
+                  comparison={item.comparison}
+                  onChange={(comparison) => putItem(i, { ...item, comparison })}
+                />
+              )}
+            </Item>
+          );
+        })}
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <AddButton onClick={addCondition}>添加条件</AddButton>
+        <AddButton onClick={addSubGroup}>添加条件组</AddButton>
+      </div>
+    </>
+  );
+
+  if (depth === 0) {
+    return body;
+  }
+
+  return (
+    <section
+      aria-label={`条件组 ${pathLabel}`}
+      className="flex flex-col gap-2 rounded-lg border border-border border-l-2 border-l-primary/50 bg-inset/40 p-2.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-semibold text-foreground">条件组 {pathLabel}</span>
+          <Badge className="font-mono text-2xs">
+            {group.items.length} 项
+          </Badge>
+        </div>
+        {onRemove && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 text-faint hover:text-destructive"
+            aria-label="删除条件组"
+            onClick={onRemove}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        )}
+      </div>
+      <Field label="组内逻辑">{combineControl}</Field>
+      {body}
+    </section>
+  );
+}
+
 function RouteForm({
   c,
   onChange,
@@ -999,7 +1236,6 @@ function RouteForm({
   const [activePortId, setActivePortId] = useState<string>(
     () => routeContext?.focusedPortId ?? c.rules[0]?.port_id ?? "",
   );
-  const [open, setOpen] = useState<number | null>(null);
   const [inlineRename, setInlineRename] = useState<{ portId: string; draft: string; error?: string } | null>(null);
   const draggingIdxRef = useRef<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
@@ -1009,7 +1245,6 @@ function RouteForm({
   useEffect(() => {
     if (!routeContext?.focusedPortId) return;
     setActivePortId(routeContext.focusedPortId);
-    setOpen(null);
     if (routeContext.focusedPortId === ROUTE_OTHER_PORT_ID) {
       specialOtherRef.current?.scrollIntoView?.({ block: "nearest" });
     } else {
@@ -1025,7 +1260,6 @@ function RouteForm({
 
   const focusPort = (portId: string) => {
     setActivePortId(portId);
-    setOpen(null);
     routeContext?.onFocusPort?.(portId);
   };
 
@@ -1084,18 +1318,7 @@ function RouteForm({
     return <Empty>尚无分流规则</Empty>;
   }
 
-  const put = (i: number, cond: Cond) =>
-    updateRule(
-      activeIdx,
-      {
-        ...activeRule,
-        conditions: activeRule.conditions.map((x, j) => (j === i ? cond : x)),
-      },
-      true,
-    );
-
   const activeNameError = validateRuleName(activeRule.name, c.rules, activeRule.port_id);
-
   return (
     <>
       <Section
@@ -1310,154 +1533,12 @@ function RouteForm({
           )}
         </Field>
       </Section>
-
-      {activeRule.conditions.length > 1 && (
-        <Section title="组合逻辑" aside={`${activeRule.conditions.length} 个条件`}>
-          <Field label="条件之间">
-            <Segmented
-              label="条件组合"
-              value={activeRule.combine}
-              options={[
-                ["all", "全部满足（且）"],
-                ["any", "任一满足（或）"],
-              ]}
-              onChange={(v) => updateRule(activeIdx, { ...activeRule, combine: v }, true)}
-            />
-          </Field>
-        </Section>
-      )}
-      {!activeRule.conditions.length && <Empty>尚无分流条件，点击下方按钮添加</Empty>}
-      <div className="flex flex-col gap-2">
-        {activeRule.conditions.map((cond, i) => {
-          const source = cond.kind === "scalar" ? cond.value : "formula";
-          return (
-            <Item
-              key={`${activeRule.port_id}-${i}`}
-              index={i}
-              title={`条件 ${i + 1}`}
-              summary={conditionSummary(cond, formulas)}
-              open={open === i}
-              onToggle={() => setOpen(open === i ? null : i)}
-              removeLabel="删除条件"
-              onRemove={() => {
-                setOpen(shiftOpen(open, i));
-                updateRule(
-                  activeIdx,
-                  {
-                    ...activeRule,
-                    conditions: activeRule.conditions.filter((_, j) => j !== i),
-                  },
-                  true,
-                );
-              }}
-            >
-              <Field label="判断依据">
-                <Segmented
-                  label="判断依据"
-                  value={source}
-                  options={[
-                    ["formula", "公式"],
-                    ["score", "排序得分"],
-                    ["rank", "排序名次"],
-                  ]}
-                  onChange={(v) =>
-                    v !== source &&
-                    put(
-                      i,
-                      v === "formula"
-                        ? emptyCondition()
-                        : { kind: "scalar", value: v, comparison: defaultComparison() },
-                    )
-                  }
-                />
-              </Field>
-              {cond.kind === "formula" ? (
-                <>
-                  <FormulaPicker
-                    use={cond.use}
-                    forFilter
-                    formulas={formulas}
-                    onChange={(use) => {
-                      const def = formulas.find((f) => f.formula_id === use.formula_id);
-                      const sameFormula = use.formula_id === cond.use.formula_id;
-                      const signal = sameFormula ? undefined : uniqueSignalOutput(def);
-                      put(i, {
-                        ...cond,
-                        use,
-                        combine: def?.outputs.length === 0 ? "all" : cond.combine,
-                        comparisons: Object.fromEntries(
-                          use.outputs.map((name): [string, Comparison] => [
-                            name,
-                            name === signal?.name
-                              ? { operator: "eq", threshold: 1, upper: null }
-                              : (sameFormula ? cond.comparisons[name] : undefined) ?? defaultComparison(),
-                          ]),
-                        ),
-                      });
-                    }}
-                  />
-                  {cond.use.outputs.length > 1 && (
-                    <Field
-                      label="所选输出之间"
-                      hint="各输出分别设置比较规则；任一输出不可计算时，当前条件不可计算。"
-                    >
-                      <Segmented
-                        label="输出组合"
-                        value={cond.combine}
-                        options={[
-                          ["all", "全部满足"],
-                          ["any", "任一满足"],
-                        ]}
-                        onChange={(combine) => put(i, { ...cond, combine })}
-                      />
-                    </Field>
-                  )}
-                  {cond.use.outputs.map((name) => (
-                    <div
-                      key={`${cond.use.formula_id}:${name}`}
-                      className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
-                        <span className="rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                          {comparisonText(cond.comparisons[name])}
-                        </span>
-                      </div>
-                      <ComparisonForm
-                        label={name}
-                        comparison={cond.comparisons[name]}
-                        onChange={(comparison) =>
-                          put(i, {
-                            ...cond,
-                            comparisons: { ...cond.comparisons, [name]: comparison },
-                          })
-                        }
-                      />
-                    </div>
-                  ))}
-                </>
-              ) : (
-                <ComparisonForm
-                  label={cond.value === "score" ? "排序得分" : "排序名次"}
-                  comparison={cond.comparison}
-                  onChange={(comparison) => put(i, { ...cond, comparison })}
-                />
-              )}
-            </Item>
-          );
-        })}
-      </div>
-      <AddButton
-        onClick={() => {
-          setOpen(activeRule.conditions.length);
-          updateRule(activeIdx, {
-            ...activeRule,
-            conditions: [...activeRule.conditions, emptyCondition()],
-          });
-        }}
-      >
-        添加条件
-      </AddButton>
+      <ConditionGroupEditor
+        key={activeRule.port_id}
+        group={activeRule.condition}
+        onChange={(condition) => updateRule(activeIdx, { ...activeRule, condition }, true)}
+        formulas={formulas}
+      />
       <div
         ref={specialOtherRef}
         data-panel-special-port={ROUTE_OTHER_PORT_ID}
