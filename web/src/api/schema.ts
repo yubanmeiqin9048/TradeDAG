@@ -828,6 +828,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Port Result */
+        get: operations["port_result"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Port Members */
+        get: operations["port_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Port Skipped Members */
+        get: operations["port_skipped_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/results/{result_id}/rejected-members": {
         parameters: {
             query?: never;
@@ -2730,8 +2781,9 @@ export interface components {
         "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
-         * @description succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
-         *     成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。
+         * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
+         *     succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
+         *     输出端口结果由 `(run_id, node_id, port_id)` 唯一定位，成员按出口分页；全部不可计算时不得作为合法空集消费。
          */
         NodeResult: {
             /** Result Id */
@@ -2740,11 +2792,7 @@ export interface components {
             run_id: string;
             /** Node Id */
             node_id: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
+            status: components["schemas"]["ResultStatus"];
             /** Total */
             total: number;
             /**
@@ -2771,6 +2819,12 @@ export interface components {
             skipped_total: number;
             /** @description 计算后交接批次受阻的原因 */
             submission_problem?: components["schemas"]["Problem"] | null;
+            /**
+             * Ports
+             * @description 本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列
+             * @default []
+             */
+            ports: components["schemas"]["PortResult"][];
         };
         /**
          * NodeType
@@ -3821,6 +3875,45 @@ export interface components {
         /** @enum {string} */
         PortDirection: "in" | "out";
         /**
+         * PortResult
+         * @description 单个节点输出端口在指定轮次中的原子交付结果；由 `(run_id, node_id, port_id)` 唯一确定。
+         *     未连接的输出端口同样保留结果记录；正常空输入或零命中交付成功空集，节点失败时不发布可消费结果。
+         */
+        PortResult: {
+            /**
+             * Result Id
+             * @description 所属节点结果标识
+             */
+            result_id: string;
+            /**
+             * Run Id
+             * @description 所属轮次标识
+             */
+            run_id: string;
+            /**
+             * Node Id
+             * @description 所属节点标识
+             */
+            node_id: string;
+            /**
+             * Port Id
+             * @description 输出端口稳定身份
+             */
+            port_id: string;
+            status: components["schemas"]["ResultStatus"];
+            /**
+             * Total
+             * @description 本出口交付的有效成员数；正常空输入或零命中为 0
+             */
+            total: number;
+            /**
+             * Skipped Total
+             * @description 本出口随带保留的不可计算成员数，用于下游三态集合运算，不计入有效成员
+             * @default 0
+             */
+            skipped_total: number;
+        };
+        /**
          * Position
          * @description 一个单元一只证券的汇总份额；可卖量已扣数量预占。
          */
@@ -4121,6 +4214,8 @@ export interface components {
              */
             store_id: string;
         };
+        /** @enum {string} */
+        ResultStatus: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
         /**
          * ReturnCash
          * @description 将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
@@ -9411,6 +9506,273 @@ export interface operations {
             };
         };
     };
+    port_result: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+                port_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    port_members: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+                port_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Member_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    port_skipped_members: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+                port_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Member_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     rejected_members: {
         parameters: {
             query?: {
@@ -9504,6 +9866,7 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
+                port_id?: string | null;
             };
             header?: never;
             path: {
@@ -9592,6 +9955,7 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
+                port_id?: string | null;
             };
             header?: never;
             path: {
