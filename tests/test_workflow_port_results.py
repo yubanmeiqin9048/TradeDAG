@@ -20,6 +20,7 @@ from contracts.data import Quote, SourceResult, Stamp
 from contracts.formulas import Dependencies
 from contracts.workflows import (
     Comparison,
+    ConditionGroup,
     Edge,
     FormulaCondition,
     Graph,
@@ -448,7 +449,9 @@ def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_req
                     "route",
                     (
                         RouteRule(
-                            "rule-1", "满足", (FormulaCondition(USE, {"out": Comparison("ge", 8)}, "all"),), "all"
+                            "rule-1",
+                            "满足",
+                            ConditionGroup("all", (FormulaCondition(USE, {"out": Comparison("ge", 8)}, "all"),)),
                         ),
                     ),
                 ),

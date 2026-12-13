@@ -13,6 +13,7 @@ from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
     BuyNode,
     Comparison,
+    ConditionGroup,
     Edge,
     FormulaCondition,
     Graph,
@@ -143,7 +144,7 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
 
 
 def _route_config(*conditions, combine: Literal["all", "any"] = "all") -> RouteNode:
-    return RouteNode("route", (RouteRule("rule-1", "满足", conditions, combine),))
+    return RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup(combine, conditions)),))
 
 
 def _filters():
@@ -282,7 +283,7 @@ def test_common_failure_does_not_deliver_computed_prefix(
         calculate_route(service, "route", config, rows, {dump(USE): snapshot}, {}, evidence, 60, lambda: None)
     assert rejected.value.problem.code == code
     assert service.formulas.evaluate.call_count == 2
-    assert all(not row.outputs and row.conditions == () for row in rows)
+    assert all(not row.outputs and row.evaluations == () for row in rows)
 
 
 @pytest.mark.parametrize("public_failure", [False, True])
@@ -434,18 +435,31 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
     )
     wid, revision = _ready(svc, graph)
     saved = next(n.config for n in svc.get_revision(wid, revision).graph.nodes if n.node_id == "route")
-    assert saved == config and len(saved.rules[0].conditions) == 2
+    assert saved == config and len(saved.rules[0].condition.items) == 2
     run = svc.trigger(wid, "entry", revision, "run")
     assert _finished(svc, run.run_id).status == "succeeded"
     state = next(s for s in svc.results(run.run_id).items if s.node_id == "route")
     assert [(p.port_id, p.total) for p in state.ports] == [("rule-1", int(expected)), ("other", int(not expected))]
     target_port = "rule-1" if expected else "other"
     (member,) = svc.members(state.result_id, port_id=target_port).items
-    assert member.conditions == (inner == "any", False)
+    expected_first = "matched" if inner == "any" else "not_matched"
+    expected_second = (
+        "not_evaluated" if (outer == "all" and inner == "all") or (outer == "any" and inner == "any") else "not_matched"
+    )
+    assert len(member.evaluations) == 1
+    assert member.evaluations[0].port_id == "rule-1"
+    assert member.evaluations[0].status == ("matched" if expected else "not_matched")
+    assert [item.status for item in member.evaluations[0].condition.items] == [expected_first, expected_second]
     snapshots = [formulas.get_snapshot(sid) for sid in state.snapshot_ids]
     multi_snapshot = next(s for s in snapshots if len(s.use.outputs) == 2)
     assert multi_snapshot.use == selection
-    assert member.outputs[multi_snapshot.snapshot_id] == {"甲": 1, "乙": -1}
+    if inner == "any":
+        # combine="any" 时第一个输出「甲」已满足，第二个输出「乙」被短路未求值
+        assert member.outputs[multi_snapshot.snapshot_id] == {"甲": 1}
+        assert member.evaluations[0].condition.items[0].outputs == {"甲": "matched", "乙": "not_evaluated"}
+    else:
+        assert member.outputs[multi_snapshot.snapshot_id] == {"甲": 1, "乙": -1}
+        assert member.evaluations[0].condition.items[0].outputs == {"甲": "matched", "乙": "not_matched"}
     market.history.assert_not_called()
     market.quote.assert_not_called()
 
@@ -471,9 +485,7 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     )
     selection = FormulaUse("multi", ("甲", "乙"), {}, USE.inputs)
     config = _route_config(
-        FormulaCondition(
-            selection, {"甲": Comparison("eq", 1), "乙": Comparison("between", -1, 0)}, "any" if fail else "all"
-        ),
+        FormulaCondition(selection, {"甲": Comparison("eq", 1), "乙": Comparison("between", -1, 0)}, "all"),
     )
     graph = Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
@@ -486,17 +498,20 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     run = svc.trigger(wid, "entry", revision, "run")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
-    svc.formulas.evaluate.assert_called_once()
+    # 两个输出在首节点各求值一次，下游同轮复用缓存不再调用 evaluate；整条多输出引用仅创建一份快照
+    assert svc.formulas.evaluate.call_count == 2
     svc.formulas.snapshot.assert_called_once()
     if fail:
         assert states["first"].status == "partial" and states["first"].total == 0 and states["first"].skipped_total == 1
         assert states["again"].status == "partial" and states["again"].total == 0 and states["again"].skipped_total == 1
         (member,) = svc.members(states["first"].result_id, port_id="rule-1", skipped=True).items
-        assert member.problem.output == "乙" and member.conditions == () and member.name == "浦发银行"
+        assert member.problem.output == "乙" and member.name == "浦发银行"
+        assert member.evaluations[0].status == "not_computable"
+        assert member.evaluations[0].condition.items[0].outputs == {"甲": "matched", "乙": "not_computable"}
     else:
         assert states["again"].status == "succeeded"
         (member,) = svc.members(states["again"].result_id, port_id="rule-1").items
-        assert member.conditions == (True,) and member.name == "浦发银行"
+        assert member.evaluations[0].status == "matched" and member.name == "浦发银行"
         assert list(member.outputs.values()) == [{"甲": 1, "乙": -1}]
 
 
@@ -753,3 +768,548 @@ def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_se
     assert (other.subject, other.shares) == (PositionKey("u2", SEC), 300)
     assert market.quote.call_count == 1
     assert formulas.evaluate.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("combine", "left", "right", "expected_bucket", "expected_status", "expected_items"),
+    [
+        ("all", "unknown", "false", "other", "not_matched", ["not_computable", "not_matched"]),
+        ("any", "unknown", "true", "rule-1", "matched", ["not_computable", "matched"]),
+        ("all", "true", "unknown", "skipped", "not_computable", ["matched", "not_computable"]),
+        ("any", "false", "unknown", "skipped", "not_computable", ["not_matched", "not_computable"]),
+        ("all", "unknown", "true", "skipped", "not_computable", ["not_computable", "matched"]),
+        ("any", "unknown", "false", "skipped", "not_computable", ["not_computable", "not_matched"]),
+        ("all", "unknown", "unknown", "skipped", "not_computable", ["not_computable", "not_computable"]),
+        ("any", "unknown", "unknown", "skipped", "not_computable", ["not_computable", "not_computable"]),
+    ],
+)
+@pytest.mark.parametrize("mode", ["group", "multi_output"])
+def test_kleene_three_valued_logic_for_groups_and_multi_output(
+    workflow_setup, mode, combine, left, right, expected_bucket, expected_status, expected_items
+):
+    """
+    验证 Kleene 严格三值逻辑在条件组和多输出公式中保持一致：未知本身不短路。
+    """
+    from factors import FormulaService
+
+    svc, db, sources, _, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+
+    def expr_for(state: str) -> str:
+        if state == "true":
+            return "10"
+        if state == "false":
+            return "1"
+        return "1/0"
+
+    if mode == "group":
+        formulas.save_formula(Definition("f_left", "左项", f"out:{expr_for(left)};", (), (Output("out", "number"),)))
+        formulas.save_formula(Definition("f_right", "右项", f"out:{expr_for(right)};", (), (Output("out", "number"),)))
+        use_l = FormulaUse("f_left", ("out",), {}, USE.inputs)
+        use_r = FormulaUse("f_right", ("out",), {}, USE.inputs)
+        config = RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "rule-1",
+                    "规则一",
+                    ConditionGroup(
+                        combine,
+                        (
+                            FormulaCondition(use_l, {"out": Comparison("gt", 5)}, "all"),
+                            FormulaCondition(use_r, {"out": Comparison("gt", 5)}, "all"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    else:
+        formulas.save_formula(
+            Definition(
+                "f_multi",
+                "多输出",
+                f"甲:{expr_for(left)};乙:{expr_for(right)};",
+                (),
+                (Output("甲", "number"), Output("乙", "number")),
+            )
+        )
+        use_m = FormulaUse("f_multi", ("甲", "乙"), {}, USE.inputs)
+        # 外层组使用相反的组合方式，确认多输出组合独立于条件组组合
+        outer_combine: Literal["all", "any"] = "any" if combine == "all" else "all"
+        config = RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "rule-1",
+                    "规则一",
+                    ConditionGroup(
+                        outer_combine,
+                        (
+                            FormulaCondition(
+                                use_m,
+                                {"甲": Comparison("gt", 5), "乙": Comparison("gt", 5)},
+                                combine,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+    )
+    graph = Graph(
+        (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, f"kleene-{mode}-{combine}-{left}-{right}")
+    _finished(svc, run.run_id)
+
+    hit = svc.port_members(run.run_id, "route", "rule-1").items
+    other = svc.port_members(run.run_id, "route", "other").items
+    skipped = svc.port_members(run.run_id, "route", "rule-1", skipped=True).items
+    if expected_bucket == "rule-1":
+        assert len(hit) == 1 and not other and not skipped
+        member = hit[0]
+    elif expected_bucket == "other":
+        assert not hit and len(other) == 1 and not skipped
+        member = other[0]
+    else:
+        assert not hit and not other and len(skipped) == 1
+        member = skipped[0]
+        assert member.problem is not None and member.problem.code == "division_by_zero"
+
+    assert len(member.evaluations) == 1
+    rule_eval = member.evaluations[0]
+    assert rule_eval.status == expected_status
+    if mode == "group":
+        assert [item.status for item in rule_eval.condition.items] == expected_items
+    else:
+        formula_eval = rule_eval.condition.items[0]
+        assert formula_eval.status == expected_status
+        assert [formula_eval.outputs["甲"], formula_eval.outputs["乙"]] == expected_items
+
+
+def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_setup):
+    """
+    验证多层嵌套条件组与独立的多输出组合方式保存重开一致，且递归遵循同一三值逻辑。
+    """
+    from factors import FormulaService
+
+    svc, db, sources, _, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    formulas.save_formula(
+        Definition(
+            "f_multi",
+            "双指标",
+            "甲:1/0;乙:2;",
+            (),
+            (Output("甲", "number"), Output("乙", "number")),
+        )
+    )
+    formulas.save_formula(Definition("f_backup", "备选", "out:10;", (), (Output("out", "number"),)))
+    formulas.save_formula(Definition("f_gate", "门控", "out:8;", (), (Output("out", "number"),)))
+
+    # 顶层 all: [子组 any: [多输出 all(甲=UNKNOWN, 乙=FALSE -> FALSE), 备选(TRUE)] -> TRUE, 门控(TRUE)] -> TRUE
+    nested = ConditionGroup(
+        "all",
+        (
+            ConditionGroup(
+                "any",
+                (
+                    FormulaCondition(
+                        FormulaUse("f_multi", ("甲", "乙"), {}, USE.inputs),
+                        {"甲": Comparison("gt", 5), "乙": Comparison("gt", 5)},
+                        "all",
+                    ),
+                    FormulaCondition(
+                        FormulaUse("f_backup", ("out",), {}, USE.inputs),
+                        {"out": Comparison("ge", 10)},
+                        "all",
+                    ),
+                ),
+            ),
+            FormulaCondition(
+                FormulaUse("f_gate", ("out",), {}, USE.inputs),
+                {"out": Comparison("ge", 8)},
+                "all",
+            ),
+        ),
+    )
+    config = RouteNode("route", (RouteRule("rule-1", "嵌套命中", nested),))
+    graph = Graph(
+        (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+    )
+    wid, rev = _ready(svc, graph)
+    saved_cfg = next(n.config for n in svc.get_revision(wid, rev).graph.nodes if n.node_id == "route")
+    assert saved_cfg == config
+
+    run = svc.trigger(wid, "entry", rev, "nested-roundtrip")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    (member,) = svc.port_members(run.run_id, "route", "rule-1").items
+    assert member.evaluations[0].status == "matched"
+    root_eval = member.evaluations[0].condition
+    assert root_eval.combine == "all" and root_eval.status == "matched"
+    inner_eval = root_eval.items[0]
+    assert inner_eval.kind == "group" and inner_eval.combine == "any" and inner_eval.status == "matched"
+    assert inner_eval.items[0].status == "not_matched"
+    assert inner_eval.items[0].outputs == {"甲": "not_computable", "乙": "not_matched"}
+    assert inner_eval.items[1].status == "matched"
+    assert root_eval.items[1].status == "matched"
+
+
+def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluated(workflow_setup):
+    """
+    验证短路求值按配置顺序延迟采集：FALSE AND 昂贵公式 / TRUE OR 昂贵公式 绝不为已短路成员请求后项行情或事实数据，
+    并在成员求值记录中明确标为 not_evaluated。
+    """
+    from contracts.data import Bar
+
+    svc, _, sources, market, formulas, _, _, clock = workflow_setup
+    now = clock.now()
+    s_short = Security("SH", "600001")
+    s_need = Security("SH", "600002")
+
+    use_cheap = FormulaUse("cheap", ("out",), {}, InputSpec("day", "none", False, 1))
+    use_expensive = FormulaUse("expensive", ("out",), {}, InputSpec("day", "none", False, 60))
+
+    formulas.snapshot.side_effect = _snap
+
+    def deps(definition, use):
+        if use.formula_id == "cheap":
+            return Dependencies((), (), (), 0)
+        return Dependencies(("close",), ("last",), (), 60, ("circulating_shares",))
+
+    formulas.dependencies.side_effect = deps
+
+    def evaluate(snap, inputs):
+        if snap.use.formula_id == "cheap":
+            return {"out": 1.0 if inputs.subject == s_short else 20.0}
+        return {"out": 30.0}
+
+    formulas.evaluate.side_effect = evaluate
+
+    market.history.side_effect = lambda sec, spec, at, deadline: History(
+        sec,
+        spec,
+        Stamp(f"h-{sec.code}", now, None, now.date(), "历史"),
+        (
+            Bar(
+                now - timedelta(days=1),
+                now,
+                True,
+                Decimal(10),
+                Decimal(11),
+                Decimal(9),
+                Decimal(10),
+                Decimal(1000),
+                Decimal(10000),
+            ),
+        ),
+    )
+    market.quote_many.side_effect = lambda secs, deadline, *, fields=(): {
+        sec: Quote(
+            sec,
+            Stamp(f"q-{sec.code}", now, None, now.date(), "现价"),
+            Decimal(10),
+            None,
+            None,
+            None,
+            None,
+            None,
+            (),
+            (),
+            None,
+            high=None,
+            volume_shares=None,
+            amount=None,
+            low=None,
+            problems=(),
+        )
+        for sec in secs
+    }
+    from contracts.data import SecurityFacts
+
+    market.facts_many.side_effect = lambda secs, deadline, *, fields=(): {
+        sec: SecurityFacts(
+            sec,
+            Stamp(f"f-{sec.code}", now, None, now.date(), "事实"),
+            f"股{sec.code}",
+            True,
+            False,
+            False,
+            circulating_shares=Decimal(1000000),
+        )
+        for sec in secs
+    }
+
+    # 1) 全员短路场景：仅 s_short（cheap=1 < 10 -> FALSE），expensive 零外部请求
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_short,), now, snapshot_id="snap-only-short"
+    )
+    config_all = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "合取短路",
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(use_cheap, {"out": Comparison("ge", 10)}, "all"),
+                        FormulaCondition(use_expensive, {"out": Comparison("ge", 10)}, "all"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    wid, rev = _ready(
+        svc,
+        Graph(
+            (_n("src", SourceNode("source", "niulai", "s")), _n("route", config_all)),
+            (Edge("e0", "src", "out", "route", "in", "data"),),
+        ),
+    )
+    run1 = svc.trigger(wid, "entry", rev, "all-short")
+    assert _finished(svc, run1.run_id).status == "succeeded"
+    market.history.assert_not_called()
+    market.quote_many.assert_not_called()
+    market.facts_many.assert_not_called()
+    (m_short,) = svc.port_members(run1.run_id, "route", "other").items
+    assert m_short.evaluations[0].status == "not_matched"
+    assert [it.status for it in m_short.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
+    assert len(m_short.outputs) == 1  # 仅含 cheap 的输出，不含 expensive
+
+    # 2) 部分短路场景：s_short 短路，s_need 进入 expensive；expensive 仅请求 s_need 的数据，绝不请求 s_short
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_short, s_need), now, snapshot_id="snap-mixed"
+    )
+    run2 = svc.trigger(wid, "entry", rev, "mixed-short")
+    assert _finished(svc, run2.run_id).status == "succeeded"
+    assert [call.args[0] for call in market.history.call_args_list] == [s_need]
+    assert [call.args[0] for call in market.quote_many.call_args_list] == [(s_need,)]
+    assert [call.args[0] for call in market.facts_many.call_args_list] == [(s_need,)]
+    (m_hit,) = svc.port_members(run2.run_id, "route", "rule-1").items
+    (m_other,) = svc.port_members(run2.run_id, "route", "other").items
+    assert m_hit.subject == s_need
+    assert [it.status for it in m_hit.evaluations[0].condition.items] == ["matched", "matched"]
+    assert m_other.subject == s_short
+    assert [it.status for it in m_other.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
+    assert len(m_other.outputs) == 1
+
+    # 3) TRUE OR expensive 短路：s_need（cheap=20 >= 10 -> TRUE）不请求 expensive 数据
+    market.history.reset_mock()
+    market.quote_many.reset_mock()
+    market.facts_many.reset_mock()
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_need,), now, snapshot_id="snap-any-short"
+    )
+    config_any = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "析取短路",
+                ConditionGroup(
+                    "any",
+                    (
+                        FormulaCondition(use_cheap, {"out": Comparison("ge", 10)}, "all"),
+                        FormulaCondition(use_expensive, {"out": Comparison("ge", 10)}, "all"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    wid_any, rev_any = _ready(
+        svc,
+        Graph(
+            (_n("src", SourceNode("source", "niulai", "s")), _n("route", config_any)),
+            (Edge("e0", "src", "out", "route", "in", "data"),),
+        ),
+    )
+    run3 = svc.trigger(wid_any, "entry", rev_any, "any-short")
+    assert _finished(svc, run3.run_id).status == "succeeded"
+    market.history.assert_not_called()
+    market.quote_many.assert_not_called()
+    market.facts_many.assert_not_called()
+    (m_any,) = svc.port_members(run3.run_id, "route", "rule-1").items
+    assert [it.status for it in m_any.evaluations[0].condition.items] == ["matched", "not_evaluated"]
+
+
+def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(workflow_setup):
+    """
+    验证高优先级规则整体未知时立即隔离该成员并停止匹配低优先级规则（低优先级规则标记为 not_evaluated 且不拉取数据），
+    其余成员不受影响正常继续匹配；结果查询明确区分 not_evaluated、not_computable、not_matched 与 matched。
+    """
+    svc, _, sources, market, formulas, _, _, clock = workflow_setup
+    now = clock.now()
+    s_unknown = Security("SH", "600001")
+    s_rule2 = Security("SH", "600002")
+    s_other = Security("SZ", "000001")
+
+    use_r1 = FormulaUse("r1", ("out",), {}, USE.inputs)
+    use_r2 = FormulaUse("r2", ("out",), {}, USE.inputs)
+
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.side_effect = lambda d, u: (
+        Dependencies((), (), (), 0) if u.formula_id == "r1" else Dependencies((), ("last",), (), 0)
+    )
+
+    def evaluate(snap, inputs):
+        if snap.use.formula_id == "r1":
+            if inputs.subject == s_unknown:
+                raise Rejected(Problem("warmup_short", "历史窗口不足"))
+            return {"out": 5.0}
+        # r2 若对 s_unknown 求值也会返回 100 满足，但因 r1 未知必须停止评价
+        return {"out": 100.0 if inputs.subject in (s_unknown, s_rule2) else 1.0}
+
+    formulas.evaluate.side_effect = evaluate
+    market.quote_many.side_effect = lambda secs, deadline, *, fields=(): {
+        sec: Quote(
+            sec,
+            Stamp(f"q-{sec.code}", now, None, now.date(), "现价"),
+            Decimal(10),
+            None,
+            None,
+            None,
+            None,
+            None,
+            (),
+            (),
+            None,
+            high=None,
+            volume_shares=None,
+            amount=None,
+            low=None,
+            problems=(),
+        )
+        for sec in secs
+    }
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_unknown, s_rule2, s_other), now, snapshot_id="snap-multi-rule"
+    )
+    config = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "一档",
+                ConditionGroup("all", (FormulaCondition(use_r1, {"out": Comparison("ge", 20)}, "all"),)),
+            ),
+            RouteRule(
+                "rule-2",
+                "二档",
+                ConditionGroup("all", (FormulaCondition(use_r2, {"out": Comparison("ge", 10)}, "all"),)),
+            ),
+        ),
+    )
+    wid, rev = _ready(
+        svc,
+        Graph(
+            (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+            (Edge("e0", "src", "out", "route", "in", "data"),),
+        ),
+    )
+    run = svc.trigger(wid, "entry", rev, "high-priority-unknown")
+    assert _finished(svc, run.run_id).status == "partial"
+
+    # rule-2 的行情请求绝不包含已在 rule-1 未知停止的 s_unknown
+    assert [call.args[0] for call in market.quote_many.call_args_list] == [(s_rule2, s_other)]
+
+    assert svc.port_members(run.run_id, "route", "rule-1").items == ()
+    (m_r2,) = svc.port_members(run.run_id, "route", "rule-2").items
+    (m_other,) = svc.port_members(run.run_id, "route", "other").items
+    (m_unk,) = svc.port_members(run.run_id, "route", "rule-1", skipped=True).items
+
+    assert m_unk.subject == s_unknown and m_unk.problem.code == "warmup_short"
+    assert [(ev.port_id, ev.status) for ev in m_unk.evaluations] == [
+        ("rule-1", "not_computable"),
+        ("rule-2", "not_evaluated"),
+    ]
+    assert m_unk.evaluations[1].condition.items[0].status == "not_evaluated"
+
+    assert m_r2.subject == s_rule2
+    assert [(ev.port_id, ev.status) for ev in m_r2.evaluations] == [
+        ("rule-1", "not_matched"),
+        ("rule-2", "matched"),
+    ]
+
+    assert m_other.subject == s_other
+    assert [(ev.port_id, ev.status) for ev in m_other.evaluations] == [
+        ("rule-1", "not_matched"),
+        ("rule-2", "not_matched"),
+    ]
+
+
+def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow_setup):
+    """
+    验证多输出公式内部同样按输出顺序短路延迟拉取：甲明确为假且组合为 all 时，乙所需的历史与实时行情绝不被请求。
+    """
+    from factors import FormulaService
+
+    svc, db, sources, market, _, _, _, clock = workflow_setup
+    now = clock.now()
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    formulas.save_formula(
+        Definition(
+            "multi_lazy",
+            "延迟多输出",
+            "甲:1;乙:CONST(MA(C,60))+DYNAINFO(7);",
+            (),
+            (Output("甲", "number"), Output("乙", "number")),
+        )
+    )
+    use_m = FormulaUse("multi_lazy", ("甲", "乙"), {}, InputSpec("day", "none", False, 60))
+    config = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "多输出短路",
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(
+                            use_m,
+                            {"甲": Comparison("ge", 10), "乙": Comparison("ge", 0)},
+                            "all",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (SEC,), now, snapshot_id="snap-multi-lazy"
+    )
+    wid, rev = _ready(
+        svc,
+        Graph(
+            (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+            (Edge("e0", "src", "out", "route", "in", "data"),),
+        ),
+    )
+    run = svc.trigger(wid, "entry", rev, "multi-lazy-short")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    market.history.assert_not_called()
+    market.quote_many.assert_not_called()
+    market.quote.assert_not_called()
+    (member,) = svc.port_members(run.run_id, "route", "other").items
+    formula_eval = member.evaluations[0].condition.items[0]
+    assert formula_eval.status == "not_matched"
+    assert formula_eval.outputs == {"甲": "not_matched", "乙": "not_evaluated"}
+    assert list(member.outputs.values()) == [{"甲": 1.0}]
