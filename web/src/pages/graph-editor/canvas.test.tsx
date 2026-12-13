@@ -341,15 +341,16 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
   const height2 = Number.parseFloat(card.style.height);
   expect(height2).toBeGreaterThan(100);
 
-  // 每路展示序号、名称、摘要与独立接线点，兜底固定在底部
+  // 每路展示序号、名称与独立接线点，条件摘要收敛至悬停提示（data-rule-summary），兜底固定在底部
   const rows = [...card.querySelectorAll("[data-route-row]")].map((el) => el.getAttribute("data-route-row"));
   expect(rows).toEqual(["tier-20", "tier-10", "other"]);
   expect(screen.getByText("1")).toBeInTheDocument();
   expect(screen.getByText("2")).toBeInTheDocument();
   expect(screen.getByText("高收益")).toBeInTheDocument();
-  expect(screen.getByText("排序得分 ≥ 20")).toBeInTheDocument();
   expect(screen.getByText("次级档")).toBeInTheDocument();
-  expect(screen.getByText("排序得分 ≥ 10")).toBeInTheDocument();
+  expect(screen.queryByText("排序得分 ≥ 20")).not.toBeInTheDocument();
+  expect(card.querySelector("[data-route-row='tier-20']")?.getAttribute("data-rule-summary")).toBe("排序得分 ≥ 20");
+  expect(card.querySelector("[data-route-row='tier-10']")?.getAttribute("data-rule-summary")).toBe("排序得分 ≥ 10");
   expect(container.querySelector("[data-port-node='rt'][data-port-id='tier-20']")).toBeTruthy();
   expect(container.querySelector("[data-port-node='rt'][data-port-id='tier-10']")).toBeTruthy();
   expect(container.querySelector("[data-port-node='rt'][data-port-id='other']")).toBeTruthy();

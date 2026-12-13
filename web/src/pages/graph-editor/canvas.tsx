@@ -63,11 +63,11 @@ import {
 } from "@/lib/route-rules";
 import { cn } from "@/lib/utils";
 
-export const NODE_W = 180;
-export const ROUTE_NODE_W = 204;
-export const ROUTE_RUN_NODE_W = 244;
+export const NODE_W = 176;
+export const ROUTE_NODE_W = 192;
+export const ROUTE_RUN_NODE_W = 236;
 export const NODE_HEADER_H = 32;
-export const NODE_BODY_H = 38;
+export const NODE_BODY_H = 30;
 export const NODE_SHELL_PAD_B = 6;
 export const NODE_ROW_GAP = 4;
 export const NODE_H = NODE_HEADER_H + NODE_BODY_H + NODE_SHELL_PAD_B;
@@ -1440,6 +1440,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                         key={rule.port_id}
                         data-route-row={rule.port_id}
                         data-rule-index={idx}
+                        data-rule-summary={liveSummary}
                         data-zero-hit={isZeroHit ? "true" : undefined}
                         data-port-path-active={isPortPathActive ? "true" : undefined}
                         style={{ height: ROUTE_ROW_H }}
@@ -1467,7 +1468,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                           }
                         }}
                         className={cn(
-                          "flex flex-col justify-center rounded-[7px] bg-inset/75 pr-2 ring-1 ring-inset ring-border-soft/90 transition-colors",
+                          "flex items-center gap-1.5 rounded-[7px] bg-inset/75 pr-2 ring-1 ring-inset ring-border-soft/90 transition-colors",
                           onReorderRouteRules ? "pl-1.5" : "pl-2",
                           isPortPathActive && "bg-primary/[.10] ring-primary/35",
                           !isPortPathActive && isRowFocused && "bg-primary/[.06] ring-primary/25",
@@ -1476,116 +1477,115 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                           isDropHere && "ring-2 ring-primary/60",
                         )}
                       >
-                        <div className="flex items-center gap-1">
-                          {onReorderRouteRules && (
-                            <Tip content="拖动调整优先级">
-                              <span
-                                role="button"
-                                tabIndex={-1}
-                                draggable
-                                data-rule-drag-handle={rule.port_id}
-                                aria-label={`拖动调整规则「${rule.name}」顺序`}
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onDragStart={(e) => {
-                                  e.stopPropagation();
-                                  draggingRuleRef.current = { nodeId: n.node_id, fromIndex: idx };
-                                  e.dataTransfer?.setData("text/plain", rule.port_id);
-                                }}
-                                onDragEnd={() => {
-                                  draggingRuleRef.current = null;
-                                  setDropRuleTarget(null);
-                                }}
-                                className="grid size-3.5 flex-none cursor-grab place-items-center rounded text-faint hover:bg-card/80 hover:text-foreground active:cursor-grabbing"
-                              >
-                                <GripVertical className="size-3" />
-                              </span>
-                            </Tip>
-                          )}
-                          <span
-                            className={cn(
-                              "inline-flex size-[15px] flex-none items-center justify-center rounded-[4px] font-mono text-[9.5px] font-semibold tabular-nums",
-                              isPortPathActive
-                                ? "bg-primary text-primary-foreground"
-                                : isRowFocused
-                                  ? "bg-foreground/12 text-foreground"
-                                  : "bg-card text-muted-foreground ring-1 ring-inset ring-border-soft",
-                            )}
-                          >
-                            {idx + 1}
-                          </span>
-                          {isEditing ? (
-                            <input
-                              type="text"
-                              autoFocus
-                              aria-label="重命名规则"
-                              value={editingRule.draft}
+                        {onReorderRouteRules && (
+                          <Tip content="拖动调整优先级">
+                            <span
+                              role="button"
+                              tabIndex={-1}
+                              draggable
+                              data-rule-drag-handle={rule.port_id}
+                              aria-label={`拖动调整规则「${rule.name}」顺序`}
                               onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) =>
-                                setEditingRule({ ...editingRule, draft: e.target.value })
-                              }
-                              onBlur={() =>
-                                commitInlineRename(n.node_id, rule.port_id, editingRule.draft)
-                              }
-                              onKeyDown={(e) => {
+                              onDragStart={(e) => {
                                 e.stopPropagation();
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  commitInlineRename(n.node_id, rule.port_id, editingRule.draft);
-                                } else if (e.key === "Escape") {
-                                  e.preventDefault();
-                                  setEditingRule(null);
-                                }
+                                draggingRuleRef.current = { nodeId: n.node_id, fromIndex: idx };
+                                e.dataTransfer?.setData("text/plain", rule.port_id);
                               }}
-                              className="h-[18px] min-w-0 flex-1 rounded border border-primary bg-card px-1 text-[11px] font-medium text-foreground outline-none"
-                            />
-                          ) : (
-                            <Tip content={onRenameRouteRule ? `${rule.name}（双击重命名）` : rule.name.length > 10 ? rule.name : undefined}>
-                              <span
-                                onDoubleClick={(e) => {
-                                  if (!onRenameRouteRule) return;
-                                  e.stopPropagation();
-                                  setEditingRule({
-                                    nodeId: n.node_id,
-                                    portId: rule.port_id,
-                                    draft: rule.name,
-                                  });
-                                }}
-                                className="min-w-0 flex-1 truncate text-[11.5px] leading-[15px] font-medium text-foreground"
-                              >
-                                {rule.name}
-                              </span>
-                            </Tip>
-                          )}
-                          {portStat && (
-                            <span className="ml-auto flex flex-none items-center gap-1 font-mono text-[10px] tabular-nums">
-                              {!portStat.connected && (
-                                <span className="rounded bg-card px-1 text-[9px] text-faint">未连</span>
-                              )}
-                              <span
-                                className={cn(
-                                  "font-semibold",
-                                  isZeroHit ? "text-faint" : "text-foreground",
-                                )}
-                              >
-                                {portKnown ? portStat.total : "—"}
-                              </span>
-                              <span className="text-faint">
-                                {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
-                              </span>
+                              onDragEnd={() => {
+                                draggingRuleRef.current = null;
+                                setDropRuleTarget(null);
+                              }}
+                              className="grid size-4 flex-none cursor-grab place-items-center rounded text-faint hover:bg-card/80 hover:text-foreground active:cursor-grabbing"
+                            >
+                              <GripVertical className="size-3" />
                             </span>
+                          </Tip>
+                        )}
+                        <span
+                          className={cn(
+                            "inline-flex size-4 flex-none items-center justify-center rounded-[4px] font-mono text-[10px] font-semibold tabular-nums",
+                            isPortPathActive
+                              ? "bg-primary text-primary-foreground"
+                              : isRowFocused
+                                ? "bg-foreground/12 text-foreground"
+                                : "bg-card text-muted-foreground ring-1 ring-inset ring-border-soft",
                           )}
-                        </div>
-                        <Tip content={liveSummary.length > 16 ? liveSummary : undefined}>
-                          <span
-                            className={cn(
-                              "mt-px truncate text-[10px] leading-[13px] text-muted-foreground",
-                              onReorderRouteRules ? "pl-[18px]" : "pl-[19px]",
-                            )}
+                        >
+                          {idx + 1}
+                        </span>
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            autoFocus
+                            aria-label="重命名规则"
+                            value={editingRule.draft}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              setEditingRule({ ...editingRule, draft: e.target.value })
+                            }
+                            onBlur={() =>
+                              commitInlineRename(n.node_id, rule.port_id, editingRule.draft)
+                            }
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitInlineRename(n.node_id, rule.port_id, editingRule.draft);
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                setEditingRule(null);
+                              }
+                            }}
+                            className="h-5 min-w-0 flex-1 rounded border border-primary bg-card px-1 text-[11.5px] font-medium text-foreground outline-none"
+                          />
+                        ) : (
+                          <Tip
+                            content={
+                              <span className="flex flex-col gap-0.5">
+                                <span className="font-medium text-popover-foreground">
+                                  {onRenameRouteRule ? `${rule.name}（双击重命名）` : rule.name}
+                                </span>
+                                {liveSummary && (
+                                  <span className="text-muted-foreground">{liveSummary}</span>
+                                )}
+                              </span>
+                            }
                           >
-                            {liveSummary}
+                            <span
+                              onDoubleClick={(e) => {
+                                if (!onRenameRouteRule) return;
+                                e.stopPropagation();
+                                setEditingRule({
+                                  nodeId: n.node_id,
+                                  portId: rule.port_id,
+                                  draft: rule.name,
+                                });
+                              }}
+                              className="min-w-0 flex-1 truncate text-[12px] leading-none font-medium text-foreground"
+                            >
+                              {rule.name}
+                            </span>
+                          </Tip>
+                        )}
+                        {portStat && (
+                          <span className="ml-auto flex flex-none items-center gap-1 font-mono text-[10px] tabular-nums">
+                            {!portStat.connected && (
+                              <span className="rounded bg-card px-1 text-[9px] text-faint">未连</span>
+                            )}
+                            <span
+                              className={cn(
+                                "font-semibold",
+                                isZeroHit ? "text-faint" : "text-foreground",
+                              )}
+                            >
+                              {portKnown ? portStat.total : "—"}
+                            </span>
+                            <span className="text-faint">
+                              {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
+                            </span>
                           </span>
-                        </Tip>
+                        )}
                       </div>
                     );
                   })}

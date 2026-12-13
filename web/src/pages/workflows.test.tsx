@@ -2288,7 +2288,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     expect(el?.textContent).toContain("输入 4");
     return el!;
   });
-  expect(rtCard.textContent).toContain("原收盘公式");
+  expect(rtCard.querySelector("[data-route-row='r_high']")?.getAttribute("data-rule-summary")).toContain("原收盘公式");
   const emptyCard = container.querySelector("[data-canvas-node='rt_empty']") as HTMLElement;
   expect(emptyCard.textContent).toContain("输入 0");
   expect(emptyCard.textContent).not.toContain("NaN");
@@ -2571,10 +2571,10 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
 
   const { container } = render(<WorkflowsPage workflowId="wf-1" runId="run-old" />);
 
-  // 画布呈现原修订规则名、原优先级顺序及原冻结公式名称，不显示新修订或新修改公式名称
+  // 画布呈现原修订规则名、原优先级顺序及悬停原冻结公式名称，不显示新修订或新修改公式名称
   const rtCard = await waitFor(() => {
     const el = container.querySelector("[data-canvas-node='rt']") as HTMLElement | null;
-    expect(el?.textContent).toContain("原冻结公式");
+    expect(el?.querySelector("[data-route-row='r1']")?.getAttribute("data-rule-summary")).toContain("原冻结公式");
     return el!;
   });
   const rows = Array.from(rtCard.querySelectorAll("[data-rule-index]"));
@@ -2582,7 +2582,7 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
   expect(rtCard.textContent).toContain("原第一档");
   expect(rtCard.textContent).toContain("原第二档");
   expect(rtCard.textContent).not.toContain("新调序二档");
-  expect(rtCard.textContent).not.toContain("新修改公式");
+  expect(rtCard.querySelector("[data-route-row='r1']")?.getAttribute("data-rule-summary")).not.toContain("新修改公式");
 
   // 点击出口与成员后，追溯面板同样显示原冻结公式、原规则名、原顺序与原实测值
   fireEvent.pointerDown(rows[0]!, { button: 0, clientX: 280, clientY: 100 });

@@ -634,9 +634,9 @@ export function downstreamNodes(g: Pick<Graph, "nodes" | "edges">, startId: stri
 }
 
 const SNAP_GRID = 8;
-const PLACE_NODE_W = 180;
-const PLACE_ROUTE_W = 204;
-const PLACE_NODE_H = 76;
+const PLACE_NODE_W = 176;
+const PLACE_ROUTE_W = 192;
+const PLACE_NODE_H = 68;
 const snapCoord = (v: number) => Math.round(v / SNAP_GRID) * SNAP_GRID;
 
 /** 为新节点找一个不与现有节点重叠的落位坐标（按 8px 网格对齐）。 */
@@ -1637,7 +1637,7 @@ const LAYOUT_X0 = 248;
 const LAYOUT_Y0 = 48;
 const LAYOUT_COL_GAP = 224;
 const LAYOUT_ROUTE_COL_GAP = 248;
-const LAYOUT_ROW_GAP = 104;
+const LAYOUT_ROW_GAP = 96;
 const LAYOUT_COMPONENT_GAP = 32;
 const LAYOUT_GRID = 8;
 
@@ -1657,7 +1657,7 @@ function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
   const count = n.config.rules.length + (showOther ? 1 : 0) + (showInc ? 1 : 0);
   const cardH =
     32 +
-    n.config.rules.length * 38 +
+    n.config.rules.length * 30 +
     (showOther ? 24 : 0) +
     (showInc ? 24 : 0) +
     Math.max(0, count - 1) * 4 +
