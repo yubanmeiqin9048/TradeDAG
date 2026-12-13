@@ -61,6 +61,7 @@ class NodeExecution:
     problem: Problem | None = None
     total: int | None = None
     skipped_total: int | None = None
+    input_total: int = 0
 
 
 def _sync_ports(
@@ -250,6 +251,7 @@ class Round:
                                 status=outcome.status,
                                 total=total,
                                 skipped_total=skipped_total,
+                                input_total=outcome.input_total,
                                 problem=outcome.problem,
                                 ports=next_ports,
                             )
@@ -289,7 +291,14 @@ class Round:
                                     # 并强制保留 trade_restricted=True；上游已未知的成员仍保持未知不得借道放行。
                                     rows[nid, pid] = (
                                         tuple(
-                                            replace(m, problem=None, evaluations=(), trade_restricted=True)
+                                            replace(
+                                                m,
+                                                problem=None,
+                                                evaluations=(),
+                                                matched_port_id=None,
+                                                stop_reason=None,
+                                                trade_restricted=True,
+                                            )
                                             for m in delivery.delivered
                                         )
                                         + delivery.skipped
@@ -459,7 +468,14 @@ class Round:
             )
             status: Literal["succeeded", "partial", "not_computable"] = "partial" if routed.skipped else "succeeded"
             routed_total = sum(len(items) for items in routed.by_port.values())
-            return NodeExecution(status, deliveries, total=routed_total, skipped_total=len(routed.skipped))
+            input_total = routed_total + len(routed.incomputable)
+            return NodeExecution(
+                status,
+                deliveries,
+                total=routed_total,
+                skipped_total=len(routed.skipped),
+                input_total=input_total,
+            )
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
             return fetched
@@ -483,6 +499,20 @@ class Round:
             skipped = tuple(m for m in fetched if m.problem is not None)
             result = tuple(m for m in fetched if m.problem is None)
         self._check(e)
+        if isinstance(s.node.config, (SourceNode, PositionsNode)):
+            input_total = len(result) + len(skipped)
+        elif isinstance(s.node.config, SetNode):
+            input_total = len(
+                {
+                    m.subject
+                    for inp in s.inputs
+                    for m in rows[inp.source_node_id, inp.source_port_id]
+                    if m.problem is None
+                }
+            )
+        else:
+            inp = s.inputs[0]
+            input_total = sum(1 for m in rows[inp.source_node_id, inp.source_port_id] if m.problem is None)
         if skipped and not result and not isinstance(s.node.config, (SetNode, TakeNode)):
             status = "not_computable"
             problem = skipped[0].problem
@@ -490,7 +520,13 @@ class Round:
             status = "partial" if skipped else "succeeded"
             problem = None
         port_id = s.output_ports[0].port.port_id if s.output_ports else ""
-        return NodeExecution(status, (PortDelivery(port_id, result, skipped),), problem, skipped_total=len(skipped))
+        return NodeExecution(
+            status,
+            (PortDelivery(port_id, result, skipped),),
+            problem,
+            skipped_total=len(skipped),
+            input_total=input_total,
+        )
 
     def _execute(
         self, s: Step, rows: dict[tuple[str, str], tuple[Member, ...]], cache: CalculationCache, e: Evidence

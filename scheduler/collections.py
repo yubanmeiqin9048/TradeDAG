@@ -99,6 +99,8 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
                 source_ids=tuple(sorted({s for m in merged for s in m.source_ids})),
                 outputs={k: v for m in merged for k, v in m.outputs.items()},
                 evaluations=(),
+                matched_port_id=None,
+                stop_reason=None,
                 score=None,
                 rank=None,
                 sort_node_id=None,
@@ -386,7 +388,15 @@ def evaluate_rule(
         if cond_eval.status == "matched":
             lifted = any(flag and child.status == "matched" for flag, child in zip(flags, cond_eval.items, strict=True))
             restricted = m.trade_restricted and not lifted
-            passed.append(replace(m, evaluations=(*m.evaluations, rule_eval), trade_restricted=restricted))
+            passed.append(
+                replace(
+                    m,
+                    evaluations=(*m.evaluations, rule_eval),
+                    trade_restricted=restricted,
+                    matched_port_id=rule.port_id,
+                    stop_reason="matched_rule",
+                )
+            )
         elif cond_eval.status == "not_matched":
             if lifted_other is not None and any(
                 flag and child.status == "not_matched" for flag, child in zip(flags, cond_eval.items, strict=True)

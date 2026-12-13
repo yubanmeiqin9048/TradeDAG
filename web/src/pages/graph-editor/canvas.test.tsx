@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import type { Graph } from "@/lib/graph";
 
-import { Canvas } from "./canvas";
+import { Canvas, type Overlay } from "./canvas";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -562,4 +562,183 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
   fireEvent.pointerDown(otherPort, { button: 0, clientX: 320, clientY: 230 });
   fireEvent.pointerUp(subPort, { button: 0, clientX: 418, clientY: 248 });
   expect(onConnect).toHaveBeenLastCalledWith("rt", "other", "diff", "subtrahend");
+});
+
+it("运行画布展示条件分流输入数、各出口数量与占比、异常标识、零命中弱化可查、未连接统计、空输入安全比例及成员路径高亮", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  const onSelect = vi.fn();
+  const graph: Graph = {
+    nodes: [
+      { node_id: "src", x: 0, y: 120, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
+      {
+        node_id: "rt",
+        x: 240,
+        y: 60,
+        enabled: true,
+        config: {
+          kind: "route",
+          show_other: true,
+          show_incomputable: false,
+          rules: [
+            {
+              port_id: "r1",
+              name: "高档",
+              custom_name: true,
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null } }],
+              },
+            },
+            {
+              port_id: "r_zero",
+              name: "零命中档",
+              custom_name: true,
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 99 }, upper: null } }],
+              },
+            },
+            {
+              port_id: "r_unconn",
+              name: "未连档",
+              custom_name: true,
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null } }],
+              },
+            },
+          ],
+        },
+      },
+      {
+        node_id: "rt_empty",
+        x: 240,
+        y: 340,
+        enabled: true,
+        config: {
+          kind: "route",
+          show_other: true,
+          show_incomputable: false,
+          rules: [
+            {
+              port_id: "e1",
+              name: "空输入规则",
+              custom_name: true,
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 1 }, upper: null } }],
+              },
+            },
+          ],
+        },
+      },
+      { node_id: "t1", x: 540, y: 80, enabled: true, config: { kind: "take", count: 5 } },
+    ],
+    edges: [
+      { kind: "data", edge_id: "e-src-rt", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
+      { kind: "data", edge_id: "e-rt-t1", source_node_id: "rt", source_port_id: "r1", target_node_id: "t1", target_port_id: "in" },
+      { kind: "data", edge_id: "e-zero-empty", source_node_id: "rt", source_port_id: "r_zero", target_node_id: "rt_empty", target_port_id: "in" },
+    ],
+  };
+
+  const overlay = new Map<string, Overlay>([
+    ["src", { tone: "ok" as const, count: "候选 4", inputTotal: 4, known: true }],
+    [
+      "rt",
+      {
+        tone: "warn" as const,
+        count: "已分流 3",
+        inputTotal: 4,
+        known: true,
+        abnormal: true,
+        ports: {
+          r1: { portId: "r1", total: 1, skippedTotal: 1, status: "partial" as const, ratioPercent: 25, connected: true },
+          r_zero: { portId: "r_zero", total: 0, skippedTotal: 1, status: "partial" as const, ratioPercent: 0, connected: true },
+          r_unconn: { portId: "r_unconn", total: 1, skippedTotal: 1, status: "partial" as const, ratioPercent: 25, connected: false },
+          other: { portId: "other", total: 1, skippedTotal: 1, status: "partial" as const, ratioPercent: 25, connected: false },
+          incomputable: { portId: "incomputable", total: 1, skippedTotal: 0, status: "succeeded" as const, ratioPercent: 25, connected: false, abnormal: true },
+        },
+      },
+    ],
+    [
+      "rt_empty",
+      {
+        tone: "ok" as const,
+        count: "已分流 0",
+        inputTotal: 0,
+        known: true,
+        ports: {
+          e1: { portId: "e1", total: 0, skippedTotal: 0, status: "succeeded" as const, connected: false },
+          other: { portId: "other", total: 0, skippedTotal: 0, status: "succeeded" as const, connected: false },
+          incomputable: { portId: "incomputable", total: 0, skippedTotal: 0, status: "succeeded" as const, connected: false },
+        },
+      },
+    ],
+    ["t1", { tone: "ok" as const, count: "保留 1", inputTotal: 1, known: true }],
+  ]);
+
+  const highlight = {
+    nodeIds: new Set(["src", "rt", "t1"]),
+    portKeys: new Set(["src:out", "rt:r1"]),
+    edgeIds: new Set(["e-src-rt", "e-rt-t1"]),
+    label: "SH600001",
+  };
+
+  const { container } = render(
+    <Canvas
+      graph={graph}
+      kindName={(k) => (k === "route" ? "条件分流" : k)}
+      summary={() => ""}
+      selection={undefined}
+      overlay={overlay}
+      highlight={highlight}
+      onSelect={onSelect}
+    />,
+  );
+
+  // 1) 输入数、出口数量与占比、异常标识均可见，且 show_incomputable=false 时运行画布仍展示不可计算行
+  const rtCard = container.querySelector("[data-canvas-node='rt']") as HTMLElement;
+  expect(rtCard.textContent).toContain("输入 4");
+  expect(rtCard.querySelector("[data-abnormal-badge='true']")).not.toBeNull();
+  const r1Row = rtCard.querySelector("[data-route-row='r1']") as HTMLElement;
+  expect(r1Row.textContent).toContain("1");
+  expect(r1Row.textContent).toContain("25%");
+  const zeroRow = rtCard.querySelector("[data-route-row='r_zero']") as HTMLElement;
+  expect(zeroRow.getAttribute("data-zero-hit")).toBe("true");
+  expect(zeroRow.textContent).toContain("0");
+  expect(zeroRow.textContent).toContain("0%");
+  const unconnRow = rtCard.querySelector("[data-route-row='r_unconn']") as HTMLElement;
+  expect(unconnRow.textContent).toContain("未连");
+  expect(unconnRow.textContent).toContain("1");
+  expect(unconnRow.textContent).toContain("25%");
+  const incRow = rtCard.querySelector("[data-route-row='incomputable']") as HTMLElement;
+  expect(incRow).not.toBeNull();
+  expect(incRow.textContent).toContain("1");
+  expect(incRow.textContent).toContain("25%");
+
+  // 2) 零命中行与未连接行均支持点击下钻对应出口
+  fireEvent.pointerDown(zeroRow, { button: 0, clientX: 280, clientY: 160 });
+  fireEvent.pointerUp(zeroRow, { button: 0, clientX: 280, clientY: 160 });
+  expect(onSelect).toHaveBeenLastCalledWith({ node: "rt", portId: "r_zero" });
+
+  fireEvent.pointerDown(unconnRow, { button: 0, clientX: 280, clientY: 200 });
+  fireEvent.pointerUp(unconnRow, { button: 0, clientX: 280, clientY: 200 });
+  expect(onSelect).toHaveBeenLastCalledWith({ node: "rt", portId: "r_unconn" });
+
+  // 3) 空输入节点显示输入 0，绝不出现 NaN% 或 Infinity%
+  const emptyCard = container.querySelector("[data-canvas-node='rt_empty']") as HTMLElement;
+  expect(emptyCard.textContent).toContain("输入 0");
+  expect(emptyCard.textContent).not.toContain("NaN");
+  expect(emptyCard.textContent).not.toContain("Infinity");
+
+  // 4) 成员路径高亮：经过节点、出口与连线高亮，未经过节点与连线降权
+  expect(rtCard.getAttribute("data-path-active")).toBe("true");
+  expect(r1Row.getAttribute("data-port-path-active")).toBe("true");
+  expect(emptyCard.getAttribute("data-path-dimmed")).toBe("true");
+  expect(container.querySelector("[data-edge-id='e-rt-t1']")?.getAttribute("data-edge-path-active")).toBe("true");
+  expect(container.querySelector("[data-edge-id='e-zero-empty']")?.getAttribute("data-edge-path-dimmed")).toBe("true");
 });

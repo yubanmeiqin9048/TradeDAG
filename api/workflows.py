@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from api.forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
 from api.http import Key
-from contracts.common import EntryImpact, Page
+from contracts.common import EntryImpact, Page, PositionKey, Security
 from contracts.workflows import (
     BuyNode,
     ConditionGroup,
@@ -17,6 +17,7 @@ from contracts.workflows import (
     Graph,
     ManualSchedule,
     Member,
+    MemberTrace,
     NodeConfig,
     NodeResult,
     PortResult,
@@ -187,6 +188,22 @@ def get_run(service: WorkflowsDep, run_id: str) -> Run:
 @router.get("/runs/{run_id}/results", operation_id="node_results")
 def node_results(service: WorkflowsDep, run_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[NodeResult]:
     return service.results(run_id, offset, limit)
+
+
+@router.get("/runs/{run_id}/member-trace", operation_id="member_trace")
+def member_trace(
+    service: WorkflowsDep,
+    run_id: str,
+    market: Literal["SH", "SZ"],
+    code: str,
+    unit_id: str | None = None,
+) -> MemberTrace:
+    """
+    按原修订与持久化出口结果反查单个成员在该轮次中的实际流转路径、经过连线与逐节点判断树，不触发行情读取或历史重算。
+    """
+    sec = Security(market, code)
+    subject = PositionKey(unit_id, sec) if unit_id else sec
+    return service.member_trace(run_id, subject)
 
 
 @router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}", operation_id="port_result")

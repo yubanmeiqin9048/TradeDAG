@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from contracts.common import Problem, Rejected
+from contracts.common import PositionKey, Problem, Rejected, Subject
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import Member, NodeResult, PortResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
 
@@ -952,3 +952,47 @@ class WorkflowStore:
             (result_id, port_id, kind, limit, offset),
         )
         return tuple(_load(Member, row[0]) for row in rows), total
+
+    def list_run_member_entries(
+        self,
+        tx: ReadTx,
+        run_id: str,
+        subject: Subject,
+    ) -> tuple[tuple[str, str, str, MemberKind, Member], ...]:
+        """
+        按轮次与成员主体直接读取该成员在全部节点/出口上的持久化记录，不触发外部数据读取。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :param subject: 证券或持仓主体身份。
+        :return: `(node_id, result_id, port_id, kind, member)` 持久化记录元组。
+        """
+        conn = _read_conn(tx)
+        if isinstance(subject, PositionKey):
+            rows = conn.execute(
+                "SELECT r.node, m.result, m.port, m.kind, m.data "
+                "FROM wf_members m JOIN wf_results r ON r.id = m.result "
+                "WHERE r.run=? "
+                "AND json_extract(m.data, '$.subject.security.market')=? "
+                "AND json_extract(m.data, '$.subject.security.code')=? "
+                "AND json_extract(m.data, '$.subject.unit_id')=? "
+                "ORDER BY r.rowid, m.rowid",
+                (run_id, subject.security.market, subject.security.code, subject.unit_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT r.node, m.result, m.port, m.kind, m.data "
+                "FROM wf_members m JOIN wf_results r ON r.id = m.result "
+                "WHERE r.run=? "
+                "AND json_extract(m.data, '$.subject.market')=? "
+                "AND json_extract(m.data, '$.subject.code')=? "
+                "ORDER BY r.rowid, m.rowid",
+                (run_id, subject.market, subject.code),
+            ).fetchall()
+        found: list[tuple[str, str, str, MemberKind, Member]] = []
+        for node_id, result_id, port_id, kind, raw in rows:
+            member = _load(Member, raw)
+            if member.subject == subject:
+                member_kind: MemberKind = "skipped" if kind == "skipped" else "delivered"
+                found.append((str(node_id), str(result_id), str(port_id), member_kind, member))
+        return tuple(found)
