@@ -14,13 +14,38 @@ from contracts.common import PositionKey, Problem, Rejected, Subject
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import Member, NodeResult, PortResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
 
-type MemberKind = Literal["delivered", "skipped"]
-
 from ._codec import canonical_json as _dump
 from ._codec import load_json as _load
 from .change_tracking import ChangeRule
 from .schema import SchemaComponent
 from .tx import _read_conn, _write_conn
+
+type MemberKind = Literal["delivered", "skipped"]
+
+
+@dataclass(frozen=True)
+class PortMemberBatch:
+    """
+    单次节点发布中某个输出端口及类别对应的一批待持久化成员。
+    """
+
+    port_id: str
+    kind: MemberKind
+    members: tuple[Member, ...]
+
+
+@dataclass(frozen=True)
+class RunMemberEntry:
+    """
+    轮次内单个成员在指定节点与出口上的持久化记录，用于无重算路径追溯回放。
+    """
+
+    node_id: str
+    result_id: str
+    port_id: str
+    kind: MemberKind
+    member: Member
+
 
 _WORKFLOW_SUMMARY_DATA = (
     "json_set(w.data, '$.authorized', json(CASE WHEN "
@@ -906,17 +931,17 @@ class WorkflowStore:
         self,
         tx: WriteTx,
         result: NodeResult,
-        member_batches: tuple[tuple[str, MemberKind, tuple[Member, ...]], ...] = (),
+        member_batches: tuple[PortMemberBatch, ...] = (),
     ) -> None:
         """
         在单次写事务内原子写入节点的全部出口成员、全部出口结果及节点结果；任一步骤异常均随事务整体回滚。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param result: 节点最新状态与全部输出端口结果。
-        :param member_batches: `(port_id, kind, members)` 成员批次元组。
+        :param member_batches: 按输出端口与类别分组的待持久化成员批次元组。
         """
-        for port_id, kind, members in member_batches:
-            self.insert_members(tx, result.result_id, members, port_id=port_id, kind=kind)
+        for batch in member_batches:
+            self.insert_members(tx, result.result_id, batch.members, port_id=batch.port_id, kind=batch.kind)
         self.update_result(tx, result)
 
     def list_members_page(
@@ -958,14 +983,14 @@ class WorkflowStore:
         tx: ReadTx,
         run_id: str,
         subject: Subject,
-    ) -> tuple[tuple[str, str, str, MemberKind, Member], ...]:
+    ) -> tuple[RunMemberEntry, ...]:
         """
         按轮次与成员主体直接读取该成员在全部节点/出口上的持久化记录，不触发外部数据读取。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param run_id: 轮次标识。
         :param subject: 证券或持仓主体身份。
-        :return: `(node_id, result_id, port_id, kind, member)` 持久化记录元组。
+        :return: 成员持久化记录元组。
         """
         conn = _read_conn(tx)
         if isinstance(subject, PositionKey):
@@ -989,10 +1014,10 @@ class WorkflowStore:
                 "ORDER BY r.rowid, m.rowid",
                 (run_id, subject.market, subject.code),
             ).fetchall()
-        found: list[tuple[str, str, str, MemberKind, Member]] = []
+        found: list[RunMemberEntry] = []
         for node_id, result_id, port_id, kind, raw in rows:
             member = _load(Member, raw)
             if member.subject == subject:
                 member_kind: MemberKind = "skipped" if kind == "skipped" else "delivered"
-                found.append((str(node_id), str(result_id), str(port_id), member_kind, member))
+                found.append(RunMemberEntry(str(node_id), str(result_id), str(port_id), member_kind, member))
         return tuple(found)

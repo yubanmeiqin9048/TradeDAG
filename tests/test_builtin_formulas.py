@@ -29,8 +29,7 @@ from factors.builtin_formulas import BUILTIN_FORMULAS
 from factors.engine import evaluate, matches
 from factors.service import FormulaService
 from factors.validation import dependencies, select, validate_definition
-from scheduler.calculation import Evidence, calculate_route
-from scheduler.collections import evaluate_rule
+from scheduler.calculation import Evidence, RoundCache, calculate_route
 from scheduler.commands import WorkflowCommands
 from scheduler.store import dump
 from storage.database import WorkbenchDatabase
@@ -113,12 +112,35 @@ def test_cross_signal_looks_back_within_selected_bars(key, output, close):
 def _conditions(
     snapshot: FormulaSnapshot, inputs: FormulaInputs, conditions: tuple[Condition, ...]
 ) -> tuple[bool, ...]:
-    member = Member(inputs.subject, (), {snapshot.snapshot_id: evaluate(snapshot, inputs)}, (), None, None, None, None)
+    service = Mock(spec=WorkflowCommands, clock=Mock(), formulas=Mock(), market=Mock(), ledger=Mock(), uow=Mock())
+    service.clock.now.return_value = NOW
+    service.formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
+    service.formulas.evaluate.side_effect = evaluate
+    service.formulas.matches.side_effect = matches
+    service.market.cached_name.return_value = None
+    service.market.history.side_effect = lambda sec, spec, as_of, dl: inputs.history
+    service.market.quote_many.side_effect = lambda secs, dl, *, fields: {sec: inputs.current for sec in secs}
+    service.market.facts_many.side_effect = lambda secs, dl, *, fields: {sec: inputs.facts for sec in secs}
+    service.uow.read.return_value.__enter__ = Mock(return_value=None)
+    service.uow.read.return_value.__exit__ = Mock(return_value=False)
+    service.ledger.context.side_effect = lambda tx, sub, day, last, *, need_held_days: inputs.position
+
+    member = Member(inputs.subject, (), {}, (), None, None, None, None)
     results: list[bool] = []
     for cond in conditions:
-        rule = RouteRule("rule-1", "满足", ConditionGroup("all", (cond,)))
-        passed, _ = evaluate_rule(rule, (member,), {dump(snapshot.use): snapshot}, {})
-        results.append(bool(passed))
+        config = RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", (cond,))),))
+        routed = calculate_route(
+            service,
+            "route",
+            config,
+            (member,),
+            {dump(snapshot.use): snapshot},
+            RoundCache(),
+            Evidence(NOW + timedelta(minutes=1)),
+            60,
+            lambda: None,
+        )
+        results.append(bool(routed.by_port["rule-1"]))
     return tuple(results)
 
 
@@ -434,7 +456,7 @@ def test_board_workflow_filter_returns_checks_without_storing_outputs():
         "route",
         (RouteRule("rule-1", "满足", ConditionGroup("all", (FormulaCondition(snapshot.use, {}, "all"),))),),
     )
-    cache = {}
+    cache = RoundCache()
     for _ in range(2):
         evidence = Evidence(NOW + timedelta(minutes=1))
         routed = calculate_route(
@@ -522,7 +544,7 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
     )
     evidence = Evidence(NOW + timedelta(minutes=1))
     routed = calculate_route(
-        service, "node", config, (member,), {dump(snapshot.use): snapshot}, {}, evidence, 5, lambda: None
+        service, "node", config, (member,), {dump(snapshot.use): snapshot}, RoundCache(), evidence, 5, lambda: None
     )
     assert routed.skipped == () and routed.by_port["other"] == ()
     (result_member,) = routed.by_port["rule-1"]
