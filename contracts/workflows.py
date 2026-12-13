@@ -204,7 +204,7 @@ class CompareCondition:
 
 
 type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
-type ConditionNode = Annotated[FormulaCondition | CompareCondition | "ConditionGroup", Field(discriminator="kind")]
+type ConditionNode = Annotated[FormulaCondition | CompareCondition | ConditionGroup, Field(discriminator="kind")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -726,6 +726,10 @@ class ConditionEvaluation:
     output_measurements: Annotated[
         dict[str, ComparisonMeasurement],
         Field(description="多输出公式各已求值输出的两侧实测值快照；被短路输出不记录"),
+    ] = field(default_factory=dict)
+    output_problems: Annotated[
+        dict[str, Problem],
+        Field(description="按输出名保留各不可计算原因，即使其他输出已决定组合结果"),
     ] = field(default_factory=dict)
 
 

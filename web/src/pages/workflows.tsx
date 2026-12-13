@@ -1899,6 +1899,9 @@ function ConditionEvalTree({
                   <Badge tone={EVAL_STATUS_TONE[outStatus]} className="h-4 px-1 text-[9.5px]">
                     {EVAL_STATUS_LABEL[outStatus]}
                   </Badge>
+                  {outStatus === "not_computable" && evalNode?.output_problems?.[out]?.message && (
+                    <span className="text-warn-fg">{evalNode.output_problems[out].message}</span>
+                  )}
                   {meas && <span className="font-mono text-foreground">实测 {meas}</span>}
                 </div>
               );
@@ -2132,50 +2135,8 @@ function sameUse(a: FormulaUse, b: FormulaUse): boolean {
   );
 }
 
-function resolveOperandValue(
-  op: NumericOperand,
-  member: Member,
-  snaps?: FormulaSnapshot[],
-): number | undefined {
-  if (op.kind === "constant") return op.value;
-  if (op.kind === "scalar") {
-    const v = op.value === "rank" ? member.rank : member.score;
-    return v == null ? undefined : v;
-  }
-  const snap = snaps?.find((sn) => sameUse(sn.use, op.use));
-  if (!snap) return undefined;
-  const v = member.outputs[snap.snapshot_id]?.[op.output];
-  return typeof v === "number" ? v : undefined;
-}
-
-function compareValue(
-  c: Comparison,
-  value: number,
-  member: Member,
-  snaps?: FormulaSnapshot[],
-): boolean | undefined {
-  const right = resolveOperandValue(c.threshold, member, snaps);
-  if (right === undefined) return undefined;
-  switch (c.operator) {
-    case "eq":
-      return value === right;
-    case "ne":
-      return value !== right;
-    case "gt":
-      return value > right;
-    case "ge":
-      return value >= right;
-    case "lt":
-      return value < right;
-    case "le":
-      return value <= right;
-    case "between": {
-      if (c.upper == null) return undefined;
-      const upper = resolveOperandValue(c.upper, member, snaps);
-      if (upper === undefined) return undefined;
-      return value >= right && value <= upper;
-    }
-  }
+function evaluationLeaves(item: ConditionEvaluation): ConditionEvaluation[] {
+  return item.kind === "group" ? item.items.flatMap(evaluationLeaves) : [item];
 }
 
 /** 成员展开区顶部的节点配置/选择条件说明条目。 */
@@ -3622,16 +3583,16 @@ function Members({
     return sn?.definition.outputs.find((o) => o.name === output)?.kind === "signal";
   };
   const activeLeafConditions = activeRouteRule ? collectLeafConditions(activeRouteRule.condition) : [];
-  const outputComparison = (id: string, output: string): Comparison | undefined => {
+  const outputComparison = (id: string, output: string) => {
     if (!activeRouteRule) return undefined;
     const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
-    for (const cond of activeLeafConditions) {
-      if (cond.kind === "formula" && sameUse(cond.use, sn.use)) {
-        return cond.comparisons[output];
+    for (const [index, cond] of activeLeafConditions.entries()) {
+      if (cond.kind === "formula" && sameUse(cond.use, sn.use) && cond.comparisons[output]) {
+        return { comparison: cond.comparisons[output], index };
       }
       if (cond.kind === "compare" && cond.left.kind === "formula" && cond.left.output === output && sameUse(cond.left.use, sn.use)) {
-        return cond.comparison;
+        return { comparison: cond.comparison, index };
       }
     }
     return undefined;
@@ -3880,7 +3841,7 @@ function Members({
                   </th>
                 )}
                 {outputs.map((o) => {
-                  const cmp = outputComparison(o.id, o.name);
+                  const cmp = outputComparison(o.id, o.name)?.comparison;
                   const sortMeta = outputSortMeta(o.id, o.name);
                   const hint = cmp ? comparisonLabel(cmp, snaps.data) : sortMeta;
                   const label = colName(o.id, o.name);
@@ -3907,6 +3868,8 @@ function Members({
               {list.map((m, i) => {
                 const mKey = subjectKey(m.subject);
                 const isTraced = selectedSubjectKey === mKey;
+                const ruleEval = m.evaluations.find((evaluation) => evaluation.port_id === activeRouteRule?.port_id);
+                const leaves = ruleEval ? evaluationLeaves(ruleEval.condition) : [];
                 return (
                 <tr
                   key={i}
@@ -4015,16 +3978,17 @@ function Members({
                   {outputs.map((o) => {
                     const v = m.outputs[o.id]?.[o.name];
                     const signal = isSignalOutput(o.id, o.name);
-                    const cmp = outputComparison(o.id, o.name);
-                    const matched =
-                      cmp && typeof v === "number" ? compareValue(cmp, v, m, snaps.data) : undefined;
+                    const reference = outputComparison(o.id, o.name);
+                    const leaf = reference && leaves[reference.index];
+                    const status = leaf?.kind === "formula" ? leaf.outputs?.[o.name] : leaf?.status;
+                    const matched = status === "matched" ? true : status === "not_matched" ? false : undefined;
                     const isBoolSignal = signal && typeof v === "number";
                     const text = isBoolSignal ? (v !== 0 ? "是" : "否") : num(v);
                     const tip =
                       v == null
                         ? undefined
-                        : cmp && matched !== undefined
-                          ? `${v}（${comparisonLabel(cmp, snaps.data)}：${matched ? "满足" : "不满足"}）`
+                        : reference && status
+                          ? `${v}（${comparisonLabel(reference.comparison, snaps.data)}：${EVAL_STATUS_LABEL[status]}）`
                           : String(v);
                     return (
                       <td
@@ -4038,7 +4002,7 @@ function Members({
                         <Tip content={tip}>
                           {isBoolSignal ? (
                             <Badge
-                              tone={matched === false ? "fail" : v !== 0 ? "ok" : "mute"}
+                              tone={matched === false ? "fail" : reference && !matched ? "mute" : v !== 0 ? "ok" : "mute"}
                               className={cn(
                                 "font-sans",
                                 matched !== false && v === 0 && "border-border-soft/60 bg-transparent font-normal text-faint",

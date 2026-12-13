@@ -91,6 +91,44 @@ function excludeBoardFilter(): NodeConfig {
 }
 
 describe("工作流连线优化 optimizeGraphWiring", () => {
+  it("同一输出的更严阈值不能提前跳过中间的行情请求", () => {
+    const threshold = (value: number) => ({ operator: "gt" as const, threshold: constantOperand(value), upper: null });
+    const original = routeNode([
+      formulaCond("signal", "值", threshold(0)),
+      formulaCond("history", "均线", threshold(1)),
+      formulaCond("signal", "值", threshold(5)),
+    ]);
+    const graph: Graph = {
+      ...blankGraph(),
+      nodes: [node("src", defaultConfig("source")), node("route", original)],
+      edges: [edge("src", "route")],
+    };
+    expect(optimizeGraphWiring(graph).graph.nodes.find((item) => item.node_id === "route")?.config).toEqual(original);
+  });
+
+  it("保留短路判断的条件顺序和多输出顺序", () => {
+    const comparison = { operator: "ge" as const, threshold: constantOperand(1), upper: null };
+    const cheap = formulaCond("false", "信号", comparison);
+    const costly = formulaCond("history", "均线", comparison);
+    const multi = (outputs: string[]): FormulaCondition => ({
+      ...cheap,
+      use: { ...cheap.use, formula_id: "multi", outputs },
+      comparisons: { 信号: comparison, 均线: comparison },
+    });
+    const graph: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("src", { kind: "source", plugin_id: "source", strategy_id: "s" }),
+        node("first", routeNode([cheap, costly])),
+        node("second", routeNode([costly, cheap])),
+        node("third", routeNode([multi(["信号", "均线"])])),
+        node("fourth", routeNode([multi(["均线", "信号"])])),
+      ],
+      edges: ["first", "second", "third", "fourth"].map((id) => edge("src", id)),
+    };
+    expect(optimizeGraphWiring(graph).graph.nodes.map((item) => item.config)).toEqual(graph.nodes.map((item) => item.config));
+  });
+
   it("平铺的 5 条双因子阿尔法变体自动压缩为最优 4 筛选树，且保留各自加权排序尾巴与幂等性", () => {
     const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
     const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-5), upper: null }, 10);
