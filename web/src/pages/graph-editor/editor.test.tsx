@@ -942,3 +942,196 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   );
   expect(reopened.container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']")).not.toBeNull();
 });
+
+it("页面可将同一条件分流的两个出口连到同一并集与差集并支持嵌套分流，保存重开后连线完整保留", async () => {
+  vi.spyOn(api, "formulas").mockResolvedValue({
+    items: [
+      {
+        formula_id: "f-ma",
+        name: "均线",
+        text: "值:MA(C,5);",
+        parameters: [],
+        outputs: [{ name: "值", kind: "number" }],
+        archived: false,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "strategies").mockResolvedValue([
+    {
+      plugin_id: "niulai",
+      plugin_name: "Niulai",
+      available: true,
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一" }],
+    },
+  ]);
+  vi.spyOn(api, "units").mockResolvedValue({
+    items: [
+      {
+        unit_id: "u1",
+        config: { name: "主单元", max_holdings: 10, allocation: "equal_batch" },
+        archived: false,
+        cash: "100000",
+        reserved_cash: "0",
+        occupied_holding_quota: 0,
+        blockers: [],
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  let savedRevision: Revision | undefined;
+  const saveSpy = vi.spyOn(api, "saveRevision").mockImplementation(async (wid, body) => {
+    savedRevision = {
+      workflow_id: wid,
+      revision_id: "rev-nested-2",
+      graph: structuredClone(body.graph) as unknown as Revision["graph"],
+    };
+    return { ...savedRevision, affected_entries: [] };
+  });
+
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "route", name: "条件分流", input_types: ["candidate", "position"], ports: [] },
+    { kind: "set", name: "集合运算", input_types: ["candidate", "position"], ports: [] },
+  ];
+
+  const makeRule = (port_id: string, name: string, threshold: number) => ({
+    port_id,
+    name,
+    custom_name: false,
+    condition: {
+      kind: "group" as const,
+      combine: "all" as const,
+      items: [
+        {
+          kind: "formula" as const,
+          use: {
+            formula_id: "f-ma",
+            outputs: ["值"],
+            parameters: {},
+            inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
+          },
+          comparisons: { 值: { operator: "ge" as const, threshold, upper: null } },
+          combine: "all" as const,
+        },
+      ],
+    },
+  });
+
+  const baseRev: Revision = {
+    workflow_id: WF.workflow_id,
+    revision_id: "rev-nested-1",
+    graph: {
+      nodes: [
+        {
+          node_id: "n-trg",
+          x: 40,
+          y: 120,
+          enabled: true,
+          config: {
+            kind: "trigger",
+            name: "盘中",
+            schedule: { mode: "manual" },
+            run_seconds: 300,
+            result_seconds: 60,
+            plan_seconds: 60,
+          },
+        },
+        { node_id: "n-src", x: 240, y: 120, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
+        {
+          node_id: "n-r1",
+          x: 460,
+          y: 100,
+          enabled: true,
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [makeRule("tier-20", "高档", 20), makeRule("tier-10", "中档", 10)],
+          },
+        },
+        {
+          node_id: "n-r2",
+          x: 740,
+          y: 20,
+          enabled: true,
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [makeRule("sub-hit", "细分", 30)],
+          },
+        },
+        { node_id: "n-union", x: 740, y: 140, enabled: true, config: { kind: "set", operation: "union" } },
+        { node_id: "n-diff", x: 740, y: 260, enabled: true, config: { kind: "set", operation: "difference" } },
+      ],
+      edges: [
+        { kind: "start", edge_id: "e-0", source_node_id: "n-trg", source_port_id: "start", target_node_id: "n-src", target_port_id: "start" },
+        { kind: "data", edge_id: "e-1", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-r1", target_port_id: "in" },
+      ],
+    },
+  };
+
+  const { container, unmount } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={baseRev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  const wire = (srcNode: string, srcPort: string, tgtNode: string, tgtPort: string) => {
+    const outDot = container.querySelector(`[data-port-node='${srcNode}'][data-port-id='${srcPort}']`) as HTMLElement;
+    const inDot = container.querySelector(`[data-port-node='${tgtNode}'][data-port-id='${tgtPort}']`) as HTMLElement;
+    expect(outDot).not.toBeNull();
+    expect(inDot).not.toBeNull();
+    fireEvent.pointerDown(outDot, { button: 0, clientX: 660, clientY: 160 });
+    fireEvent.pointerUp(inDot, { button: 0, clientX: 740, clientY: 160 });
+  };
+
+  // 1. 同一 n-r1 的 tier-20 与 tier-10 分别接入同一并集 n-union
+  wire("n-r1", "tier-20", "n-union", "in");
+  wire("n-r1", "tier-10", "n-union", "in");
+  // 2. 同一 n-r1 的 tier-20 与 tier-10 分别接入同一差集 n-diff 的 minuend 与 subtrahend
+  wire("n-r1", "tier-20", "n-diff", "minuend");
+  wire("n-r1", "tier-10", "n-diff", "subtrahend");
+  // 3. 出口扇出：n-r1.tier-20 再接入嵌套分流 n-r2
+  wire("n-r1", "tier-20", "n-r2", "in");
+  expect(screen.getByText(/6 节点 · 7 连线/)).toBeInTheDocument();
+
+  // 4. 保存修订
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  expect(savedRevision?.graph.edges).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ source_node_id: "n-r1", source_port_id: "tier-20", target_node_id: "n-union", target_port_id: "in" }),
+      expect.objectContaining({ source_node_id: "n-r1", source_port_id: "tier-10", target_node_id: "n-union", target_port_id: "in" }),
+      expect.objectContaining({ source_node_id: "n-r1", source_port_id: "tier-20", target_node_id: "n-diff", target_port_id: "minuend" }),
+      expect.objectContaining({ source_node_id: "n-r1", source_port_id: "tier-10", target_node_id: "n-diff", target_port_id: "subtrahend" }),
+      expect.objectContaining({ source_node_id: "n-r1", source_port_id: "tier-20", target_node_id: "n-r2", target_port_id: "in" }),
+    ]),
+  );
+
+  // 5. 重开编辑器，核对所有多端口连线与独立曲线完整保留
+  unmount();
+  const reopened = render(
+    <TooltipProvider>
+      <GraphEditor
+        wf={{ ...WF, revision_id: "rev-nested-2" }}
+        revision={savedRevision!}
+        nodeTypes={types}
+        onSaved={() => {}}
+        onClose={() => {}}
+      />
+    </TooltipProvider>,
+  );
+  expect(reopened.getByText(/6 节点 · 7 连线/)).toBeInTheDocument();
+  const renderedEdges = [...reopened.container.querySelectorAll("[data-edge-id]")];
+  expect(renderedEdges).toHaveLength(7);
+  const diffPaths = renderedEdges
+    .filter((el) => el.getAttribute("data-target-node") === "n-diff")
+    .map((el) => el.querySelector("path")?.getAttribute("d"));
+  expect(diffPaths).toHaveLength(2);
+  expect(new Set(diffPaths).size).toBe(2);
+});

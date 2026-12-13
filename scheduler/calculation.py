@@ -59,6 +59,8 @@ class RouteCalculation:
 
     by_port: dict[str, tuple[Member, ...]]
     skipped: tuple[Member, ...]
+    incomputable: tuple[Member, ...] = ()
+    upstream_skipped: tuple[Member, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -836,10 +838,13 @@ def calculate_route(
     routed: dict[str, list[Member]] = {rule.port_id: [] for rule in config.rules}
     routed[ROUTE_OTHER_PORT_ID] = []
     skipped_list: list[Member] = []
+    incomputable_list: list[Member] = []
+    upstream_list: list[Member] = []
     for m in rows:
         sub = m.subject
         if sub in upstream_skipped:
             skipped_list.append(upstream_skipped[sub])
+            upstream_list.append(upstream_skipped[sub])
         elif sub in node_skip_problem:
             final_m = replace(
                 latest_member[sub],
@@ -848,6 +853,7 @@ def calculate_route(
                 name=evaluator.resolve_name(latest_member[sub]),
             )
             skipped_list.append(final_m)
+            incomputable_list.append(final_m)
         else:
             port_id = assigned_port[sub]
             cur = latest_member[sub]
@@ -869,6 +875,8 @@ def calculate_route(
     return RouteCalculation(
         by_port={port_id: tuple(members) for port_id, members in routed.items()},
         skipped=tuple(skipped_list),
+        incomputable=tuple(incomputable_list),
+        upstream_skipped=tuple(upstream_list),
     )
 
 

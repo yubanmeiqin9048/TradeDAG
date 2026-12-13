@@ -955,6 +955,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             return (
               <g
                 key={e.edge_id}
+                data-edge-id={e.edge_id}
+                data-source-node={e.source_node_id}
+                data-source-port={e.source_port_id}
+                data-target-node={e.target_node_id}
+                data-target-port={e.target_port_id}
                 className={onConnect ? "pointer-events-auto cursor-pointer" : undefined}
                 onPointerDown={(ev) => {
                   if (spaceDown || ev.button === 1) return;
