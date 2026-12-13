@@ -15,6 +15,28 @@ from .formulas import FormulaUse
 from .runtime import ReadTx
 
 type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
+type PortDirection = Literal["in", "out"]
+type PortDataType = Literal["candidate", "position"]
+
+
+@dataclass(frozen=True)
+class PortDescriptor:
+    """
+    工作流节点输入或输出端口的统一身份契约；固定端口与动态端口共用此声明。
+    端口身份由 port_id 唯一确定，不依赖显示名、画布位置或优先级。
+    """
+
+    port_id: Annotated[str, Field(description="节点内稳定的端口身份，不随显示名、位置或优先级变化")]
+    direction: Annotated[PortDirection, Field(description="端口方向：输入或输出")]
+    edge_kind: Annotated[Literal["start", "data"], Field(description="端口承载启动连线或数据连线")]
+    label: Annotated[str, Field(description="面向用户的端口展示名称，不承担身份")]
+    data_types: Annotated[
+        tuple[PortDataType, ...],
+        Field(description="端口允许承载的集合类型；启动端口为空"),
+    ] = ()
+    min_edges: Annotated[int, Field(ge=0, description="合法保存所需的最小连线数")] = 0
+    max_edges: Annotated[int | None, Field(ge=1, description="允许连接的最大连线数；为空表示不限")] = None
+    dynamic: Annotated[bool, Field(description="是否为随节点配置动态增删的端口")] = False
 
 
 @dataclass(frozen=True)
@@ -145,15 +167,15 @@ class FilterNode:
     combine: Literal["all", "any"]
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class SetNode:
     """
-    集合运算；差集明确主输入节点。
+    集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。
     """
 
     kind: Literal["set"]
-    operation: Literal["union", "intersection", "difference"]
-    primary_node_id: str | None
+    operation: Annotated[Literal["union", "intersection", "difference"], Field(description="并集、交集或差集")]
 
 
 @dataclass(frozen=True)
@@ -240,6 +262,49 @@ type NodeConfig = (
     TriggerNode | SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
 )
 
+_BOTH_DATA_TYPES: tuple[PortDataType, ...] = ("candidate", "position")
+
+
+def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
+    """
+    返回指定节点配置声明的全部输入与输出端口。
+    固定端口与后续动态端口共用同一 PortDescriptor 契约，端口在节点内以 port_id 唯一标识。
+
+    :param config: 节点配置对象。
+    :return: 按输入在前、输出在后的稳定声明顺序返回的端口元组。
+    """
+    if isinstance(config, TriggerNode):
+        return (PortDescriptor("start", "out", "start", "启动", (), min_edges=1, max_edges=None),)
+    if isinstance(config, SourceNode):
+        return (
+            PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
+            PortDescriptor("out", "out", "data", "候选输出", ("candidate",), min_edges=0, max_edges=None),
+        )
+    if isinstance(config, PositionsNode):
+        return (
+            PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
+            PortDescriptor("out", "out", "data", "持仓输出", ("position",), min_edges=0, max_edges=None),
+        )
+    if isinstance(config, SetNode):
+        if config.operation == "difference":
+            return (
+                PortDescriptor("minuend", "in", "data", "被减数", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
+                PortDescriptor("subtrahend", "in", "data", "减数", _BOTH_DATA_TYPES, min_edges=1, max_edges=None),
+                PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+            )
+        return (
+            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=2, max_edges=None),
+            PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+        )
+    if isinstance(config, (FilterNode, SortNode, TakeNode)):
+        return (
+            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
+            PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+        )
+    if isinstance(config, BuyNode):
+        return (PortDescriptor("in", "in", "data", "候选输入", ("candidate",), min_edges=1, max_edges=1),)
+    return (PortDescriptor("in", "in", "data", "持仓输入", ("position",), min_edges=1, max_edges=1),)
+
 
 @dataclass(frozen=True)
 class Node:
@@ -254,15 +319,18 @@ class Node:
     config: NodeConfig
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class Edge:
     """
-    有向依赖边，两端均为本图节点标识。
+    有向依赖边，两端均明确本图节点与稳定端口身份。
     """
 
-    edge_id: str
-    source_node_id: str
-    target_node_id: str
+    edge_id: Annotated[str, Field(description="连线稳定标识")]
+    source_node_id: Annotated[str, Field(description="起点节点标识")]
+    source_port_id: Annotated[str, Field(description="起点输出端口稳定身份")]
+    target_node_id: Annotated[str, Field(description="终点节点标识")]
+    target_port_id: Annotated[str, Field(description="终点输入端口稳定身份")]
     kind: Annotated[Literal["start", "data"], Field(description="启动连线或数据依赖")]
 
 

@@ -37,13 +37,48 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
-import { connectionKind, isTerminal, type Graph, type NodeKind } from "@/lib/graph";
+import {
+  canConnectPorts,
+  defaultInputPort,
+  findPort,
+  inputPorts,
+  outputPorts,
+  type DraftNode,
+  type Graph,
+  type NodeKind,
+} from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export const NODE_W = 172;
 export const NODE_H = 56;
 export const NODE_DRAG_MIME = "application/x-tradedag-node-kind";
+
+/** 计算节点卡片高度：单端口节点保持 56px，多输入/多输出节点按端口数量动态展开。 */
+export function nodeHeight(n: Pick<DraftNode, "config">): number {
+  const maxPorts = Math.max(inputPorts(n.config).length, outputPorts(n.config).length);
+  return maxPorts > 1 ? Math.max(NODE_H, maxPorts * 26 + 20) : NODE_H;
+}
+
+function portOffsetY(index: number, count: number, height: number): number {
+  if (count <= 1) return height / 2;
+  return (height / (count + 1)) * (index + 1);
+}
+
+function portPoint(
+  node: DraftNode,
+  portId: string,
+  fallbackDirection: "in" | "out",
+): { x: number; y: number } {
+  const port = findPort(node.config, portId);
+  const direction = port?.direction ?? fallbackDirection;
+  const list = direction === "in" ? inputPorts(node.config) : outputPorts(node.config);
+  const idx = port ? list.findIndex((p) => p.port_id === port.port_id) : -1;
+  const h = nodeHeight(node);
+  const y = node.y + (idx >= 0 ? portOffsetY(idx, list.length, h) : h / 2);
+  const x = direction === "in" ? node.x - 2 : node.x + NODE_W;
+  return { x, y };
+}
 
 const GRID = 8;
 /** 适应窗口时在图包围盒四周留的边距（px），容纳节点上方的结果徽标与右侧快捷按钮。 */
@@ -172,11 +207,25 @@ export interface CanvasProps {
   onMove?: (id: string, x: number, y: number) => void;
   /** 多选节点整体移动回调；未提供时逐个回退到 onMove。 */
   onMoveNodes?: (moves: Array<{ id: string; x: number; y: number }>) => void;
-  onConnect?: (source: string, target: string) => void;
+  onConnect?: (
+    sourceNodeId: string,
+    sourcePortId: string,
+    targetNodeId: string,
+    targetPortId: string,
+  ) => void;
   /** 从端口拖线到空白处松手，用于就地弹出兼容节点选择器。 */
-  onDropLink?: (sourceId: string, worldPos: { x: number; y: number }, screenPos: { x: number; y: number }) => void;
+  onDropLink?: (
+    sourceId: string,
+    worldPos: { x: number; y: number },
+    screenPos: { x: number; y: number },
+    sourcePortId?: string,
+  ) => void;
   /** 点击节点右侧「+」按钮，快捷追加下游节点。 */
-  onQuickAddFrom?: (sourceId: string, screenPos: { x: number; y: number }) => void;
+  onQuickAddFrom?: (
+    sourceId: string,
+    screenPos: { x: number; y: number },
+    sourcePortId?: string,
+  ) => void;
   /** 空白处双击，在指针处就地弹出快捷添加浮层。 */
   onQuickAddAt?: (worldPos: { x: number; y: number }, screenPos: { x: number; y: number }) => void;
   /** 从左侧节点面板拖入画布并松手。 */
@@ -236,6 +285,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   }>();
   const [link, setLink] = useState<{
     from: string;
+    fromPort: string;
+    fromDir: "in" | "out";
     x: number;
     y: number;
     cx: number;
@@ -317,7 +368,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
     const boxW = Math.max(...xs) + NODE_W - minX;
-    const boxH = Math.max(...ys) + NODE_H - minY;
+    const boxH = Math.max(...list.map((n) => n.y + nodeHeight(n))) - minY;
     const ratio = Math.min(vw / (boxW + 2 * MARGIN), vh / (boxH + 2 * MARGIN));
     const z = Math.min(1, Math.max(MIN_ZOOM, Math.floor(ratio * 100) / 100));
     const x = Math.round((vw - boxW * z) / 2 - minX * z);
@@ -337,7 +388,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     const z = Math.max(cameraRef.current.zoom, 0.85);
     const next: Camera = {
       x: Math.round(vw / 2 - (target.x + NODE_W / 2) * z),
-      y: Math.round(vh / 2 - (target.y + NODE_H / 2) * z),
+      y: Math.round(vh / 2 - (target.y + nodeHeight(target) / 2) * z),
       zoom: z,
     };
     manualZoom.current = true;
@@ -558,7 +609,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             (n) =>
               n.x + NODE_W >= minX &&
               n.x <= maxX &&
-              n.y + NODE_H >= minY &&
+              n.y + nodeHeight(n) >= minY &&
               n.y <= maxY,
           )
           .map((n) => n.node_id);
@@ -579,9 +630,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       if ("node" in press.target) toggleNodeSelect(press.target.node, press.shiftKey);
       else onSelect?.(press.target);
     }
-    if (link && link.moved && onDropLink && e) {
+    if (link && link.moved && link.fromDir === "out" && onDropLink && e) {
       const world = clientToWorld(e.clientX, e.clientY);
-      onDropLink(link.from, world, { x: e.clientX, y: e.clientY });
+      onDropLink(link.from, world, { x: e.clientX, y: e.clientY }, link.fromPort);
     }
     setDrag(undefined);
     setPress(undefined);
@@ -801,7 +852,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               isNodeSelected(selection, e.target_node_id);
             const bad = flagged?.has(e.edge_id);
             const startEdge = e.kind === "start";
-            const d = curve(a.x + NODE_W, a.y + NODE_H / 2, b.x - 2, b.y + NODE_H / 2);
+            const p1 = portPoint(a, e.source_port_id, "out");
+            const p2 = portPoint(b, e.target_port_id, "in");
+            const d = curve(p1.x, p1.y, p2.x, p2.y);
             const marker = bad
               ? "url(#edge-arrow-bad)"
               : on || bothSelected
@@ -853,9 +906,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             (() => {
               const a = byId.get(link.from);
               if (!a) return null;
+              const startPt = portPoint(a, link.fromPort, link.fromDir);
               return (
                 <path
-                  d={curve(a.x + NODE_W, a.y + NODE_H / 2, link.x, link.y)}
+                  d={curve(startPt.x, startPt.y, link.x, link.y)}
                   fill="none"
                   strokeWidth={2}
                   strokeDasharray="4 3"
@@ -880,23 +934,26 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 
         {nodes.map((n) => {
           const kind = n.config.kind;
+          const ins = inputPorts(n.config);
+          const outs = outputPorts(n.config);
+          const h = nodeHeight(n);
           const on = isNodeSelected(selection, n.node_id);
           const bad = flagged?.has(n.node_id);
           const res = overlay?.get(n.node_id);
           const muted = res?.quiet ?? (res?.tone === "mute" && !res.count && !res.label);
           const linkTargetValid = Boolean(
             link &&
-              link.from !== n.node_id &&
-              byId.get(link.from) &&
-              connectionKind(byId.get(link.from)!.config.kind, kind),
+              link.fromDir === "out" &&
+              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id).ok),
           );
           return (
             <div
               key={n.node_id}
               data-canvas-node={n.node_id}
-              style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}
+              style={{ left: n.x, top: n.y, width: NODE_W, height: h }}
               className={cn(
                 "group/node pointer-events-auto absolute flex touch-none items-center gap-2.5 rounded-xl border bg-card pr-3 pl-3 shadow-node transition-[border-color,box-shadow] select-none",
+                ins.length > 1 && "pl-2",
                 onSelect && !spaceDown && "cursor-pointer hover:border-input hover:shadow-node-hover",
                 canMove && !spaceDown && "cursor-grab active:cursor-grabbing",
                 spaceDown && "cursor-grab",
@@ -968,13 +1025,66 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               onPointerUp={(e) => {
                 if (link && link.from !== n.node_id) {
                   e.stopPropagation();
-                  onConnect?.(link.from, n.node_id);
+                  const sourceNode = byId.get(link.from);
+                  const sourcePort = sourceNode ? findPort(sourceNode.config, link.fromPort) : undefined;
+                  const targetPort =
+                    (sourcePort && defaultInputPort(graph, n, sourcePort)) ?? ins[0];
+                  onConnect?.(link.from, link.fromPort, n.node_id, targetPort?.port_id ?? "");
                   setLink(undefined);
                 }
               }}
             >
-              {kind !== "trigger" && (
-                <span className="absolute top-1/2 -left-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
+              {ins.map((port, idx) => {
+                const topPx = portOffsetY(idx, ins.length, h);
+                const validDrop = Boolean(
+                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id).ok,
+                );
+                return (
+                  <span
+                    key={port.port_id}
+                    data-port-node={n.node_id}
+                    data-port-id={port.port_id}
+                    data-port-direction="in"
+                    aria-label={`输入端口 ${port.label}`}
+                    style={{ top: topPx }}
+                    className={cn(
+                      "absolute -left-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card transition-transform",
+                      onConnect && "cursor-crosshair before:absolute before:-inset-2 before:content-[''] hover:scale-150 hover:border-primary hover:bg-primary",
+                      validDrop && "scale-125 border-primary bg-primary",
+                    )}
+                    onPointerDown={(e) => {
+                      if (!onConnect || spaceDown || (e.button && e.button !== 0)) return;
+                      e.stopPropagation();
+                      pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+                      const p = clientToWorld(e.clientX, e.clientY);
+                      setLink({
+                        from: n.node_id,
+                        fromPort: port.port_id,
+                        fromDir: "in",
+                        x: p.x,
+                        y: p.y,
+                        cx: e.clientX,
+                        cy: e.clientY,
+                        moved: false,
+                      });
+                    }}
+                    onPointerUp={(e) => {
+                      if (!link) return;
+                      e.stopPropagation();
+                      onConnect?.(link.from, link.fromPort, n.node_id, port.port_id);
+                      setLink(undefined);
+                    }}
+                  />
+                );
+              })}
+              {ins.length > 1 && (
+                <span className="flex flex-none flex-col justify-around self-stretch py-1 text-[10px] leading-none text-muted-foreground">
+                  {ins.map((port) => (
+                    <span key={port.port_id} className="whitespace-nowrap">
+                      {port.label}
+                    </span>
+                  ))}
+                </span>
               )}
               <KindIcon kind={kind} />
               <span className="flex min-w-0 flex-col gap-0.5">
@@ -1025,31 +1135,69 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   </span>
                 </Tip>
               )}
-              {!onConnect && !isTerminal(kind) && (
-                <span className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
-              )}
-              {onConnect && !isTerminal(kind) && (
+              {!onConnect &&
+                outs.map((port, idx) => (
+                  <span
+                    key={port.port_id}
+                    data-port-node={n.node_id}
+                    data-port-id={port.port_id}
+                    data-port-direction="out"
+                    style={{ top: portOffsetY(idx, outs.length, h) }}
+                    className="absolute -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card"
+                  />
+                ))}
+              {onConnect && outs.length > 0 && (
                 <>
-                  <Tip content={kind === "trigger" ? "拖到来源/持仓连线，或拖到空白处直接建节点" : "拖到下游节点连线，或拖到空白处直接建节点"}>
-                    <span
-                      aria-label={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}
-                      className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-input bg-card transition-transform before:absolute before:-inset-2 before:content-[''] hover:scale-150 hover:border-primary hover:bg-primary"
-                      onPointerDown={(e) => {
-                        if (spaceDown || (e.button && e.button !== 0)) return;
-                        e.stopPropagation();
-                        pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
-                        const p = clientToWorld(e.clientX, e.clientY);
-                        setLink({
-                          from: n.node_id,
-                          x: p.x,
-                          y: p.y,
-                          cx: e.clientX,
-                          cy: e.clientY,
-                          moved: false,
-                        });
-                      }}
-                    />
-                  </Tip>
+                  {outs.map((port, idx) => {
+                    const topPx = portOffsetY(idx, outs.length, h);
+                    const ariaLabel =
+                      outs.length === 1
+                        ? port.edge_kind === "start"
+                          ? "拖到来源或持仓建立启动连线"
+                          : "拖到下游节点建立数据连线"
+                        : `输出端口 ${port.label}`;
+                    return (
+                      <Tip
+                        key={port.port_id}
+                        content={
+                          port.edge_kind === "start"
+                            ? "拖到来源/持仓连线，或拖到空白处直接建节点"
+                            : `从「${port.label}」拖到下游端口连线，或拖到空白处直接建节点`
+                        }
+                      >
+                        <span
+                          data-port-node={n.node_id}
+                          data-port-id={port.port_id}
+                          data-port-direction="out"
+                          aria-label={ariaLabel}
+                          style={{ top: topPx }}
+                          className="absolute -right-[5px] size-2.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-input bg-card transition-transform before:absolute before:-inset-2 before:content-[''] hover:scale-150 hover:border-primary hover:bg-primary"
+                          onPointerDown={(e) => {
+                            if (spaceDown || (e.button && e.button !== 0)) return;
+                            e.stopPropagation();
+                            pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+                            const p = clientToWorld(e.clientX, e.clientY);
+                            setLink({
+                              from: n.node_id,
+                              fromPort: port.port_id,
+                              fromDir: "out",
+                              x: p.x,
+                              y: p.y,
+                              cx: e.clientX,
+                              cy: e.clientY,
+                              moved: false,
+                            });
+                          }}
+                          onPointerUp={(e) => {
+                            if (!link) return;
+                            e.stopPropagation();
+                            onConnect?.(link.from, link.fromPort, n.node_id, port.port_id);
+                            setLink(undefined);
+                          }}
+                        />
+                      </Tip>
+                    );
+                  })}
                   {onQuickAddFrom && !link && (
                     <Tip content="在右侧快捷追加下游节点">
                       <button
@@ -1063,7 +1211,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                         onClick={(e) => {
                           e.stopPropagation();
                           const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                          onQuickAddFrom(n.node_id, { x: rect.right + 6, y: rect.top + rect.height / 2 });
+                          onQuickAddFrom(
+                            n.node_id,
+                            { x: rect.right + 6, y: rect.top + rect.height / 2 },
+                            outs[0]!.port_id,
+                          );
                         }}
                       >
                         <Plus className="size-3" />
@@ -1212,7 +1364,7 @@ function Minimap({
   const minX = Math.min(viewLeft, ...nodes.map((n) => n.x)) - pad;
   const minY = Math.min(viewTop, ...nodes.map((n) => n.y)) - pad;
   const maxX = Math.max(viewRight, ...nodes.map((n) => n.x + NODE_W)) + pad;
-  const maxY = Math.max(viewBottom, ...nodes.map((n) => n.y + NODE_H)) + pad;
+  const maxY = Math.max(viewBottom, ...nodes.map((n) => n.y + nodeHeight(n))) + pad;
   const spanW = Math.max(1, maxX - minX);
   const spanH = Math.max(1, maxY - minY);
   const scale = Math.min(MINIMAP_W / spanW, MINIMAP_H / spanH);
@@ -1265,9 +1417,9 @@ function Minimap({
             <line
               key={e.edge_id}
               x1={toMiniX(a.x + NODE_W)}
-              y1={toMiniY(a.y + NODE_H / 2)}
+              y1={toMiniY(a.y + nodeHeight(a) / 2)}
               x2={toMiniX(b.x)}
-              y2={toMiniY(b.y + NODE_H / 2)}
+              y2={toMiniY(b.y + nodeHeight(b) / 2)}
               className="stroke-muted-foreground/45"
               strokeWidth={1}
             />

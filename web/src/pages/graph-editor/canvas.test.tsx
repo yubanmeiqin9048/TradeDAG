@@ -157,7 +157,16 @@ it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线�
       { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
       { node_id: "b", x: 240, y: 0, enabled: true, config: { kind: "take", count: 2 } },
     ],
-    edges: [{ kind: "data", edge_id: "e1", source_node_id: "a", target_node_id: "b" }],
+    edges: [
+      {
+        kind: "data",
+        edge_id: "e1",
+        source_node_id: "a",
+        source_port_id: "out",
+        target_node_id: "b",
+        target_port_id: "in",
+      },
+    ],
   } as unknown as Graph;
 
   const onSelect = vi.fn();
@@ -213,4 +222,49 @@ it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线�
   expect(screen.queryByLabelText("画布小地图")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "显示小地图" }));
   expect(screen.getByLabelText("画布小地图")).toBeInTheDocument();
+});
+
+it("差集节点渲染被减数与减数独立输入端口，并按具体端口提交连线", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (cb(0), 0));
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+
+  const g: Graph = {
+    nodes: [
+      { node_id: "src-a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "a" } },
+      { node_id: "src-b", x: 0, y: 120, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "b" } },
+      { node_id: "diff", x: 260, y: 40, enabled: true, config: { kind: "set", operation: "difference" } },
+    ],
+    edges: [],
+  };
+  const onConnect = vi.fn();
+  const { container } = render(
+    <Canvas
+      graph={g}
+      kindName={(k) => (k === "set" ? "集合运算" : k)}
+      summary={() => ""}
+      selection={undefined}
+      onConnect={onConnect}
+    />,
+  );
+
+  const srcAOut = container.querySelector("[data-port-node='src-a'][data-port-id='out']") as HTMLElement;
+  const srcBOut = container.querySelector("[data-port-node='src-b'][data-port-id='out']") as HTMLElement;
+  const minuendPort = container.querySelector("[data-port-node='diff'][data-port-id='minuend']") as HTMLElement;
+  const subtrahendPort = container.querySelector("[data-port-node='diff'][data-port-id='subtrahend']") as HTMLElement;
+  expect(srcAOut).toBeTruthy();
+  expect(minuendPort).toBeTruthy();
+  expect(subtrahendPort).toBeTruthy();
+  expect(screen.getByText("被减数")).toBeInTheDocument();
+  expect(screen.getByText("减数")).toBeInTheDocument();
+
+  // 先接减数，再接被减数，回调精确传递源/目标端口身份。
+  fireEvent.pointerDown(srcBOut, { button: 0, clientX: 170, clientY: 140 });
+  fireEvent.pointerUp(subtrahendPort, { button: 0, clientX: 260, clientY: 88 });
+  expect(onConnect).toHaveBeenLastCalledWith("src-b", "out", "diff", "subtrahend");
+
+  fireEvent.pointerDown(srcAOut, { button: 0, clientX: 170, clientY: 28 });
+  fireEvent.pointerUp(minuendPort, { button: 0, clientX: 260, clientY: 64 });
+  expect(onConnect).toHaveBeenLastCalledWith("src-a", "out", "diff", "minuend");
 });

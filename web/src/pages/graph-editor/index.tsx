@@ -51,10 +51,14 @@ import { shortId } from "@/lib/format";
 import {
   autoLayoutGraph,
   blankGraph,
+  canConnectPorts,
   cloneSubgraph,
   connectionKind,
   defaultConfig,
+  defaultInputPort,
+  defaultOutputPort,
   downstreamNodes,
+  findPort,
   isStart,
   isTerminal,
   newId,
@@ -166,6 +170,7 @@ export function GraphEditor({
     screenY: number;
     worldPos?: { x: number; y: number };
     sourceId?: string;
+    sourcePortId?: string;
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuEvent | null>(null);
   const [checked, setChecked] = useState<string>();
@@ -285,7 +290,7 @@ export function GraphEditor({
   const createNodeAt = (
     kind: NodeKind,
     pos: { x: number; y: number },
-    opts?: { connectFrom?: string; avoidOverlap?: boolean },
+    opts?: { connectFrom?: string; sourcePortId?: string; avoidOverlap?: boolean },
   ) => {
     const current = graphRef.current;
     const coord = opts?.avoidOverlap === false ? pos : placeNewNode(current.nodes, pos);
@@ -299,13 +304,18 @@ export function GraphEditor({
     const nextEdges = [...current.edges];
     if (opts?.connectFrom) {
       const source = current.nodes.find((n) => n.node_id === opts.connectFrom);
-      const edgeKind = source && connectionKind(source.config.kind, kind);
-      if (edgeKind) {
+      const sourcePort = source
+        ? (opts.sourcePortId ? findPort(source.config, opts.sourcePortId) : defaultOutputPort(source.config))
+        : undefined;
+      const targetPort = sourcePort ? defaultInputPort(current, node, sourcePort) : undefined;
+      if (source && sourcePort && targetPort) {
         nextEdges.push({
-          kind: edgeKind,
+          kind: sourcePort.edge_kind,
           edge_id: newId("e"),
           source_node_id: opts.connectFrom,
+          source_port_id: sourcePort.port_id,
           target_node_id: node.node_id,
+          target_port_id: targetPort.port_id,
         });
       }
     }
@@ -478,22 +488,65 @@ export function GraphEditor({
     setGraph({ ...current, nodes: nextNodes });
   };
 
-  const connect = (a: string, b: string) => {
-    if (a === b || graph.edges.some((e) => e.source_node_id === a && e.target_node_id === b)) return;
-    const source = graph.nodes.find((n) => n.node_id === a);
-    const target = graph.nodes.find((n) => n.node_id === b);
-    const kind = source && target && connectionKind(source.config.kind, target.config.kind);
-    if (!kind) return;
-    const edge = { kind, edge_id: newId("e"), source_node_id: a, target_node_id: b };
-    update({ ...graph, edges: [...graph.edges, edge] });
+  const connect = (
+    sourceNodeId: string,
+    sourcePortId: string,
+    targetNodeId: string,
+    targetPortId: string,
+  ) => {
+    const current = graphRef.current;
+    const verdict = canConnectPorts(current, sourceNodeId, sourcePortId, targetNodeId, targetPortId);
+    if (!verdict.ok) {
+      toast.error("无法建立连线", verdict.reason);
+      return;
+    }
+    const edge: Edge = {
+      kind: verdict.kind,
+      edge_id: newId("e"),
+      source_node_id: sourceNodeId,
+      source_port_id: sourcePortId,
+      target_node_id: targetNodeId,
+      target_port_id: targetPortId,
+    };
+    update({ ...current, edges: [...current.edges, edge] });
     setSel({ edge: edge.edge_id });
   };
 
-  const putNode = (id: string, patch: { config?: NodeConfig; enabled?: boolean }) =>
+  const putNode = (id: string, patch: { config?: NodeConfig; enabled?: boolean }) => {
+    const prev = graph.nodes.find((n) => n.node_id === id);
+    let nextEdges = graph.edges;
+    if (prev && prev.config.kind === "set" && patch.config?.kind === "set" && prev.config.operation !== patch.config.operation) {
+      const toDiff = patch.config.operation === "difference";
+      const fromDiff = prev.config.operation === "difference";
+      if (toDiff && !fromDiff) {
+        let assignedMinuend = false;
+        nextEdges = graph.edges.map((e) => {
+          if (e.target_node_id !== id || e.kind !== "data") return e;
+          const target_port_id = assignedMinuend ? "subtrahend" : "minuend";
+          assignedMinuend = true;
+          return { ...e, target_port_id };
+        });
+      } else if (!toDiff && fromDiff) {
+        const seen = new Set<string>();
+        nextEdges = [];
+        for (const e of graph.edges) {
+          if (e.target_node_id !== id || e.kind !== "data") {
+            nextEdges.push(e);
+            continue;
+          }
+          const key = `${e.source_node_id}\0${e.source_port_id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          nextEdges.push({ ...e, target_port_id: "in" });
+        }
+      }
+    }
     update({
       ...graph,
       nodes: graph.nodes.map((n) => (n.node_id === id ? { ...n, ...patch } : n)),
+      edges: nextEdges,
     });
+  };
 
   const removeSelected = () => {
     if (!sel) return;
@@ -878,19 +931,21 @@ export function GraphEditor({
             }}
             onMoveNodes={moveNodes}
             onConnect={connect}
-            onDropLink={(sourceId, worldPos, screenPos) => {
+            onDropLink={(sourceId, worldPos, screenPos, sourcePortId) => {
               setContextMenu(null);
               setQuickAdd({
                 sourceId,
+                sourcePortId,
                 worldPos,
                 screenX: screenPos.x,
                 screenY: screenPos.y,
               });
             }}
-            onQuickAddFrom={(sourceId, screenPos) => {
+            onQuickAddFrom={(sourceId, screenPos, sourcePortId) => {
               setContextMenu(null);
               setQuickAdd({
                 sourceId,
+                sourcePortId,
                 screenX: screenPos.x,
                 screenY: screenPos.y,
               });
@@ -1048,10 +1103,19 @@ export function GraphEditor({
                     catalog={catalog}
                     inputs={graph.edges
                       .filter((e) => e.target_node_id === node.node_id)
-                      .map((e) => ({
-                        id: e.source_node_id,
-                        label: label(e.source_node_id),
-                      }))}
+                      .map((e) => {
+                        const srcNode = graph.nodes.find((n) => n.node_id === e.source_node_id);
+                        const srcPort = srcNode ? findPort(srcNode.config, e.source_port_id) : undefined;
+                        const tgtPort = findPort(node.config, e.target_port_id);
+                        return {
+                          edgeId: e.edge_id,
+                          sourceNodeId: e.source_node_id,
+                          sourcePortId: e.source_port_id,
+                          targetPortId: e.target_port_id,
+                          label: srcPort ? `${label(e.source_node_id)} · ${srcPort.label}` : label(e.source_node_id),
+                          targetPortLabel: tgtPort?.label ?? e.target_port_id,
+                        };
+                      })}
                     onChange={(config) => putNode(node.node_id, { config })}
                   />
                 </div>
@@ -1071,11 +1135,29 @@ export function GraphEditor({
                   </button>
                 </div>
                 <div className="flex flex-col gap-3 px-4 py-3">
-                  <div className="flex flex-col gap-1 rounded-lg border border-border-soft bg-inset px-3 py-2 text-xs">
-                    <span className="truncate">{label(edge.source_node_id)}</span>
-                    <span className="text-2xs text-faint">↓</span>
-                    <span className="truncate">{label(edge.target_node_id)}</span>
-                  </div>
+                  {(() => {
+                    const srcNode = graph.nodes.find((n) => n.node_id === edge.source_node_id);
+                    const tgtNode = graph.nodes.find((n) => n.node_id === edge.target_node_id);
+                    const srcPort = srcNode ? findPort(srcNode.config, edge.source_port_id) : undefined;
+                    const tgtPort = tgtNode ? findPort(tgtNode.config, edge.target_port_id) : undefined;
+                    return (
+                      <div className="flex flex-col gap-1 rounded-lg border border-border-soft bg-inset px-3 py-2 text-xs">
+                        <span className="truncate">
+                          {label(edge.source_node_id)}
+                          <span className="ml-1.5 text-2xs text-muted-foreground">
+                            · {srcPort?.label ?? edge.source_port_id}
+                          </span>
+                        </span>
+                        <span className="text-2xs text-faint">↓</span>
+                        <span className="truncate">
+                          {label(edge.target_node_id)}
+                          <span className="ml-1.5 text-2xs text-muted-foreground">
+                            · {tgtPort?.label ?? edge.target_port_id}
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <Button size="sm" variant="danger" className="self-start" onClick={removeSelected}>
                     <Trash2 />
                     删除连线
@@ -1100,31 +1182,64 @@ export function GraphEditor({
           <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto px-5 py-2">
             {problem && (
               <li className="text-2xs text-fail-fg">
-                {conflict
-                  ? `预期修订 ${revId}，当前修订 ${problem.current_revision_id}。关闭编辑器载入最新修订后再改。`
-                  : `后端：${problem.message}`}
-                {problem.field && !conflict && <span className="ml-1.5 font-mono text-faint">{problem.field}</span>}
+                {conflict ? (
+                  `预期修订 ${revId}，当前修订 ${problem.current_revision_id}。关闭编辑器载入最新修订后再改。`
+                ) : (
+                  <button
+                    type="button"
+                    className={cn(
+                      "text-left text-2xs text-fail-fg",
+                      (problem.node_id || problem.edge_id) && "hover:underline",
+                    )}
+                    onClick={() => {
+                      if (problem.node_id) {
+                        setSel({ node: problem.node_id });
+                        canvasRef.current?.focusNode(problem.node_id);
+                      } else if (problem.edge_id) {
+                        setSel({ edge: problem.edge_id });
+                      }
+                    }}
+                  >
+                    后端：{problem.message}
+                    {problem.port_id && (
+                      <span className="ml-1.5 font-mono text-faint">端口 {problem.port_id}</span>
+                    )}
+                    {problem.field && <span className="ml-1.5 font-mono text-faint">{problem.field}</span>}
+                  </button>
+                )}
               </li>
             )}
-            {issues.map((i, k) => (
-              <li key={k}>
-                <button
-                  type="button"
-                  className={cn("text-left text-2xs text-fail-fg", (i.node_id || i.edge_id) && "hover:underline")}
-                  onClick={() => {
-                    if (i.node_id) {
-                      setSel({ node: i.node_id });
-                      canvasRef.current?.focusNode(i.node_id);
-                    } else if (i.edge_id) {
-                      setSel({ edge: i.edge_id });
-                    }
-                  }}
-                >
-                  {i.node_id ? `${label(i.node_id)}：` : i.edge_id ? "连线：" : ""}
-                  {i.message}
-                </button>
-              </li>
-            ))}
+            {issues.map((i, k) => {
+              const targetNode = i.node_id ? graph.nodes.find((n) => n.node_id === i.node_id) : undefined;
+              const targetPort =
+                targetNode && i.port_id ? findPort(targetNode.config, i.port_id) : undefined;
+              const prefix = i.node_id
+                ? targetPort
+                  ? `${label(i.node_id)} · ${targetPort.label}：`
+                  : `${label(i.node_id)}：`
+                : i.edge_id
+                  ? "连线："
+                  : "";
+              return (
+                <li key={k}>
+                  <button
+                    type="button"
+                    className={cn("text-left text-2xs text-fail-fg", (i.node_id || i.edge_id) && "hover:underline")}
+                    onClick={() => {
+                      if (i.node_id) {
+                        setSel({ node: i.node_id });
+                        canvasRef.current?.focusNode(i.node_id);
+                      } else if (i.edge_id) {
+                        setSel({ edge: i.edge_id });
+                      }
+                    }}
+                  >
+                    {prefix}
+                    {i.message}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -1154,7 +1269,11 @@ export function GraphEditor({
                   const kind = t.kind as NodeKind;
                   if (quickAdd.sourceId) {
                     const pos = quickAdd.worldPos ?? placeBranchChild(graphRef.current, quickAdd.sourceId);
-                    createNodeAt(kind, pos, { connectFrom: quickAdd.sourceId, avoidOverlap: false });
+                    createNodeAt(kind, pos, {
+                      connectFrom: quickAdd.sourceId,
+                      sourcePortId: quickAdd.sourcePortId,
+                      avoidOverlap: false,
+                    });
                   } else {
                     const pos = quickAdd.worldPos ?? canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
                     createNodeAt(kind, pos, { avoidOverlap: false });

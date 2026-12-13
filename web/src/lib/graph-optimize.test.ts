@@ -21,11 +21,19 @@ const node = (node_id: string, config: NodeConfig, enabled = true): DraftNode =>
   config,
 });
 
-const edge = (a: string, b: string, kind: "start" | "data" = "data"): Edge => ({
+const edge = (
+  a: string,
+  b: string,
+  kind: "start" | "data" = "data",
+  source_port_id = kind === "start" ? "start" : "out",
+  target_port_id = kind === "start" ? "start" : "in",
+): Edge => ({
   kind,
-  edge_id: `${a}>${b}`,
+  edge_id: `${a}:${source_port_id}>${b}:${target_port_id}`,
   source_node_id: a,
+  source_port_id,
   target_node_id: b,
+  target_port_id,
 });
 
 function formulaCond(formulaId: string, output: string, comparison: Comparison, n = 10): FormulaCondition {
@@ -319,7 +327,7 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
     expect(optimizeGraphWiring(cyclic).changed).toBe(false);
   });
 
-  it("合并上游筛选节点时同步维护差集节点的 primary_node_id", () => {
+  it("合并上游筛选节点时保留差集节点的 minuend 与 subtrahend 端口角色", () => {
     const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
     const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: 1.2, upper: null }, 5);
 
@@ -330,21 +338,26 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
         node("f1", { kind: "filter", combine: "all", conditions: [chg10] }),
         node("f2", { kind: "filter", combine: "all", conditions: [chg10] }),
         node("f3", { kind: "filter", combine: "all", conditions: [vol12] }),
-        node("diff", { kind: "set", operation: "difference", primary_node_id: "f2" }),
+        node("diff", { kind: "set", operation: "difference" }),
       ],
       edges: [
         edge("src", "f1"),
         edge("src", "f2"),
         edge("src", "f3"),
-        edge("f2", "diff"),
-        edge("f3", "diff"),
+        edge("f2", "diff", "data", "out", "minuend"),
+        edge("f3", "diff", "data", "out", "subtrahend"),
       ],
     };
 
     const res = optimizeGraphWiring(g);
     expect(res.changed).toBe(true);
     expect(validate(res.graph)).toEqual([]);
-    const diffNode = res.graph.nodes.find((n) => n.node_id === "diff")!;
-    expect(diffNode.config.kind === "set" && diffNode.config.primary_node_id).toBe("f1");
+    const diffEdges = res.graph.edges.filter((e) => e.target_node_id === "diff");
+    expect(diffEdges).toContainEqual(
+      expect.objectContaining({ source_node_id: "f1", source_port_id: "out", target_port_id: "minuend" }),
+    );
+    expect(diffEdges).toContainEqual(
+      expect.objectContaining({ source_node_id: "f3", source_port_id: "out", target_port_id: "subtrahend" }),
+    );
   });
 });

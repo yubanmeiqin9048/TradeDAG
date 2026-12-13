@@ -71,7 +71,7 @@ def _seed_run(uow, now: datetime, workflow_id: str, run_id: str) -> None:
             Node("e1", 0, 0, True, trigger),
             Node("src", 10, 0, True, SourceNode("source", "demo", "s1")),
         ),
-        edges=(Edge("edge-1", "e1", "src", "start"),),
+        edges=(Edge("edge-1", "e1", "start", "src", "start", "start"),),
     )
     rev_id = f"rev-{workflow_id}"
     with uow.write() as tx:

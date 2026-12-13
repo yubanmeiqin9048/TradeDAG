@@ -13,6 +13,7 @@ export type DraftNode = S["Node-Input"];
 export type NodeConfig = DraftNode["config"];
 export type NodeKind = NodeConfig["kind"];
 export type Edge = S["Edge"];
+export type PortDescriptor = S["PortDescriptor"];
 export type FormulaUse = S["FormulaUse-Input"];
 export type Comparison = S["Comparison"];
 export type FormulaCondition = S["FormulaCondition-Input"];
@@ -25,9 +26,17 @@ export interface Issue {
   node_id?: string;
   edge_id?: string;
   entry_id?: string;
+  port_id?: string;
 }
 
 type Context = "candidate" | "position";
+
+interface InputBinding {
+  edge_id: string;
+  source_node_id: string;
+  source_port_id: string;
+  target_port_id: string;
+}
 
 interface Step {
   context: Context;
@@ -107,7 +116,7 @@ export function defaultConfig(kind: NodeKind): NodeConfig {
         conditions: [emptyCondition()],
       };
     case "set":
-      return { kind, operation: "union", primary_node_id: null };
+      return { kind, operation: "union" };
     case "sort":
       return {
         kind,
@@ -131,26 +140,355 @@ export function isStart(kind: NodeKind): boolean {
   return kind === "source" || kind === "positions";
 }
 
-/** 批量删除节点及其关联连线，并清掉差集对它们的引用。 */
+const BOTH_DATA_TYPES: Array<"candidate" | "position"> = ["candidate", "position"];
+
+/**
+ * 返回指定节点配置声明的全部输入与输出端口。
+ * 固定端口与后续动态端口共用同一 PortDescriptor 契约，端口在节点内以 port_id 唯一标识。
+ */
+export function nodePorts(config: NodeConfig): PortDescriptor[] {
+  switch (config.kind) {
+    case "trigger":
+      return [
+        {
+          port_id: "start",
+          direction: "out",
+          edge_kind: "start",
+          label: "启动",
+          data_types: [],
+          min_edges: 1,
+          max_edges: null,
+          dynamic: false,
+        },
+      ];
+    case "source":
+      return [
+        {
+          port_id: "start",
+          direction: "in",
+          edge_kind: "start",
+          label: "启动",
+          data_types: [],
+          min_edges: 0,
+          max_edges: null,
+          dynamic: false,
+        },
+        {
+          port_id: "out",
+          direction: "out",
+          edge_kind: "data",
+          label: "候选输出",
+          data_types: ["candidate"],
+          min_edges: 0,
+          max_edges: null,
+          dynamic: false,
+        },
+      ];
+    case "positions":
+      return [
+        {
+          port_id: "start",
+          direction: "in",
+          edge_kind: "start",
+          label: "启动",
+          data_types: [],
+          min_edges: 0,
+          max_edges: null,
+          dynamic: false,
+        },
+        {
+          port_id: "out",
+          direction: "out",
+          edge_kind: "data",
+          label: "持仓输出",
+          data_types: ["position"],
+          min_edges: 0,
+          max_edges: null,
+          dynamic: false,
+        },
+      ];
+    case "set":
+      if (config.operation === "difference") {
+        return [
+          {
+            port_id: "minuend",
+            direction: "in",
+            edge_kind: "data",
+            label: "被减数",
+            data_types: [...BOTH_DATA_TYPES],
+            min_edges: 1,
+            max_edges: 1,
+            dynamic: false,
+          },
+          {
+            port_id: "subtrahend",
+            direction: "in",
+            edge_kind: "data",
+            label: "减数",
+            data_types: [...BOTH_DATA_TYPES],
+            min_edges: 1,
+            max_edges: null,
+            dynamic: false,
+          },
+          {
+            port_id: "out",
+            direction: "out",
+            edge_kind: "data",
+            label: "输出",
+            data_types: [...BOTH_DATA_TYPES],
+            min_edges: 0,
+            max_edges: null,
+            dynamic: false,
+          },
+        ];
+      }
+      return [
+        {
+          port_id: "in",
+          direction: "in",
+          edge_kind: "data",
+          label: "输入",
+          data_types: [...BOTH_DATA_TYPES],
+          min_edges: 2,
+          max_edges: null,
+          dynamic: false,
+        },
+        {
+          port_id: "out",
+          direction: "out",
+          edge_kind: "data",
+          label: "输出",
+          data_types: [...BOTH_DATA_TYPES],
+          min_edges: 0,
+          max_edges: null,
+          dynamic: false,
+        },
+      ];
+    case "filter":
+    case "sort":
+    case "take":
+      return [
+        {
+          port_id: "in",
+          direction: "in",
+          edge_kind: "data",
+          label: "输入",
+          data_types: [...BOTH_DATA_TYPES],
+          min_edges: 1,
+          max_edges: 1,
+          dynamic: false,
+        },
+        {
+          port_id: "out",
+          direction: "out",
+          edge_kind: "data",
+          label: "输出",
+          data_types: [...BOTH_DATA_TYPES],
+          min_edges: 0,
+          max_edges: null,
+          dynamic: false,
+        },
+      ];
+    case "buy":
+      return [
+        {
+          port_id: "in",
+          direction: "in",
+          edge_kind: "data",
+          label: "候选输入",
+          data_types: ["candidate"],
+          min_edges: 1,
+          max_edges: 1,
+          dynamic: false,
+        },
+      ];
+    case "sell":
+      return [
+        {
+          port_id: "in",
+          direction: "in",
+          edge_kind: "data",
+          label: "持仓输入",
+          data_types: ["position"],
+          min_edges: 1,
+          max_edges: 1,
+          dynamic: false,
+        },
+      ];
+  }
+}
+
+export function inputPorts(config: NodeConfig): PortDescriptor[] {
+  return nodePorts(config).filter((p) => p.direction === "in");
+}
+
+export function outputPorts(config: NodeConfig): PortDescriptor[] {
+  return nodePorts(config).filter((p) => p.direction === "out");
+}
+
+export function findPort(config: NodeConfig, portId: string): PortDescriptor | undefined {
+  return nodePorts(config).find((p) => p.port_id === portId);
+}
+
+export function defaultOutputPort(config: NodeConfig): PortDescriptor | undefined {
+  return outputPorts(config)[0];
+}
+
+/** 为快捷追加或拖到节点主体时选取首个兼容且仍有容量的输入端口。 */
+export function defaultInputPort(
+  g: Pick<Graph, "edges">,
+  targetNode: Pick<DraftNode, "node_id" | "config">,
+  sourcePort: PortDescriptor,
+): PortDescriptor | undefined {
+  const candidates = inputPorts(targetNode.config).filter((p) => {
+    if (p.edge_kind !== sourcePort.edge_kind) return false;
+    if (p.edge_kind === "data" && !p.data_types.some((t) => sourcePort.data_types.includes(t))) return false;
+    return true;
+  });
+  for (const p of candidates) {
+    const count = g.edges.filter(
+      (e) => e.target_node_id === targetNode.node_id && e.target_port_id === p.port_id,
+    ).length;
+    if (p.max_edges == null || count < p.max_edges) return p;
+  }
+  return candidates[0];
+}
+
+function inferNodeContexts(g: Pick<Graph, "nodes" | "edges">): Map<string, Context> {
+  const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
+  const ctx = new Map<string, Context>();
+  for (const n of g.nodes) {
+    if (n.config.kind === "source") ctx.set(n.node_id, "candidate");
+    else if (n.config.kind === "positions") ctx.set(n.node_id, "position");
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const e of g.edges) {
+      if (e.kind !== "data") continue;
+      const srcCtx = ctx.get(e.source_node_id);
+      if (!srcCtx || ctx.has(e.target_node_id)) continue;
+      const target = byId.get(e.target_node_id);
+      if (!target || target.config.kind === "trigger" || isStart(target.config.kind)) continue;
+      ctx.set(e.target_node_id, srcCtx);
+      changed = true;
+    }
+  }
+  return ctx;
+}
+
+function createsDataCycle(g: Pick<Graph, "edges">, sourceNodeId: string, targetNodeId: string): boolean {
+  if (sourceNodeId === targetNodeId) return true;
+  const out = new Map<string, string[]>();
+  for (const e of g.edges) {
+    if (e.kind !== "data") continue;
+    const list = out.get(e.source_node_id) ?? [];
+    list.push(e.target_node_id);
+    out.set(e.source_node_id, list);
+  }
+  const visited = new Set<string>([targetNodeId]);
+  const queue = [targetNodeId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const next of out.get(cur) ?? []) {
+      if (next === sourceNodeId) return true;
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
+}
+
+export type ConnectCheck = { ok: true; kind: Edge["kind"] } | { ok: false; reason: string };
+
+/** 画布即时连线校验：检查端口存在性、方向、连线类型、数据类型、端口容量、重复端口对与循环。 */
+export function canConnectPorts(
+  g: Pick<Graph, "nodes" | "edges">,
+  sourceNodeId: string,
+  sourcePortId: string,
+  targetNodeId: string,
+  targetPortId: string,
+): ConnectCheck {
+  const sourceNode = g.nodes.find((n) => n.node_id === sourceNodeId);
+  const targetNode = g.nodes.find((n) => n.node_id === targetNodeId);
+  if (!sourceNode || !targetNode) return { ok: false, reason: "连线两端节点不存在" };
+  if (sourceNodeId === targetNodeId) return { ok: false, reason: "图中不能有循环" };
+
+  const sourcePort = findPort(sourceNode.config, sourcePortId);
+  if (!sourcePort) return { ok: false, reason: "起点输出端口不存在" };
+  if (sourcePort.direction !== "out") return { ok: false, reason: "连线起点必须是输出端口" };
+
+  const targetPort = findPort(targetNode.config, targetPortId);
+  if (!targetPort) return { ok: false, reason: "终点输入端口不存在" };
+  if (targetPort.direction !== "in") return { ok: false, reason: "连线终点必须是输入端口" };
+
+  if (sourcePort.edge_kind !== targetPort.edge_kind) {
+    return { ok: false, reason: "连线类型与端口不匹配" };
+  }
+
+  if (
+    g.edges.some(
+      (e) =>
+        e.source_node_id === sourceNodeId &&
+        e.source_port_id === sourcePortId &&
+        e.target_node_id === targetNodeId &&
+        e.target_port_id === targetPortId,
+    )
+  ) {
+    return { ok: false, reason: "同一对端口不能重复连线" };
+  }
+
+  const incomingCount = g.edges.filter(
+    (e) => e.target_node_id === targetNodeId && e.target_port_id === targetPortId,
+  ).length;
+  if (targetPort.max_edges != null && incomingCount >= targetPort.max_edges) {
+    return { ok: false, reason: `端口「${targetPort.label}」最多允许 ${targetPort.max_edges} 条连线` };
+  }
+
+  if (sourcePort.edge_kind === "data") {
+    if (!sourcePort.data_types.some((t) => targetPort.data_types.includes(t))) {
+      return { ok: false, reason: "端口数据类型不匹配" };
+    }
+    const contexts = inferNodeContexts(g);
+    const srcCtx = contexts.get(sourceNodeId);
+    if (srcCtx) {
+      if (!targetPort.data_types.includes(srcCtx)) {
+        return { ok: false, reason: "端口数据类型不匹配" };
+      }
+      if (targetNode.config.kind === "set") {
+        const existingCtxs = g.edges
+          .filter((e) => e.kind === "data" && e.target_node_id === targetNodeId)
+          .map((e) => contexts.get(e.source_node_id))
+          .filter((c): c is Context => !!c);
+        if (existingCtxs.some((c) => c !== srcCtx)) {
+          return { ok: false, reason: "集合运算须有多个同类型输入" };
+        }
+      }
+    }
+    if (createsDataCycle(g, sourceNodeId, targetNodeId)) {
+      return { ok: false, reason: "图中不能有循环" };
+    }
+  }
+
+  return { ok: true, kind: sourcePort.edge_kind };
+}
+
+/** 批量删除节点及其关联连线。 */
 export function removeNodes(g: Graph, ids: Iterable<string>): Graph {
   const drop = new Set(ids);
   if (drop.size === 0) return g;
   return {
     ...g,
-    nodes: g.nodes
-      .filter((n) => !drop.has(n.node_id))
-      .map((n) =>
-        n.config.kind === "set" && n.config.primary_node_id && drop.has(n.config.primary_node_id)
-          ? { ...n, config: { ...n.config, primary_node_id: null } }
-          : n,
-      ),
+    nodes: g.nodes.filter((n) => !drop.has(n.node_id)),
     edges: g.edges.filter(
       (e) => !drop.has(e.source_node_id) && !drop.has(e.target_node_id),
     ),
   };
 }
 
-/** 删除节点及其连线，并清掉差集对它的主输入引用。 */
+/** 删除节点及其关联连线。 */
 export function removeNode(g: Graph, id: string): Graph {
   return removeNodes(g, [id]);
 }
@@ -241,8 +579,6 @@ export function cloneSubgraph(
     const config = structuredClone(n.config);
     if (config.kind === "trigger") {
       config.name = `${config.name} 副本`;
-    } else if (config.kind === "set" && config.primary_node_id) {
-      config.primary_node_id = idMap.get(config.primary_node_id) ?? null;
     }
     return {
       ...n,
@@ -285,19 +621,11 @@ export function cloneSubgraph(
   };
 }
 
-/** 删除连线；若目标是差集且主输入正是这条线的起点，一并清空。 */
+/** 删除指定连线。 */
 export function removeEdge(g: Graph, edgeId: string): Graph {
-  const e = g.edges.find((x) => x.edge_id === edgeId);
-  if (!e) return g;
+  if (!g.edges.some((x) => x.edge_id === edgeId)) return g;
   return {
     ...g,
-    nodes: g.nodes.map((n) =>
-      n.node_id === e.target_node_id &&
-      n.config.kind === "set" &&
-      n.config.primary_node_id === e.source_node_id
-        ? { ...n, config: { ...n.config, primary_node_id: null } }
-        : n,
-    ),
     edges: g.edges.filter((x) => x.edge_id !== edgeId),
   };
 }
@@ -309,14 +637,18 @@ export function connectionKind(source: NodeKind, target: NodeKind): Edge["kind"]
 
 /** 选中入口的启动连线确定起点，后续只沿有效数据连线计算覆盖范围。 */
 export function reachableNodes(g: Pick<Graph, "edges" | "nodes">, entries: string[]): Set<string> {
-  const kinds = new Map(g.nodes.map(n => [n.node_id, n.config.kind]));
-  const triggers = new Set(entries.filter(id => kinds.get(id) === "trigger"));
+  const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
+  const triggers = new Set(entries.filter((id) => byId.get(id)?.config.kind === "trigger"));
   const reachable = new Set(triggers);
   const children = new Map<string, string[]>();
   for (const edge of g.edges) {
-    const source = kinds.get(edge.source_node_id);
-    const target = kinds.get(edge.target_node_id);
-    if (!source || !target || connectionKind(source, target) !== edge.kind) continue;
+    const source = byId.get(edge.source_node_id);
+    const target = byId.get(edge.target_node_id);
+    if (!source || !target) continue;
+    const sp = findPort(source.config, edge.source_port_id);
+    const tp = findPort(target.config, edge.target_port_id);
+    if (!sp || !tp || sp.direction !== "out" || tp.direction !== "in") continue;
+    if (sp.edge_kind !== edge.kind || tp.edge_kind !== edge.kind) continue;
     if (edge.kind === "start") {
       if (triggers.has(edge.source_node_id)) reachable.add(edge.target_node_id);
       continue;
@@ -480,6 +812,7 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
   const byFormula = new Map(formulas.map((formula) => [formula.formula_id, formula]));
 
   const nodes = new Map<string, DraftNode>();
+  const portsByNode = new Map<string, Map<string, PortDescriptor>>();
   for (const n of g.nodes) {
     if (!n.node_id.trim() || nodes.has(n.node_id)) {
       out.push({
@@ -497,47 +830,137 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       });
     }
     nodes.set(n.node_id, n);
+    const portMap = new Map<string, PortDescriptor>();
+    for (const p of nodePorts(n.config)) {
+      portMap.set(p.port_id, p);
+    }
+    portsByNode.set(n.node_id, portMap);
   }
-  const parents = new Map<string, string[]>(
-    [...nodes.keys()].map((k) => [k, []]),
-  );
-  const children = new Map<string, string[]>(
-    [...nodes.keys()].map((k) => [k, []]),
-  );
-  const seen = new Set<string>();
+
+  const incomingByPort = new Map<string, Edge[]>();
+  const outgoingByPort = new Map<string, Edge[]>();
+  const dataInputs = new Map<string, InputBinding[]>([...nodes.keys()].map((k) => [k, []]));
+  const parents = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
+  const children = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
+  const seenEdgeIds = new Set<string>();
+  const seenPortPairs = new Set<string>();
+  const portKey = (nodeId: string, portId: string) => `${nodeId}\0${portId}`;
+
   for (const e of g.edges) {
     const a = e.source_node_id;
+    const spId = e.source_port_id;
     const b = e.target_node_id;
-    const src = nodes.get(a);
-    if (
-      !e.edge_id.trim() ||
-      seen.has(e.edge_id) ||
-      !src ||
-      !nodes.has(b) ||
-      parents.get(b)!.includes(a) ||
-      isTerminal(src.config.kind)
-    ) {
+    const tpId = e.target_port_id;
+    if (!e.edge_id.trim() || seenEdgeIds.has(e.edge_id) || !nodes.has(a) || !nodes.has(b)) {
       out.push({
-        message: "无效、重复连线或交易节点非终点",
+        message: "连线标识为空、重复或节点不存在",
         field: "edges",
         edge_id: e.edge_id,
       });
       continue;
     }
-    seen.add(e.edge_id);
-    if (connectionKind(src.config.kind, nodes.get(b)!.config.kind) !== e.kind) {
-      out.push({ message: "启动连线须由入口指向来源或持仓，后续路径使用数据连线", field: "edges", edge_id: e.edge_id });
+    seenEdgeIds.add(e.edge_id);
+
+    const sourcePort = portsByNode.get(a)?.get(spId);
+    if (!sourcePort) {
+      out.push({
+        message: "起点输出端口不存在",
+        field: "source_port_id",
+        node_id: a,
+        edge_id: e.edge_id,
+        port_id: spId,
+      });
       continue;
     }
-    if (e.kind === "start") {
-      if (g.edges.some(other => other !== e && other.source_node_id === a && other.target_node_id === b)) {
-        out.push({ message: "重复的启动连线", field: "edges", edge_id: e.edge_id });
+    if (sourcePort.direction !== "out") {
+      out.push({
+        message: "连线起点必须是输出端口",
+        field: "source_port_id",
+        node_id: a,
+        edge_id: e.edge_id,
+        port_id: spId,
+      });
+      continue;
+    }
+
+    const targetPort = portsByNode.get(b)?.get(tpId);
+    if (!targetPort) {
+      out.push({
+        message: "终点输入端口不存在",
+        field: "target_port_id",
+        node_id: b,
+        edge_id: e.edge_id,
+        port_id: tpId,
+      });
+      continue;
+    }
+    if (targetPort.direction !== "in") {
+      out.push({
+        message: "连线终点必须是输入端口",
+        field: "target_port_id",
+        node_id: b,
+        edge_id: e.edge_id,
+        port_id: tpId,
+      });
+      continue;
+    }
+
+    if (sourcePort.edge_kind !== e.kind || targetPort.edge_kind !== e.kind) {
+      out.push({
+        message: "连线类型与端口不匹配",
+        field: "edges",
+        node_id: b,
+        edge_id: e.edge_id,
+        port_id: tpId,
+      });
+      continue;
+    }
+
+    const pairKey = `${a}\0${spId}\0${b}\0${tpId}`;
+    if (seenPortPairs.has(pairKey)) {
+      out.push({
+        message: "同一对端口不能重复连线",
+        field: "edges",
+        edge_id: e.edge_id,
+      });
+      continue;
+    }
+    seenPortPairs.add(pairKey);
+
+    if (e.kind === "data" && !sourcePort.data_types.some((t) => targetPort.data_types.includes(t))) {
+      out.push({
+        message: "端口数据类型不匹配",
+        field: "edges",
+        node_id: b,
+        edge_id: e.edge_id,
+        port_id: tpId,
+      });
+    }
+
+    const outKey = portKey(a, spId);
+    const outList = outgoingByPort.get(outKey) ?? [];
+    outList.push(e);
+    outgoingByPort.set(outKey, outList);
+
+    const inKey = portKey(b, tpId);
+    const inList = incomingByPort.get(inKey) ?? [];
+    inList.push(e);
+    incomingByPort.set(inKey, inList);
+
+    if (e.kind === "data") {
+      dataInputs.get(b)!.push({
+        edge_id: e.edge_id,
+        source_node_id: a,
+        source_port_id: spId,
+        target_port_id: tpId,
+      });
+      if (!parents.get(b)!.includes(a)) {
+        parents.get(b)!.push(a);
+        children.get(a)!.push(b);
       }
-      continue;
     }
-    parents.get(b)!.push(a);
-    children.get(a)!.push(b);
   }
+
   const degree = new Map([...parents].map(([k, v]) => [k, v.length]));
   const queue = [...nodes.keys()].filter((k) => !degree.get(k));
   const steps = new Map<string, Step>();
@@ -545,9 +968,24 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
     const k = queue.shift()!;
     const n = nodes.get(k)!;
     const c = n.config;
-    const ins = parents.get(k)!;
-    const at = (message: string, field: string) =>
-      out.push({ message, field, node_id: k });
+    const ins = dataInputs.get(k)!;
+    const declared = portsByNode.get(k)!;
+    const at = (message: string, field: string, port_id?: string) =>
+      out.push(port_id ? { message, field, node_id: k, port_id } : { message, field, node_id: k });
+
+    for (const port of declared.values()) {
+      const connected =
+        port.direction === "in"
+          ? (incomingByPort.get(portKey(k, port.port_id)) ?? [])
+          : (outgoingByPort.get(portKey(k, port.port_id)) ?? []);
+      if (connected.length < port.min_edges) {
+        at(`端口「${port.label}」至少需要 ${port.min_edges} 条连线`, "edges", port.port_id);
+      }
+      if (port.max_edges != null && connected.length > port.max_edges) {
+        at(`端口「${port.label}」最多允许 ${port.max_edges} 条连线`, "edges", port.port_id);
+      }
+    }
+
     let step: Step = { context: "candidate", ranked: false, scored: false };
     if (c.kind === "trigger") {
       if (!c.name.trim()) at("须填写入口名称", "name");
@@ -563,18 +1001,20 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       }
       if (schedule.mode === "interval") {
         if (!Number.isSafeInteger(schedule.seconds) || schedule.seconds < 1) at("间隔须为正整数秒", "schedule");
-        const windows = [...schedule.windows].sort((a,b) => a.start.localeCompare(b.start));
+        const windows = [...schedule.windows].sort((a, b) => a.start.localeCompare(b.start));
         if (!windows.length) at("至少填写一个窗口", "schedule");
-        else if (schedule.seconds > 0 && windows.every(w => w.start && w.end > w.start) &&
-          !windows.some(w => hasTradingSlot(w.start, w.end, schedule.seconds))) {
+        else if (
+          schedule.seconds > 0 &&
+          windows.every((w) => w.start && w.end > w.start) &&
+          !windows.some((w) => hasTradingSlot(w.start, w.end, schedule.seconds))
+        ) {
           at("调度规则须有午休以外的预定时刻", "schedule");
         }
-        windows.forEach((w,i) => {
+        windows.forEach((w, i) => {
           if (!w.start || !w.end || w.end <= w.start) at("窗口结束时间须晚于开始时间", "schedule");
-          if (i > 0 && w.start < windows[i-1].end) at("同一入口的窗口不能重叠", "schedule");
+          if (i > 0 && w.start < windows[i - 1].end) at("同一入口的窗口不能重叠", "schedule");
         });
       }
-      if (!g.edges.some(e => e.kind === "start" && e.source_node_id === k)) at("入口须连接来源或持仓起点", "edges");
       const covered = reachableNodes(g, [k]);
       for (const edge of g.edges) {
         if (edge.kind === "data" && covered.has(edge.target_node_id) && !covered.has(edge.source_node_id)) {
@@ -584,11 +1024,11 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
             entry_id: k,
             node_id: edge.target_node_id,
             edge_id: edge.edge_id,
+            port_id: edge.target_port_id,
           });
         }
       }
     } else if (c.kind === "source" || c.kind === "positions") {
-      if (ins.length) at("起点不能有输入", "edges");
       if (c.kind === "source") {
         if (!c.plugin_id.trim() || !c.strategy_id.trim()) at("须选择来源策略", "source");
       } else {
@@ -603,21 +1043,11 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
         }
       }
     } else if (c.kind === "set") {
-      const ctx = new Set(ins.map((i) => steps.get(i)!.context));
-      if (ins.length < 2 || ctx.size !== 1)
-        at("集合运算须有多个同类型输入", "edges");
-      const primary = c.primary_node_id ?? null;
-      if (
-        (c.operation === "difference" &&
-          (primary === null || !ins.includes(primary))) ||
-        (c.operation !== "difference" && primary !== null)
-      ) {
-        at("差集须指定主输入，其他运算无需指定", "primary_node_id");
-      }
-      if (ins.length) step = { ...step, context: steps.get(ins[0])!.context };
+      const ctxs = new Set(ins.map((i) => steps.get(i.source_node_id)!.context));
+      if (ins.length > 0 && ctxs.size !== 1) at("集合运算须有多个同类型输入", "edges");
+      if (ins.length) step = { ...step, context: steps.get(ins[0].source_node_id)!.context };
     } else {
-      if (ins.length !== 1) at("节点须有且仅有一个输入", "edges");
-      const prev = ins.length ? steps.get(ins[0])! : step;
+      const prev = ins.length ? steps.get(ins[0].source_node_id)! : step;
       step = { ...prev };
       configIssues(n, prev, out, byFormula);
       if (c.kind === "sort")

@@ -147,7 +147,14 @@ function historyPage() {
     node_id: id, x: 16, y, enabled: true,
     config: { kind: "trigger", name, schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
   });
-  const start = (id: string) => ({ edge_id: id, source_node_id: id, target_node_id: "shared", kind: "start" as const });
+  const start = (id: string) => ({
+    edge_id: id,
+    source_node_id: id,
+    source_port_id: "start",
+    target_node_id: "shared",
+    target_port_id: "start",
+    kind: "start" as const,
+  });
   const original: Revision = {
     workflow_id: old.workflow_id, revision_id: old.revision_id,
     graph: { nodes: [entry("alpha", "原始入口", 48), entry("beta", "备用入口", 136), shared], edges: [start("alpha"), start("beta")] },
@@ -168,7 +175,8 @@ function historyPage() {
   vi.spyOn(api, "units").mockResolvedValue(page([]));
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    {kind: "trigger", name: "触发入口", input_types: []}, {kind: "source", name: "选股来源", input_types: []},
+    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
+    { kind: "source", name: "选股来源", input_types: [], ports: [] },
   ]);
   vi.spyOn(api, "runResults").mockImplementation(async id => page([{
     run_id: id, result_id: id + "-result", node_id: "shared", status: "succeeded",
@@ -713,8 +721,9 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   vi.spyOn(api,"strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api,"formulas").mockResolvedValue(page([]));
   vi.spyOn(api,"runResults").mockResolvedValue(page([]));
-  vi.spyOn(api,"nodeTypes").mockResolvedValue([
-    {kind:"trigger",name:"触发入口",input_types:[]}, {kind:"source",name:"选股来源",input_types:[]},
+  vi.spyOn(api, "nodeTypes").mockResolvedValue([
+    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
+    { kind: "source", name: "选股来源", input_types: [], ports: [] },
   ]);
   const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_wid,body)=>{
     const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
@@ -827,7 +836,14 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } };
   const entry: GraphNode = { node_id: "original", x: 0, y: 0, enabled: true,
     config: { kind: "trigger", name: "观察", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 } };
-  const edge = { edge_id: "start", kind: "start" as const, source_node_id: "original", target_node_id: "src" };
+  const edge = {
+    edge_id: "start",
+    kind: "start" as const,
+    source_node_id: "original",
+    source_port_id: "start",
+    target_node_id: "src",
+    target_port_id: "start",
+  };
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [entry, source], edges: [edge] } };
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "units").mockResolvedValue(empty);
@@ -1027,10 +1043,10 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
     { node_id: "n-var-take", x: 300, y: 120, enabled: true, config: { kind: "take", count: 2 } },
   ];
   const edges = [
-    { edge_id: "e1", kind: "data" as const, source_node_id: "n-source", target_node_id: "n-main-flt" },
-    { edge_id: "e2", kind: "data" as const, source_node_id: "n-main-flt", target_node_id: "n-buy" },
-    { edge_id: "e3", kind: "data" as const, source_node_id: "n-source", target_node_id: "n-var-sort" },
-    { edge_id: "e4", kind: "data" as const, source_node_id: "n-var-sort", target_node_id: "n-var-take" },
+    { edge_id: "e1", kind: "data" as const, source_node_id: "n-source", source_port_id: "out", target_node_id: "n-main-flt", target_port_id: "in" },
+    { edge_id: "e2", kind: "data" as const, source_node_id: "n-main-flt", source_port_id: "out", target_node_id: "n-buy", target_port_id: "in" },
+    { edge_id: "e3", kind: "data" as const, source_node_id: "n-source", source_port_id: "out", target_node_id: "n-var-sort", target_port_id: "in" },
+    { edge_id: "e4", kind: "data" as const, source_node_id: "n-var-sort", source_port_id: "out", target_node_id: "n-var-take", target_port_id: "in" },
   ];
   // 模拟后端 BFS 拓扑序交错排列两个分支的节点
   const runNodeIds = ["n-source", "n-var-sort", "n-main-flt", "n-var-take", "n-buy"];
@@ -1104,7 +1120,7 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
     <GraphEditor
       wf={wf}
       revision={revision}
-      nodeTypes={[{ kind: "trigger", name: "触发入口", input_types: [] }]}
+      nodeTypes={[{ kind: "trigger", name: "触发入口", input_types: [], ports: [] }]}
       onSaved={() => {}}
       onClose={onClose}
     />,

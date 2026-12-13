@@ -10,9 +10,9 @@ import { GraphEditor } from "./index";
 const NOW = "2026-12-05T01:00:00Z";
 
 const NODE_TYPES: NodeType[] = [
-  { kind: "trigger", name: "触发入口", input_types: [] },
-  { kind: "source", name: "选股来源", input_types: ["start"] },
-  { kind: "buy", name: "买入", input_types: ["candidate"] },
+  { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
+  { kind: "source", name: "选股来源", input_types: ["start"], ports: [] },
+  { kind: "buy", name: "买入", input_types: ["candidate"], ports: [] },
 ];
 
 const WF: Workflow = {
@@ -51,7 +51,16 @@ const REV: Revision = {
         config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" },
       },
     ],
-    edges: [{ kind: "start", edge_id: "e-1", source_node_id: "n-trg", target_node_id: "n-src" }],
+    edges: [
+      {
+        kind: "start",
+        edge_id: "e-1",
+        source_node_id: "n-trg",
+        source_port_id: "start",
+        target_node_id: "n-src",
+        target_port_id: "start",
+      },
+    ],
   },
 };
 
@@ -116,8 +125,8 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "filter", name: "筛选", input_types: ["candidate"] },
-    { kind: "take", name: "截取", input_types: ["candidate"] },
+    { kind: "filter", name: "筛选", input_types: ["candidate"], ports: [] },
+    { kind: "take", name: "截取", input_types: ["candidate"], ports: [] },
   ];
 
   const branchRev: Revision = {
@@ -130,8 +139,8 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
         { node_id: "n-take", x: 540, y: 100, enabled: true, config: { kind: "take", count: 2 } },
       ],
       edges: [
-        { kind: "data", edge_id: "e-1", source_node_id: "n-src", target_node_id: "n-flt" },
-        { kind: "data", edge_id: "e-2", source_node_id: "n-flt", target_node_id: "n-take" },
+        { kind: "data", edge_id: "e-1", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-flt", target_port_id: "in" },
+        { kind: "data", edge_id: "e-2", source_node_id: "n-flt", source_port_id: "out", target_node_id: "n-take", target_port_id: "in" },
       ],
     },
   };
@@ -184,8 +193,8 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "filter", name: "筛选", input_types: ["candidate"] },
-    { kind: "take", name: "截取", input_types: ["candidate"] },
+    { kind: "filter", name: "筛选", input_types: ["candidate"], ports: [] },
+    { kind: "take", name: "截取", input_types: ["candidate"], ports: [] },
   ];
 
   const cond = (threshold: number) => ({
@@ -213,10 +222,10 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
         { node_id: "n-t2", x: 540, y: 200, enabled: true, config: { kind: "take", count: 3 } },
       ],
       edges: [
-        { kind: "data", edge_id: "e-1", source_node_id: "n-src", target_node_id: "n-f1" },
-        { kind: "data", edge_id: "e-2", source_node_id: "n-src", target_node_id: "n-f2" },
-        { kind: "data", edge_id: "e-3", source_node_id: "n-f1", target_node_id: "n-t1" },
-        { kind: "data", edge_id: "e-4", source_node_id: "n-f2", target_node_id: "n-t2" },
+        { kind: "data", edge_id: "e-1", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-f1", target_port_id: "in" },
+        { kind: "data", edge_id: "e-2", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-f2", target_port_id: "in" },
+        { kind: "data", edge_id: "e-3", source_node_id: "n-f1", source_port_id: "out", target_node_id: "n-t1", target_port_id: "in" },
+        { kind: "data", edge_id: "e-4", source_node_id: "n-f2", source_port_id: "out", target_node_id: "n-t2", target_port_id: "in" },
       ],
     },
   };
@@ -237,4 +246,106 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
   expect(screen.queryByText("未保存")).not.toBeInTheDocument();
+});
+
+it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支持点击校验错误定位到节点与端口", async () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "set", name: "集合运算", input_types: ["candidate", "position"], ports: [] },
+    { kind: "sell", name: "卖出", input_types: ["position"], ports: [] },
+  ];
+  const rev: Revision = {
+    workflow_id: "wf-1",
+    revision_id: "rev-1",
+    graph: {
+      nodes: [
+        {
+          node_id: "n-trg",
+          x: 0,
+          y: 0,
+          enabled: true,
+          config: {
+            kind: "trigger",
+            name: "早盘",
+            schedule: { mode: "manual" },
+            run_seconds: 300,
+            result_seconds: 60,
+            plan_seconds: 60,
+          },
+        },
+        { node_id: "n-src1", x: 200, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
+        { node_id: "n-src2", x: 200, y: 120, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s2" } },
+        { node_id: "n-diff", x: 440, y: 40, enabled: true, config: { kind: "set", operation: "difference" } },
+        {
+          node_id: "n-sell",
+          x: 680,
+          y: 40,
+          enabled: true,
+          config: {
+            kind: "sell",
+            rule: {
+              priority: 1,
+              pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "0" },
+              confirmation: "manual",
+              opening_auction: false,
+              closing_auction: false,
+              pre_submit: false,
+            },
+          },
+        },
+      ],
+      edges: [
+        { kind: "start", edge_id: "e-s1", source_node_id: "n-trg", source_port_id: "start", target_node_id: "n-src1", target_port_id: "start" },
+        { kind: "start", edge_id: "e-s2", source_node_id: "n-trg", source_port_id: "start", target_node_id: "n-src2", target_port_id: "start" },
+      ],
+    },
+  };
+
+  const { container } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={rev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  // 1. 尝试非法连线（候选输出 → 卖出持仓输入）：画布即时拒绝且不增加连线
+  const src1Out = container.querySelector("[data-port-node='n-src1'][data-port-id='out']") as HTMLElement;
+  const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
+  fireEvent.pointerDown(src1Out, { button: 0, clientX: 370, clientY: 28 });
+  fireEvent.pointerUp(sellIn, { button: 0, clientX: 680, clientY: 68 });
+  expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
+
+  // 2. 尝试反向连线（输入端口 → 输出端口）：画布即时拒绝
+  const minuendIn = container.querySelector("[data-port-node='n-diff'][data-port-id='minuend']") as HTMLElement;
+  const subtrahendIn = container.querySelector("[data-port-node='n-diff'][data-port-id='subtrahend']") as HTMLElement;
+  fireEvent.pointerDown(minuendIn, { button: 0, clientX: 440, clientY: 64 });
+  fireEvent.pointerUp(src1Out, { button: 0, clientX: 370, clientY: 28 });
+  expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
+
+  // 3. 合法接入差集的「被减数」与「减数」端口，并核对连线检查器展示两端端口名称
+  fireEvent.pointerDown(src1Out, { button: 0, clientX: 370, clientY: 28 });
+  fireEvent.pointerUp(minuendIn, { button: 0, clientX: 440, clientY: 64 });
+  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(screen.getByLabelText("检查器")).toHaveTextContent("候选输出");
+  expect(screen.getByLabelText("检查器")).toHaveTextContent("被减数");
+
+  // 4. 点击校验问题定位到缺少「减数」端口连线的集合运算节点
+  const issueBtn = screen.getByRole("button", { name: /减数.*至少需要 1 条连线/ });
+  fireEvent.click(issueBtn);
+  const inspector = screen.getByLabelText("检查器");
+  expect(inspector).toHaveTextContent("集合运算");
+  expect(inspector).toHaveTextContent("被减数");
+  expect(inspector).toHaveTextContent("减数");
+
+  // 5. 接通减数端口后，差集端口校验问题消失
+  const src2Out = container.querySelector("[data-port-node='n-src2'][data-port-id='out']") as HTMLElement;
+  fireEvent.pointerDown(src2Out, { button: 0, clientX: 370, clientY: 148 });
+  fireEvent.pointerUp(subtrahendIn, { button: 0, clientX: 440, clientY: 88 });
+  expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /减数.*至少需要 1 条连线/ })).not.toBeInTheDocument();
 });
