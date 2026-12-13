@@ -20,6 +20,7 @@ from contracts.workflows import (
     Member,
     Node,
     NodeResult,
+    PortResult,
     Revision,
     Run,
     ScheduleSkip,
@@ -117,6 +118,10 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             problem=None,
             rejected_total=1,
             skipped_total=1,
+            ports=(
+                PortResult("res-1", "run-1", "src", "out", "partial", total=1, skipped_total=1),
+                PortResult("res-1", "run-1", "src", "other", "succeeded", total=0, skipped_total=0),
+            ),
         )
         m_ok = Member(Security("SH", "600000"), ("niulai/a",), {}, (True,), None, None, None, None, name="浦发银行")
         m_rej = Member(Security("SZ", "000001"), ("niulai/a",), {}, (False,), None, None, None, None, name="平安银行")
@@ -137,7 +142,9 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         with uow.write() as tx:
             store.insert_run(tx, run, permitted=True)
             store.insert_result(tx, result)
-            store.insert_members(tx, "res-1", (m_ok, m_rej, m_skip))
+            store.insert_members(tx, "res-1", (m_ok,), port_id="out", kind="delivered")
+            store.insert_members(tx, "res-1", (m_rej,), port_id="", kind="rejected")
+            store.insert_members(tx, "res-1", (m_skip,), port_id="out", kind="skipped")
             store.record_schedule_skip(tx, "wf-1", "entry-a", skip.scheduled_at.isoformat(), skip)
 
         with uow.read() as tx:
@@ -153,12 +160,127 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             )
             skips, skip_total = store.list_skips_page(tx, "wf-1", "entry-a", offset=0, limit=10)
             assert skip_total == 1 and skips == (skip,)
-            ok_page, ok_total = store.list_members_page(tx, "res-1", start=0, count=1, offset=0, limit=10)
-            rej_page, rej_total = store.list_members_page(tx, "res-1", start=1, count=1, offset=0, limit=10)
-            skip_page, skipped_total = store.list_members_page(tx, "res-1", start=2, count=1, offset=0, limit=10)
+            assert store.get_result(tx, "res-1") == result
+            assert store.get_node_result(tx, "run-1", "src") == result
+            assert store.get_port_result(tx, "run-1", "src", "out") == result.ports[0]
+            assert store.get_port_result(tx, "run-1", "src", "other") == result.ports[1]
+            assert store.get_port_result(tx, "run-1", "src", "missing") is None
+            ok_page, ok_total = store.list_members_page(
+                tx, "res-1", port_id="out", kind="delivered", offset=0, limit=10
+            )
+            other_page, other_total = store.list_members_page(
+                tx, "res-1", port_id="other", kind="delivered", offset=0, limit=10
+            )
+            rej_page, rej_total = store.list_members_page(tx, "res-1", port_id="", kind="rejected", offset=0, limit=10)
+            skip_page, skipped_total = store.list_members_page(
+                tx, "res-1", port_id="out", kind="skipped", offset=0, limit=10
+            )
             assert (ok_total, ok_page) == (1, (m_ok,))
+            assert (other_total, other_page) == (0, ())
             assert (rej_total, rej_page) == (1, (m_rej,))
             assert (skipped_total, skip_page) == (1, (m_skip,))
+    finally:
+        uow.close()
+
+
+def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    store = WorkflowStore()
+    try:
+        wf = Workflow("wf-p", "多出口存储测试", "rev-p", paused=True, authorized=False, archived=False)
+        rev = Revision("wf-p", "rev-p", _sample_graph())
+        run = Run(
+            run_id="run-p",
+            workflow_id="wf-p",
+            revision_id="rev-p",
+            entry_id="entry-a",
+            node_ids=("route",),
+            run_seconds=300,
+            result_seconds=60,
+            plan_seconds=60,
+            trigger_id="trig-p",
+            started_at=NOW,
+            deadline=NOW + timedelta(seconds=300),
+            ended_at=None,
+            status="running",
+            scheduled_at=None,
+        )
+        waiting = NodeResult(
+            result_id="res-p",
+            run_id="run-p",
+            node_id="route",
+            status="waiting",
+            total=0,
+            deadline=NOW + timedelta(seconds=60),
+            inputs=(),
+            snapshot_ids=(),
+            problem=None,
+            ports=(
+                PortResult("res-p", "run-p", "route", "high", "waiting", 0, 0),
+                PortResult("res-p", "run-p", "route", "low", "waiting", 0, 0),
+                PortResult("res-p", "run-p", "route", "unconnected", "waiting", 0, 0),
+            ),
+        )
+        m1 = Member(Security("SH", "600000"), ("niulai/a",), {}, (), None, None, None, None, name="浦发银行")
+        m2 = Member(Security("SZ", "000001"), ("niulai/a",), {}, (), None, None, None, None, name="平安银行")
+        with uow.write() as tx:
+            store.insert_workflow(tx, wf)
+            store.insert_revision(tx, rev)
+            store.insert_run(tx, run, permitted=True)
+            store.insert_result(tx, waiting)
+        published.clear()
+
+        # 事务内中途抛出异常时，所有出口结果与成员一起回滚，不留任何部分交付。
+        done = replace(
+            waiting,
+            status="succeeded",
+            total=2,
+            ports=(
+                PortResult("res-p", "run-p", "route", "high", "succeeded", 1, 0),
+                PortResult("res-p", "run-p", "route", "low", "succeeded", 0, 0),
+                PortResult("res-p", "run-p", "route", "unconnected", "succeeded", 1, 0),
+            ),
+        )
+        with pytest.raises(RuntimeError, match="写入中断"), uow.write() as tx:
+            store.publish_node_result(
+                tx,
+                done,
+                (
+                    ("high", "delivered", (m1,)),
+                    ("low", "delivered", ()),
+                    ("unconnected", "delivered", (m2,)),
+                ),
+            )
+            raise RuntimeError("写入中断")
+
+        assert published == []
+        with uow.read() as tx:
+            assert store.get_result(tx, "res-p") == waiting
+            for port_id in ("high", "low", "unconnected"):
+                port_res = store.get_port_result(tx, "run-p", "route", port_id)
+                assert port_res is not None and port_res.status == "waiting" and port_res.total == 0
+                items, count = store.list_members_page(tx, "res-p", port_id=port_id, kind="delivered")
+                assert (count, items) == (0, ())
+
+        # 正常提交后，全部出口（含零命中与未连接出口）原子可见并仅发一次 runs 变更通知。
+        with uow.write() as tx:
+            store.publish_node_result(
+                tx,
+                done,
+                (
+                    ("high", "delivered", (m1,)),
+                    ("low", "delivered", ()),
+                    ("unconnected", "delivered", (m2,)),
+                ),
+            )
+
+        assert published == [("runs",)]
+        with uow.read() as tx:
+            assert store.get_result(tx, "res-p") == done
+            assert store.list_members_page(tx, "res-p", port_id="high", kind="delivered") == ((m1,), 1)
+            assert store.list_members_page(tx, "res-p", port_id="low", kind="delivered") == ((), 0)
+            assert store.list_members_page(tx, "res-p", port_id="unconnected", kind="delivered") == ((m2,), 1)
     finally:
         uow.close()
 

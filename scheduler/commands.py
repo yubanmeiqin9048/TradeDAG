@@ -19,6 +19,7 @@ from contracts.workflows import (
     Graph,
     Member,
     NodeResult,
+    PortResult,
     Revision,
     Run,
     SavedRevision,
@@ -353,7 +354,8 @@ class WorkflowCommands:
                 problem = result.problem
                 if status == "timed_out":
                     problem = Problem("timeout", "已到本轮最长运行期限", r.workflow_id, node_id=result.node_id)
-                self.store.update_result(tx, replace(result, status=status, problem=problem))
+                updated_ports = tuple(replace(port, status=status, total=0, skipped_total=0) for port in result.ports)
+                self.store.update_result(tx, replace(result, status=status, problem=problem, ports=updated_ports))
         self.store.finish_run(tx, replace(r, status=status, ended_at=self.clock.now()))
 
     def get_workflow_in_tx(self, tx: ReadTx, wid: str) -> Workflow:
@@ -452,28 +454,31 @@ class WorkflowCommands:
 
     def results(self, rid: str, offset: int = 0, limit: int = 50) -> Page[NodeResult]:
         """
-        返回轮次节点结果，包括等待与失败节点。
+        返回轮次节点结果（含全部输出端口结果），包括等待与失败节点。
         """
         with self.uow.read() as tx:
             self._require_run(tx, rid)
             items, total = self.store.list_results_page(tx, rid, offset=offset, limit=limit)
             return Page(items, total, self.clock.now())
 
-    def members(
-        self, result_id: str, offset: int = 0, limit: int = 50, *, rejected: bool = False, skipped: bool = False
-    ) -> Page[Member]:
+    def port_result(self, run_id: str, node_id: str, port_id: str) -> PortResult:
         """
-        分别读取有效、未通过或不可计算成员的持久化分页，不重新抓取或计算。
+        按 `(run_id, node_id, port_id)` 唯一定位单个输出端口的持久化结果。
+
+        :param run_id: 轮次标识。
+        :param node_id: 节点标识。
+        :param port_id: 输出端口稳定身份。
+        :return: 出口结果对象。
+        :raises Rejected: 轮次或指定出口结果不存在时抛出 `not_found`。
         """
         with self.uow.read() as tx:
-            state = self._require_result(tx, result_id)
-            # 同次发布依次存输出、未通过、不可计算，各自保持原顺序。
-            start = state.total + state.rejected_total if skipped else state.total if rejected else 0
-            count = state.skipped_total if skipped else state.rejected_total if rejected else state.total
-            items, total = self.store.list_members_page(
-                tx, result_id, start=start, count=count, offset=offset, limit=limit
-            )
-            page = Page(items, total, self.clock.now())
+            self._require_run(tx, run_id)
+            port_res = self.store.get_port_result(tx, run_id, node_id, port_id)
+            if port_res is None:
+                raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=node_id, port_id=port_id))
+            return port_res
+
+    def _enrich_member_names(self, page: Page[Member]) -> Page[Member]:
         if all(m.name for m in page.items):
             return page
         enriched = []
@@ -481,3 +486,91 @@ class WorkflowCommands:
             sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
             enriched.append(m if m.name else replace(m, name=self.market.cached_name(sec)))
         return replace(page, items=tuple(enriched))
+
+    def port_members(
+        self,
+        run_id: str,
+        node_id: str,
+        port_id: str,
+        offset: int = 0,
+        limit: int = 50,
+        *,
+        skipped: bool = False,
+    ) -> Page[Member]:
+        """
+        按 `(run_id, node_id, port_id)` 读取指定输出端口的持久化成员分页，不重新抓取或计算。
+
+        :param run_id: 轮次标识。
+        :param node_id: 节点标识。
+        :param port_id: 输出端口稳定身份。
+        :param offset: 页内偏移条数。
+        :param limit: 返回条数上限。
+        :param skipped: 为 True 时读取该出口随带保留的不可计算成员。
+        :return: 成员分页。
+        :raises Rejected: 轮次或指定出口结果不存在时抛出 `not_found`。
+        """
+        with self.uow.read() as tx:
+            self._require_run(tx, run_id)
+            port_res = self.store.get_port_result(tx, run_id, node_id, port_id)
+            if port_res is None:
+                raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=node_id, port_id=port_id))
+            items, total = self.store.list_members_page(
+                tx,
+                port_res.result_id,
+                port_id=port_id,
+                kind="skipped" if skipped else "delivered",
+                offset=offset,
+                limit=limit,
+            )
+            page = Page(items, total, self.clock.now())
+        return self._enrich_member_names(page)
+
+    def members(
+        self,
+        result_id: str,
+        offset: int = 0,
+        limit: int = 50,
+        *,
+        port_id: str | None = None,
+        rejected: bool = False,
+        skipped: bool = False,
+    ) -> Page[Member]:
+        """
+        分别读取指定节点结果（及可选出口）的有效、未通过或不可计算成员持久化分页，不重新抓取或计算。
+
+        :param result_id: 节点结果标识。
+        :param offset: 页内偏移条数。
+        :param limit: 返回条数上限。
+        :param port_id: 可选输出端口标识；多出口节点查询有效或不可计算成员时必须提供。
+        :param rejected: 为 True 时读取筛选未通过成员。
+        :param skipped: 为 True 时读取不可计算成员。
+        :return: 成员分页。
+        :raises Rejected: 结果或端口不存在时抛出 `not_found`；多出口节点未指定 `port_id` 时抛出 `invalid`。
+        """
+        with self.uow.read() as tx:
+            state = self._require_result(tx, result_id)
+            if rejected:
+                target_port = ""
+                kind: Literal["delivered", "skipped", "rejected"] = "rejected"
+            else:
+                kind = "skipped" if skipped else "delivered"
+                declared_ids = {port.port_id for port in state.ports}
+                if port_id is not None:
+                    if port_id not in declared_ids:
+                        raise Rejected(
+                            Problem("not_found", "未找到指定出口结果", node_id=state.node_id, port_id=port_id)
+                        )
+                    target_port = port_id
+                elif not state.ports:
+                    target_port = ""
+                elif len(state.ports) == 1:
+                    target_port = state.ports[0].port_id
+                else:
+                    raise Rejected(
+                        Problem("invalid", "多出口节点查询成员须指定 port_id", node_id=state.node_id, field="port_id")
+                    )
+            items, total = self.store.list_members_page(
+                tx, result_id, port_id=target_port, kind=kind, offset=offset, limit=limit
+            )
+            page = Page(items, total, self.clock.now())
+        return self._enrich_member_names(page)

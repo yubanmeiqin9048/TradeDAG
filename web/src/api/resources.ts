@@ -63,6 +63,7 @@ export type GraphNode = S["Node-Output"];
 export type GraphInput = S["Graph-Input"];
 export type SaveGraph = S["SaveGraph"];
 export type NodeResult = S["NodeResult"];
+export type PortResult = S["PortResult"];
 export type Member = S["Member"];
 export type FormulaSnapshot = S["FormulaSnapshot"];
 export type Evidence = S["OrderEvidence-Output"];
@@ -181,7 +182,27 @@ export const api = {
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
-  members: (id: string, kind: "members" | "rejected-members" | "skipped-members", q: Paging, signal?: AbortSignal) =>
+  portResult: (runId: string, nodeId: string, portId: string, signal?: AbortSignal) =>
+    get<PortResult>(`/runs/${seg(runId)}/nodes/${seg(nodeId)}/ports/${seg(portId)}`, undefined, signal),
+  portMembers: (
+    runId: string,
+    nodeId: string,
+    portId: string,
+    kind: "members" | "skipped-members",
+    q: Paging,
+    signal?: AbortSignal,
+  ) =>
+    get<Page<Member>>(
+      `/runs/${seg(runId)}/nodes/${seg(nodeId)}/ports/${seg(portId)}/${kind}`,
+      q,
+      signal,
+    ),
+  members: (
+    id: string,
+    kind: "members" | "rejected-members" | "skipped-members",
+    q: Paging & { port_id?: string },
+    signal?: AbortSignal,
+  ) =>
     get<Page<Member>>(`/results/${seg(id)}/${kind}`, q, signal),
   snapshot: (id: string, signal?: AbortSignal) =>
     get<FormulaSnapshot>(`/snapshots/${seg(id)}`, undefined, signal),

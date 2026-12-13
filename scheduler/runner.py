@@ -1,11 +1,11 @@
 """
-单轮推进：只消费本轮已完整持久化的节点集合。
+单轮推进：按节点至多计算一次，按输出端口原子交付并消费本轮已完整持久化的集合。
 """
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from threading import Event
-from typing import cast
+from typing import Literal, cast
 
 from contracts.common import PositionKey, Problem, Rejected, Security
 from contracts.data import SourceResult, Stamp
@@ -16,7 +16,9 @@ from contracts.workflows import (
     FilterNode,
     Member,
     NodeResult,
+    PortResult,
     PositionsNode,
+    ResultStatus,
     Run,
     SellNode,
     SetNode,
@@ -29,10 +31,60 @@ from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
 from scheduler.store import identity
+from storage.workflows import MemberKind
 
 
 class _Interrupted(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class PortDelivery:
+    """
+    单个输出端口（或终端节点自身）在节点一次计算后产出的成员集合。
+    """
+
+    port_id: str
+    delivered: tuple[Member, ...] = ()
+    skipped: tuple[Member, ...] = ()
+    rejected: tuple[Member, ...] = ()
+
+
+@dataclass(frozen=True)
+class NodeExecution:
+    """
+    单个节点一次计算完成的全部出口交付与节点状态；提交前不向任何出口或存储写入部分结果。
+    """
+
+    status: Literal["succeeded", "partial", "not_computable"]
+    deliveries: tuple[PortDelivery, ...]
+    problem: Problem | None = None
+
+
+def _sync_ports(
+    state: NodeResult,
+    status: ResultStatus,
+    deliveries: dict[str, PortDelivery] | None = None,
+) -> tuple[PortResult, ...]:
+    if not state.ports:
+        return ()
+    if deliveries is None:
+        return tuple(replace(port, status=status, total=0, skipped_total=0) for port in state.ports)
+    updated: list[PortResult] = []
+    for port in state.ports:
+        delivery = deliveries.get(port.port_id, PortDelivery(port.port_id))
+        port_status: ResultStatus = (
+            "not_computable" if status == "not_computable" else "partial" if delivery.skipped else "succeeded"
+        )
+        updated.append(
+            replace(
+                port,
+                status=port_status,
+                total=len(delivery.delivered),
+                skipped_total=len(delivery.skipped),
+            )
+        )
+    return tuple(updated)
 
 
 @dataclass
@@ -50,6 +102,13 @@ class Round:
     wake: Event = field(default_factory=Event)
     source_deadlines: dict[str, datetime] = field(default_factory=dict)
 
+    def _port_status(self, node_id: str, port_id: str) -> ResultStatus:
+        state = self.states[node_id]
+        for port in state.ports:
+            if port.port_id == port_id:
+                return port.status
+        return state.status
+
     def request_stop(self) -> None:
         """
         标记中断并立即唤醒处于重试等待中的轮次线程。
@@ -59,7 +118,7 @@ class Round:
 
     def drive(self) -> None:
         """
-        按依赖推进；所有交易路径终结后才允许交一个批次。
+        按依赖推进；每节点至多计算一次并按出口原子发布，所有交易路径终结后才允许交一个批次。
         """
         svc = self.service
         r = self.run
@@ -96,14 +155,30 @@ class Round:
                         {s.input_id: s for i in step.parents for s in self.states[i].inputs},
                     )
                     state = self.states[nid]
-                    result: tuple[Member, ...] = ()
-                    rejected: tuple[Member, ...] = ()
-                    skipped: tuple[Member, ...] = ()
+                    member_batches: list[tuple[str, MemberKind, tuple[Member, ...]]] = []
+                    deliveries_by_port: dict[str, PortDelivery] | None = None
                     if not step.node.enabled:
-                        state = replace(state, status="disabled")
-                    elif any(self.states[i].status not in ("succeeded", "partial") for i in step.parents):
                         state = replace(
-                            state, status="blocked", problem=Problem("blocked", "上游未完整成功", node_id=nid)
+                            state,
+                            status="disabled",
+                            total=0,
+                            rejected_total=0,
+                            skipped_total=0,
+                            problem=None,
+                            ports=_sync_ports(state, "disabled"),
+                        )
+                    elif any(
+                        self._port_status(inp.source_node_id, inp.source_port_id) not in ("succeeded", "partial")
+                        for inp in step.inputs
+                    ):
+                        state = replace(
+                            state,
+                            status="blocked",
+                            total=0,
+                            rejected_total=0,
+                            skipped_total=0,
+                            problem=Problem("blocked", "上游未完整成功", node_id=nid),
+                            ports=_sync_ports(state, "blocked"),
                         )
                     else:
                         try:
@@ -114,45 +189,70 @@ class Round:
                                     status="running",
                                     deadline=self.source_deadlines.get(nid, evidence.deadline),
                                     inputs=tuple(evidence.stamps.values()),
+                                    ports=_sync_ports(state, "running"),
                                 ),
                                 (),
                             )
-                            fetched = self._execute(step, rows, cache, evidence)
-                            if isinstance(fetched, SourceResult):
+                            outcome = self._execute_node(step, rows, cache, evidence)
+                            if isinstance(outcome, SourceResult):
                                 # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
                                 wait_until = self.source_deadlines[nid]
-                                next_read[nid] = min(wait_until, fetched.next_check_at or wait_until)
+                                next_read[nid] = min(wait_until, outcome.next_check_at or wait_until)
                                 self._publish(
                                     replace(
                                         state,
                                         status="waiting",
                                         deadline=wait_until,
-                                        problem=fetched.problem,
+                                        problem=outcome.problem,
+                                        ports=_sync_ports(state, "waiting"),
                                     ),
                                     (),
                                 )
                                 continue
-                            skipped = tuple(m for m in fetched if m.problem is not None)
-                            result = tuple(m for m in fetched if m.problem is None)
                             self._check(evidence)
-                            if isinstance(step.node.config, FilterNode):
-                                passes = all if step.node.config.combine == "all" else any
-                                rejected = tuple(m for m in result if not passes(m.conditions))
-                                result = tuple(m for m in result if passes(m.conditions))
+                            deliveries_by_port = {d.port_id: d for d in outcome.deliveries}
+                            if step.output_ports:
+                                total = 0
+                                skipped_total = 0
+                                rejected_total = 0
+                                for port_state in step.output_ports:
+                                    pid = port_state.port.port_id
+                                    delivery = deliveries_by_port.get(pid, PortDelivery(pid))
+                                    deliveries_by_port[pid] = delivery
+                                    total += len(delivery.delivered)
+                                    skipped_total += len(delivery.skipped)
+                                    rejected_total += len(delivery.rejected)
+                                    if delivery.delivered:
+                                        member_batches.append((pid, "delivered", delivery.delivered))
+                                    if delivery.skipped:
+                                        member_batches.append((pid, "skipped", delivery.skipped))
+                                    if delivery.rejected:
+                                        member_batches.append(("", "rejected", delivery.rejected))
+                                next_ports = _sync_ports(state, outcome.status, deliveries_by_port)
+                            else:
+                                delivery = deliveries_by_port.get("", PortDelivery(""))
+                                deliveries_by_port[""] = delivery
+                                total = len(delivery.delivered)
+                                skipped_total = len(delivery.skipped)
+                                rejected_total = 0
+                                if delivery.delivered:
+                                    member_batches.append(("", "delivered", delivery.delivered))
+                                if delivery.skipped:
+                                    member_batches.append(("", "skipped", delivery.skipped))
+                                next_ports = ()
                             state = replace(
                                 state,
-                                status="partial" if skipped else "succeeded",
-                                total=len(result),
-                                rejected_total=len(rejected),
-                                skipped_total=len(skipped),
-                                problem=None,
+                                status=outcome.status,
+                                total=total,
+                                rejected_total=rejected_total,
+                                skipped_total=skipped_total,
+                                problem=outcome.problem,
+                                ports=next_ports,
                             )
-                            if skipped and not result and not rejected:
-                                state = replace(state, status="not_computable", problem=skipped[0].problem)
                         except Rejected as exc:
                             p = replace(exc.problem, workflow_id=r.workflow_id, node_id=nid)
                             code = p.code
-                            status = (
+                            status: ResultStatus = (
                                 "expired"
                                 if code == "expired"
                                 else "timed_out"
@@ -161,17 +261,28 @@ class Round:
                                 if code == "read_failed" or isinstance(step.node.config, (PositionsNode, SourceNode))
                                 else "not_computable"
                             )
-                            state = replace(state, status=status, problem=p)
-                            result = ()
-                            skipped = ()
+                            state = replace(
+                                state,
+                                status=status,
+                                total=0,
+                                rejected_total=0,
+                                skipped_total=0,
+                                problem=p,
+                                ports=_sync_ports(state, status),
+                            )
+                            member_batches = []
+                            deliveries_by_port = None
                     state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
-                    self._publish(state, result + rejected + skipped)
-                    delivered = result + skipped
-                    if step.output_ports:
-                        for port_state in step.output_ports:
-                            rows[nid, port_state.port.port_id] = delivered
-                    else:
-                        rows[nid, "in"] = delivered
+                    self._publish(state, tuple(member_batches))
+                    if state.status in ("succeeded", "partial") and deliveries_by_port is not None:
+                        if step.output_ports:
+                            for port_state in step.output_ports:
+                                pid = port_state.port.port_id
+                                delivery = deliveries_by_port[pid]
+                                rows[nid, pid] = delivery.delivered + delivery.skipped
+                        else:
+                            delivery = deliveries_by_port[""]
+                            rows[nid, ""] = delivery.delivered + delivery.skipped
                     remaining.remove(step)
                     if nid in trades:
                         trades.remove(nid)
@@ -216,7 +327,7 @@ class Round:
                     (),
                 )
                 continue
-            for sequence, m in enumerate((m for m in rows[n.node_id, "in"] if m.problem is None), 1):
+            for sequence, m in enumerate((m for m in rows[n.node_id, ""] if m.problem is None), 1):
                 # 图校验保证买入只接候选、卖出只接持仓。
                 pos = (
                     PositionKey(cfg.unit_id, cast(Security, m.subject))
@@ -257,12 +368,15 @@ class Round:
             if self.service._require_run(tx, self.run.run_id).status == "running":
                 self.service._end(tx, self.run, status)
 
-    def _publish(self, state: NodeResult, rows: tuple[Member, ...]) -> None:
+    def _publish(
+        self,
+        state: NodeResult,
+        member_batches: tuple[tuple[str, MemberKind, tuple[Member, ...]], ...],
+    ) -> None:
         with self.service.uow.write() as tx:
             if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
                 raise _Interrupted
-            self.service.store.insert_members(tx, state.result_id, rows)
-            self.service.store.update_result(tx, state)
+            self.service.store.publish_node_result(tx, state, member_batches)
         self.states[state.node_id] = state
 
     def _check(self, e: Evidence) -> None:
@@ -270,6 +384,33 @@ class Round:
             raise _Interrupted
         if self.service.clock.now() >= e.deadline:
             raise Rejected(Problem("expired", "本轮输入已过原期限"))
+
+    def _execute_node(
+        self,
+        s: Step,
+        rows: dict[tuple[str, str], tuple[Member, ...]],
+        cache: CalculationCache,
+        e: Evidence,
+    ) -> NodeExecution | SourceResult:
+        fetched = self._execute(s, rows, cache, e)
+        if isinstance(fetched, SourceResult):
+            return fetched
+        skipped = tuple(m for m in fetched if m.problem is not None)
+        result = tuple(m for m in fetched if m.problem is None)
+        rejected: tuple[Member, ...] = ()
+        self._check(e)
+        if isinstance(s.node.config, FilterNode):
+            passes = all if s.node.config.combine == "all" else any
+            rejected = tuple(m for m in result if not passes(m.conditions))
+            result = tuple(m for m in result if passes(m.conditions))
+        if skipped and not result and not rejected:
+            status: Literal["succeeded", "partial", "not_computable"] = "not_computable"
+            problem = skipped[0].problem
+        else:
+            status = "partial" if skipped else "succeeded"
+            problem = None
+        port_id = s.output_ports[0].port.port_id if s.output_ports else ""
+        return NodeExecution(status, (PortDelivery(port_id, result, skipped, rejected),), problem)
 
     def _execute(
         self, s: Step, rows: dict[tuple[str, str], tuple[Member, ...]], cache: CalculationCache, e: Evidence
