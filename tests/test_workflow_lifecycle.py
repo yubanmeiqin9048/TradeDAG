@@ -96,8 +96,8 @@ def test_late_read_and_failed_join_never_deliver_partial_members(workflow_setup)
     wid, rev = _ready(
         svc,
         Graph(
-            (_node("a", "a"), _node("b", "late"), Node("c", 0, 0, True, SetNode("set", "union", None))),
-            (Edge("1", "a", "c", "data"), Edge("2", "b", "c", "data")),
+            (_node("a", "a"), _node("b", "late"), Node("c", 0, 0, True, SetNode("set", "union"))),
+            (Edge("1", "a", "out", "c", "in", "data"), Edge("2", "b", "out", "c", "in", "data")),
         ),
     )
     r = svc.trigger(wid, "entry", rev, "x")
@@ -210,7 +210,10 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
         Node("x", 0, 0, True, buy),
         Node("y", 0, 0, True, buy),
     )
-    wid, rev = _ready(svc, Graph(nodes, (Edge("1", "a", "x", "data"), Edge("2", "b", "y", "data"))))
+    wid, rev = _ready(
+        svc,
+        Graph(nodes, (Edge("1", "a", "out", "x", "in", "data"), Edge("2", "b", "out", "y", "in", "data"))),
+    )
     r = svc.trigger(wid, "entry", rev, "go")
     _wait(lambda: any(n.node_id == "x" and n.status == "succeeded" for n in svc.results(r.run_id).items))
     assert not execution.plan_batch.called
@@ -289,7 +292,7 @@ def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(
                     for e in ("first", "second")
                 ),
             ),
-            tuple(Edge(e, e, "src", "start") for e in ("first", "second")),
+            tuple(Edge(e, e, "start", "src", "start", "start") for e in ("first", "second")),
         )
         w = svc.create("双入口")
         first = w.workflow_id
@@ -372,7 +375,9 @@ def test_rounds_reusing_persisted_source_snapshot_produce_independent_results_an
     svc.sources = source
     try:
         buy = Node("buy", 0, 0, True, BuyNode("buy", "u", TradeRule(0, Pricing("ask", rank=1))))
-        wid, rev = _ready(svc, Graph((_node("src", "auction_long"), buy), (Edge("e1", "src", "buy", "data"),)))
+        wid, rev = _ready(
+            svc, Graph((_node("src", "auction_long"), buy), (Edge("e1", "src", "out", "buy", "in", "data"),))
+        )
         svc.authorize_entry(wid, "entry", True)
 
         first = svc.trigger(wid, "entry", rev, "round-1")

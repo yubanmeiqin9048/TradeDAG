@@ -321,7 +321,7 @@ def _seed_authorized_run(
             Node(entry_id, 0, 0, True, trigger),
             Node("src", 10, 0, True, SourceNode("source", "niulai", "s1")),
         ),
-        edges=(Edge("e1", entry_id, "src", "start"),),
+        edges=(Edge("e1", entry_id, "start", "src", "start", "start"),),
     )
     rev_id = f"rev-{workflow_id}"
     wf = Workflow(workflow_id, "工作流", rev_id, paused=False, authorized=authorized, archived=False)

@@ -10,16 +10,30 @@ from api.forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
 from api.http import Key
 from contracts.common import EntryImpact, Page
 from contracts.workflows import (
+    BuyNode,
     Entry,
     EntryOverview,
+    FilterNode,
     Graph,
+    ManualSchedule,
     Member,
+    NodeConfig,
     NodeResult,
+    PositionsNode,
+    Pricing,
     Revision,
     Run,
     SavedRevision,
     ScheduleSkip,
+    SellNode,
+    SetNode,
+    SortNode,
+    SourceNode,
+    TakeNode,
+    TradeRule,
+    TriggerNode,
     Workflow,
+    node_ports,
 )
 from scheduler.service import WorkflowService
 
@@ -39,20 +53,19 @@ router = APIRouter(prefix="/api/workbench", tags=["P04"])
 @router.get("/node-types", operation_id="node_types")
 def node_types() -> tuple[NodeType, ...]:
     both = ("candidate", "position")
-    return tuple(
-        NodeType(kind=k, name=n, input_types=ins)
-        for k, n, ins in (
-            ("trigger", "触发入口", ()),
-            ("source", "选股来源", ()),
-            ("positions", "读取持仓", ()),
-            ("filter", "筛选", both),
-            ("set", "集合运算", both),
-            ("sort", "排序", both),
-            ("take", "截取", both),
-            ("buy", "买入", ("candidate",)),
-            ("sell", "卖出", ("position",)),
-        )
+    rule = TradeRule(1, Pricing("previous_close"))
+    samples: tuple[tuple[str, str, tuple[str, ...], NodeConfig], ...] = (
+        ("trigger", "触发入口", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
+        ("source", "选股来源", (), SourceNode("source", "", "")),
+        ("positions", "读取持仓", (), PositionsNode("positions", ())),
+        ("filter", "筛选", both, FilterNode("filter", (), "all")),
+        ("set", "集合运算", both, SetNode("set", "union")),
+        ("sort", "排序", both, SortNode("sort", "single", ())),
+        ("take", "截取", both, TakeNode("take", 5)),
+        ("buy", "买入", ("candidate",), BuyNode("buy", "", rule)),
+        ("sell", "卖出", ("position",), SellNode("sell", rule)),
     )
+    return tuple(NodeType(kind=k, name=n, input_types=ins, ports=node_ports(cfg)) for k, n, ins, cfg in samples)
 
 
 @router.get("/workflows", operation_id="list_workflows")

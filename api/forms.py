@@ -14,7 +14,7 @@ from contracts.execution import Order, Plan
 from contracts.formulas import Definition, FormulaUse
 from contracts.ledger import Unit
 from contracts.workbench import Form
-from contracts.workflows import Graph, Run, Workflow
+from contracts.workflows import Graph, PortDescriptor, Run, Workflow
 
 
 class SaveGraph(Form):
@@ -52,12 +52,13 @@ class Trigger(Form):
 
 class NodeType(Form):
     """
-    节点目录；具体字段和取值见 Graph 中同 kind 的配置模式。
+    节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
     """
 
     kind: str = Field(description="节点类型，对应 Node.config.kind")
     name: str = Field(description="节点类型中文名")
     input_types: tuple[str, ...] = Field(description="允许的集合类型")
+    ports: tuple[PortDescriptor, ...] = Field(description="节点默认声明的输入与输出端口契约")
 
 
 class Validation(Form):

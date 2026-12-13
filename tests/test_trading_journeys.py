@@ -393,12 +393,26 @@ class Scene:
         graph = {
             "nodes": [{"node_id": k, "x": 0, "y": 0, "enabled": True, "config": v} for k, v in nodes.items()],
             "edges": [
-                {"edge_id": f"{entry}-{root}", "source_node_id": entry, "target_node_id": root, "kind": "start"}
+                {
+                    "edge_id": f"{entry}-{root}",
+                    "source_node_id": entry,
+                    "source_port_id": "start",
+                    "target_node_id": root,
+                    "target_port_id": "start",
+                    "kind": "start",
+                }
                 for entry, roots in entries.items()
                 for root in roots
             ]
             + [
-                {"edge_id": str(i), "source_node_id": a, "target_node_id": b, "kind": "data"}
+                {
+                    "edge_id": str(i),
+                    "source_node_id": a,
+                    "source_port_id": "out",
+                    "target_node_id": b,
+                    "target_port_id": "in",
+                    "kind": "data",
+                }
                 for i, (a, b) in enumerate(edges)
             ],
         }
@@ -1020,7 +1034,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
         nodes = {
             "a": source("auction_long"),
             "b": source("morning_star"),
-            "union": {"kind": "set", "operation": "union", "primary_node_id": None},
+            "union": {"kind": "set", "operation": "union"},
             "filter": {
                 "kind": "filter",
                 "conditions": [
