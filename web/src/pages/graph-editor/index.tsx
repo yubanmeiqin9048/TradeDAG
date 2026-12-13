@@ -1315,7 +1315,11 @@ export function GraphEditor({
                     )}
                     onClick={() => {
                       if (problem.node_id) {
-                        setSel({ node: problem.node_id });
+                        setSel(
+                          problem.port_id
+                            ? { node: problem.node_id, portId: problem.port_id }
+                            : { node: problem.node_id },
+                        );
                         canvasRef.current?.focusNode(problem.node_id);
                       } else if (problem.edge_id) {
                         setSel({ edge: problem.edge_id });

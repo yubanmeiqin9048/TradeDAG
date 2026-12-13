@@ -1136,6 +1136,233 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
   expect(new Set(diffPaths).size).toBe(2);
 });
 
+it("页面配置排序名次与得分分流及截取，保存重开后保留；切逐条件或改线丢失能力时即时告警并阻止保存", async () => {
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "sort", name: "排序", input_types: ["candidate", "position"], ports: [] },
+    { kind: "route", name: "条件分流", input_types: ["candidate", "position"], ports: [] },
+    { kind: "take", name: "截取", input_types: ["candidate", "position"], ports: [] },
+  ];
+  vi.spyOn(api, "strategies").mockResolvedValue([
+    {
+      plugin_id: "niulai",
+      plugin_name: "Niulai",
+      available: true,
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一" }],
+    },
+  ]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-12-05T01:00:00Z" });
+  vi.spyOn(api, "formulas").mockResolvedValue({
+    items: [
+      {
+        formula_id: "f-score",
+        name: "技术 · 强度分",
+        text: "分:C;",
+        parameters: [],
+        outputs: [{ name: "分", kind: "number" }],
+        archived: false,
+      },
+    ],
+    total: 1,
+    refreshed_at: "2026-12-05T01:00:00Z",
+  });
+  vi.spyOn(api, "presets").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-12-05T01:00:00Z" });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+
+  let savedRevision: Revision | undefined;
+  const saveSpy = vi.spyOn(api, "saveRevision").mockImplementation(async (_wid, body) => {
+    savedRevision = { workflow_id: "wf-1", revision_id: "rev-rank-2", graph: structuredClone(body.graph) as unknown as Revision["graph"] };
+    return { ...savedRevision, affected_entries: [] };
+  });
+
+  const baseRev: Revision = {
+    workflow_id: "wf-1",
+    revision_id: "rev-rank-1",
+    graph: {
+      nodes: [
+        {
+          node_id: "n-trg",
+          x: 40,
+          y: 120,
+          enabled: true,
+          config: {
+            kind: "trigger",
+            name: "盘中",
+            schedule: { mode: "manual" },
+            run_seconds: 300,
+            result_seconds: 60,
+            plan_seconds: 60,
+          },
+        },
+        { node_id: "n-src", x: 220, y: 120, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
+        {
+          node_id: "n-sort",
+          x: 420,
+          y: 120,
+          enabled: true,
+          config: {
+            kind: "sort",
+            method: "weighted",
+            terms: [
+              {
+                direction: "descending",
+                weight: 1,
+                use: {
+                  formula_id: "f-score",
+                  outputs: ["分"],
+                  parameters: {},
+                  inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
+                },
+              },
+            ],
+          },
+        },
+        {
+          node_id: "n-route",
+          x: 640,
+          y: 100,
+          enabled: true,
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [
+              {
+                port_id: "rule-rank",
+                name: "原名次前二",
+                custom_name: true,
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "compare",
+                      left: { kind: "scalar", value: "rank" },
+                      comparison: { operator: "le", threshold: { kind: "constant", value: 2 }, upper: null },
+                    },
+                  ],
+                },
+              },
+              {
+                port_id: "rule-score",
+                name: "高评分档",
+                custom_name: true,
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "compare",
+                      left: { kind: "scalar", value: "score" },
+                      comparison: { operator: "ge", threshold: { kind: "constant", value: 60 }, upper: null },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        { node_id: "n-take", x: 900, y: 120, enabled: true, config: { kind: "take", count: 2 } },
+      ],
+      edges: [
+        { kind: "start", edge_id: "e-0", source_node_id: "n-trg", source_port_id: "start", target_node_id: "n-src", target_port_id: "start" },
+        { kind: "data", edge_id: "e-1", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-sort", target_port_id: "in" },
+        { kind: "data", edge_id: "e-2", source_node_id: "n-sort", source_port_id: "out", target_node_id: "n-route", target_port_id: "in" },
+        { kind: "data", edge_id: "e-3", source_node_id: "n-route", source_port_id: "rule-rank", target_node_id: "n-take", target_port_id: "in" },
+      ],
+    },
+  };
+
+  const { container, unmount } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={baseRev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  // 1. 初始在加权排序下，名次与得分分流 + 截取前 2 校验通过；微调截取数量后保存并重开
+  expect(screen.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument();
+  const takeNode = container.querySelector("[data-canvas-node='n-take']") as HTMLElement;
+  fireEvent.pointerDown(takeNode, { button: 0, clientX: 940, clientY: 140 });
+  fireEvent.pointerUp(takeNode, { button: 0, clientX: 940, clientY: 140 });
+  const countInput = await screen.findByLabelText("保留数量");
+  fireEvent.change(countInput, { target: { value: "3" } });
+  fireEvent.change(countInput, { target: { value: "2" } });
+
+  // 修改截取数量并保存后重开验证持久化
+  fireEvent.change(countInput, { target: { value: "3" } });
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  expect(savedRevision?.graph.nodes.find((n) => n.node_id === "n-take")?.config).toEqual({ kind: "take", count: 3 });
+
+  unmount();
+  const reopened = render(
+    <TooltipProvider>
+      <GraphEditor
+        wf={{ ...WF, revision_id: "rev-rank-2" }}
+        revision={savedRevision!}
+        nodeTypes={types}
+        onSaved={() => {}}
+        onClose={() => {}}
+      />
+    </TooltipProvider>,
+  );
+  expect(reopened.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument();
+
+  // 2. 将上游排序从加权切换为逐条件 -> 保留名次但丢失得分能力，立即出现校验问题且保存按钮禁用
+  const sortNode = reopened.container.querySelector("[data-canvas-node='n-sort']") as HTMLElement;
+  fireEvent.pointerDown(sortNode, { button: 0, clientX: 460, clientY: 140 });
+  fireEvent.pointerUp(sortNode, { button: 0, clientX: 460, clientY: 140 });
+  fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "逐条件" }));
+
+  const issueRegion = await reopened.findByRole("region", { name: "校验问题" });
+  expect(issueRegion).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);
+  expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
+
+  // 点击校验问题跳转到条件分流对应规则，面板内即时告警提示缺少排序得分
+  fireEvent.click(within(issueRegion).getByRole("button", { name: /须有本路径可用的排序依据/ }));
+  expect(await reopened.findByText(/上游路径未提供所需排序依据/)).toHaveTextContent(/高评分档.*排序得分/);
+
+  // 3. 删掉 排序 -> 分流 连线并改接 来源 -> 分流 -> 同时丢失名次与得分能力，两条规则均即时报错
+  const e2 = reopened.container.querySelector("[data-edge-id='e-2']") as HTMLElement;
+  fireEvent.pointerDown(e2, { button: 0, clientX: 560, clientY: 140 });
+  fireEvent.pointerUp(e2, { button: 0, clientX: 560, clientY: 140 });
+  fireEvent.keyDown(window, { key: "Delete" });
+  const srcOut = reopened.container.querySelector("[data-port-node='n-src'][data-port-id='out']") as HTMLElement;
+  const routeIn = reopened.container.querySelector("[data-port-node='n-route'][data-port-id='in']") as HTMLElement;
+  fireEvent.pointerDown(srcOut, { button: 0, clientX: 360, clientY: 140 });
+  fireEvent.pointerUp(routeIn, { button: 0, clientX: 640, clientY: 140 });
+
+  const afterRewire = reopened.getByRole("region", { name: "校验问题" });
+  expect(afterRewire).toHaveTextContent(/原名次前二.*须有本路径可用的排序依据/);
+  expect(afterRewire).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);
+  expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
+
+  // 选中条件分流节点，面板告警同时覆盖原名次前二与高评分档
+  const routeNode = reopened.container.querySelector("[data-canvas-node='n-route']") as HTMLElement;
+  fireEvent.pointerDown(routeNode, { button: 0, clientX: 680, clientY: 130 });
+  fireEvent.pointerUp(routeNode, { button: 0, clientX: 680, clientY: 130 });
+  const routeAlert = await reopened.findByText(/上游路径未提供所需排序依据/);
+  expect(routeAlert).toHaveTextContent(/原名次前二.*排序名次/);
+  expect(routeAlert).toHaveTextContent(/高评分档.*排序得分/);
+
+  // 4. 改回 排序(加权) -> 分流 后告警清除，保存恢复可用
+  const directEdge = [...reopened.container.querySelectorAll("[data-edge-id]")].find(
+    (el) => el.getAttribute("data-source-node") === "n-src" && el.getAttribute("data-target-node") === "n-route",
+  ) as HTMLElement;
+  fireEvent.pointerDown(directEdge, { button: 0, clientX: 500, clientY: 140 });
+  fireEvent.pointerUp(directEdge, { button: 0, clientX: 500, clientY: 140 });
+  fireEvent.keyDown(window, { key: "Delete" });
+  const sortOut = reopened.container.querySelector("[data-port-node='n-sort'][data-port-id='out']") as HTMLElement;
+  fireEvent.pointerDown(sortOut, { button: 0, clientX: 560, clientY: 140 });
+  fireEvent.pointerUp(routeIn, { button: 0, clientX: 640, clientY: 140 });
+  fireEvent.pointerDown(sortNode, { button: 0, clientX: 460, clientY: 140 });
+  fireEvent.pointerUp(sortNode, { button: 0, clientX: 460, clientY: 140 });
+  fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "加权" }));
+
+  await waitFor(() => expect(reopened.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument());
+  expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeEnabled();
+});
+
 test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警告消失", async () => {
   vi.spyOn(api, "strategies").mockResolvedValue([
     {
