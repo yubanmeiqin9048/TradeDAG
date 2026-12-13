@@ -228,7 +228,9 @@ def _select(
     if "return_pct" in pos:
         cur.add("last")
     min_bars = spec.window if recursive else bars
-    has_member_data = bool(hist or cur or pos or facts or min_bars > 0) or any(op.startswith("CODELIKE:") for op in ops)
+    has_member_data = bool(hist or cur or pos or facts or "BARSCOUNT" in ops) or any(
+        op.startswith("CODELIKE:") for op in ops
+    )
     is_constant = not has_member_data
     deps = Dependencies(
         tuple(sorted(hist)),

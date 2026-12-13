@@ -929,6 +929,11 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
         formula_eval = rule_eval.condition.items[0]
         assert formula_eval.status == expected_status
         assert [formula_eval.outputs["甲"], formula_eval.outputs["乙"]] == expected_items
+        assert {name: problem.code for name, problem in formula_eval.output_problems.items()} == {
+            name: "division_by_zero"
+            for name, status in zip(("甲", "乙"), expected_items, strict=True)
+            if status == "not_computable"
+        }
 
 
 def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_setup):
@@ -2413,6 +2418,12 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
         union_members = svc.members(states["union"].result_id).items
         assert all(m.rank is None and m.score is None and m.sort_node_id is None for m in union_members)
         assert [m.subject.code for m in union_members] == ["000001", "000005"]
+        trace = svc.member_trace(run.run_id, s_high)
+        assert [(hop.rank, hop.score) for hop in trace.hops if hop.node_id in ("sort1", "route", "union")] == [
+            (1, 50),
+            (1, 50),
+            (None, None),
+        ]
         execution.plan_batch.assert_called_once()
         intents = execution.plan_batch.call_args.args[0].intents
         return [it.position.security.code for it in sorted(intents, key=lambda it: it.sequence)]

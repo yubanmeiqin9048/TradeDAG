@@ -2176,6 +2176,13 @@ export interface components {
             output_measurements?: {
                 [key: string]: components["schemas"]["ComparisonMeasurement"];
             };
+            /**
+             * Output Problems
+             * @description 按输出名保留各不可计算原因，即使其他输出已决定组合结果
+             */
+            output_problems?: {
+                [key: string]: components["schemas"]["Problem"];
+            };
         };
         /**
          * ConditionGroup

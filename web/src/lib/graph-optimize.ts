@@ -64,7 +64,7 @@ function canonicalConditionNode(c: ConditionNode): string {
     return canonicalJson({
       kind: "group",
       combine: c.combine,
-      items: c.items.map(canonicalConditionNode).sort(),
+      items: c.items.map(canonicalConditionNode),
     });
   }
   if (c.kind === "compare") return canonicalJson(c);
@@ -74,11 +74,29 @@ function canonicalConditionNode(c: ConditionNode): string {
     use: {
       formula_id: c.use.formula_id,
       inputs: c.use.inputs,
-      outputs: [...c.use.outputs].sort(),
+      outputs: c.use.outputs,
       parameters: c.use.parameters,
     },
     comparisons: c.comparisons,
   });
+}
+
+function evaluationOrder(path: RouteConfig[]): string {
+  const steps: Array<{ operand: string; domain: NumericDomain }> = [];
+  for (const config of path) {
+    for (const item of config.rules[0]!.condition.items) {
+      if (item.kind === "group" || (item.kind === "formula" && item.use.outputs.length > 1)) {
+        return canonicalJson(path);
+      }
+      const operand = canonicalJson(item.kind === "formula" ? item.use : item.left);
+      const comparison = item.kind === "formula" ? item.comparisons[item.use.outputs[0]!] : item.comparison;
+      const domain = comparison ? comparisonToDomain(comparison)! : fullDomain();
+      const previous = steps.at(-1);
+      if (previous?.operand === operand) previous.domain = intersectDomain(previous.domain, domain);
+      else steps.push({ operand, domain });
+    }
+  }
+  return canonicalJson(steps.map(({ operand, domain }) => [operand, domainKey(domain)]));
 }
 
 function canonicalConfig(config: NodeConfig): string {
@@ -314,7 +332,7 @@ function stateKey(s: FilterState): string {
   return `${doms.join("&")}|${atoms.join("&")}`;
 }
 
-/** 检查节点是否为可安全拆解、重排和蕴含分析的单规则合取条件分流节点（仅连接满足出口，未连接其他出口）。 */
+/** 仅对单规则、单输出合取条件尝试区间分析；改写后仍须逐路径核对短路顺序与阈值。 */
 function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readonly Edge[]): boolean {
   if (!node.enabled || node.config.kind !== "route" || inDegree !== 1) return false;
   if (node.config.rules.length !== 1) return false;
@@ -326,7 +344,7 @@ function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readon
     if (cond.kind === "compare") {
       if (cond.left.kind !== "scalar" || !comparisonToDomain(cond.comparison)) return false;
     } else {
-      if (!cond.use.formula_id.trim()) return false;
+      if (!cond.use.formula_id.trim() || cond.use.outputs.length > 1) return false;
       const names = Object.keys(cond.comparisons);
       if (names.length !== cond.use.outputs.length) return false;
       if (new Set(cond.use.outputs).size !== cond.use.outputs.length) return false;
@@ -359,18 +377,8 @@ function applyFilterToState(
       const merged = intersectDomain(next.domains.get(varKey) ?? fullDomain(), dom);
       if (merged.empty) return null;
       next.domains.set(varKey, merged);
-    } else if (cond.use.outputs.length === 0 || (cond.use.outputs.length > 1 && cond.combine === "any")) {
-      const atomKey = `atom:${canonicalJson({
-        kind: "formula",
-        combine: cond.combine,
-        use: {
-          formula_id: cond.use.formula_id,
-          inputs: cond.use.inputs,
-          outputs: [...cond.use.outputs].sort(),
-          parameters: cond.use.parameters,
-        },
-        comparisons: cond.comparisons,
-      })}`;
+    } else if (cond.use.outputs.length === 0) {
+      const atomKey = `atom:${canonicalConditionNode(cond)}`;
       if (!catalog.atoms.has(atomKey)) {
         catalog.atoms.set(atomKey, structuredClone(cond));
       }
@@ -442,7 +450,7 @@ function buildDeltaFilterConfig(
   >();
   const extraFormulaConds: FormulaCondition[] = [];
 
-  for (const [varKey, cDom] of [...child.domains.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [varKey, cDom] of child.domains) {
     const pDom = parent.domains.get(varKey) ?? fullDomain();
     const cmps = domainDelta(pDom, cDom);
     if (cmps.length === 0) continue;
@@ -487,8 +495,8 @@ function buildDeltaFilterConfig(
   }
   conditions.push(...extraFormulaConds);
 
-  // 2. 不可拆分原子条件（如仅筛选公式、多输出 any 条件）
-  for (const atomKey of [...child.atoms].sort()) {
+  // 2. 不可拆分的仅筛选公式
+  for (const atomKey of child.atoms) {
     if (!parent.atoms.has(atomKey)) {
       conditions.push(structuredClone(catalog.atoms.get(atomKey)!));
     }
@@ -676,10 +684,15 @@ function buildPosetTree(
     let bestCost = stateDeltaCost(emptyState(), c.state);
     let bestDepth = 0;
     let bestIsOrig = originalParentStateKey.get(c.key) === rootKey ? 1 : 0;
+    const childKeys = [...c.state.domains.keys()];
 
     for (const p of all) {
       if (p.key === c.key) continue;
       if (!stateSubsumes(p.state, c.state)) continue;
+      const prefix = [...p.state.domains];
+      if (prefix.some(([key, domain], index) =>
+        key !== childKeys[index] || (index < prefix.length - 1 && !domainsEqual(domain, c.state.domains.get(key)!)),
+      )) continue;
       const cost = stateDeltaCost(p.state, c.state);
       const depth = stateDepth.get(p.key) ?? 0;
       const isOrig = originalParentStateKey.get(c.key) === p.key ? 1 : 0;
@@ -1038,6 +1051,25 @@ function optimizeFilterRegions(g: Graph): {
         config,
       });
     }
+
+    const rewritten = new Map(newRegionNodes.map((node) => [node.node_id, node.config as RouteConfig]));
+    const changesOrder = [...candidates.values()].some((candidate) => {
+      if (!candidate.required || candidate.key === rootKey) return false;
+      const steps: RouteConfig[] = [];
+      for (let key = candidate.key; key !== rootKey; key = parentOf.get(key)!) {
+        const config = rewritten.get(stateToNodeId.get(key)!)!;
+        steps.unshift(config);
+      }
+      const order = evaluationOrder(steps);
+      return candidate.originalIds.some((id) => {
+        const original: RouteConfig[] = [];
+        for (let current = id; current !== root.node_id; current = nodeParentInRegion.get(current)!) {
+          original.unshift(byId.get(current)!.config as RouteConfig);
+        }
+        return evaluationOrder(original) !== order;
+      });
+    });
+    if (changesOrder) continue;
 
     // 构造区域内部新连线
     const newRegionEdges: Edge[] = [];

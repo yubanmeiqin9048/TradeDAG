@@ -1616,8 +1616,13 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   expect(yesChip.className).toContain("font-sans");
   expect(yesChip.className).not.toContain("bg-ok");
   expect(yesChip.className).not.toContain("text-ok-fg");
+  fireEvent.focus(yesChip);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("未求值");
+  fireEvent.blur(yesChip);
   const noChip = drawer.getByText("否");
-  expect(noChip.className).toContain("text-fail-fg");
+  fireEvent.focus(noChip);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("不可计算");
+  fireEvent.blur(noChip);
 
   // 切换到买入节点：信号输出“是”保持无绿噪点，抽屉显示“执行跳过”而非无意义的“未通过”与单选项 Tab 栏
   fireEvent.click(drawer.getByRole("button", { name: "下一节点" }));
@@ -2033,9 +2038,13 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
             combine: "all",
             items: [
               {
-                kind: "compare",
-                left: { kind: "formula", use: priceUse, output: "价" },
-                comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null },
+                kind: "formula",
+                combine: "any",
+                use: { ...priceUse, outputs: ["均线", "价"] },
+                comparisons: {
+                  均线: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null },
+                  价: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null },
+                },
               },
             ],
           },
@@ -2169,14 +2178,14 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
           combine: "all",
           items: [
             {
-              kind: "compare",
+              kind: "formula",
               status: "matched",
-              combine: null,
+              combine: "any",
               items: [],
-              outputs: {},
+              outputs: { 均线: "not_computable", 价: "matched" },
               problem: null,
-              measurement: { left_value: 25, right_value: 20, upper_value: null },
-              output_measurements: {},
+              output_problems: { 均线: { code: "history_short", message: "均线历史不足" } },
+              output_measurements: { 价: { left_value: 25, right_value: 20, upper_value: null } },
             },
           ],
           outputs: {},
@@ -2304,6 +2313,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   const tracePanel = within(await drawer.findByTestId("member-trace-panel"));
   expect(tracePanel.getByText(/命中规则后停止/)).toBeInTheDocument();
   expect(tracePanel.getByText(/25 vs 20/)).toBeInTheDocument();
+  expect(tracePanel.getByText("均线历史不足")).toBeInTheDocument();
   // 后项规则标记为未求值，绝不展示虚构的 99 比较实测值
   const secondRuleCard = tracePanel.getByTestId("trace-rule-r_zero");
   expect(secondRuleCard.textContent).toContain("未求值");

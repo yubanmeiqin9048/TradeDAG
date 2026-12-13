@@ -674,7 +674,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
 
         ma60_use = put_formula("ma60", "MA60", "MA(C,60)", window=60)
         ma10_use = put_formula("ma10", "MA10", "MA(C,10)", window=10)
-        const_use = put_formula("const1", "纯常量", "1", window=1)
+        const_use = put_formula("const1", "纯常量", "MA(1,2)", window=2)
         last_use = put_formula("last_p", "现价", "DYNAINFO(7)", window=1)
 
         wf = s.call("POST", "workflows", {"name": "非法配置与四结局综合验收"})
@@ -920,6 +920,9 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         ] == ["000002"]
         alt_inc = s.call("GET", f"runs/{run_id}/nodes/rt_alt/ports/incomputable/members")["items"]
         assert [m["subject"]["code"] for m in alt_inc] == ["000004"]
+
+        constant_hits = s.call("GET", f"runs/{run_id}/nodes/rt_const/ports/c_ok/members")["items"]
+        assert [member["trade_restricted"] for member in constant_hits] == [True, True, True]
 
         # 最终计划核对：000004（再次未知/纯常量/差集减数未知）绝不出现在任何计划中！
         # 单元 max_holdings=2，按优先级的买卖批次规划出 000001 与 000003（或受名额限制的合格目标），绝不含 000004
