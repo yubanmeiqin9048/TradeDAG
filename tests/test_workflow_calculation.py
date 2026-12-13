@@ -12,10 +12,14 @@ from contracts.formulas import Definition, Dependencies, FormulaSnapshot, Formul
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
     BuyNode,
+    CompareCondition,
     Comparison,
+    ComparisonMeasurement,
     ConditionGroup,
+    ConstantOperand,
     Edge,
     FormulaCondition,
+    FormulaOperand,
     Graph,
     Member,
     Node,
@@ -148,7 +152,9 @@ def _route_config(*conditions, combine: Literal["all", "any"] = "all") -> RouteN
 
 
 def _filters():
-    config = _route_config(FormulaCondition(USE, {name: Comparison("ge", 0, None) for name in USE.outputs}, "all"))
+    config = _route_config(
+        FormulaCondition(USE, {name: Comparison("ge", ConstantOperand(0), None) for name in USE.outputs}, "all")
+    )
     return Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
         (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "rule-1", "again", "in", "data")),
@@ -224,7 +230,7 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
     graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
-            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"))),
+            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))),
             _n("sort", SortNode("sort", "single", (SortTerm(USE, "descending", 1),))),
             _n("after_sort", TakeNode("take", 1)),
             _n("buy", BuyNode("buy", "u1", TradeRule(0, Pricing("ask", rank=1)))),
@@ -271,7 +277,7 @@ def test_common_failure_does_not_deliver_computed_prefix(
         "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
     )
     rows = tuple(Member(s, (), {}, (), None, None, None, None) for s in (SEC, bad))
-    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"))
+    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))
     evidence = Evidence(service.clock.now() + timedelta(seconds=60))
 
     def evaluate(snap, inputs):
@@ -298,7 +304,7 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
     )
     securities = (SEC, Security("SZ", "000001"))
     rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in securities)
-    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"))
+    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))
     evidence = Evidence(service.clock.now() + timedelta(seconds=60))
     collected = []
 
@@ -419,10 +425,17 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
     )
     selection = FormulaUse("multi", ("甲", "乙"), {}, USE.inputs)
     config = _route_config(
-        FormulaCondition(selection, {"甲": Comparison("ge", 1), "乙": Comparison("between", -0.5, 0.5)}, inner),
+        FormulaCondition(
+            selection,
+            {
+                "甲": Comparison("ge", ConstantOperand(1)),
+                "乙": Comparison("between", ConstantOperand(-0.5), ConstantOperand(0.5)),
+            },
+            inner,
+        ),
         FormulaCondition(
             FormulaUse("multi", ("甲",), {}, USE.inputs),
-            {"甲": Comparison("gt", 2)},
+            {"甲": Comparison("gt", ConstantOperand(2))},
             "all",
         ),
         combine=outer,
@@ -490,7 +503,14 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     )
     selection = FormulaUse("multi", ("甲", "乙"), {}, USE.inputs)
     config = _route_config(
-        FormulaCondition(selection, {"甲": Comparison("eq", 1), "乙": Comparison("between", -1, 0)}, "all"),
+        FormulaCondition(
+            selection,
+            {
+                "甲": Comparison("eq", ConstantOperand(1)),
+                "乙": Comparison("between", ConstantOperand(-1), ConstantOperand(0)),
+            },
+            "all",
+        ),
     )
     graph = Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
@@ -564,7 +584,7 @@ def test_skipped_member_with_older_quote_does_not_expire_retained_member() -> No
 
     service.formulas.evaluate.side_effect = evaluate
     rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in (older, SEC))
-    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"))
+    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))
     evidence = Evidence(now + timedelta(seconds=60))
 
     result = calculate_route(service, "route", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
@@ -598,7 +618,7 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
     ledger.units.side_effect = lambda tx, ids: tuple(
         Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
-    route_cfg = _route_config(FormulaCondition(USE, {"out": Comparison("ge", 10)}, "all"))
+    route_cfg = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))
     graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
@@ -656,7 +676,7 @@ def test_route_unconnected_match_port_stops_fallthrough_and_keeps_members(workfl
     graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
-            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", 10)}, "all"))),
+            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))),
             _n("other_take", TakeNode("take", 5)),
         ),
         (
@@ -688,7 +708,7 @@ def test_route_empty_input_delivers_succeeded_empty_ports(workflow_setup):
     graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
-            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", 10)}, "all"))),
+            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))),
             _n("hit_take", TakeNode("take", 5)),
             _n("other_take", TakeNode("take", 5)),
         ),
@@ -755,7 +775,7 @@ def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_se
     graph = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1", "u2"))),
-            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", 10)}, "all"))),
+            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))),
             _n("sell_profit", SellNode("sell", TradeRule(1, Pricing("bid", rank=1)))),
             _n("sell_hold", SellNode("sell", TradeRule(2, Pricing("bid", rank=1)))),
         ),
@@ -824,8 +844,8 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
                     ConditionGroup(
                         combine,
                         (
-                            FormulaCondition(use_l, {"out": Comparison("gt", 5)}, "all"),
-                            FormulaCondition(use_r, {"out": Comparison("gt", 5)}, "all"),
+                            FormulaCondition(use_l, {"out": Comparison("gt", ConstantOperand(5))}, "all"),
+                            FormulaCondition(use_r, {"out": Comparison("gt", ConstantOperand(5))}, "all"),
                         ),
                     ),
                 ),
@@ -855,7 +875,10 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
                         (
                             FormulaCondition(
                                 use_m,
-                                {"甲": Comparison("gt", 5), "乙": Comparison("gt", 5)},
+                                {
+                                    "甲": Comparison("gt", ConstantOperand(5)),
+                                    "乙": Comparison("gt", ConstantOperand(5)),
+                                },
                                 combine,
                             ),
                         ),
@@ -931,19 +954,19 @@ def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_s
                 (
                     FormulaCondition(
                         FormulaUse("f_multi", ("甲", "乙"), {}, USE.inputs),
-                        {"甲": Comparison("gt", 5), "乙": Comparison("gt", 5)},
+                        {"甲": Comparison("gt", ConstantOperand(5)), "乙": Comparison("gt", ConstantOperand(5))},
                         "all",
                     ),
                     FormulaCondition(
                         FormulaUse("f_backup", ("out",), {}, USE.inputs),
-                        {"out": Comparison("ge", 10)},
+                        {"out": Comparison("ge", ConstantOperand(10))},
                         "all",
                     ),
                 ),
             ),
             FormulaCondition(
                 FormulaUse("f_gate", ("out",), {}, USE.inputs),
-                {"out": Comparison("ge", 8)},
+                {"out": Comparison("ge", ConstantOperand(8))},
                 "all",
             ),
         ),
@@ -1074,8 +1097,8 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
                 ConditionGroup(
                     "all",
                     (
-                        FormulaCondition(use_cheap, {"out": Comparison("ge", 10)}, "all"),
-                        FormulaCondition(use_expensive, {"out": Comparison("ge", 10)}, "all"),
+                        FormulaCondition(use_cheap, {"out": Comparison("ge", ConstantOperand(10))}, "all"),
+                        FormulaCondition(use_expensive, {"out": Comparison("ge", ConstantOperand(10))}, "all"),
                     ),
                 ),
             ),
@@ -1131,8 +1154,8 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
                 ConditionGroup(
                     "any",
                     (
-                        FormulaCondition(use_cheap, {"out": Comparison("ge", 10)}, "all"),
-                        FormulaCondition(use_expensive, {"out": Comparison("ge", 10)}, "all"),
+                        FormulaCondition(use_cheap, {"out": Comparison("ge", ConstantOperand(10))}, "all"),
+                        FormulaCondition(use_expensive, {"out": Comparison("ge", ConstantOperand(10))}, "all"),
                     ),
                 ),
             ),
@@ -1213,12 +1236,16 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
             RouteRule(
                 "rule-1",
                 "一档",
-                ConditionGroup("all", (FormulaCondition(use_r1, {"out": Comparison("ge", 20)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(use_r1, {"out": Comparison("ge", ConstantOperand(20))}, "all"),)
+                ),
             ),
             RouteRule(
                 "rule-2",
                 "二档",
-                ConditionGroup("all", (FormulaCondition(use_r2, {"out": Comparison("ge", 10)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(use_r2, {"out": Comparison("ge", ConstantOperand(10))}, "all"),)
+                ),
             ),
         ),
     )
@@ -1291,7 +1318,7 @@ def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow
                     (
                         FormulaCondition(
                             use_m,
-                            {"甲": Comparison("ge", 10), "乙": Comparison("ge", 0)},
+                            {"甲": Comparison("ge", ConstantOperand(10)), "乙": Comparison("ge", ConstantOperand(0))},
                             "all",
                         ),
                     ),
@@ -1379,13 +1406,13 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
     rule_20 = RouteRule(
         "tier-20",
         "高收益止盈",
-        ConditionGroup("all", (FormulaCondition(USE, {"out": Comparison("ge", 20.0)}, "all"),)),
+        ConditionGroup("all", (FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(20.0))}, "all"),)),
         custom_name=True,
     )
     rule_10 = RouteRule(
         "tier-10",
         "收益率 ≥ 10",
-        ConditionGroup("all", (FormulaCondition(USE, {"out": Comparison("ge", 10.0)}, "all"),)),
+        ConditionGroup("all", (FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10.0))}, "all"),)),
         custom_name=False,
     )
 
@@ -1461,3 +1488,429 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
     assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-10").items] == [p15]
     assert [m.subject for m in svc.port_members(run3.run_id, "route", "other").items] == [p05]
     assert [m.subject for m in svc.port_members(run3.run_id, "take_10", "out").items] == [p15]
+
+
+def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_snapshot(workflow_setup):
+    """
+    验证同公式不同参数直接比较（如 MA(2) > MA(4)）、动态区间边界（收盘价 ∈ [MA(2), MA(4)]）、
+    右操作数预热不足按三值逻辑隔离为不可计算、保存重开不丢参数，以及后续修改公式不改变历史实测依据。
+    """
+    from contracts.data import Bar
+    from contracts.formulas import Parameter
+    from factors import FormulaService
+
+    svc, db, sources, market, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    now = clock.now()
+
+    ma_def = Definition(
+        "ma_custom",
+        "均线",
+        "均线:MA(C,N);",
+        (Parameter("N", "integer", 5, 1, 120),),
+        (Output("均线", "number"),),
+    )
+    close_def = Definition(
+        "close_custom",
+        "收盘价",
+        "收盘:C;",
+        (),
+        (Output("收盘", "number"),),
+    )
+    formulas.save_formula(ma_def)
+    formulas.save_formula(close_def)
+
+    spec = InputSpec("day", "none", False, 10)
+    ma2 = FormulaUse("ma_custom", ("均线",), {"N": 2}, spec)
+    ma4 = FormulaUse("ma_custom", ("均线",), {"N": 4}, spec)
+    close_use = FormulaUse("close_custom", ("收盘",), {}, spec)
+
+    route_cfg = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "golden",
+                "短均大于长均",
+                ConditionGroup(
+                    "all",
+                    (CompareCondition(FormulaOperand(ma2, "均线"), Comparison("gt", FormulaOperand(ma4, "均线"))),),
+                ),
+            ),
+            RouteRule(
+                "band",
+                "收盘落入均线区间",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(
+                            FormulaOperand(close_use, "收盘"),
+                            Comparison("between", FormulaOperand(ma2, "均线"), FormulaOperand(ma4, "均线")),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    graph = Graph(
+        (_n("src", SourceNode("source", "niulai", "s")), _n("route", route_cfg)),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid, rev = _ready(svc, graph)
+
+    # 保存重开后两侧不同参数均完整保留
+    reopened = svc.get_revision(wid, rev)
+    reopened_route = next(n.config for n in reopened.graph.nodes if n.node_id == "route")
+    assert isinstance(reopened_route, RouteNode)
+    rule1_cond = reopened_route.rules[0].condition.items[0]
+    assert isinstance(rule1_cond, CompareCondition)
+    assert isinstance(rule1_cond.left, FormulaOperand) and rule1_cond.left.use.parameters == {"N": 2}
+    assert isinstance(rule1_cond.comparison.threshold, FormulaOperand)
+    assert rule1_cond.comparison.threshold.use.parameters == {"N": 4}
+
+    s_a = Security("SH", "600001")
+    s_b = Security("SH", "600002")
+    s_c = Security("SH", "600003")
+    s_d = Security("SH", "600004")
+    bars_by_code = {
+        "600001": [10, 11, 12, 14],  # MA2=13.0 > MA4=11.75 -> golden
+        "600002": [16, 14, 12, 12],  # MA2=12.0 <= MA4=13.5, close=12.0 in [12.0, 13.5] -> band
+        "600003": [20, 18, 16, 10],  # MA2=13.0 <= MA4=16.0, close=10.0 not in [13.0, 16.0] -> other
+        "600004": [10, 11, 12],  # MA2=11.5 ok, MA4 warmup_short -> incomputable
+    }
+
+    def fake_history(sec, in_spec, as_of, deadline):
+        closes = bars_by_code[sec.code]
+        bars = tuple(
+            Bar(
+                now - timedelta(days=len(closes) - idx),
+                now - timedelta(days=len(closes) - idx) + timedelta(hours=4),
+                True,
+                Decimal(c),
+                Decimal(c),
+                Decimal(c),
+                Decimal(c),
+                Decimal(1000),
+                Decimal(10000),
+            )
+            for idx, c in enumerate(closes)
+        )
+        return History(sec, in_spec, Stamp(f"h-{sec.code}", now, None, now.date(), "行情"), bars)
+
+    market.history.side_effect = fake_history
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_a, s_b, s_c, s_d), now, snapshot_id="src-snap"
+    )
+
+    run = svc.trigger(wid, "entry", rev, "cross-factor-run")
+    assert _finished(svc, run.run_id).status == "partial"
+
+    golden = svc.port_members(run.run_id, "route", "golden").items
+    band = svc.port_members(run.run_id, "route", "band").items
+    other = svc.port_members(run.run_id, "route", "other").items
+    incomp = svc.port_members(run.run_id, "route", "incomputable").items
+
+    assert [m.subject for m in golden] == [s_a]
+    assert [m.subject for m in band] == [s_b]
+    assert [m.subject for m in other] == [s_c]
+    assert [m.subject for m in incomp] == [s_d]
+
+    # 校验双侧实测值被完整记录，且同公式不同参数不冲突
+    assert golden[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(13.0, 11.75, None)
+    assert len(golden[0].outputs) == 2
+    assert band[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 13.5, None)
+    assert band[0].evaluations[1].condition.items[0].measurement == ComparisonMeasurement(12.0, 12.0, 13.5)
+    assert other[0].evaluations[1].condition.items[0].measurement == ComparisonMeasurement(10.0, 13.0, 16.0)
+    assert incomp[0].problem is not None and incomp[0].problem.code == "history_short"
+    assert incomp[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(11.5, None, None)
+
+    # 后续修改公式定义，不改变历史轮次快照及实测依据
+    formulas.save_formula(replace(ma_def, text="均线:MA(C,N)+100;"))
+    result_state = next(r for r in svc.results(run.run_id).items if r.node_id == "route")
+    assert len(result_state.snapshot_ids) == 3
+    for sid in result_state.snapshot_ids:
+        snap = formulas.get_snapshot(sid)
+        if snap.use.formula_id == "ma_custom":
+            assert snap.definition.text == "均线:MA(C,N);"
+    golden_after = svc.port_members(run.run_id, "route", "golden").items
+    assert golden_after[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(13.0, 11.75, None)
+
+
+def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup):
+    """
+    验证动态区间在运行期出现下限大于上限时按数学区间返回明确不满足（False），
+    而上限操作数缺值/计算失败时按三值逻辑返回不可计算（不冒充明确不满足）。
+    """
+    from factors import FormulaService
+
+    svc, db, sources, _, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+
+    formulas.save_formula(Definition("f_val", "值", "值:12;", (), (Output("值", "number"),)))
+    formulas.save_formula(Definition("f_lo", "下限", "值:15;", (), (Output("值", "number"),)))
+    formulas.save_formula(Definition("f_hi", "上限", "值:10;", (), (Output("值", "number"),)))
+    formulas.save_formula(Definition("f_bad", "缺上限", "值:1/0;", (), (Output("值", "number"),)))
+
+    spec = InputSpec("day", "none", False, 1)
+    inv_cond = CompareCondition(
+        FormulaOperand(FormulaUse("f_val", ("值",), {}, spec), "值"),
+        Comparison(
+            "between",
+            FormulaOperand(FormulaUse("f_lo", ("值",), {}, spec), "值"),
+            FormulaOperand(FormulaUse("f_hi", ("值",), {}, spec), "值"),
+        ),
+    )
+    bad_upper_cond = CompareCondition(
+        FormulaOperand(FormulaUse("f_val", ("值",), {}, spec), "值"),
+        Comparison(
+            "between",
+            ConstantOperand(10),
+            FormulaOperand(FormulaUse("f_bad", ("值",), {}, spec), "值"),
+        ),
+    )
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="s-snap"
+    )
+
+    # 1. 下限 15 > 上限 10，值 12 明确不满足 -> 进入 other
+    g1 = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("route", RouteNode("route", (RouteRule("r1", "倒挂区间", ConditionGroup("all", (inv_cond,))),))),
+        ),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid1, rev1 = _ready(svc, g1)
+    run1 = svc.trigger(wid1, "entry", rev1, "inv-bounds")
+    assert _finished(svc, run1.run_id).status == "succeeded"
+    other1 = svc.port_members(run1.run_id, "route", "other").items
+    assert len(other1) == 1
+    assert other1[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 15.0, 10.0)
+
+    # 2. 上限除零 -> 不可计算，不冒充明确不满足
+    g2 = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n(
+                "route",
+                RouteNode(
+                    "route",
+                    (RouteRule("r1", "坏上限", ConditionGroup("all", (bad_upper_cond,))),),
+                    show_incomputable=True,
+                ),
+            ),
+        ),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid2, rev2 = _ready(svc, g2)
+    run2 = svc.trigger(wid2, "entry", rev2, "bad-upper")
+    assert _finished(svc, run2.run_id).status == "partial"
+    assert svc.port_members(run2.run_id, "route", "r1").items == ()
+    assert svc.port_members(run2.run_id, "route", "other").items == ()
+    incomp2 = svc.port_members(run2.run_id, "route", "incomputable").items
+    assert len(incomp2) == 1
+    assert incomp2[0].problem is not None and incomp2[0].problem.code == "division_by_zero"
+    assert incomp2[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 10.0, None)
+
+
+def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workflow_setup):
+    """
+    右操作数公式失效引用在保存时被阻止；保存后公式定义损坏导致编译失败时在轮次启动时被阻止。
+    """
+    from factors import FormulaService
+    from storage.formulas import FormulaStore
+
+    svc, db, _, _, _, _, _, _ = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    spec = InputSpec("day", "none", False, 1)
+
+    formulas.save_formula(Definition("f_left", "左", "值:10;", (), (Output("值", "number"),)))
+    formulas.save_formula(Definition("f_right", "右", "值:5;", (), (Output("值", "number"),)))
+
+    # 1. 右侧引用不存在的公式在保存时被拒绝
+    bad_graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n(
+                "route",
+                RouteNode(
+                    "route",
+                    (
+                        RouteRule(
+                            "r1",
+                            "坏引用",
+                            ConditionGroup(
+                                "all",
+                                (
+                                    CompareCondition(
+                                        FormulaOperand(FormulaUse("f_left", ("值",), {}, spec), "值"),
+                                        Comparison(
+                                            "gt",
+                                            FormulaOperand(FormulaUse("missing_formula", ("值",), {}, spec), "值"),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    w = svc.create("校验坏引用")
+    with pytest.raises(Rejected) as caught_save:
+        svc.save(w.workflow_id, w.revision_id, bad_graph)
+    assert caught_save.value.problem.code == "not_found"
+
+    # 2. 合法保存后若右侧公式在库中损坏（编译失败），启动轮次时立即拒绝
+    good_graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n(
+                "route",
+                RouteNode(
+                    "route",
+                    (
+                        RouteRule(
+                            "r1",
+                            "有效引用",
+                            ConditionGroup(
+                                "all",
+                                (
+                                    CompareCondition(
+                                        FormulaOperand(FormulaUse("f_left", ("值",), {}, spec), "值"),
+                                        Comparison(
+                                            "gt",
+                                            FormulaOperand(FormulaUse("f_right", ("值",), {}, spec), "值"),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid, rev = _ready(svc, good_graph)
+    broken_def = Definition("f_right", "右", "值:1 + * 2;", (), (Output("值", "number"),))
+    with db.write() as tx:
+        FormulaStore().save_definition(tx, broken_def)
+
+    with pytest.raises(Rejected) as caught_start:
+        svc.trigger(wid, "entry", rev, "broken-compile-start")
+    assert caught_start.value.problem.node_id == "route"
+
+
+def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_setup):
+    """
+    验证运行时常量与常量比较（ConstantOperand vs ConstantOperand）不具备数据依据，
+    不能解除不可计算成员的交易限制；混合并集中同股另一条真实条件路径则保持交易资格。
+    """
+    from factors import FormulaService
+
+    svc, db, _, market, _, ledger, execution, _ = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+
+    s0 = Security("SH", "600001")
+    s1 = Security("SH", "600002")
+    p0 = PositionKey("u1", s0)
+    p1 = PositionKey("u1", s1)
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(p0, 100, 10, 0, Decimal(5)),
+        Position(p1, 100, 10, 0, Decimal(5)),
+    )
+    ledger.context.side_effect = lambda tx, p, d, last, *, need_held_days: PositionContext(
+        p, Decimal(5), d, 10 if p == p0 else 2, last
+    )
+    market.history.side_effect = lambda sec, spec, as_of, deadline: (_ for _ in ()).throw(
+        Rejected(Problem("history_short", "短历史", subject=sec))
+    )
+
+    formulas.save_formula(Definition("f_ma", "均线", "均线:MA(C,20);", (), (Output("均线", "number"),)))
+    formulas.save_formula(Definition("f_held", "持有天数", "天数:持有交易日数;", (), (Output("天数", "number"),)))
+
+    spec = InputSpec("day", "none", False, 20)
+    ma_use = FormulaUse("f_ma", ("均线",), {}, spec)
+    held_use = FormulaUse("f_held", ("天数",), {}, InputSpec("day", "none", False, 1))
+
+    # 主路径全部缺少 MA20 -> incomputable 走纯常量 (10 > 5) 与 正常持有天数路径 并集 -> 卖出
+    route_main = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "均线过滤",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma_use, "均线"), Comparison("gt", ConstantOperand(0))),)
+                ),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    route_const = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "纯常量",
+                ConditionGroup("all", (CompareCondition(ConstantOperand(10), Comparison("gt", ConstantOperand(5))),)),
+            ),
+        ),
+    )
+    route_held = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "持有满5天",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(held_use, "天数"), Comparison("ge", ConstantOperand(5))),)
+                ),
+            ),
+        ),
+    )
+    sell_rule = TradeRule(1, Pricing("previous_close"))
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("r_main", route_main),
+            _n("r_const", route_const),
+            _n("r_held", route_held),
+            _n("u", SetNode("set", "union")),
+            _n("sell", SellNode("sell", sell_rule)),
+        ),
+        (
+            Edge("e0", "pos", "out", "r_main", "in", "data"),
+            Edge("e1", "r_main", "incomputable", "r_const", "in", "data"),
+            Edge("e2", "pos", "out", "r_held", "in", "data"),
+            Edge("e3", "r_const", "r1", "u", "in", "data"),
+            Edge("e4", "r_held", "r1", "u", "in", "data"),
+            Edge("e5", "u", "out", "sell", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "const-vs-const-runtime")
+    _finished(svc, run.run_id)
+
+    # r_const 输出的两个成员仍全部 trade_restricted=True
+    const_members = svc.port_members(run.run_id, "r_const", "r1").items
+    assert len(const_members) == 2
+    assert all(m.trade_restricted for m in const_members)
+    assert const_members[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(10.0, 5.0, None)
+
+    # 卖出意图仅包含走正常持有天数路径的 p0；仅靠纯常量通过的 p1 被拦下
+    execution.plan_batch.assert_called_once()
+    intents = execution.plan_batch.call_args.args[0].intents
+    assert [it.position for it in intents] == [p0]

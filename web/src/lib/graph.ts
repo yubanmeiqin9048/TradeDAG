@@ -15,7 +15,13 @@ export type NodeKind = NodeConfig["kind"];
 export type Edge = S["Edge"];
 export type PortDescriptor = S["PortDescriptor"];
 export type FormulaUse = S["FormulaUse-Input"];
-export type Comparison = S["Comparison"];
+export type ConstantOperand = S["ConstantOperand"];
+export type FormulaOperand = S["FormulaOperand-Input"];
+export type ScalarOperand = S["ScalarOperand"];
+export type NumericOperand = S["NumericOperand-Input"];
+export type Comparison = S["Comparison-Input"];
+export type ComparisonMeasurement = S["ComparisonMeasurement"];
+export type CompareCondition = S["CompareCondition-Input"];
 export type FormulaCondition = S["FormulaCondition-Input"];
 export type ConditionGroup = S["ConditionGroup-Input"];
 export type ConditionNode = S["ConditionNode-Input"];
@@ -86,12 +92,28 @@ export function emptyUse(): FormulaUse {
   };
 }
 
+export function constantOperand(value = 0): ConstantOperand {
+  return { kind: "constant", value };
+}
+
+export function formulaOperand(use: FormulaUse = emptyUse(), output = ""): FormulaOperand {
+  return { kind: "formula", use, output };
+}
+
+export function scalarOperand(value: "score" | "rank"): ScalarOperand {
+  return { kind: "scalar", value };
+}
+
 export function defaultComparison(): Comparison {
-  return { operator: "gt", threshold: 0, upper: null };
+  return { operator: "gt", threshold: constantOperand(0), upper: null };
 }
 
 export function emptyCondition(): FormulaCondition {
   return { kind: "formula", use: emptyUse(), comparisons: {}, combine: "all" };
+}
+
+export function emptyCompareCondition(left: NumericOperand = formulaOperand()): CompareCondition {
+  return { kind: "compare", left, comparison: defaultComparison() };
 }
 
 export function emptyConditionGroup(
@@ -823,15 +845,48 @@ export function isConstantOnlyFormulaUse(
   return true;
 }
 
-function isRealCondition(
-  cond: Exclude<ConditionNode, { kind: "group" }>,
+function operandIsReal(
+  op: NumericOperand,
   rankDataBacked: boolean,
   formulas: ReadonlyMap<string, FormulaCatalogEntry>,
 ): boolean {
-  if (cond.kind === "formula") {
-    return !isConstantOnlyFormulaUse(cond.use, formulas);
+  if (op.kind === "constant") return false;
+  if (op.kind === "scalar") return rankDataBacked;
+  return !isConstantOnlyFormulaUse(op.use, formulas);
+}
+
+function comparisonHasRealOperand(
+  comparison: Comparison,
+  rankDataBacked: boolean,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+): boolean {
+  if (operandIsReal(comparison.threshold, rankDataBacked, formulas)) return true;
+  if (comparison.upper != null && operandIsReal(comparison.upper, rankDataBacked, formulas)) return true;
+  return false;
+}
+
+function conditionLifts(
+  cond: Exclude<ConditionNode, { kind: "group" }>,
+  rankDataBacked: boolean,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+  forOther: boolean,
+): boolean {
+  if (cond.kind === "compare") {
+    return (
+      operandIsReal(cond.left, rankDataBacked, formulas) ||
+      comparisonHasRealOperand(cond.comparison, rankDataBacked, formulas)
+    );
   }
-  return rankDataBacked;
+  const leftReal = !isConstantOnlyFormulaUse(cond.use, formulas);
+  if (cond.use.outputs.length === 0) return leftReal;
+  const flags = cond.use.outputs
+    .filter((name) => name in cond.comparisons)
+    .map((name) => leftReal || comparisonHasRealOperand(cond.comparisons[name]!, rankDataBacked, formulas));
+  if (!flags.length) return leftReal;
+  if (forOther) {
+    return cond.combine === "all" ? flags.every(Boolean) : flags.some(Boolean);
+  }
+  return cond.combine === "all" ? flags.some(Boolean) : flags.every(Boolean);
 }
 
 function nodeLiftsMatch(
@@ -843,7 +898,7 @@ function nodeLiftsMatch(
     const flags = cond.items.map((item) => nodeLiftsMatch(item, rankDataBacked, formulas));
     return cond.combine === "all" ? flags.some(Boolean) : flags.length > 0 && flags.every(Boolean);
   }
-  return isRealCondition(cond, rankDataBacked, formulas);
+  return conditionLifts(cond, rankDataBacked, formulas, false);
 }
 
 function nodeLiftsOther(
@@ -855,7 +910,7 @@ function nodeLiftsOther(
     const flags = cond.items.map((item) => nodeLiftsOther(item, rankDataBacked, formulas));
     return cond.combine === "all" ? flags.length > 0 && flags.every(Boolean) : flags.some(Boolean);
   }
-  return isRealCondition(cond, rankDataBacked, formulas);
+  return conditionLifts(cond, rankDataBacked, formulas, true);
 }
 
 function ruleLiftsMatch(
@@ -1001,6 +1056,70 @@ function formulaUseIssue(
   return null;
 }
 
+function validateOperand(
+  op: NumericOperand,
+  portId: string,
+  prev: Step,
+  at: (message: string, field: string, port_id?: string) => void,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+) {
+  if (op.kind === "constant") {
+    if (!finite(op.value)) at("常量数值无效", "comparisons", portId);
+    return;
+  }
+  if (op.kind === "scalar") {
+    if ((op.value === "score" && !prev.scored) || (op.value === "rank" && !prev.ranked)) {
+      at("须有本路径可用的排序依据", "value", portId);
+    }
+    return;
+  }
+  if (!op.use.formula_id.trim()) {
+    at("公式操作数须选择公式", "comparisons", portId);
+    return;
+  }
+  const def = formulas.get(op.use.formula_id);
+  if (def && def.outputs.length === 0) {
+    at("公式操作数须选择有命名输出的公式", "comparisons", portId);
+    return;
+  }
+  if (!op.output.trim() || op.use.outputs.length !== 1 || op.use.outputs[0] !== op.output) {
+    at("公式操作数须选择单个命名输出且与引用一致", "comparisons", portId);
+    return;
+  }
+  if (def && def.outputs.length > 0 && !def.outputs.some((o) => o.name === op.output)) {
+    at("所选公式输出不存在", "comparisons", portId);
+  }
+}
+
+function validateComparison(
+  comparison: Comparison,
+  portId: string,
+  prev: Step,
+  at: (message: string, field: string, port_id?: string) => void,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+) {
+  validateOperand(comparison.threshold, portId, prev, at, formulas);
+  const upper = comparison.upper ?? null;
+  if (comparison.operator === "between") {
+    if (upper === null) {
+      at("闭区间须配置上限操作数", "comparisons", portId);
+      return;
+    }
+    validateOperand(upper, portId, prev, at, formulas);
+    if (
+      comparison.threshold.kind === "constant" &&
+      upper.kind === "constant" &&
+      finite(comparison.threshold.value) &&
+      finite(upper.value) &&
+      upper.value < comparison.threshold.value
+    ) {
+      at("闭区间上限不能小于下限", "comparisons", portId);
+    }
+  } else if (upper !== null) {
+    at("仅闭区间运算符支持上限", "comparisons", portId);
+  }
+}
+
 function validateConditionGroup(
   group: ConditionGroup,
   portId: string,
@@ -1017,34 +1136,62 @@ function validateConditionGroup(
       validateConditionGroup(cond, portId, prev, at, formulas);
       continue;
     }
-    if (cond.kind === "scalar") {
-      if ((cond.value === "score" && !prev.scored) || (cond.value === "rank" && !prev.ranked)) {
-        at("须有本路径可用的排序依据", "value", portId);
-      }
-    } else {
-      const useIssue = formulaUseIssue(cond.use, formulas, "route");
-      if (useIssue) at(useIssue, "use", portId);
-      const names = Object.keys(cond.comparisons);
-      if (names.length !== cond.use.outputs.length || names.some((name) => !cond.use.outputs.includes(name))) {
-        at("每个选定输出必须且只能配置一条比较规则", "comparisons", portId);
-      }
-      if (!useIssue && cond.use.outputs.length === 0 && cond.combine !== "all") {
-        at("仅筛选公式无需组合输出", "combine", portId);
-      }
+    if (cond.kind === "compare") {
+      validateOperand(cond.left, portId, prev, at, formulas);
+      validateComparison(cond.comparison, portId, prev, at, formulas);
+      continue;
     }
-    const comparisons = cond.kind === "formula" ? Object.values(cond.comparisons) : [cond.comparison];
-    for (const comparison of comparisons) {
-      const upper = comparison.upper ?? null;
-      if (
-        !finite(comparison.threshold) ||
-        (comparison.operator === "between" &&
-          (upper === null || !finite(upper) || upper < comparison.threshold)) ||
-        (comparison.operator !== "between" && upper !== null)
-      ) {
-        at("阈值或闭区间无效", "comparisons", portId);
-      }
+    const useIssue = formulaUseIssue(cond.use, formulas, "route");
+    if (useIssue) at(useIssue, "use", portId);
+    const names = Object.keys(cond.comparisons);
+    if (names.length !== cond.use.outputs.length || names.some((name) => !cond.use.outputs.includes(name))) {
+      at("每个选定输出必须且只能配置一条比较规则", "comparisons", portId);
+    }
+    if (!useIssue && cond.use.outputs.length === 0 && cond.combine !== "all") {
+      at("仅筛选公式无需组合输出", "combine", portId);
+    }
+    for (const comparison of Object.values(cond.comparisons)) {
+      validateComparison(comparison, portId, prev, at, formulas);
     }
   }
+}
+
+/** 推导指定节点上游输入所具备的排序名次与排序得分能力，供条件编辑器按能力门控操作数选项。 */
+export function routeInputCapabilities(
+  g: Pick<Graph, "nodes" | "edges">,
+  nodeId: string,
+): { ranked: boolean; scored: boolean } {
+  const nodes = new Map(g.nodes.map((n) => [n.node_id, n]));
+  const incoming = new Map<string, string[]>();
+  for (const e of g.edges) {
+    if (e.kind !== "data") continue;
+    const list = incoming.get(e.target_node_id) ?? [];
+    list.push(e.source_node_id);
+    incoming.set(e.target_node_id, list);
+  }
+  const memo = new Map<string, { ranked: boolean; scored: boolean }>();
+  const visiting = new Set<string>();
+  const outputOf = (id: string): { ranked: boolean; scored: boolean } => {
+    if (memo.has(id)) return memo.get(id)!;
+    if (visiting.has(id)) return { ranked: false, scored: false };
+    const n = nodes.get(id);
+    if (!n) return { ranked: false, scored: false };
+    visiting.add(id);
+    let res: { ranked: boolean; scored: boolean };
+    if (n.config.kind === "sort") {
+      res = { ranked: true, scored: n.config.method !== "lexicographic" };
+    } else if (n.config.kind === "route" || n.config.kind === "take") {
+      const parent = incoming.get(id)?.[0];
+      res = parent ? outputOf(parent) : { ranked: false, scored: false };
+    } else {
+      res = { ranked: false, scored: false };
+    }
+    visiting.delete(id);
+    memo.set(id, res);
+    return res;
+  };
+  const parent = incoming.get(nodeId)?.[0];
+  return parent ? outputOf(parent) : { ranked: false, scored: false };
 }
 
 function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: ReadonlyMap<string, FormulaCatalogEntry>) {

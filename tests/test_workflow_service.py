@@ -148,13 +148,15 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output
     from contracts.workflows import (
         BuyNode,
+        CompareCondition,
         Comparison,
         ConditionGroup,
+        ConstantOperand,
         Edge,
         Pricing,
         RouteNode,
         RouteRule,
-        ScalarCondition,
+        ScalarOperand,
         SetNode,
         SortNode,
         SortTerm,
@@ -188,7 +190,10 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
                 RouteRule(
                     "rule-1",
                     "满足",
-                    ConditionGroup("all", (ScalarCondition("rank", Comparison("eq", 2, None)),)),
+                    ConditionGroup(
+                        "all",
+                        (CompareCondition(ScalarOperand("rank"), Comparison("eq", ConstantOperand(2), None)),),
+                    ),
                 ),
             ),
         ),

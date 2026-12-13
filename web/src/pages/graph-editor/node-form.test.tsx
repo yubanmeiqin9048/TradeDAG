@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
+import { vi } from "vitest";
 
-import { emptyUse, type NodeConfig } from "@/lib/graph";
+import { api } from "@/api/resources";
+import { constantOperand, emptyUse, type NodeConfig } from "@/lib/graph";
 import { selectRadixOption } from "@/test/radix";
 import { NodeForm, type Catalog } from "./node-form";
 
@@ -31,7 +33,7 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
     const [config, setConfig] = useState<NodeConfig>(
       routeCfg([{
         kind: "formula", use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
-        comparisons: { DIF: { operator: "between", threshold: -2, upper: 2 } }, combine: "all",
+        comparisons: { DIF: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) } }, combine: "all",
       }], "any"),
     );
     saved = config;
@@ -50,7 +52,7 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
       port_id: "rule-1", custom_name: false, condition: {
         kind: "group", combine: "any", items: [{
           kind: "formula", use: { formula_id: "macd", outputs: ["DIF", "DEA", "柱值"], parameters: { N: 15 } },
-          comparisons: { DIF: { operator: "between", threshold: -2, upper: 2 }, DEA: { operator: "le", threshold: 5, upper: null }, 柱值: { operator: "gt", threshold: 0, upper: null } }, combine: "any",
+          comparisons: { DIF: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) }, DEA: { operator: "le", threshold: constantOperand(5), upper: null }, 柱值: { operator: "gt", threshold: constantOperand(0), upper: null } }, combine: "any",
         }],
       },
     }],
@@ -59,7 +61,7 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   expect(screen.queryByText("追加为新条件")).not.toBeInTheDocument();
   fireEvent.click(screen.getByLabelText("DIF"));
   const firstItem = saved!.kind === "route" ? saved!.rules[0]!.condition.items[0] : undefined;
-  expect(firstItem).toMatchObject({ use: { outputs: ["DEA", "柱值"] }, comparisons: { DEA: { threshold: 5 } } });
+  expect(firstItem).toMatchObject({ use: { outputs: ["DEA", "柱值"] }, comparisons: { DEA: { threshold: constantOperand(5) } } });
   expect(firstItem?.kind === "formula" && firstItem.comparisons).not.toHaveProperty("DIF");
   fireEvent.click(screen.getByLabelText("DIF"));
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
@@ -92,7 +94,7 @@ it.each([
   const initial: NodeConfig = routeCfg([{
     kind: "formula", combine: "all",
     use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
-    comparisons: { DIF: { operator: "ge", threshold: 2, upper: null } },
+    comparisons: { DIF: { operator: "ge", threshold: constantOperand(2), upper: null } },
   }]);
   let saved: NodeConfig = initial;
   function Editor() {
@@ -108,7 +110,7 @@ it.each([
       [{
         kind: "formula", combine: "all",
         use: { ...emptyUse(), formula_id: formula.formula_id, outputs: [output] },
-        comparisons: { [output]: { operator, threshold, upper: null } },
+        comparisons: { [output]: { operator, threshold: constantOperand(threshold), upper: null } },
       }],
       "all",
       `${formula.name}.${output} · ${output} ${operator === "eq" ? "=" : ">"} ${threshold}`,
@@ -134,8 +136,8 @@ it("条件分流节点选择仅筛选公式时直接判断条件，不配置命�
         kind: "formula", combine: "any",
         use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF", "DEA"], parameters: { N: 15 }, inputs },
         comparisons: {
-          DIF: { operator: "ge", threshold: 0, upper: null },
-          DEA: { operator: "gt", threshold: 2, upper: null },
+          DIF: { operator: "ge", threshold: constantOperand(0), upper: null },
+          DEA: { operator: "gt", threshold: constantOperand(2), upper: null },
         },
       }], "any"),
     );
@@ -200,8 +202,8 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
     kind: "formula", combine: "any",
     use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF", "DEA"], parameters: { N: 15 } },
     comparisons: {
-      DIF: { operator: "between", threshold: -2, upper: 2 },
-      DEA: { operator: "le", threshold: 5, upper: null },
+      DIF: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) },
+      DEA: { operator: "le", threshold: constantOperand(5), upper: null },
     },
   }]);
   let saved: NodeConfig = initial;
@@ -220,7 +222,7 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "另一公式");
   expect(saved).toMatchObject({ rules: [{ condition: { items: [{
     use: { formula_id: "other", outputs: ["DIF"], parameters: { N: 12 } },
-    comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },
+    comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
   }] } }] });
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
   expect(screen.queryByLabelText("DEA 阈值")).not.toBeInTheDocument();
@@ -289,7 +291,7 @@ it("分流条件初始统一折叠（仅一条时也折叠），仅点击添加�
         kind: "formula",
         combine: "all",
         use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
-        comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },
+        comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
       }]),
     );
     return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
@@ -379,7 +381,7 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
       {
         kind: "formula",
         use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
-        comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },
+        comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
         combine: "all",
       },
     ],
@@ -403,9 +405,10 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
   fireEvent.change(within(subGroup).getByLabelText("DEA 阈值"), { target: { value: "3" } });
   fireEvent.click(within(subGroup).getByRole("button", { name: "添加条件" }));
   fireEvent.click(
-    within(within(subGroup).getByRole("radiogroup", { name: "判断依据" })).getByRole("radio", { name: "排序名次" }),
+    within(within(subGroup).getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }),
   );
-  fireEvent.change(within(subGroup).getByLabelText("排序名次 阈值"), { target: { value: "5" } });
+  selectRadixOption(within(subGroup).getByRole("combobox", { name: "左侧类型" }), "排序名次");
+  fireEvent.change(within(subGroup).getByLabelText("比较 阈值"), { target: { value: "5" } });
 
   // 验证嵌套结构与独立组合方式
   expect(saved!).toMatchObject({
@@ -426,12 +429,12 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
                   kind: "formula",
                   use: { formula_id: "macd", outputs: ["DIF", "DEA"] },
                   comparisons: {
-                    DIF: { operator: "gt", threshold: 0, upper: null },
-                    DEA: { operator: "gt", threshold: 3, upper: null },
+                    DIF: { operator: "gt", threshold: constantOperand(0), upper: null },
+                    DEA: { operator: "gt", threshold: constantOperand(3), upper: null },
                   },
                   combine: "all",
                 },
-                { kind: "scalar", value: "rank", comparison: { operator: "gt", threshold: 5, upper: null } },
+                { kind: "compare", left: { kind: "scalar", value: "rank" }, comparison: { operator: "gt", threshold: constantOperand(5), upper: null } },
               ],
             },
           ],
@@ -518,7 +521,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
             {
               kind: "formula",
               use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
-              comparisons: { DIF: { operator: "ge", threshold: 20, upper: null } },
+              comparisons: { DIF: { operator: "ge", threshold: constantOperand(20), upper: null } },
               combine: "all",
             },
           ],
@@ -583,4 +586,94 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
 
   rerender(<Editor otherConnected />);
   expect(screen.getByRole("checkbox", { name: /在画布显示「其他」出口/ })).toBeDisabled();
+});
+
+it("统一数值操作数面板支持两侧独立选同公式不同参数、套用参数预设，保存重开不丢参数并按能力门控名次/得分", async () => {
+  const maFormula: Catalog["formulas"][number] = {
+    formula_id: "ma",
+    name: "技术 · 均线",
+    text: "均线:MA(C,N);",
+    parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 120 }],
+    outputs: [{ name: "均线", kind: "number" }],
+    archived: false,
+  };
+  const presetSpy = vi.spyOn(api, "presets").mockResolvedValue({
+    items: [
+      { preset_id: "p-ma20", formula_id: "ma", name: "20日均线", parameters: { N: 20 } },
+    ],
+    total: 1,
+    refreshed_at: "2026-12-05T01:00:00Z",
+  });
+
+  try {
+    let saved: NodeConfig;
+    function Editor({ initial, ranked = false, scored = false }: { initial: NodeConfig; ranked?: boolean; scored?: boolean }) {
+      const [config, setConfig] = useState<NodeConfig>(initial);
+      saved = config;
+      return (
+        <NodeForm
+          config={config}
+          catalog={{ strategies: [], units: [], formulas: [maFormula] }}
+          inputs={[]}
+          onChange={setConfig}
+          routeContext={{ ranked, scored }}
+        />
+      );
+    }
+
+    const start = routeCfg([{ kind: "formula", use: emptyUse(), comparisons: {}, combine: "all" }]);
+    render(<Editor initial={start} ranked={false} scored={false} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+    fireEvent.click(
+      within(screen.getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }),
+    );
+
+    // 左侧选择均线公式，并将参数 N 设为 5
+    selectRadixOption(screen.getByRole("combobox", { name: "左侧 公式" }), "技术 · 均线");
+    fireEvent.change(screen.getByLabelText("左侧 N"), { target: { value: "5" } });
+
+    // 右侧从常量切换为公式输出，选择同一均线公式并套用「20日均线」预设（N=20）
+    selectRadixOption(screen.getByRole("combobox", { name: "比较 右侧类型" }), "公式输出");
+    selectRadixOption(screen.getByRole("combobox", { name: "比较 右侧 公式" }), "技术 · 均线");
+
+    const rightPresetSelect = await waitFor(() =>
+      screen.getByRole("combobox", { name: "比较 右侧 参数预设" }),
+    );
+    selectRadixOption(rightPresetSelect, "20日均线");
+
+    expect(saved!).toMatchObject({
+      kind: "route",
+      rules: [
+        {
+          port_id: "rule-1",
+          name: "均线(5) > 均线(20)",
+          condition: {
+            kind: "group",
+            items: [
+              {
+                kind: "compare",
+                left: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: 5 } } },
+                comparison: {
+                  operator: "gt",
+                  threshold: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: 20 } } },
+                  upper: null,
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    // 保存并重开后，两侧独立参数 N=5 与 N=20 均完整回显
+    const persisted = JSON.stringify(saved!);
+    cleanup();
+    render(<Editor initial={JSON.parse(persisted) as NodeConfig} ranked={false} scored={false} />);
+    fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+    expect(screen.getByLabelText("左侧 N")).toHaveValue("5");
+    expect(screen.getByLabelText("比较 右侧 N")).toHaveValue("20");
+  } finally {
+    presetSpy.mockRestore();
+  }
 });

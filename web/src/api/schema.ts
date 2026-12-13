@@ -2030,26 +2030,89 @@ export interface components {
             synced_at: string;
         };
         /**
-         * Comparison
-         * @description 一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。
+         * CompareCondition
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
          */
-        Comparison: {
+        "CompareCondition-Input": {
+            /** @description 左侧数值操作数 */
+            left: components["schemas"]["NumericOperand-Input"];
+            /** @description 比较运算符与右侧（及闭区间上限）数值操作数 */
+            comparison: components["schemas"]["Comparison-Input"];
+            /**
+             * Kind
+             * @default compare
+             * @constant
+             */
+            kind: "compare";
+        };
+        /**
+         * CompareCondition
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
+         */
+        "CompareCondition-Output": {
+            /** @description 左侧数值操作数 */
+            left: components["schemas"]["NumericOperand-Output"];
+            /** @description 比较运算符与右侧（及闭区间上限）数值操作数 */
+            comparison: components["schemas"]["Comparison-Output"];
+            /**
+             * Kind
+             * @default compare
+             * @constant
+             */
+            kind: "compare";
+        };
+        /**
+         * Comparison
+         * @description 一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
+         */
+        "Comparison-Input": {
             /**
              * Operator
              * @description 比较运算符
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
+            /** @description 右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分） */
+            threshold: components["schemas"]["NumericOperand-Input"];
+            /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
+            upper?: components["schemas"]["NumericOperand-Input"] | null;
+        };
+        /**
+         * Comparison
+         * @description 一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
+         */
+        "Comparison-Output": {
             /**
-             * Threshold
-             * @description 阈值，或闭区间下限；单位与对应输出一致
+             * Operator
+             * @description 比较运算符
+             * @enum {string}
              */
-            threshold: number;
+            operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
+            /** @description 右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分） */
+            threshold: components["schemas"]["NumericOperand-Output"];
+            /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
+            upper?: components["schemas"]["NumericOperand-Output"] | null;
+        };
+        /**
+         * ComparisonMeasurement
+         * @description 单次数值比较在轮次求值时观测到的两侧实测值快照，供历史复盘核对。
+         */
+        ComparisonMeasurement: {
             /**
-             * Upper
-             * @description 闭区间上限；其他运算符必须为空
+             * Left Value
+             * @description 左侧操作数实测值；缺失或未求值时为空
              */
-            upper?: number | null;
+            left_value?: number | null;
+            /**
+             * Right Value
+             * @description 右侧操作数（或闭区间下限）实测值；缺失或未求值时为空
+             */
+            right_value?: number | null;
+            /**
+             * Upper Value
+             * @description 闭区间上限实测值；非 between 或未求值时为空
+             */
+            upper_value?: number | null;
         };
         /**
          * ConditionEvaluation
@@ -2061,7 +2124,7 @@ export interface components {
              * @description 对应条件节点类型
              * @enum {string}
              */
-            kind: "group" | "formula" | "scalar";
+            kind: "group" | "formula" | "compare";
             /** @description 求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值） */
             status: components["schemas"]["ConditionStatus"];
             /**
@@ -2084,6 +2147,15 @@ export interface components {
             };
             /** @description 本项不可计算的原始原因；仅状态为 not_computable 时记录 */
             problem?: components["schemas"]["Problem"] | null;
+            /** @description 数值比较条件的两侧实测值快照；未求值或非 compare 节点为空 */
+            measurement?: components["schemas"]["ComparisonMeasurement"] | null;
+            /**
+             * Output Measurements
+             * @description 多输出公式各已求值输出的两侧实测值快照；被短路输出不记录
+             */
+            output_measurements?: {
+                [key: string]: components["schemas"]["ComparisonMeasurement"];
+            };
         };
         /**
          * ConditionGroup
@@ -2135,10 +2207,26 @@ export interface components {
              */
             kind: "group";
         };
-        "ConditionNode-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["ScalarCondition"] | components["schemas"]["ConditionGroup-Input"];
-        "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["ScalarCondition"] | components["schemas"]["ConditionGroup-Output"];
+        "ConditionNode-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["CompareCondition-Input"] | components["schemas"]["ConditionGroup-Input"];
+        "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["CompareCondition-Output"] | components["schemas"]["ConditionGroup-Output"];
         /** @enum {string} */
         ConditionStatus: "matched" | "not_matched" | "not_computable" | "not_evaluated";
+        /**
+         * ConstantOperand
+         * @description 固定数值常量操作数。
+         */
+        ConstantOperand: {
+            /**
+             * Value
+             * @description 有限常量数值
+             */
+            value: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "constant";
+        };
         /**
          * DailySchedule
          * @description 每个交易日在指定的北京时间整秒启动。
@@ -2485,7 +2573,7 @@ export interface components {
              * @description 输出名到比较规则；仅筛选公式为空
              */
             comparisons: {
-                [key: string]: components["schemas"]["Comparison"];
+                [key: string]: components["schemas"]["Comparison-Input"];
             };
             /**
              * Combine
@@ -2512,7 +2600,7 @@ export interface components {
              * @description 输出名到比较规则；仅筛选公式为空
              */
             comparisons: {
-                [key: string]: components["schemas"]["Comparison"];
+                [key: string]: components["schemas"]["Comparison-Output"];
             };
             /**
              * Combine
@@ -2524,6 +2612,42 @@ export interface components {
              * Kind
              * @default formula
              * @constant
+             */
+            kind: "formula";
+        };
+        /**
+         * FormulaOperand
+         * @description 单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+         */
+        "FormulaOperand-Input": {
+            /** @description 包含唯一所选输出、参数与输入的公式引用 */
+            use: components["schemas"]["FormulaUse-Input"];
+            /**
+             * Output
+             * @description 所选命名输出名称，必须与 use.outputs 中唯一输出一致
+             */
+            output: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "formula";
+        };
+        /**
+         * FormulaOperand
+         * @description 单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+         */
+        "FormulaOperand-Output": {
+            /** @description 包含唯一所选输出、参数与输入的公式引用 */
+            use: components["schemas"]["FormulaUse-Output"];
+            /**
+             * Output
+             * @description 所选命名输出名称，必须与 use.outputs 中唯一输出一致
+             */
+            output: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
              */
             kind: "formula";
         };
@@ -2890,6 +3014,8 @@ export interface components {
              */
             ports: components["schemas"]["PortDescriptor"][];
         };
+        "NumericOperand-Input": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Input"] | components["schemas"]["ScalarOperand"];
+        "NumericOperand-Output": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Output"] | components["schemas"]["ScalarOperand"];
         /**
          * Order
          * @description 本地原单身份在发送前固定；发送认知、受理、终结和撤单分别表达。
@@ -4501,22 +4627,19 @@ export interface components {
             affected_entries: components["schemas"]["EntryImpact"][];
         };
         /**
-         * ScalarCondition
-         * @description 对本路径最近一次排序的原分数或原名次作数值判断。
+         * ScalarOperand
+         * @description 本路径上游排序生成的原得分或原名次操作数。
          */
-        ScalarCondition: {
+        ScalarOperand: {
             /**
              * Value
              * @description 本路径可用的排序得分或名次
              * @enum {string}
              */
             value: "score" | "rank";
-            /** @description 对得分或名次的比较规则 */
-            comparison: components["schemas"]["Comparison"];
             /**
-             * Kind
-             * @default scalar
-             * @constant
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
              */
             kind: "scalar";
         };

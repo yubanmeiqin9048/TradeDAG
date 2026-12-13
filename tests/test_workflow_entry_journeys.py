@@ -943,7 +943,13 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
                                 {
                                     "kind": "formula",
                                     "use": use,
-                                    "comparisons": {"值": {"operator": op, "threshold": threshold, "upper": None}},
+                                    "comparisons": {
+                                        "值": {
+                                            "operator": op,
+                                            "threshold": {"kind": "constant", "value": threshold},
+                                            "upper": None,
+                                        }
+                                    },
                                     "combine": "all",
                                 }
                             ],
@@ -1173,7 +1179,9 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
             return {
                 "kind": "formula",
                 "use": use,
-                "comparisons": {"值": {"operator": op, "threshold": threshold, "upper": None}},
+                "comparisons": {
+                    "值": {"operator": op, "threshold": {"kind": "constant", "value": threshold}, "upper": None}
+                },
                 "combine": "all",
             }
 
