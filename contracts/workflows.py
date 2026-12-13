@@ -640,6 +640,10 @@ class NodeResult:
     snapshot_ids: tuple[str, ...]
     problem: Problem | None
     skipped_total: Annotated[int, Field(description="不可计算的成员数，保留原因，不视为条件不满足或交易意图")] = 0
+    input_total: Annotated[
+        int,
+        Field(ge=0, description="进入本节点的有效成员总数；源节点或持仓节点等于其产出成员总数"),
+    ] = 0
     submission_problem: Annotated[Problem | None, Field(description="计算后交接批次受阻的原因")] = None
     ports: Annotated[
         tuple[PortResult, ...],
@@ -648,6 +652,7 @@ class NodeResult:
 
 
 type ConditionStatus = Literal["matched", "not_matched", "not_computable", "not_evaluated"]
+type RouteStopReason = Literal["matched_rule", "fallback_other", "incomputable"]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -742,6 +747,93 @@ class Member:
         bool,
         Field(description="成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制"),
     ] = False
+    matched_port_id: Annotated[
+        str | None,
+        Field(description="条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空"),
+    ] = None
+    stop_reason: Annotated[
+        RouteStopReason | None,
+        Field(
+            description="条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空"
+        ),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class MemberTraceHop:
+    """
+    单个成员在指定轮次中经过某一节点时的持久化轨迹与判断快照，不重新抓行情或重算。
+    """
+
+    node_id: Annotated[str, Field(description="节点标识")]
+    node_kind: Annotated[str, Field(description="原修订中的节点类型")]
+    result_id: Annotated[str, Field(description="对应节点结果标识")]
+    result_status: ResultStatus
+    port_id: Annotated[
+        str | None,
+        Field(description="成员实际离开的输出端口身份；终端节点为空"),
+    ] = None
+    member_kind: Annotated[
+        Literal["delivered", "skipped"],
+        Field(description="成员在该节点/出口的持久化类别：delivered（实际交付）或 skipped（本节点不可计算或交易拦截）"),
+    ] = "delivered"
+    matched_port_id: Annotated[
+        str | None,
+        Field(description="条件分流确定的实际去向输出端口身份；非条件分流节点为空"),
+    ] = None
+    stop_reason: Annotated[
+        RouteStopReason | None,
+        Field(description="条件分流停止匹配的原因；非条件分流节点为空"),
+    ] = None
+    evaluations: Annotated[
+        tuple[RuleEvaluation, ...],
+        Field(description="条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空"),
+    ] = ()
+    outputs: Annotated[
+        dict[str, dict[str, float]],
+        Field(description="该节点持久化的公式快照输出实测值"),
+    ] = field(default_factory=dict)
+    snapshot_ids: Annotated[
+        tuple[str, ...],
+        Field(description="该节点在该轮次冻结的公式快照标识列表"),
+    ] = ()
+    rank: Annotated[int | None, Field(description="成员在该节点携带的名次")] = None
+    score: Annotated[float | None, Field(description="成员在该节点携带的评分")] = None
+    shares: Annotated[int | None, Field(description="持仓成员在该节点携带的股数")] = None
+    trade_restricted: Annotated[
+        bool,
+        Field(description="成员在该节点离开时是否仍受交易资格限制"),
+    ] = False
+    problem: Annotated[
+        Problem | None,
+        Field(description="成员在该节点不可计算或交易拦截的原始原因"),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class MemberTrace:
+    """
+    单个成员在指定轮次中的完整实际路径与各节点判断依据，完全基于原修订与持久化结果回放，不触发行情读取。
+    """
+
+    run_id: Annotated[str, Field(description="轮次标识")]
+    revision_id: Annotated[str, Field(description="轮次执行时冻结的原工作流修订标识")]
+    subject: Subject
+    name: Annotated[str | None, Field(description="持久化证券名称快照")] = None
+    node_ids: Annotated[
+        tuple[str, ...],
+        Field(description="成员实际经过的节点标识（按轮次拓扑顺序）"),
+    ] = ()
+    edge_ids: Annotated[
+        tuple[str, ...],
+        Field(description="成员实际穿过的连线标识"),
+    ] = ()
+    hops: Annotated[
+        tuple[MemberTraceHop, ...],
+        Field(description="成员在各经过节点上的出口去向、实测值与判断树详情"),
+    ] = ()
 
 
 class WorkflowGate(Protocol):

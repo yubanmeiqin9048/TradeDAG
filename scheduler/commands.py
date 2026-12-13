@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Literal
 
-from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
+from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected, Subject
 from contracts.data import MarketData, Sources
 from contracts.execution import Execution
 from contracts.formulas import Dependencies, Formulas
@@ -18,8 +18,11 @@ from contracts.workflows import (
     EntryOverview,
     Graph,
     Member,
+    MemberTrace,
+    MemberTraceHop,
     NodeResult,
     PortResult,
+    PositionsNode,
     Revision,
     Run,
     SavedRevision,
@@ -574,3 +577,99 @@ class WorkflowCommands:
             )
             page = Page(items, total, self.clock.now())
         return self._enrich_member_names(page)
+
+    def member_trace(self, run_id: str, subject: Subject) -> MemberTrace:
+        """
+        基于指定轮次的原修订与持久化出口成员记录，反向重构单个成员的实际流转路径、经过连线与逐节点判断树，
+        不触发任何行情、来源或公式重算。
+
+        :param run_id: 轮次标识。
+        :param subject: 待追溯的证券或持仓主体。
+        :return: 成员实际路径与逐节点判断轨迹。
+        :raises Rejected: 轮次或对应原修订不存在时抛出 `not_found`。
+        """
+        with self.uow.read() as tx:
+            run = self._require_run(tx, run_id)
+            rev = self._require_revision(tx, run.workflow_id, run.revision_id)
+            results_by_node = {r.node_id: r for r in self.store.list_run_results(tx, run_id)}
+            entries = self.store.list_run_member_entries(tx, run_id, subject)
+
+        nodes_by_id = {n.node_id: n for n in rev.graph.nodes}
+        incoming_data: dict[str, list[tuple[str, str]]] = {}
+        for edge in rev.graph.edges:
+            if edge.kind == "data":
+                incoming_data.setdefault(edge.target_node_id, []).append((edge.source_node_id, edge.source_port_id))
+
+        entries_by_node: dict[str, list[tuple[str, str, Literal["delivered", "skipped"], Member]]] = {}
+        for node_id, result_id, port_id, kind, member in entries:
+            entries_by_node.setdefault(node_id, []).append((result_id, port_id, kind, member))
+
+        delivered_ports: set[tuple[str, str]] = set()
+        visited_nodes: list[str] = []
+        visited_set: set[str] = set()
+        hops: list[MemberTraceHop] = []
+        persisted_name: str | None = None
+
+        for node_id in run.node_ids:
+            node = nodes_by_id.get(node_id)
+            res = results_by_node.get(node_id)
+            node_entries = entries_by_node.get(node_id)
+            if node is None or res is None or not node_entries:
+                continue
+            delivered_rows = [item for item in node_entries if item[2] == "delivered"]
+            skipped_rows = [item for item in node_entries if item[2] == "skipped"]
+
+            if delivered_rows:
+                chosen_rows = delivered_rows
+            elif skipped_rows and (
+                isinstance(node.config, (SourceNode, PositionsNode))
+                or any(src in delivered_ports for src in incoming_data.get(node_id, ()))
+            ):
+                chosen_rows = [skipped_rows[0]]
+            else:
+                continue
+
+            visited_nodes.append(node_id)
+            visited_set.add(node_id)
+            for result_id, port_id, kind, member in chosen_rows:
+                if persisted_name is None and member.name:
+                    persisted_name = member.name
+                if kind == "delivered" and port_id:
+                    delivered_ports.add((node_id, port_id))
+                hops.append(
+                    MemberTraceHop(
+                        node_id=node_id,
+                        node_kind=node.config.kind,
+                        result_id=result_id,
+                        result_status=res.status,
+                        port_id=port_id or None,
+                        member_kind=kind,
+                        matched_port_id=member.matched_port_id,
+                        stop_reason=member.stop_reason,
+                        evaluations=member.evaluations,
+                        outputs=member.outputs,
+                        snapshot_ids=res.snapshot_ids,
+                        rank=member.rank,
+                        score=member.score,
+                        shares=member.shares,
+                        trade_restricted=member.trade_restricted,
+                        problem=member.problem,
+                    )
+                )
+
+        edge_ids = tuple(
+            edge.edge_id
+            for edge in rev.graph.edges
+            if edge.kind == "data"
+            and (edge.source_node_id, edge.source_port_id) in delivered_ports
+            and edge.target_node_id in visited_set
+        )
+        return MemberTrace(
+            run_id=run_id,
+            revision_id=run.revision_id,
+            subject=subject,
+            name=persisted_name,
+            node_ids=tuple(visited_nodes),
+            edge_ids=edge_ids,
+            hops=tuple(hops),
+        )

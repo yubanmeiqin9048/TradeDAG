@@ -5666,6 +5666,147 @@
         }
       }
     },
+    "/api/workbench/runs/{run_id}/member-trace": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Member Trace",
+        "description": "按原修订与持久化出口结果反查单个成员在该轮次中的实际流转路径、经过连线与逐节点判断树，不触发行情读取或历史重算。",
+        "operationId": "member_trace",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "market",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "SH",
+                "SZ"
+              ],
+              "type": "string",
+              "title": "Market"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberTrace"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}": {
       "get": {
         "tags": [
@@ -12952,6 +13093,29 @@
             "title": "Trade Restricted",
             "description": "成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制",
             "default": false
+          },
+          "matched_port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Port Id",
+            "description": "条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteStopReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空"
           }
         },
         "type": "object",
@@ -12967,6 +13131,230 @@
         ],
         "title": "Member",
         "description": "节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。"
+      },
+      "MemberTrace": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "轮次标识"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id",
+            "description": "轮次执行时冻结的原工作流修订标识"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject-Output"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "持久化证券名称快照"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Node Ids",
+            "description": "成员实际经过的节点标识（按轮次拓扑顺序）",
+            "default": []
+          },
+          "edge_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Edge Ids",
+            "description": "成员实际穿过的连线标识",
+            "default": []
+          },
+          "hops": {
+            "items": {
+              "$ref": "#/components/schemas/MemberTraceHop"
+            },
+            "type": "array",
+            "title": "Hops",
+            "description": "成员在各经过节点上的出口去向、实测值与判断树详情",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "revision_id",
+          "subject"
+        ],
+        "title": "MemberTrace",
+        "description": "单个成员在指定轮次中的完整实际路径与各节点判断依据，完全基于原修订与持久化结果回放，不触发行情读取。"
+      },
+      "MemberTraceHop": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "节点标识"
+          },
+          "node_kind": {
+            "type": "string",
+            "title": "Node Kind",
+            "description": "原修订中的节点类型"
+          },
+          "result_id": {
+            "type": "string",
+            "title": "Result Id",
+            "description": "对应节点结果标识"
+          },
+          "result_status": {
+            "$ref": "#/components/schemas/ResultStatus"
+          },
+          "port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Id",
+            "description": "成员实际离开的输出端口身份；终端节点为空"
+          },
+          "member_kind": {
+            "type": "string",
+            "enum": [
+              "delivered",
+              "skipped"
+            ],
+            "title": "Member Kind",
+            "description": "成员在该节点/出口的持久化类别：delivered（实际交付）或 skipped（本节点不可计算或交易拦截）",
+            "default": "delivered"
+          },
+          "matched_port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Port Id",
+            "description": "条件分流确定的实际去向输出端口身份；非条件分流节点为空"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteStopReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "条件分流停止匹配的原因；非条件分流节点为空"
+          },
+          "evaluations": {
+            "items": {
+              "$ref": "#/components/schemas/RuleEvaluation"
+            },
+            "type": "array",
+            "title": "Evaluations",
+            "description": "条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空",
+            "default": []
+          },
+          "outputs": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Outputs",
+            "description": "该节点持久化的公式快照输出实测值"
+          },
+          "snapshot_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Snapshot Ids",
+            "description": "该节点在该轮次冻结的公式快照标识列表",
+            "default": []
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank",
+            "description": "成员在该节点携带的名次"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score",
+            "description": "成员在该节点携带的评分"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares",
+            "description": "持仓成员在该节点携带的股数"
+          },
+          "trade_restricted": {
+            "type": "boolean",
+            "title": "Trade Restricted",
+            "description": "成员在该节点离开时是否仍受交易资格限制",
+            "default": false
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "成员在该节点不可计算或交易拦截的原始原因"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "node_kind",
+          "result_id",
+          "result_status"
+        ],
+        "title": "MemberTraceHop",
+        "description": "单个成员在指定轮次中经过某一节点时的持久化轨迹与判断快照，不重新抓行情或重算。"
       },
       "MultipleCapabilitySelection": {
         "properties": {
@@ -13188,6 +13576,13 @@
             "type": "integer",
             "title": "Skipped Total",
             "description": "不可计算的成员数，保留原因，不视为条件不满足或交易意图",
+            "default": 0
+          },
+          "input_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Input Total",
+            "description": "进入本节点的有效成员总数；源节点或持仓节点等于其产出成员总数",
             "default": 0
           },
           "submission_problem": {
@@ -16370,6 +16765,14 @@
         ],
         "title": "RouteRule",
         "description": "条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。"
+      },
+      "RouteStopReason": {
+        "type": "string",
+        "enum": [
+          "matched_rule",
+          "fallback_other",
+          "incomputable"
+        ]
       },
       "RuleEvaluation": {
         "properties": {

@@ -828,6 +828,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/runs/{run_id}/member-trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Member Trace
+         * @description 按原修订与持久化出口结果反查单个成员在该轮次中的实际流转路径、经过连线与逐节点判断树，不触发行情读取或历史重算。
+         */
+        get: operations["member_trace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}": {
         parameters: {
             query?: never;
@@ -2892,6 +2912,138 @@ export interface components {
              * @default false
              */
             trade_restricted: boolean;
+            /**
+             * Matched Port Id
+             * @description 条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空
+             */
+            matched_port_id?: string | null;
+            /** @description 条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空 */
+            stop_reason?: components["schemas"]["RouteStopReason"] | null;
+        };
+        /**
+         * MemberTrace
+         * @description 单个成员在指定轮次中的完整实际路径与各节点判断依据，完全基于原修订与持久化结果回放，不触发行情读取。
+         */
+        MemberTrace: {
+            /**
+             * Run Id
+             * @description 轮次标识
+             */
+            run_id: string;
+            /**
+             * Revision Id
+             * @description 轮次执行时冻结的原工作流修订标识
+             */
+            revision_id: string;
+            subject: components["schemas"]["Subject-Output"];
+            /**
+             * Name
+             * @description 持久化证券名称快照
+             */
+            name?: string | null;
+            /**
+             * Node Ids
+             * @description 成员实际经过的节点标识（按轮次拓扑顺序）
+             * @default []
+             */
+            node_ids: string[];
+            /**
+             * Edge Ids
+             * @description 成员实际穿过的连线标识
+             * @default []
+             */
+            edge_ids: string[];
+            /**
+             * Hops
+             * @description 成员在各经过节点上的出口去向、实测值与判断树详情
+             * @default []
+             */
+            hops: components["schemas"]["MemberTraceHop"][];
+        };
+        /**
+         * MemberTraceHop
+         * @description 单个成员在指定轮次中经过某一节点时的持久化轨迹与判断快照，不重新抓行情或重算。
+         */
+        MemberTraceHop: {
+            /**
+             * Node Id
+             * @description 节点标识
+             */
+            node_id: string;
+            /**
+             * Node Kind
+             * @description 原修订中的节点类型
+             */
+            node_kind: string;
+            /**
+             * Result Id
+             * @description 对应节点结果标识
+             */
+            result_id: string;
+            result_status: components["schemas"]["ResultStatus"];
+            /**
+             * Port Id
+             * @description 成员实际离开的输出端口身份；终端节点为空
+             */
+            port_id?: string | null;
+            /**
+             * Member Kind
+             * @description 成员在该节点/出口的持久化类别：delivered（实际交付）或 skipped（本节点不可计算或交易拦截）
+             * @default delivered
+             * @enum {string}
+             */
+            member_kind: "delivered" | "skipped";
+            /**
+             * Matched Port Id
+             * @description 条件分流确定的实际去向输出端口身份；非条件分流节点为空
+             */
+            matched_port_id?: string | null;
+            /** @description 条件分流停止匹配的原因；非条件分流节点为空 */
+            stop_reason?: components["schemas"]["RouteStopReason"] | null;
+            /**
+             * Evaluations
+             * @description 条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空
+             * @default []
+             */
+            evaluations: components["schemas"]["RuleEvaluation"][];
+            /**
+             * Outputs
+             * @description 该节点持久化的公式快照输出实测值
+             */
+            outputs?: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /**
+             * Snapshot Ids
+             * @description 该节点在该轮次冻结的公式快照标识列表
+             * @default []
+             */
+            snapshot_ids: string[];
+            /**
+             * Rank
+             * @description 成员在该节点携带的名次
+             */
+            rank?: number | null;
+            /**
+             * Score
+             * @description 成员在该节点携带的评分
+             */
+            score?: number | null;
+            /**
+             * Shares
+             * @description 持仓成员在该节点携带的股数
+             */
+            shares?: number | null;
+            /**
+             * Trade Restricted
+             * @description 成员在该节点离开时是否仍受交易资格限制
+             * @default false
+             */
+            trade_restricted: boolean;
+            /** @description 成员在该节点不可计算或交易拦截的原始原因 */
+            problem?: components["schemas"]["Problem"] | null;
         };
         /**
          * MultipleCapabilitySelection
@@ -2979,6 +3131,12 @@ export interface components {
              * @default 0
              */
             skipped_total: number;
+            /**
+             * Input Total
+             * @description 进入本节点的有效成员总数；源节点或持仓节点等于其产出成员总数
+             * @default 0
+             */
+            input_total: number;
             /** @description 计算后交接批次受阻的原因 */
             submission_problem?: components["schemas"]["Problem"] | null;
             /**
@@ -4508,6 +4666,8 @@ export interface components {
              */
             custom_name: boolean;
         };
+        /** @enum {string} */
+        RouteStopReason: "matched_rule" | "fallback_other" | "incomputable";
         /**
          * RuleEvaluation
          * @description 成员在条件分流单条规则上的判断快照，用于结果查询与路径追溯。
@@ -9722,6 +9882,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_NodeResult_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    member_trace: {
+        parameters: {
+            query: {
+                market: "SH" | "SZ";
+                code: string;
+                unit_id?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberTrace"];
                 };
             };
             /** @description 正文无法解析 */
