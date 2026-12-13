@@ -27,6 +27,7 @@ from contracts.workflows import (
     Pricing,
     RouteNode,
     RouteRule,
+    ScalarOperand,
     SellNode,
     SetNode,
     SortNode,
@@ -1914,3 +1915,333 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
     assert [it.position for it in intents] == [p0]
+
+
+def test_route_preserves_original_rank_and_score_take_uses_current_position_and_resort_renumbers(
+    workflow_setup,
+) -> None:
+    """
+    验证分流保留相对顺序、原名次与评分：
+    原名次 1、3、5 的集合经 Take(2) 按当前位置截取得到原名次 1、3（不重排）；
+    按原名次 <= 2 分流只得到 1；按评分 >= 30 分流得到 1、3；
+    仅在显式重新排序后才重排名次 1、2、3 并更新 sort_node_id；逐条件排序仅保留名次（score 为 None）。
+    """
+    svc, _, sources, _, formulas, _ledger, _execution, clock = workflow_setup
+    stocks = tuple(Security("SZ", f"{i:06}") for i in range(1, 6))
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", stocks, clock.now(), snapshot_id="src-135"
+    )
+    score_use = FormulaUse("f_score", ("分",), {}, USE.inputs)
+    odd_use = FormulaUse("f_odd", ("奇",), {}, USE.inputs)
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+
+    def eval_fn(snap, inp):
+        code_num = int(inp.subject.code)
+        if snap.use.formula_id == "f_score":
+            return {"分": float(code_num * 10)}
+        return {"奇": float(code_num % 2)}
+
+    formulas.evaluate.side_effect = eval_fn
+
+    route_odd = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "odd",
+                "奇数档",
+                ConditionGroup(
+                    "all",
+                    (CompareCondition(FormulaOperand(odd_use, "奇"), Comparison("eq", ConstantOperand(1))),),
+                ),
+            ),
+        ),
+    )
+    route_rank2 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "top2",
+                "原名次前二",
+                ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
+            ),
+        ),
+    )
+    route_score30 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "high_score",
+                "高评分",
+                ConditionGroup(
+                    "all", (CompareCondition(ScalarOperand("score"), Comparison("ge", ConstantOperand(30))),)
+                ),
+            ),
+        ),
+    )
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("sort1", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
+            _n("route_odd", route_odd),
+            _n("take2", TakeNode("take", 2)),
+            _n("route_rank2", route_rank2),
+            _n("route_score30", route_score30),
+            _n("sort2", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
+            _n("route_resorted_rank2", route_rank2),
+            _n("sort_lex", SortNode("sort", "lexicographic", (SortTerm(score_use, "descending", 1),))),
+            _n("route_lex_odd", route_odd),
+            _n("take_lex2", TakeNode("take", 2)),
+        ),
+        (
+            Edge("e0", "src", "out", "sort1", "in", "data"),
+            Edge("e1", "sort1", "out", "route_odd", "in", "data"),
+            Edge("e2", "route_odd", "odd", "take2", "in", "data"),
+            Edge("e3", "route_odd", "odd", "route_rank2", "in", "data"),
+            Edge("e4", "route_odd", "odd", "route_score30", "in", "data"),
+            Edge("e5", "route_odd", "odd", "sort2", "in", "data"),
+            Edge("e6", "sort2", "out", "route_resorted_rank2", "in", "data"),
+            Edge("e7", "src", "out", "sort_lex", "in", "data"),
+            Edge("e8", "sort_lex", "out", "route_lex_odd", "in", "data"),
+            Edge("e9", "route_lex_odd", "odd", "take_lex2", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "rank-score-take-135")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+
+    # sort1 产出：000005(r=1,s=50), 000004(r=2,s=40), 000003(r=3,s=30), 000002(r=4,s=20), 000001(r=5,s=10)
+    odd_members = svc.port_members(run.run_id, "route_odd", "odd").items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in odd_members] == [
+        ("000005", 1, 50.0, "sort1"),
+        ("000003", 3, 30.0, "sort1"),
+        ("000001", 5, 10.0, "sort1"),
+    ]
+
+    # Take(2) 按当前位置截取得到原名次 1、3，保留原名次、评分与 sort_node_id
+    taken = svc.members(states["take2"].result_id).items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in taken] == [
+        ("000005", 1, 50.0, "sort1"),
+        ("000003", 3, 30.0, "sort1"),
+    ]
+
+    # 按原名次 <= 2 分流只得到原名次 1；3 与 5 进入「其他」并保持原名次和顺序
+    rank_hit = svc.port_members(run.run_id, "route_rank2", "top2").items
+    rank_other = svc.port_members(run.run_id, "route_rank2", "other").items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in rank_hit] == [("000005", 1, 50.0, "sort1")]
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in rank_other] == [
+        ("000003", 3, 30.0, "sort1"),
+        ("000001", 5, 10.0, "sort1"),
+    ]
+
+    # 按原评分 >= 30 分流得到原名次 1、3
+    score_hit = svc.port_members(run.run_id, "route_score30", "high_score").items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in score_hit] == [
+        ("000005", 1, 50.0, "sort1"),
+        ("000003", 3, 30.0, "sort1"),
+    ]
+
+    # 显式重新排序才重排名次 1、2、3 并切换 sort_node_id="sort2"，重排后再按 rank <= 2 得到 2 只
+    resorted = svc.members(states["sort2"].result_id).items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in resorted] == [
+        ("000005", 1, 50.0, "sort2"),
+        ("000003", 2, 30.0, "sort2"),
+        ("000001", 3, 10.0, "sort2"),
+    ]
+    resorted_hit = svc.port_members(run.run_id, "route_resorted_rank2", "top2").items
+    assert [(m.subject.code, m.rank, m.sort_node_id) for m in resorted_hit] == [
+        ("000005", 1, "sort2"),
+        ("000003", 2, "sort2"),
+    ]
+
+    # 逐条件排序仅保留名次、不产出评分（score is None），分流与截取同样保留原名次 1、3
+    lex_taken = svc.members(states["take_lex2"].result_id).items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in lex_taken] == [
+        ("000005", 1, None, "sort_lex"),
+        ("000003", 3, None, "sort_lex"),
+    ]
+
+
+def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_order_or_completion_time(
+    workflow_setup,
+) -> None:
+    """
+    集合运算后清零名次与评分并按默认键输出，不得按接线顺序、分流规则优先级或上游完成时间恢复交易优先级；
+    显式重新排序后才按新排名次序生成买入意图顺序。
+    """
+    svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
+    s_high = Security("SZ", "000005")
+    s_low = Security("SZ", "000001")
+    score_use = FormulaUse("f_score", ("分",), {}, USE.inputs)
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    formulas.evaluate.side_effect = lambda snap, inp: {"分": float(int(inp.subject.code) * 10)}
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
+    )
+    buy_rule = TradeRule(0, Pricing("ask", rank=1))
+
+    high_rule = RouteRule(
+        "r_high",
+        "高分档",
+        ConditionGroup(
+            "all", (CompareCondition(FormulaOperand(score_use, "分"), Comparison("ge", ConstantOperand(50))),)
+        ),
+    )
+    low_rule = RouteRule(
+        "r_low",
+        "低分档",
+        ConditionGroup(
+            "all", (CompareCondition(FormulaOperand(score_use, "分"), Comparison("le", ConstantOperand(10))),)
+        ),
+    )
+
+    def run_variant(rules: tuple[RouteRule, ...], edges_into_set: tuple[Edge, ...], *, resort: bool) -> list[str]:
+        execution.plan_batch.reset_mock()
+        sources.candidates.side_effect = None
+        sources.candidates.return_value = SourceResult(
+            "niulai", "s", clock.now().date(), "ready", (s_high, s_low), clock.now(), snapshot_id="src-prio"
+        )
+        nodes = [
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("sort1", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
+            _n("route", RouteNode("route", rules)),
+            _n("union", SetNode("set", "union")),
+            _n("buy", BuyNode("buy", "u1", buy_rule)),
+        ]
+        edges = [
+            Edge("e0", "src", "out", "sort1", "in", "data"),
+            Edge("e1", "sort1", "out", "route", "in", "data"),
+            *edges_into_set,
+        ]
+        if resort:
+            nodes.append(_n("sort2", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))))
+            edges.extend(
+                [
+                    Edge("e_u_s2", "union", "out", "sort2", "in", "data"),
+                    Edge("e_s2_b", "sort2", "out", "buy", "in", "data"),
+                ]
+            )
+        else:
+            edges.append(Edge("e_u_b", "union", "out", "buy", "in", "data"))
+        wid, rev = _ready(svc, Graph(tuple(nodes), tuple(edges)), authorized=True)
+        run = svc.trigger(wid, "entry", rev, f"prio-{len(rules)}-{resort}")
+        assert _finished(svc, run.run_id).status == "succeeded"
+        states = {s.node_id: s for s in svc.results(run.run_id).items}
+        union_members = svc.members(states["union"].result_id).items
+        assert all(m.rank is None and m.score is None and m.sort_node_id is None for m in union_members)
+        assert [m.subject.code for m in union_members] == ["000001", "000005"]
+        execution.plan_batch.assert_called_once()
+        intents = execution.plan_batch.call_args.args[0].intents
+        return [it.position.security.code for it in sorted(intents, key=lambda it: it.sequence)]
+
+    e_high = Edge("e_h", "route", "r_high", "union", "in", "data")
+    e_low = Edge("e_l", "route", "r_low", "union", "in", "data")
+
+    # 1. 交换连线次序、交换分流规则优先级，均按默认键输出，绝不把高优先级规则或首条连线暗定为买入顺序
+    assert run_variant((high_rule, low_rule), (e_high, e_low), resort=False) == ["000001", "000005"]
+    assert run_variant((high_rule, low_rule), (e_low, e_high), resort=False) == ["000001", "000005"]
+    assert run_variant((low_rule, high_rule), (e_low, e_high), resort=False) == ["000001", "000005"]
+
+    # 2. 两条上游分支不同完成时间（src_h 首次 pending、src_l 先完成、src_h 后完成）汇合后仍按默认键输出
+    execution.plan_batch.reset_mock()
+    calls = {"high": 0}
+    completed: list[str] = []
+
+    def delayed_sources(plugin_id, strategy_id, trading_date, deadline):
+        now = clock.now()
+        if strategy_id == "a":
+            calls["high"] += 1
+            if calls["high"] == 1:
+                return SourceResult(plugin_id, strategy_id, trading_date, "pending", (), now, next_check_at=now)
+            completed.append("high")
+            return SourceResult(plugin_id, strategy_id, trading_date, "ready", (s_high,), now, snapshot_id="snap-high")
+        completed.append("low")
+        return SourceResult(plugin_id, strategy_id, trading_date, "ready", (s_low,), now, snapshot_id="snap-low")
+
+    sources.candidates.side_effect = delayed_sources
+    g_async = Graph(
+        (
+            _n("src_h", SourceNode("source", "niulai", "a")),
+            _n("src_l", SourceNode("source", "niulai", "b")),
+            _n("union", SetNode("set", "union")),
+            _n("buy", BuyNode("buy", "u1", buy_rule)),
+        ),
+        (
+            Edge("e0", "src_h", "out", "union", "in", "data"),
+            Edge("e1", "src_l", "out", "union", "in", "data"),
+            Edge("e2", "union", "out", "buy", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, g_async, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "async-completion-order")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    assert completed == ["low", "high"]
+    execution.plan_batch.assert_called_once()
+    async_intents = execution.plan_batch.call_args.args[0].intents
+    assert [it.position.security.code for it in sorted(async_intents, key=lambda it: it.sequence)] == [
+        "000001",
+        "000005",
+    ]
+
+    # 3. 集合运算后显式重新排序 -> 买入意图按新排序顺序（000005 优先于 000001）生成
+    assert run_variant((high_rule, low_rule), (e_high, e_low), resort=True) == ["000005", "000001"]
+
+
+def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(workflow_setup) -> None:
+    """
+    ADR-0005：排序节点在非空输入全员不可计算时置为 not_computable，持续阻断下游条件分流、截取与买入节点。
+    """
+    svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
+    stocks = tuple(Security("SZ", f"{i:06}") for i in range(1, 4))
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", stocks, clock.now(), snapshot_id="src-all-bad"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    formulas.evaluate.side_effect = lambda snap, inp: (_ for _ in ()).throw(
+        Rejected(Problem("history_short", "历史 K 线不足", subject=inp.subject))
+    )
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
+    )
+    rank_route = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "top2",
+                "前二",
+                ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
+            ),
+        ),
+    )
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("sort", SortNode("sort", "weighted", (SortTerm(USE, "descending", 1),))),
+            _n("route", rank_route),
+            _n("take", TakeNode("take", 2)),
+            _n("buy", BuyNode("buy", "u1", TradeRule(0, Pricing("ask", rank=1)))),
+        ),
+        (
+            Edge("e0", "src", "out", "sort", "in", "data"),
+            Edge("e1", "sort", "out", "route", "in", "data"),
+            Edge("e2", "route", "top2", "take", "in", "data"),
+            Edge("e3", "take", "out", "buy", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "sort-all-unknown")
+    _finished(svc, run.run_id)
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+
+    assert states["sort"].status == "not_computable"
+    assert states["sort"].total == 0 and states["sort"].skipped_total == 3
+    assert states["sort"].problem is not None and states["sort"].problem.code == "history_short"
+    assert states["route"].status == "blocked"
+    assert states["take"].status == "blocked"
+    assert states["buy"].status == "blocked"
+    execution.plan_batch.assert_not_called()

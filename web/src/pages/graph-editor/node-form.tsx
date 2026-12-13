@@ -76,6 +76,8 @@ import {
   reorderRouteRules,
   ruleSummary,
   syncRuleAutoName,
+  unavailableScalarsInCondition,
+  unavailableScalarsLabel,
   validateRuleName,
 } from "@/lib/route-rules";
 import {
@@ -326,6 +328,7 @@ function Item({
   index,
   title,
   summary,
+  warning,
   open,
   onToggle,
   removeLabel,
@@ -337,6 +340,7 @@ function Item({
   index: number;
   title: string;
   summary: string;
+  warning?: string;
   open: boolean;
   onToggle: () => void;
   removeLabel: string;
@@ -351,9 +355,11 @@ function Item({
       onOpenChange={onToggle}
       className={cn(
         "overflow-hidden rounded-xl border transition-colors",
-        open
-          ? "border-primary/35 bg-card shadow-xs ring-1 ring-primary/10"
-          : "border-border-soft bg-card/70 hover:border-input hover:bg-card",
+        warning
+          ? "border-destructive/55 bg-card"
+          : open
+            ? "border-primary/35 bg-card shadow-xs ring-1 ring-primary/10"
+            : "border-border-soft bg-card/70 hover:border-input hover:bg-card",
       )}
     >
       <div className={cn("flex min-h-9 items-center gap-1 pr-1.5", open && "bg-inset/40")}>
@@ -377,6 +383,11 @@ function Item({
               {index + 1}
             </span>
             <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
+            {warning && (
+              <span className="shrink-0 rounded bg-destructive/12 px-1.5 py-0.5 text-2xs font-medium text-fail-fg">
+                {warning}
+              </span>
+            )}
             {!open && (
               <Tip content={summary}>
                 <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
@@ -925,6 +936,9 @@ export function NodeForm({
               <p className="text-faint">通过显式端口区分角色，连接次序不改变差集语义。</p>
             </div>
           )}
+          <p className="text-2xs leading-relaxed text-muted-foreground">
+            集合运算会清除上游名次与得分，按证券/持仓默认键输出；如需建立买入优先级，请在下游显式接入排序节点。
+          </p>
         </Section>
       );
     }
@@ -933,7 +947,7 @@ export function NodeForm({
     case "take":
       return (
         <Section title="截取规则" aside={`前 ${c.count} 项`}>
-          <Field label="保留前几项" hint="按上游的当前顺序截取；填 0 输出空集">
+          <Field label="保留前几项" hint="按上游当前位置截取前几项，保留原名次与得分；填 0 输出空集">
             <div className="w-32">
               <NumberInput
                 aria-label="保留数量"
@@ -1086,12 +1100,17 @@ function ConditionGroupEditor({
             );
           }
           const mode: "formula" | "compare" = item.kind === "compare" ? "compare" : "formula";
+          const missingScalars = unavailableScalarsInCondition(item, ranked, scored);
+          const itemWarning = missingScalars.length
+            ? `缺少${unavailableScalarsLabel(missingScalars)}`
+            : undefined;
           return (
             <Item
               key={`cond-${i}`}
               index={i}
               title={`条件 ${itemPath}`}
               summary={conditionSummary(item, formulas)}
+              warning={itemWarning}
               open={open === i}
               onToggle={() => setOpen(open === i ? null : i)}
               removeLabel="删除条件"
@@ -1368,9 +1387,31 @@ function RouteForm({
     return <Empty>尚无分流规则</Empty>;
   }
 
+  const ranked = routeContext?.ranked ?? true;
+  const scored = routeContext?.scored ?? true;
+  const missingByRule = new Map(
+    c.rules.map((r) => [r.port_id, unavailableScalarsInCondition(r.condition, ranked, scored)] as const),
+  );
+  const affectedRules = c.rules
+    .map((r) => ({ rule: r, missing: missingByRule.get(r.port_id) ?? [] }))
+    .filter((entry) => entry.missing.length > 0);
   const activeNameError = validateRuleName(activeRule.name, c.rules, activeRule.port_id);
   return (
     <>
+      {affectedRules.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/[.07] px-3 py-2 text-2xs text-fail-fg"
+        >
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          <div className="min-w-0 leading-relaxed">
+            上游路径未提供所需排序依据，请改选操作数或先接入对应排序节点：
+            {affectedRules
+              .map(({ rule, missing }) => `「${rule.name}」（缺少${unavailableScalarsLabel(missing)}）`)
+              .join("；")}
+          </div>
+        </div>
+      )}
       <Section
         title="分流规则"
         aside={`${c.rules.length} 路 · 首命中`}
@@ -1385,6 +1426,7 @@ function RouteForm({
             const connCount = outgoingCounts?.get(rule.port_id) ?? 0;
             const summaryText = ruleSummary(rule, formulas);
             const isRenaming = inlineRename?.portId === rule.port_id;
+            const missingScalars = missingByRule.get(rule.port_id) ?? [];
             return (
               <div
                 key={rule.port_id}
@@ -1409,7 +1451,11 @@ function RouteForm({
                 }}
                 className={cn(
                   "rounded-lg border bg-card transition-colors",
-                  isFocused ? "border-primary/65 ring-1 ring-primary/20" : "border-border-soft hover:border-border",
+                  missingScalars.length > 0
+                    ? "border-destructive/60 ring-1 ring-destructive/15"
+                    : isFocused
+                      ? "border-primary/65 ring-1 ring-primary/20"
+                      : "border-border-soft hover:border-border",
                   dropIdx === idx && "border-t-2 border-t-primary",
                 )}
               >
@@ -1474,6 +1520,11 @@ function RouteForm({
                         {summaryText}
                       </span>
                     </button>
+                  )}
+                  {missingScalars.length > 0 && (
+                    <Badge tone="fail" className="h-4 flex-none px-1 text-[10px]">
+                      缺少{unavailableScalarsLabel(missingScalars)}
+                    </Badge>
                   )}
                   {connCount > 0 && (
                     <Badge className="h-4 flex-none px-1 text-[10px]">已连 {connCount}</Badge>
