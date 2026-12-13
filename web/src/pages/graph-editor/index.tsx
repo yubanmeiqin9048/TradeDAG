@@ -68,6 +68,7 @@ import {
   reachableNodes,
   removeEdge,
   removeNodes,
+  routeInputCapabilities,
   validate,
   type DraftNode,
   type Edge,
@@ -1225,6 +1226,7 @@ export function GraphEditor({
                               return counts;
                             })(),
                             onDeleteRule: (portId) => handleRequestDeleteRule(node.node_id, portId),
+                            ...routeInputCapabilities(graph, node.node_id),
                           }
                         : undefined
                     }

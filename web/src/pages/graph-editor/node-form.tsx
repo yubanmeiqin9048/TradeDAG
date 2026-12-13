@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Definition, StrategyGroup, Unit } from "@/api/resources";
+import { api, type Definition, type Preset, type StrategyGroup, type Unit } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -50,14 +50,19 @@ import {
   ENTRY_DURATIONS,
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
+  constantOperand,
   defaultComparison,
+  emptyCompareCondition,
   emptyCondition,
   emptyConditionGroup,
   emptyUse,
+  formulaOperand,
+  scalarOperand,
   type Comparison,
   type FormulaUse,
   type InputSpec,
   type NodeConfig,
+  type NumericOperand,
   type TradeRule,
 } from "@/lib/graph";
 import { TRADING_SESSIONS, sessionsText } from "@/lib/labels";
@@ -642,6 +647,10 @@ export interface RouteEditorContext {
   outgoingCountByPort?: ReadonlyMap<string, number>;
   /** 请求删除普通规则（已连接时由编辑器弹确认框；未连接时直接删除并入撤销栈）。 */
   onDeleteRule?: (portId: string) => void;
+  /** 本路径上游是否提供可用排序名次。 */
+  ranked?: boolean;
+  /** 本路径上游是否提供可用排序得分。 */
+  scored?: boolean;
 }
 
 export function NodeForm({
@@ -989,6 +998,8 @@ function ConditionGroupEditor({
   group,
   onChange,
   formulas,
+  ranked = true,
+  scored = true,
   depth = 0,
   pathLabel = "",
   onRemove,
@@ -996,6 +1007,8 @@ function ConditionGroupEditor({
   group: GroupCfg;
   onChange: (next: GroupCfg) => void;
   formulas: Definition[];
+  ranked?: boolean;
+  scored?: boolean;
   depth?: number;
   pathLabel?: string;
   onRemove?: () => void;
@@ -1064,13 +1077,15 @@ function ConditionGroupEditor({
                 group={item}
                 onChange={(nextChild) => putItem(i, nextChild)}
                 formulas={formulas}
+                ranked={ranked}
+                scored={scored}
                 depth={depth + 1}
                 pathLabel={itemPath}
                 onRemove={() => removeItem(i)}
               />
             );
           }
-          const source = item.kind === "scalar" ? item.value : "formula";
+          const mode: "formula" | "compare" = item.kind === "compare" ? "compare" : "formula";
           return (
             <Item
               key={`cond-${i}`}
@@ -1082,24 +1097,38 @@ function ConditionGroupEditor({
               removeLabel="删除条件"
               onRemove={() => removeItem(i)}
             >
-              <Field label="判断依据">
+              <Field label="条件形式">
                 <Segmented
-                  label="判断依据"
-                  value={source}
+                  label="条件形式"
+                  value={mode}
                   options={[
-                    ["formula", "公式"],
-                    ["score", "排序得分"],
-                    ["rank", "排序名次"],
+                    ["formula", "公式条件"],
+                    ["compare", "数值比较"],
                   ]}
-                  onChange={(v) =>
-                    v !== source &&
-                    putItem(
-                      i,
-                      v === "formula"
-                        ? emptyCondition()
-                        : { kind: "scalar", value: v, comparison: defaultComparison() },
-                    )
-                  }
+                  onChange={(v) => {
+                    if (v === mode) return;
+                    if (v === "formula") {
+                      if (item.kind === "compare" && item.left.kind === "formula" && item.left.output) {
+                        putItem(i, {
+                          kind: "formula",
+                          use: { ...item.left.use, outputs: [item.left.output] },
+                          comparisons: { [item.left.output]: item.comparison },
+                          combine: "all",
+                        });
+                      } else {
+                        putItem(i, emptyCondition());
+                      }
+                    } else if (item.kind === "formula" && item.use.outputs.length > 0) {
+                      const outName = item.use.outputs[0]!;
+                      putItem(i, {
+                        kind: "compare",
+                        left: formulaOperand({ ...item.use, outputs: [outName] }, outName),
+                        comparison: item.comparisons[outName] ?? defaultComparison(),
+                      });
+                    } else {
+                      putItem(i, emptyCompareCondition());
+                    }
+                  }}
                 />
               </Field>
               {item.kind === "formula" ? (
@@ -1120,7 +1149,7 @@ function ConditionGroupEditor({
                           use.outputs.map((name): [string, Comparison] => [
                             name,
                             name === signal?.name
-                              ? { operator: "eq", threshold: 1, upper: null }
+                              ? { operator: "eq", threshold: constantOperand(1), upper: null }
                               : (sameFormula ? item.comparisons[name] : undefined) ?? defaultComparison(),
                           ]),
                         ),
@@ -1151,12 +1180,15 @@ function ConditionGroupEditor({
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
                         <span className="rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                          {comparisonText(item.comparisons[name])}
+                          {comparisonText(item.comparisons[name]!, formulas)}
                         </span>
                       </div>
                       <ComparisonForm
                         label={name}
-                        comparison={item.comparisons[name]}
+                        comparison={item.comparisons[name]!}
+                        formulas={formulas}
+                        ranked={ranked}
+                        scored={scored}
                         onChange={(comparison) =>
                           putItem(i, {
                             ...item,
@@ -1168,11 +1200,29 @@ function ConditionGroupEditor({
                   ))}
                 </>
               ) : (
-                <ComparisonForm
-                  label={item.value === "score" ? "排序得分" : "排序名次"}
-                  comparison={item.comparison}
-                  onChange={(comparison) => putItem(i, { ...item, comparison })}
-                />
+                <div className="flex flex-col gap-2.5">
+                  <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                    <OperandEditor
+                      label="左侧"
+                      valueLabel="左侧数值"
+                      operand={item.left}
+                      formulas={formulas}
+                      ranked={ranked}
+                      scored={scored}
+                      onChange={(left) => putItem(i, { ...item, left })}
+                    />
+                  </div>
+                  <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                    <ComparisonForm
+                      label="比较"
+                      comparison={item.comparison}
+                      formulas={formulas}
+                      ranked={ranked}
+                      scored={scored}
+                      onChange={(comparison) => putItem(i, { ...item, comparison })}
+                    />
+                  </div>
+                </div>
               )}
             </Item>
           );
@@ -1538,6 +1588,8 @@ function RouteForm({
         group={activeRule.condition}
         onChange={(condition) => updateRule(activeIdx, { ...activeRule, condition }, true)}
         formulas={formulas}
+        ranked={routeContext?.ranked ?? true}
+        scored={routeContext?.scored ?? true}
       />
       <div
         ref={specialOtherRef}
@@ -1603,23 +1655,110 @@ function RouteForm({
   );
 }
 
+type OperandChoice = "constant" | "formula" | "rank" | "score";
+
+function operandChoiceOf(op: NumericOperand): OperandChoice {
+  if (op.kind === "scalar") return op.value;
+  return op.kind;
+}
+
+function OperandEditor({
+  label,
+  valueLabel,
+  operand,
+  formulas,
+  ranked,
+  scored,
+  onChange,
+}: {
+  label: string;
+  valueLabel: string;
+  operand: NumericOperand;
+  formulas: Definition[];
+  ranked: boolean;
+  scored: boolean;
+  onChange: (next: NumericOperand) => void;
+}) {
+  const choice = operandChoiceOf(operand);
+  const options: [OperandChoice, string][] = [
+    ["constant", "常量"],
+    ["formula", "公式输出"],
+    ...(ranked || choice === "rank" ? ([["rank", "排序名次"]] as [OperandChoice, string][]) : []),
+    ...(scored || choice === "score" ? ([["score", "排序得分"]] as [OperandChoice, string][]) : []),
+  ];
+  const scalarUnavailable =
+    (choice === "rank" && !ranked) || (choice === "score" && !scored);
+
+  const switchKind = (nextKind: OperandChoice) => {
+    if (nextKind === choice) return;
+    if (nextKind === "constant") {
+      onChange(constantOperand(0));
+    } else if (nextKind === "formula") {
+      onChange(formulaOperand());
+    } else {
+      onChange(scalarOperand(nextKind));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Field label={`${label}类型`}>
+        <Select
+          ariaLabel={`${label}类型`}
+          value={choice}
+          options={options}
+          onChange={switchKind}
+        />
+      </Field>
+      {operand.kind === "constant" && (
+        <Field label={valueLabel}>
+          <NumberInput
+            aria-label={valueLabel}
+            value={operand.value}
+            onChange={(value) => onChange(constantOperand(value))}
+          />
+        </Field>
+      )}
+      {operand.kind === "formula" && (
+        <FormulaPicker
+          ariaPrefix={label}
+          use={operand.use}
+          formulas={formulas}
+          onChange={(use) =>
+            onChange(formulaOperand(use, use.outputs[0] ?? ""))
+          }
+        />
+      )}
+      {scalarUnavailable && (
+        <p className="text-2xs text-fail-fg">
+          上游未提供可用{choice === "rank" ? "排序名次" : "排序得分"}，请改选其他操作数或先接入排序节点。
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ComparisonForm({
   comparison,
   label,
+  formulas,
+  ranked,
+  scored,
   onChange,
 }: {
   comparison: Comparison;
   label: string;
+  formulas: Definition[];
+  ranked: boolean;
+  scored: boolean;
   onChange: (value: Comparison) => void;
 }) {
   const between = comparison.operator === "between";
+  const rightLabel = between ? `${label} 下限` : `${label} 右侧`;
+  const rightValueLabel = `${label} ${between ? "下限" : "阈值"}`;
+  const upperOp = comparison.upper ?? comparison.threshold;
   return (
-    <div
-      className={cn(
-        "grid gap-2",
-        between ? "grid-cols-[1.35fr_1fr_1fr]" : "grid-cols-[1.35fr_1fr]",
-      )}
-    >
+    <div className="flex flex-col gap-2.5">
       <Field label="比较符">
         <Select
           ariaLabel={`${label} 比较符`}
@@ -1631,27 +1770,33 @@ function ComparisonForm({
               operator,
               upper:
                 operator === "between"
-                  ? comparison.upper ?? comparison.threshold
+                  ? comparison.upper ?? structuredClone(comparison.threshold)
                   : null,
             })
           }
         />
       </Field>
-      <Field label={between ? "下限" : "阈值"}>
-        <NumberInput
-          aria-label={`${label} ${between ? "下限" : "阈值"}`}
-          value={comparison.threshold}
-          onChange={(threshold) => onChange({ ...comparison, threshold })}
-        />
-      </Field>
+      <OperandEditor
+        label={rightLabel}
+        valueLabel={rightValueLabel}
+        operand={comparison.threshold}
+        formulas={formulas}
+        ranked={ranked}
+        scored={scored}
+        onChange={(threshold) => onChange({ ...comparison, threshold })}
+      />
       {between && (
-        <Field label="上限">
-          <NumberInput
-            aria-label={`${label} 上限`}
-            value={comparison.upper ?? comparison.threshold}
+        <div className="border-t border-border-soft pt-2">
+          <OperandEditor
+            label={`${label} 上限`}
+            valueLabel={`${label} 上限`}
+            operand={upperOp}
+            formulas={formulas}
+            ranked={ranked}
+            scored={scored}
             onChange={(upper) => onChange({ ...comparison, upper })}
           />
-        </Field>
+        </div>
       )}
     </div>
   );
@@ -2019,6 +2164,7 @@ function FormulaPicker({
   onAddOutputs,
   addLabel,
   forFilter = false,
+  ariaPrefix = "",
 }: {
   use: FormulaUse;
   onChange: (u: FormulaUse) => void;
@@ -2026,6 +2172,7 @@ function FormulaPicker({
   forFilter?: boolean;
   onAddOutputs?: (outputs: string[]) => void;
   addLabel?: string;
+  ariaPrefix?: string;
 }) {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
   const filterOnly = def?.outputs.length === 0;
@@ -2033,6 +2180,26 @@ function FormulaPicker({
     (forFilter || f.outputs.length > 0) && (!f.archived || f.formula_id === use.formula_id),
   );
   const [picked, setPicked] = useState<string[]>([]);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const labelWith = (name: string) => (ariaPrefix ? `${ariaPrefix} ${name}` : name);
+
+  useEffect(() => {
+    if (!def || def.parameters.length === 0) {
+      setPresets([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    Promise.resolve(api.presets(def.formula_id, { offset: 0, limit: 100 }, ctrl.signal))
+      .then((res) => {
+        if (!ctrl.signal.aborted && res && Array.isArray(res.items)) {
+          setPresets(res.items);
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setPresets([]);
+      });
+    return () => ctrl.abort();
+  }, [def?.formula_id, def?.parameters.length]);
   const pick = (id: string) => {
     const d = selectable.find((f) => f.formula_id === id);
     if (!d) return;
@@ -2076,7 +2243,7 @@ function FormulaPicker({
           }
         >
           <FormulaCombobox
-            ariaLabel="公式"
+            ariaLabel={labelWith("公式")}
             value={!forFilter && filterOnly ? "" : use.formula_id}
             placeholder="选择公式"
             formulas={selectable}
@@ -2086,7 +2253,7 @@ function FormulaPicker({
         {multiOut && !forFilter && (
           <Field label="输出">
             <Select
-              ariaLabel="输出"
+              ariaLabel={labelWith("输出")}
               value={use.outputs[0] ?? ""}
               placeholder="输出"
               options={(def?.outputs ?? []).map((o) => [
@@ -2166,9 +2333,34 @@ function FormulaPicker({
 
       {def && def.parameters.length > 0 && (
         <div className="rounded-lg border border-border-soft bg-inset/50 p-2.5">
-          <span className="mb-2 block text-2xs font-medium text-muted-foreground">
-            公式参数
-          </span>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-2xs font-medium text-muted-foreground">
+              公式参数
+            </span>
+          </div>
+          {presets.length > 0 && (
+            <div className="mb-2">
+              <Field label="参数预设">
+                <Select
+                  ariaLabel={labelWith("参数预设")}
+                  value=""
+                  placeholder="套用参数预设"
+                  options={presets.map((p) => [p.preset_id, p.name])}
+                  onChange={(presetId) => {
+                    const preset = presets.find((p) => p.preset_id === presetId);
+                    if (!preset) return;
+                    onChange({
+                      ...use,
+                      parameters: {
+                        ...Object.fromEntries(def.parameters.map((p) => [p.name, p.default])),
+                        ...preset.parameters,
+                      },
+                    });
+                  }}
+                />
+              </Field>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             {def.parameters.map((p) => (
               <Field
@@ -2177,7 +2369,7 @@ function FormulaPicker({
                 aside={`${p.minimum}–${p.maximum}`}
               >
                 <NumberInput
-                  aria-label={p.name}
+                  aria-label={labelWith(p.name)}
                   integer={p.kind === "integer"}
                   value={use.parameters[p.name] ?? p.default}
                   onChange={(v) =>

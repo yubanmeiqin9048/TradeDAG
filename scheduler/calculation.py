@@ -12,15 +12,21 @@ from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
 from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, PositionContext
 from contracts.workflows import (
     ROUTE_OTHER_PORT_ID,
+    CompareCondition,
+    Comparison,
+    ComparisonMeasurement,
     ConditionEvaluation,
     ConditionGroup,
     ConditionNode,
     ConditionStatus,
+    ConstantOperand,
     FormulaCondition,
+    FormulaOperand,
     Member,
+    NumericOperand,
     RouteNode,
     RuleEvaluation,
-    ScalarCondition,
+    ScalarOperand,
     SortNode,
 )
 from scheduler.collections import compare_value, not_evaluated_tree, rank
@@ -555,6 +561,178 @@ class _BatchEvaluator:
         self._check_deadline(self.evidence.deadline)
 
 
+@dataclass(frozen=True)
+class _OperandResult:
+    member: Member
+    value: float | None = None
+    problem: Problem | None = None
+    data_backed: bool = False
+
+
+@dataclass(frozen=True)
+class _ComparisonOutcome:
+    member: Member
+    status: ConditionStatus
+    measurement: ComparisonMeasurement
+    problem: Problem | None = None
+    data_backed: bool = False
+
+
+def _evaluate_operand(
+    op: NumericOperand,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+) -> dict[Subject, _OperandResult]:
+    if not members:
+        return {}
+    if isinstance(op, ConstantOperand):
+        return {
+            m.subject: _OperandResult(
+                replace(m, name=evaluator.resolve_name(m)),
+                value=float(op.value),
+                data_backed=False,
+            )
+            for m in members
+        }
+    if isinstance(op, ScalarOperand):
+        out: dict[Subject, _OperandResult] = {}
+        for m in members:
+            updated = replace(m, name=evaluator.resolve_name(m))
+            val = m.rank if op.value == "rank" else m.score
+            if val is None:
+                prob = Problem("missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject)
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(val), data_backed=rank_data_backed)
+        return out
+    assert isinstance(op, FormulaOperand)
+    snap = snapshots[dump(op.use)]
+    leaf_map = evaluator.evaluate_leaf(members, snap, op.output)
+    dep = evaluator.leaf_dependencies.get((snap.snapshot_id, op.output))
+    real = not (isinstance(dep, Dependencies) and dep.constant_only)
+    out = {}
+    for m in members:
+        res = leaf_map[m.subject]
+        if res.problem is not None:
+            out[m.subject] = _OperandResult(res.member, problem=res.problem, data_backed=False)
+        else:
+            assert isinstance(res.value, (int, float)) and not isinstance(res.value, bool)
+            out[m.subject] = _OperandResult(res.member, value=float(res.value), data_backed=real)
+    return out
+
+
+def _evaluate_comparison(
+    subjects: list[Subject],
+    left_map: dict[Subject, _OperandResult],
+    comparison: Comparison,
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+) -> dict[Subject, _ComparisonOutcome]:
+    current_member = {sub: left_map[sub].member for sub in subjects}
+    const_right = float(comparison.threshold.value) if isinstance(comparison.threshold, ConstantOperand) else None
+    const_upper = (
+        float(comparison.upper.value)
+        if comparison.operator == "between" and isinstance(comparison.upper, ConstantOperand)
+        else None
+    )
+
+    ok_left = [sub for sub in subjects if left_map[sub].problem is None and left_map[sub].value is not None]
+    right_map = _evaluate_operand(
+        comparison.threshold,
+        [current_member[sub] for sub in ok_left],
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+    )
+    for sub, res in right_map.items():
+        current_member[sub] = res.member
+
+    upper_map: dict[Subject, _OperandResult] = {}
+    if comparison.operator == "between" and comparison.upper is not None:
+        ok_right = [sub for sub in ok_left if right_map[sub].problem is None and right_map[sub].value is not None]
+        upper_map = _evaluate_operand(
+            comparison.upper,
+            [current_member[sub] for sub in ok_right],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+        )
+        for sub, res in upper_map.items():
+            current_member[sub] = res.member
+
+    outcomes: dict[Subject, _ComparisonOutcome] = {}
+    for sub in subjects:
+        left_res = left_map[sub]
+        if left_res.problem is not None or left_res.value is None:
+            prob = left_res.problem or Problem(
+                "missing_input", "缺少左侧比较值", node_id=evaluator.node_id, subject=sub
+            )
+            outcomes[sub] = _ComparisonOutcome(
+                current_member[sub],
+                "not_computable",
+                ComparisonMeasurement(left_value=None, right_value=const_right, upper_value=const_upper),
+                problem=prob,
+                data_backed=False,
+            )
+            continue
+        right_res = right_map[sub]
+        if right_res.problem is not None or right_res.value is None:
+            prob = right_res.problem or Problem(
+                "missing_input", "缺少右侧比较值", node_id=evaluator.node_id, subject=sub
+            )
+            outcomes[sub] = _ComparisonOutcome(
+                current_member[sub],
+                "not_computable",
+                ComparisonMeasurement(left_value=left_res.value, right_value=None, upper_value=const_upper),
+                problem=prob,
+                data_backed=False,
+            )
+            continue
+        upper_val: float | None = None
+        upper_real = False
+        if comparison.operator == "between":
+            if comparison.upper is None:
+                prob = Problem("invalid", "闭区间缺少上限操作数", node_id=evaluator.node_id, subject=sub)
+                outcomes[sub] = _ComparisonOutcome(
+                    current_member[sub],
+                    "not_computable",
+                    ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=None),
+                    problem=prob,
+                    data_backed=False,
+                )
+                continue
+            upper_res = upper_map[sub]
+            if upper_res.problem is not None or upper_res.value is None:
+                prob = upper_res.problem or Problem(
+                    "missing_input", "缺少闭区间上限值", node_id=evaluator.node_id, subject=sub
+                )
+                outcomes[sub] = _ComparisonOutcome(
+                    current_member[sub],
+                    "not_computable",
+                    ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=None),
+                    problem=prob,
+                    data_backed=False,
+                )
+                continue
+            upper_val = upper_res.value
+            upper_real = upper_res.data_backed
+
+        matched = compare_value(comparison.operator, left_res.value, right_res.value, upper_val)
+        outcomes[sub] = _ComparisonOutcome(
+            current_member[sub],
+            "matched" if matched else "not_matched",
+            ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=upper_val),
+            problem=None,
+            data_backed=left_res.data_backed or right_res.data_backed or upper_real,
+        )
+    return outcomes
+
+
 def _eval_condition_node(
     node: ConditionNode,
     members: list[Member],
@@ -565,22 +743,25 @@ def _eval_condition_node(
 ) -> dict[Subject, _EvalOutcome]:
     if not members:
         return {}
-    if isinstance(node, ScalarCondition):
-        outcomes: dict[Subject, _EvalOutcome] = {}
-        for m in members:
-            updated = replace(m, name=evaluator.resolve_name(m))
-            val = m.rank if node.value == "rank" else m.score
-            if val is None:
-                prob = Problem("missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject)
-                outcomes[m.subject] = _EvalOutcome(
-                    updated, ConditionEvaluation("scalar", "not_computable", problem=prob), data_backed=False
-                )
-            else:
-                st: ConditionStatus = "matched" if compare_value(node.comparison, val) else "not_matched"
-                outcomes[m.subject] = _EvalOutcome(
-                    updated, ConditionEvaluation("scalar", st), data_backed=rank_data_backed
-                )
-        return outcomes
+    if isinstance(node, CompareCondition):
+        subjects = [m.subject for m in members]
+        left_map = _evaluate_operand(node.left, members, evaluator, snapshots, rank_data_backed=rank_data_backed)
+        cmp_map = _evaluate_comparison(
+            subjects, left_map, node.comparison, evaluator, snapshots, rank_data_backed=rank_data_backed
+        )
+        return {
+            sub: _EvalOutcome(
+                cmp_map[sub].member,
+                ConditionEvaluation(
+                    kind="compare",
+                    status=cmp_map[sub].status,
+                    problem=cmp_map[sub].problem,
+                    measurement=cmp_map[sub].measurement,
+                ),
+                data_backed=cmp_map[sub].data_backed,
+            )
+            for sub in subjects
+        }
 
     if isinstance(node, FormulaCondition):
         snap = snapshots[dump(node.use)]
@@ -588,7 +769,7 @@ def _eval_condition_node(
             leaf_map = evaluator.evaluate_leaf(members, snap, None)
             dep = evaluator.leaf_dependencies.get((snap.snapshot_id, None))
             leaf_real = not (isinstance(dep, Dependencies) and dep.constant_only)
-            outcomes = {}
+            outcomes: dict[Subject, _EvalOutcome] = {}
             for m in members:
                 res = leaf_map[m.subject]
                 if res.problem is not None:
@@ -603,6 +784,7 @@ def _eval_condition_node(
         active_subjects = [m.subject for m in members]
         current_member = {m.subject: m for m in members}
         out_statuses: dict[Subject, dict[str, ConditionStatus]] = {m.subject: {} for m in members}
+        out_measurements: dict[Subject, dict[str, ComparisonMeasurement]] = {m.subject: {} for m in members}
         unknown_problem: dict[Subject, Problem] = {}
         decided: dict[Subject, ConditionStatus] = {}
         matched_real: set[Subject] = set()
@@ -618,28 +800,42 @@ def _eval_condition_node(
             leaf_map = evaluator.evaluate_leaf([current_member[s] for s in active_subjects], snap, out_name)
             dep = evaluator.leaf_dependencies.get((snap.snapshot_id, out_name))
             out_real = not (isinstance(dep, Dependencies) and dep.constant_only)
+            left_map = {
+                sub: _OperandResult(
+                    leaf_map[sub].member,
+                    value=None if leaf_map[sub].problem is not None else float(cast(float, leaf_map[sub].value)),
+                    problem=leaf_map[sub].problem,
+                    data_backed=out_real if leaf_map[sub].problem is None else False,
+                )
+                for sub in active_subjects
+            }
+            cmp_map = _evaluate_comparison(
+                active_subjects,
+                left_map,
+                node.comparisons[out_name],
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+            )
             next_active: list[Subject] = []
             for sub in active_subjects:
-                res = leaf_map[sub]
-                current_member[sub] = res.member
-                if res.problem is not None:
-                    out_statuses[sub][out_name] = "not_computable"
-                    unknown_problem.setdefault(sub, res.problem)
+                cmp_res = cmp_map[sub]
+                current_member[sub] = cmp_res.member
+                out_statuses[sub][out_name] = cmp_res.status
+                out_measurements[sub][out_name] = cmp_res.measurement
+                if cmp_res.status == "not_computable":
+                    assert cmp_res.problem is not None
+                    unknown_problem.setdefault(sub, cmp_res.problem)
                     next_active.append(sub)
                     continue
-                assert isinstance(res.value, (int, float)) and not isinstance(res.value, bool)
-                out_st: ConditionStatus = (
-                    "matched" if compare_value(node.comparisons[out_name], res.value) else "not_matched"
-                )
-                out_statuses[sub][out_name] = out_st
-                if out_real:
-                    if out_st == "matched":
+                if cmp_res.data_backed:
+                    if cmp_res.status == "matched":
                         matched_real.add(sub)
                     else:
                         not_matched_real.add(sub)
-                if node.combine == "all" and out_st == "not_matched":
+                if node.combine == "all" and cmp_res.status == "not_matched":
                     decided[sub] = "not_matched"
-                elif node.combine == "any" and out_st == "matched":
+                elif node.combine == "any" and cmp_res.status == "matched":
                     decided[sub] = "matched"
                 else:
                     next_active.append(sub)
@@ -672,6 +868,7 @@ def _eval_condition_node(
                     combine=node.combine,
                     outputs=out_statuses[sub],
                     problem=prob,
+                    output_measurements=out_measurements[sub],
                 ),
                 data_backed=is_backed,
             )

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {
   blankGraph,
+  constantOperand,
   defaultConfig,
   emptyUse,
   validate,
@@ -91,9 +92,9 @@ function excludeBoardFilter(): NodeConfig {
 
 describe("工作流连线优化 optimizeGraphWiring", () => {
   it("平铺的 5 条双因子阿尔法变体自动压缩为最优 4 筛选树，且保留各自加权排序尾巴与幂等性", () => {
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
-    const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -5, upper: null }, 10);
-    const vol12 = formulaCond("builtin-previous-volume-ratio", "量比", { operator: "ge", threshold: 1.2, upper: null }, 5);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
+    const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-5), upper: null }, 10);
+    const vol12 = formulaCond("builtin-previous-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.2), upper: null }, 5);
 
     const buyCfg = defaultConfig("buy") as Extract<NodeConfig, { kind: "buy" }>;
     buyCfg.unit_id = "u1";
@@ -192,11 +193,11 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
   });
 
   it("自动抽取多分支共享筛选条件，并串联同公式区间包含链", () => {
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
-    const turn2 = formulaCond("builtin-turnover", "换手", { operator: "ge", threshold: 2, upper: null }, 5);
-    const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: 1.2, upper: null }, 5);
-    const vol15 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: 1.5, upper: null }, 5);
-    const pe50 = formulaCond("builtin-pe", "市盈率", { operator: "le", threshold: 50, upper: null }, 1);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
+    const turn2 = formulaCond("builtin-turnover", "换手", { operator: "ge", threshold: constantOperand(2), upper: null }, 5);
+    const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.2), upper: null }, 5);
+    const vol15 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.5), upper: null }, 5);
+    const pe50 = formulaCond("builtin-pe", "市盈率", { operator: "le", threshold: constantOperand(50), upper: null }, 1);
 
     const g: Graph = {
       ...blankGraph(),
@@ -233,8 +234,8 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
   });
 
   it("消除链内被上游蕴含的冗余筛选节点", () => {
-    const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -5, upper: null }, 10);
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
+    const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-5), upper: null }, 10);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
 
     const g: Graph = {
       ...blankGraph(),
@@ -308,7 +309,7 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
     expect(optimizeGraphWiring(crossEntry).changed).toBe(false);
 
     // 2. 启用与禁用节点不可合并
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
     const disabledMix: Graph = {
       ...blankGraph(),
       nodes: [
@@ -333,8 +334,8 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
   });
 
   it("合并上游筛选节点时保留差集节点的 minuend 与 subtrahend 端口角色", () => {
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
-    const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: 1.2, upper: null }, 5);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
+    const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.2), upper: null }, 5);
 
     const g: Graph = {
       ...blankGraph(),

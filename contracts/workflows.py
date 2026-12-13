@@ -120,17 +120,65 @@ class PositionsNode:
     unit_ids: tuple[str, ...]
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConstantOperand:
+    """
+    固定数值常量操作数。
+    """
+
+    value: Annotated[float, Field(description="有限常量数值")]
+    kind: Literal["constant"] = "constant"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class FormulaOperand:
+    """
+    单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+    """
+
+    use: Annotated[FormulaUse, Field(description="包含唯一所选输出、参数与输入的公式引用")]
+    output: Annotated[str, Field(description="所选命名输出名称，必须与 use.outputs 中唯一输出一致")]
+    kind: Literal["formula"] = "formula"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ScalarOperand:
+    """
+    本路径上游排序生成的原得分或原名次操作数。
+    """
+
+    value: Annotated[Literal["score", "rank"], Field(description="本路径可用的排序得分或名次")]
+    kind: Literal["scalar"] = "scalar"
+
+
+type NumericOperand = Annotated[
+    ConstantOperand | FormulaOperand | ScalarOperand,
+    Field(discriminator="kind"),
+]
+
+
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class Comparison:
     """
-    一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。
+    一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
     """
 
     operator: Annotated[Literal["eq", "ne", "gt", "ge", "lt", "le", "between"], Field(description="比较运算符")]
-    threshold: Annotated[float, Field(description="阈值，或闭区间下限；单位与对应输出一致")]
-    upper: Annotated[float | None, Field(description="闭区间上限；其他运算符必须为空")] = None
+    threshold: Annotated[
+        NumericOperand,
+        Field(description="右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"),
+    ]
+    upper: Annotated[
+        NumericOperand | None,
+        Field(description="闭区间上限操作数；仅 between 运算符允许非空"),
+    ] = None
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class FormulaCondition:
     """
@@ -143,19 +191,20 @@ class FormulaCondition:
     kind: Literal["formula"] = "formula"
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class ScalarCondition:
+class CompareCondition:
     """
-    对本路径最近一次排序的原分数或原名次作数值判断。
+    统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
     """
 
-    value: Annotated[Literal["score", "rank"], Field(description="本路径可用的排序得分或名次")]
-    comparison: Annotated[Comparison, Field(description="对得分或名次的比较规则")]
-    kind: Literal["scalar"] = "scalar"
+    left: Annotated[NumericOperand, Field(description="左侧数值操作数")]
+    comparison: Annotated[Comparison, Field(description="比较运算符与右侧（及闭区间上限）数值操作数")]
+    kind: Literal["compare"] = "compare"
 
 
-type Condition = Annotated[FormulaCondition | ScalarCondition, Field(discriminator="kind")]
-type ConditionNode = Annotated[FormulaCondition | ScalarCondition | "ConditionGroup", Field(discriminator="kind")]
+type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
+type ConditionNode = Annotated[FormulaCondition | CompareCondition | "ConditionGroup", Field(discriminator="kind")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -173,12 +222,12 @@ class ConditionGroup:
     kind: Literal["group"] = "group"
 
 
-def iter_conditions(group: ConditionGroup) -> Iterator[FormulaCondition | ScalarCondition]:
+def iter_conditions(group: ConditionGroup) -> Iterator[FormulaCondition | CompareCondition]:
     """
     按配置深度优先顺序遍历条件组及其全部嵌套子组中的叶子条件。
 
     :param group: 待遍历的条件组。
-    :return: 按配置顺序产出的公式条件或排序标量条件迭代器。
+    :return: 按配置顺序产出的公式条件或数值比较条件迭代器。
     """
     for item in group.items:
         if isinstance(item, ConditionGroup):
@@ -603,12 +652,26 @@ type ConditionStatus = Literal["matched", "not_matched", "not_computable", "not_
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class ComparisonMeasurement:
+    """
+    单次数值比较在轮次求值时观测到的两侧实测值快照，供历史复盘核对。
+    """
+
+    left_value: Annotated[float | None, Field(description="左侧操作数实测值；缺失或未求值时为空")] = None
+    right_value: Annotated[float | None, Field(description="右侧操作数（或闭区间下限）实测值；缺失或未求值时为空")] = (
+        None
+    )
+    upper_value: Annotated[float | None, Field(description="闭区间上限实测值；非 between 或未求值时为空")] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class ConditionEvaluation:
     """
     单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
     """
 
-    kind: Annotated[Literal["group", "formula", "scalar"], Field(description="对应条件节点类型")]
+    kind: Annotated[Literal["group", "formula", "compare"], Field(description="对应条件节点类型")]
     status: Annotated[
         ConditionStatus,
         Field(
@@ -628,6 +691,14 @@ class ConditionEvaluation:
         Problem | None,
         Field(description="本项不可计算的原始原因；仅状态为 not_computable 时记录"),
     ] = None
+    measurement: Annotated[
+        ComparisonMeasurement | None,
+        Field(description="数值比较条件的两侧实测值快照；未求值或非 compare 节点为空"),
+    ] = None
+    output_measurements: Annotated[
+        dict[str, ComparisonMeasurement],
+        Field(description="多输出公式各已求值输出的两侧实测值快照；被短路输出不记录"),
+    ] = field(default_factory=dict)
 
 
 @with_config(ConfigDict(extra="forbid"))

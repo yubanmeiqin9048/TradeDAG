@@ -916,7 +916,9 @@ def test_buy_waits_while_sell_hands_off_successful_paths_before_observer(tmp_pat
                                     {
                                         "kind": "formula",
                                         "use": invalid,
-                                        "comparisons": {"值": {"operator": "gt", "threshold": 0}},
+                                        "comparisons": {
+                                            "值": {"operator": "gt", "threshold": {"kind": "constant", "value": 0}}
+                                        },
                                         "combine": "all",
                                     }
                                 ],
@@ -1066,7 +1068,9 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
                                 {
                                     "kind": "formula",
                                     "use": use,
-                                    "comparisons": {"值": {"operator": "ge", "threshold": 10}},
+                                    "comparisons": {
+                                        "值": {"operator": "ge", "threshold": {"kind": "constant", "value": 10}}
+                                    },
                                     "combine": "all",
                                 }
                             ],

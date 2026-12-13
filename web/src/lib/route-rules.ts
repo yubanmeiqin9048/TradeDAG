@@ -19,6 +19,7 @@ import {
   type FormulaUse,
   type Graph,
   type NodeConfig,
+  type NumericOperand,
   type PortDescriptor,
   type RouteRule,
 } from "./graph";
@@ -50,12 +51,20 @@ export function formulaText(use: FormulaUse, formulas: readonly Definition[]): s
   return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
 }
 
-/** 比较运算符与阈值摘要。 */
-export function comparisonText(comparison: Comparison): string {
+/** 单个数值操作数的可读摘要（常量、公式输出或排序名次/得分）。 */
+export function operandText(op: NumericOperand, formulas: readonly Definition[] = []): string {
+  if (op.kind === "constant") return String(op.value);
+  if (op.kind === "scalar") return op.value === "score" ? "排序得分" : "排序名次";
+  if (!op.use.formula_id) return "未选公式";
+  return formulaText(op.use, formulas);
+}
+
+/** 比较运算符与右操作数（或闭区间）摘要。 */
+export function comparisonText(comparison: Comparison, formulas: readonly Definition[] = []): string {
   const rhs =
     comparison.operator === "between"
-      ? `[${comparison.threshold}, ${comparison.upper ?? comparison.threshold}]`
-      : String(comparison.threshold);
+      ? `[${operandText(comparison.threshold, formulas)}, ${operandText(comparison.upper ?? comparison.threshold, formulas)}]`
+      : operandText(comparison.threshold, formulas);
   return `${OP_SIGN[comparison.operator]} ${rhs}`;
 }
 
@@ -68,8 +77,8 @@ export function conditionSummary(cond: RouteCondition, formulas: readonly Defini
     );
     return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
   }
-  if (cond.kind === "scalar") {
-    return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonText(cond.comparison)}`;
+  if (cond.kind === "compare") {
+    return `${operandText(cond.left, formulas)} ${comparisonText(cond.comparison, formulas)}`;
   }
   const formula = formulaText(cond.use, formulas);
   if (!cond.use.formula_id) return formula;
@@ -79,7 +88,7 @@ export function conditionSummary(cond: RouteCondition, formulas: readonly Defini
   }
   const rules = cond.use.outputs.map((name) => {
     const cmp = cond.comparisons[name];
-    return cmp ? `${name} ${comparisonText(cmp)}` : name;
+    return cmp ? `${name} ${comparisonText(cmp, formulas)}` : name;
   });
   return `${formula} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
@@ -93,10 +102,22 @@ export function ruleSummary(
   return conditionSummary(rule.condition, formulas);
 }
 
+function isOperandConfigured(op: NumericOperand): boolean {
+  return op.kind === "formula" ? Boolean(op.use.formula_id.trim()) : true;
+}
+
 function isGroupConfigured(group: ConditionGroup): boolean {
-  return group.items.some((c) =>
-    c.kind === "group" ? isGroupConfigured(c) : c.kind === "scalar" || Boolean(c.use.formula_id.trim()),
-  );
+  return group.items.some((c) => {
+    if (c.kind === "group") return isGroupConfigured(c);
+    if (c.kind === "compare") {
+      return (
+        isOperandConfigured(c.left) &&
+        isOperandConfigured(c.comparison.threshold) &&
+        (c.comparison.operator !== "between" || (c.comparison.upper != null && isOperandConfigured(c.comparison.upper)))
+      );
+    }
+    return Boolean(c.use.formula_id.trim());
+  });
 }
 
 /** 判断规则是否已配置实质条件（已选公式或排序名次/得分）。 */

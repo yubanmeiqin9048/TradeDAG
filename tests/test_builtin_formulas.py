@@ -15,7 +15,16 @@ from contracts.common import PositionKey, Rejected
 from contracts.data import InputSpec, MarketData, Quote, SecurityFacts
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workbench import Preset
-from contracts.workflows import Comparison, Condition, ConditionGroup, FormulaCondition, Member, RouteNode, RouteRule
+from contracts.workflows import (
+    Comparison,
+    Condition,
+    ConditionGroup,
+    ConstantOperand,
+    FormulaCondition,
+    Member,
+    RouteNode,
+    RouteRule,
+)
 from factors.builtin_formulas import BUILTIN_FORMULAS
 from factors.engine import evaluate, matches
 from factors.service import FormulaService
@@ -126,10 +135,14 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
             inputs,
             (
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("le", -3, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("le", ConstantOperand(-3), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("ge", 5, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("ge", ConstantOperand(5), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
             ),
         )
@@ -176,10 +189,14 @@ def test_vwap_deviation_workflow_can_select_both_sides(price, expected):
             inputs,
             (
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("ge", -25, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("ge", ConstantOperand(-25), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("lt", -25, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("lt", ConstantOperand(-25), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
             ),
         )
@@ -197,10 +214,14 @@ def test_intraday_drawdown_workflow_can_limit_or_trigger_at_threshold(price, exp
             inputs,
             (
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("le", 12.5, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("le", ConstantOperand(12.5), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("ge", 12.5, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("ge", ConstantOperand(12.5), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
             ),
         )
@@ -273,7 +294,13 @@ def test_volume_surge_is_turnover_surge_with_workflow_threshold(volume, expected
     assert _conditions(
         snapshot,
         inputs,
-        (FormulaCondition(snapshot.use, {name: Comparison("ge", 2, None) for name in snapshot.use.outputs}, "all"),),
+        (
+            FormulaCondition(
+                snapshot.use,
+                {name: Comparison("ge", ConstantOperand(2), None) for name in snapshot.use.outputs},
+                "all",
+            ),
+        ),
     ) == (expected,)
 
 
@@ -286,7 +313,13 @@ def test_60_day_high_is_zero_drawdown_including_current_high(high, expected):
     assert _conditions(
         snapshot,
         inputs,
-        (FormulaCondition(snapshot.use, {name: Comparison("le", 0, None) for name in snapshot.use.outputs}, "all"),),
+        (
+            FormulaCondition(
+                snapshot.use,
+                {name: Comparison("le", ConstantOperand(0), None) for name in snapshot.use.outputs},
+                "all",
+            ),
+        ),
     ) == (expected,)
 
 
@@ -478,7 +511,9 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
                     "all",
                     (
                         FormulaCondition(
-                            snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"
+                            snapshot.use,
+                            {name: Comparison("ge", ConstantOperand(0), None) for name in snapshot.use.outputs},
+                            "all",
                         ),
                     ),
                 ),

@@ -3,13 +3,17 @@ import {
   autoLayoutGraph,
   blankGraph,
   canConnectPorts,
+  constantOperand,
   defaultConfig,
   emptyUse,
   extractRunBranches,
+  formulaOperand,
   nodePorts,
   reachableNodes,
   removeEdge,
   removeNode,
+  routeInputCapabilities,
+  scalarOperand,
   validate,
   type DraftNode,
   type Comparison,
@@ -64,7 +68,7 @@ function chain(): Graph {
         method: "lexicographic",
         terms: [{ use, direction: "descending", weight: 1 }],
       }),
-      node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }])),
+      node("flt", route([{ kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } }])),
       node("take", { kind: "take", count: 2 }),
       node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
     ],
@@ -83,8 +87,8 @@ describe("图本地校验", () => {
     const selection = { ...use, outputs: ["甲", "乙"] };
     g.nodes[2] = node("flt", route([{
       kind: "formula", use: selection, comparisons: {
-        甲: { operator: "gt", threshold: 0, upper: null },
-        乙: { operator: "between", threshold: -1, upper: 1 },
+        甲: { operator: "gt", threshold: constantOperand(0), upper: null },
+        乙: { operator: "between", threshold: constantOperand(-1), upper: constantOperand(1) },
       }, combine: "all",
     }], "any"));
     const formulas = [{ formula_id: "f", outputs: [{ name: "甲", kind: "number" as const }, { name: "乙", kind: "number" as const }] }];
@@ -103,7 +107,7 @@ describe("图本地校验", () => {
     g.nodes[2] = node("flt", route([condition], "any"));
     expect(validate(g, formulas)).toEqual([]);
     g.nodes[2] = node("flt", route([{
-      ...condition, combine: "any", comparisons: { o: { operator: "gt", threshold: 0 } },
+      ...condition, combine: "any", comparisons: { o: { operator: "gt", threshold: constantOperand(0), upper: null } },
     }], "any"));
     expect(validate(g, formulas)).toEqual([
       expect.objectContaining({ field: "comparisons", node_id: "flt" }),
@@ -127,7 +131,7 @@ describe("图本地校验", () => {
     const g = chain();
     g.nodes[2] = node("flt", { kind: "route", show_other: true, show_incomputable: false, rules: [] });
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
-    g.nodes[2] = node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }], "all", "other", "冲突"));
+    g.nodes[2] = node("flt", route([{ kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));
   });
 
@@ -136,7 +140,7 @@ describe("图本地校验", () => {
     g.nodes[2] = node(
       "flt",
       route([
-        { kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } },
+        { kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } },
         { kind: "group", combine: "any", items: [] },
       ]),
     );
@@ -149,7 +153,7 @@ describe("图本地校验", () => {
           kind: "group",
           combine: "any",
           items: [
-            { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+            { kind: "compare", left: scalarOperand("score"), comparison: { operator: "gt", threshold: constantOperand(0), upper: null } },
           ],
         },
       ]),
@@ -163,7 +167,7 @@ describe("图本地校验", () => {
           kind: "group",
           combine: "any",
           items: [
-            { kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } },
+            { kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } },
           ],
         },
       ]),
@@ -180,7 +184,7 @@ describe("图本地校验", () => {
     const cond = (fid: string) => ({
       kind: "formula" as const,
       use: { ...emptyUse(), formula_id: fid, outputs: ["值"] },
-      comparisons: { 值: { operator: "gt" as const, threshold: 0, upper: null } },
+      comparisons: { 值: { operator: "gt" as const, threshold: constantOperand(0), upper: null } },
       combine: "all" as const,
     });
     const pos = node("pos", { kind: "positions", unit_ids: ["u1"] });
@@ -293,10 +297,10 @@ describe("图本地校验", () => {
   it("比较规则须覆盖每个输出，且分别校验范围", () => {
     const g = chain();
     const rules: Record<string, Comparison>[] = [
-      { 甲: { operator: "gt" as const, threshold: 0, upper: null } },
+      { 甲: { operator: "gt" as const, threshold: constantOperand(0), upper: null } },
       {
-        甲: { operator: "gt" as const, threshold: 0, upper: null },
-        乙: { operator: "between" as const, threshold: 2, upper: 1 },
+        甲: { operator: "gt" as const, threshold: constantOperand(0), upper: null },
+        乙: { operator: "between" as const, threshold: constantOperand(2), upper: constantOperand(1) },
       },
     ];
     for (const comparisons of rules) {
@@ -310,7 +314,7 @@ describe("图本地校验", () => {
   it("逐条件排序不提供得分", () => {
     const g = chain();
     g.nodes[2] = node("flt", route([
-      { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+      { kind: "compare", left: scalarOperand("score"), comparison: { operator: "gt", threshold: constantOperand(0), upper: null } },
     ]));
     expect(validate(g)).toEqual([
       { message: "须有本路径可用的排序依据", field: "value", node_id: "flt", port_id: "rule-1" },
@@ -614,7 +618,7 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
             parameters: {},
             inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
           },
-          comparisons: { 值: { operator: "ge" as const, threshold, upper: null } },
+          comparisons: { 值: { operator: "ge" as const, threshold: constantOperand(threshold), upper: null } },
           combine: "all" as const,
         },
       ],
@@ -667,5 +671,105 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
   expect(byId.get("u")!.x).toBeGreaterThan(byId.get("r1")!.x);
   expect(byId.get("diff")!.x).toBeGreaterThan(byId.get("r1")!.x);
   expect(byId.get("buy")!.x).toBeGreaterThan(byId.get("u_mixed")!.x);
+});
+
+describe("统一数值操作数本地校验与能力推导 (#249)", () => {
+  it("支持同公式不同参数跨因子比较，并拒绝无效操作数、仅筛选公式操作数与无排序依据的名次/得分", () => {
+    const formulas = [
+      { formula_id: "ma", outputs: [{ name: "均线", kind: "number" as const }], text: "均线:MA(C,N);" },
+      { formula_id: "close", outputs: [{ name: "收盘", kind: "number" as const }], text: "收盘:C;" },
+      { formula_id: "flt_only", outputs: [], text: "C>10;" },
+    ];
+    const ma5 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 5 } };
+    const ma20 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 20 } };
+    const closeUse = { ...emptyUse(), formula_id: "close", outputs: ["收盘"] };
+
+    const validGraph: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+        node(
+          "rt",
+          route([
+            {
+              kind: "compare",
+              left: formulaOperand(ma5, "均线"),
+              comparison: { operator: "gt", threshold: formulaOperand(ma20, "均线"), upper: null },
+            },
+            {
+              kind: "compare",
+              left: formulaOperand(closeUse, "收盘"),
+              comparison: {
+                operator: "between",
+                threshold: formulaOperand(ma5, "均线"),
+                upper: formulaOperand(ma20, "均线"),
+              },
+            },
+          ]),
+        ),
+      ],
+      edges: [edge("src", "rt")],
+    };
+    expect(validate(validGraph, formulas)).toEqual([]);
+    expect(routeInputCapabilities(validGraph, "rt")).toEqual({ ranked: false, scored: false });
+
+    // 非法操作数：右操作数选仅筛选公式、输出不一致、未排序路径引用名次、纯常量比较不能解除受限交易
+    const badOperandGraph: Graph = {
+      ...validGraph,
+      nodes: [
+        validGraph.nodes[0]!,
+        node(
+          "rt",
+          route([
+            {
+              kind: "compare",
+              left: formulaOperand({ ...emptyUse(), formula_id: "flt_only", outputs: [] }, ""),
+              comparison: { operator: "gt", threshold: scalarOperand("rank"), upper: null },
+            },
+          ]),
+        ),
+      ],
+    };
+    const issues = validate(badOperandGraph, formulas);
+    expect(issues).toContainEqual(expect.objectContaining({ node_id: "rt", field: "comparisons" }));
+    expect(issues).toContainEqual(expect.objectContaining({ node_id: "rt", field: "value" }));
+
+    // 常量 vs 常量不可解除不可计算出口的交易限制
+    const blockedConstTrade: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("pos", { kind: "positions", unit_ids: ["u1"] }),
+        node("r1", {
+          ...(route([
+            {
+              kind: "compare",
+              left: formulaOperand(ma5, "均线"),
+              comparison: { operator: "gt", threshold: formulaOperand(ma20, "均线"), upper: null },
+            },
+          ]) as Extract<NodeConfig, { kind: "route" }>),
+          show_incomputable: true,
+        }),
+        node(
+          "r2",
+          route([
+            {
+              kind: "compare",
+              left: constantOperand(10),
+              comparison: { operator: "gt", threshold: constantOperand(5), upper: null },
+            },
+          ]),
+        ),
+        node("sell", defaultConfig("sell")),
+      ],
+      edges: [
+        edge("pos", "r1"),
+        edge("r1", "r2", "data", "incomputable", "in"),
+        edge("r2", "sell", "data", "rule-1", "in"),
+      ],
+    };
+    expect(validate(blockedConstTrade, formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "sell", field: "edges" }),
+    );
+  });
 });
 
