@@ -116,6 +116,7 @@ import {
   type RunBranch,
 } from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
+import { routeSummary } from "@/lib/route-rules";
 import {
   calcPortRatioPercent,
   formatPortRatio,
@@ -1962,6 +1963,12 @@ function MemberTracePanel({
   onJumpNode: (resultId: string, portId?: string) => void;
 }) {
   const nodeById = new Map(nodes.map((n) => [n.node_id, n]));
+  const hopsByNode = new Map<string, MemberTraceHop[]>();
+  for (const hop of trace?.hops ?? []) {
+    const group = hopsByNode.get(hop.node_id);
+    if (group) group.push(hop);
+    else hopsByNode.set(hop.node_id, [hop]);
+  }
   const hopLabel = (hop: MemberTraceHop) => {
     const node = nodeById.get(hop.node_id);
     const title = kindName(hop.node_kind);
@@ -2006,7 +2013,9 @@ function MemberTracePanel({
             ) : (
               trace.hops.map((hop, idx) => (
                 <span key={`${hop.node_id}:${hop.port_id ?? ""}:${idx}`} className="inline-flex items-center gap-1">
-                  {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint" />}
+                  {idx > 0 && (trace.hops[idx - 1]?.node_id === hop.node_id
+                    ? <span className="text-faint">、</span>
+                    : <ChevronRight aria-hidden className="size-3 text-faint" />)}
                   <button
                     type="button"
                     onClick={() => onJumpNode(hop.result_id, hop.port_id ?? undefined)}
@@ -2024,18 +2033,18 @@ function MemberTracePanel({
             )}
           </div>
           <div className="max-h-72 space-y-2 overflow-auto pr-1">
-            {trace.hops.map((hop, idx) => {
+            {Array.from(hopsByNode.values()).map((group) => {
+              const hop = group[0]!;
               const node = nodeById.get(hop.node_id);
               const routeCfg = node?.config.kind === "route" ? node.config : undefined;
-              const reasonText = stopReasonText(hop, node);
-              const matchedPortText = hop.matched_port_id
-                ? outputPortLabel(node, hop.matched_port_id)
-                : hop.port_id
-                  ? outputPortLabel(node, hop.port_id)
-                  : undefined;
+              const reasonText = routeCfg && stopReasonText(hop, node);
+              const matchedPortText = group.map((item) => item.port_id)
+                .filter((portId): portId is string => Boolean(portId))
+                .map((portId) => outputPortLabel(node, portId)).join("、");
+              const problem = group.find((item) => item.problem)?.problem;
               return (
                 <div
-                  key={`${hop.node_id}:${hop.port_id ?? ""}:${idx}`}
+                  key={hop.node_id}
                   data-trace-hop={hop.node_id}
                   className={cn(
                     "space-y-2 rounded-lg border bg-card p-2.5",
@@ -2047,7 +2056,7 @@ function MemberTracePanel({
                     {matchedPortText && (
                       <Badge
                         tone={
-                          hop.matched_port_id === ROUTE_INCOMPUTABLE_PORT_ID || hop.member_kind === "skipped"
+                          group.some((item) => item.port_id === ROUTE_INCOMPUTABLE_PORT_ID || item.member_kind === "skipped")
                             ? "warn"
                             : "ok"
                         }
@@ -2062,9 +2071,9 @@ function MemberTracePanel({
                       <span className="text-2xs text-muted-foreground">停止原因：{reasonText}</span>
                     )}
                   </div>
-                  {hop.problem && (
+                  {problem && (
                     <Banner tone="warn" variant="inline" className="text-2xs">
-                      {hop.problem.message}
+                      {problem.message}
                     </Banner>
                   )}
                   {routeCfg && hop.evaluations.length > 0 && (
@@ -2166,6 +2175,7 @@ function nodeConfigDetails(
       return {
         heading: "条件分流规则",
         items: [
+          routeSummary(c),
           ...c.rules.map((rule, idx) => `${idx + 1}. ${rule.name}：${conditionLabel(rule.condition, snaps)}`),
           "兜底：其他（全部规则明确不满足）",
         ],
@@ -2763,7 +2773,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
             </span>
             {activeTrace && (
               <span className="font-mono text-muted-foreground tabular-nums">
-                {activeTrace.hops.length} 步
+                {activeTrace.node_ids.length} 步
               </span>
             )}
             {!drawerResult && activeTrace?.hops[0] && (
@@ -3025,7 +3035,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         )}
                         {!!r.skipped_total && (
                           <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
-                            跳过 {r.skipped_total}
+                            {meta.node?.config.kind === "route" && meta.node.config.match_mode === "independent" ? "不可计算" : "跳过"} {r.skipped_total}
                           </span>
                         )}
                       </>
@@ -3262,7 +3272,11 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   </div>
                   {drawerResult.ports.length > 1 && (
                     <div className="border-l border-border-soft px-5">
-                      <span className="block text-2xs text-faint">各出口分布</span>
+                      <span className="block text-2xs text-faint">
+                        各出口分布
+                        {drawerMeta.node?.config.kind === "route" && drawerMeta.node.config.match_mode === "independent" &&
+                          " · 独立匹配允许多路命中，占比合计可超过 100%"}
+                      </span>
                       <div className="mt-0.5 flex flex-wrap gap-1.5">
                         {drawerResult.ports.map((p) => {
                           const connected = graph.edges.some(
@@ -3424,7 +3438,7 @@ function outputPortLabel(node: GraphNode | undefined, portId: string): string {
 function memberTabLabel(
   nodeKind: GraphNode["config"]["kind"] | undefined,
   tab: "members" | "skipped-members",
-  result: NodeResult,
+  result: Pick<NodeResult, "total" | "skipped_total">,
 ): string {
   if (tab === "skipped-members") return `不可计算 ${result.skipped_total ?? 0}`;
   const noun: Record<GraphNode["config"]["kind"], string> = {
@@ -3730,14 +3744,14 @@ function Members({
               <TabsList aria-label="成员分类">
                 {tabs.map((r) => (
                   <TabsTrigger key={r} value={r} className="h-6 py-0">
-                    {memberTabLabel(nodeKind, r, result)}
+                    {memberTabLabel(nodeKind, r, activePort ?? result)}
                   </TabsTrigger>
                 ))}
               </TabsList>
             </Tabs>
           ) : (
             <span className="text-2xs font-medium text-muted-foreground tabular-nums">
-              {memberTabLabel(nodeKind, kind, result)}
+              {memberTabLabel(nodeKind, kind, activePort ?? result)}
             </span>
           )}
           <div className="ml-auto flex items-center gap-2">

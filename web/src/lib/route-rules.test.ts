@@ -364,6 +364,11 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     });
     expect(shadowed[0]!.message).toContain("至少20%");
     expect(shadowed[0]!.message).toContain("至少10%");
+    const independent = diagnoseRouteRules([
+      geRule("r10", "至少10%", 10), geRule("r20", "至少20%", 20), geRule("dup", "重复", 20),
+    ], "independent");
+    expect(independent.map((warning) => warning.kind)).toEqual(["duplicate"]);
+    expect(independent[0]!.message).not.toContain("不会命中");
 
     // 调序为 至少20% 在 至少10% 之前 -> 警告清空
     expect(diagnoseRouteRules([geRule("r20", "至少20%", 20), geRule("r10", "至少10%", 10)])).toEqual([]);

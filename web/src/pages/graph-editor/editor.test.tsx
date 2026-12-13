@@ -628,6 +628,16 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   fireEvent.pointerUp(row2, { button: 0, clientX: 400, clientY: 160 });
   const inspector = screen.getByLabelText("检查器");
   expect(inspector.querySelector("[data-panel-rule='tier-10'][data-rule-focused='true']")).toBeTruthy();
+  const routeCard = container.querySelector("[data-canvas-node='n-route']")!;
+  expect(routeCard).toHaveTextContent("互斥匹配 · 2 路");
+  fireEvent.click(within(inspector).getByRole("radio", { name: "独立匹配" }));
+  expect(routeCard).toHaveTextContent("独立匹配 · 2 路");
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(routeCard).toHaveTextContent("互斥匹配 · 2 路");
+  fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+  expect(routeCard).toHaveTextContent("独立匹配 · 2 路");
+  expect(container.querySelector("[data-edge-id='e-20']")).toBeTruthy();
+  expect(container.querySelector("[data-edge-id='e-10']")).toBeTruthy();
 
   // 2. 在画布双击第一路自定义改名，随后尝试重名被拒绝
   const row1Name = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-20']") as HTMLElement;
@@ -694,6 +704,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
     </TooltipProvider>,
   );
   expect(reopened.container.querySelector("[data-port-node='n-route'][data-port-id='tier-10']")).toBeTruthy();
+  expect(reopened.container.querySelector("[data-canvas-node='n-route']")).toHaveTextContent("独立匹配 · 1 路");
   expect(reopened.container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
 });
 

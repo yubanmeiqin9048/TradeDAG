@@ -91,8 +91,9 @@ class RouteCalculation:
 
     by_port: dict[str, tuple[Member, ...]]
     skipped: tuple[Member, ...]
-    incomputable: tuple[Member, ...] = ()
-    upstream_skipped: tuple[Member, ...] = ()
+    incomputable: tuple[Member, ...]
+    upstream_skipped: tuple[Member, ...]
+    skipped_by_port: dict[str, tuple[Member, ...]]
 
 
 @dataclass(frozen=True)
@@ -978,9 +979,8 @@ def calculate_route(
     rank_data_backed: bool = True,
 ) -> RouteCalculation:
     """
-    按规则优先级对每个成员执行嵌套条件组的 Kleene 三值判断与短路求值：
-    按配置顺序延迟采集行情与计算，首个明确满足即确定归属并停止后续匹配；
-    某路根条件组整体未知时保留原因并立即停止该成员的后续匹配，其余成员继续；
+    按所选匹配模式对每个成员执行嵌套条件组的 Kleene 三值判断与短路求值：
+    互斥匹配在命中或不可计算时停止，独立匹配保留每路的归属、不可计算原因和替代判断资格。
     全部规则明确为否才进入「其他」。仅独立非纯常量条件得出明确结果时才解除受限成员的交易资格限制；
     缓存由单轮独占，公共失败立即抛出。
 
@@ -1002,10 +1002,10 @@ def calculate_route(
     evaluated_subjects = [m.subject for m in undecided]
     latest_member: dict[Subject, Member] = {m.subject: m for m in undecided}
     rule_evals: dict[Subject, list[RuleEvaluation]] = {m.subject: [] for m in undecided}
-    assigned_port: dict[Subject, str] = {}
-    lifted_match: dict[Subject, bool] = {}
+    independent = config.match_mode == "independent"
+    matches: dict[Subject, dict[str, bool]] = {sub: {} for sub in evaluated_subjects}
     lifted_other: set[Subject] = set()
-    node_skip_problem: dict[Subject, Problem] = {}
+    unknowns: dict[Subject, dict[str, Problem]] = {sub: {} for sub in evaluated_subjects}
 
     for rule in config.rules:
         undecided_set = {m.subject for m in undecided}
@@ -1026,66 +1026,74 @@ def calculate_route(
             latest_member[sub] = out.member
             rule_evals[sub].append(RuleEvaluation(rule.port_id, out.evaluation.status, out.evaluation))
             if out.evaluation.status == "matched":
-                assigned_port[sub] = rule.port_id
-                lifted_match[sub] = out.data_backed
+                matches[sub][rule.port_id] = out.data_backed
             elif out.evaluation.status == "not_computable":
-                prob = out.evaluation.problem or Problem("missing_input", "条件不可计算", node_id=node_id, subject=sub)
-                node_skip_problem[sub] = prob
-            else:
-                if out.data_backed:
-                    lifted_other.add(sub)
+                unknowns[sub][rule.port_id] = out.evaluation.problem or Problem(
+                    "missing_input", "条件不可计算", node_id=node_id, subject=sub
+                )
+            elif out.data_backed:
+                lifted_other.add(sub)
+            if independent or out.evaluation.status == "not_matched":
                 next_undecided.append(out.member)
         undecided = next_undecided
-
-    for m in undecided:
-        assigned_port[m.subject] = ROUTE_OTHER_PORT_ID
 
     routed: dict[str, list[Member]] = {rule.port_id: [] for rule in config.rules}
     routed[ROUTE_OTHER_PORT_ID] = []
     skipped_list: list[Member] = []
     incomputable_list: list[Member] = []
     upstream_list: list[Member] = []
+    skipped_by_port: dict[str, list[Member]] = {port_id: [] for port_id in routed}
     for m in rows:
         sub = m.subject
         if sub in upstream_skipped:
             skipped_list.append(upstream_skipped[sub])
             upstream_list.append(upstream_skipped[sub])
-        elif sub in node_skip_problem:
+            for skipped in skipped_by_port.values():
+                skipped.append(m)
+            continue
+        cur = replace(
+            latest_member[sub], evaluations=tuple(rule_evals[sub]), name=evaluator.resolve_name(latest_member[sub])
+        )
+        if unknowns[sub]:
             final_m = replace(
-                latest_member[sub],
-                evaluations=tuple(rule_evals[sub]),
-                problem=node_skip_problem[sub],
-                name=evaluator.resolve_name(latest_member[sub]),
+                cur,
+                problem=next(iter(unknowns[sub].values())),
                 matched_port_id=ROUTE_INCOMPUTABLE_PORT_ID,
-                stop_reason="incomputable",
+                stop_reason=None if independent else "incomputable",
             )
             skipped_list.append(final_m)
             incomputable_list.append(final_m)
-        else:
-            port_id = assigned_port[sub]
-            cur = latest_member[sub]
-            restricted = (
-                cur.trade_restricted and sub not in lifted_other
-                if port_id == ROUTE_OTHER_PORT_ID
-                else cur.trade_restricted and not lifted_match.get(sub, False)
+            if independent:
+                for port_id, problem in unknowns[sub].items():
+                    skipped_by_port[port_id].append(replace(final_m, problem=problem))
+                if not matches[sub]:
+                    skipped_by_port[ROUTE_OTHER_PORT_ID].append(final_m)
+            else:
+                for skipped in skipped_by_port.values():
+                    skipped.append(final_m)
+        elif not matches[sub]:
+            matches[sub][ROUTE_OTHER_PORT_ID] = sub in lifted_other
+        for port_id, data_backed in matches[sub].items():
+            routed[port_id].append(
+                replace(
+                    cur,
+                    trade_restricted=cur.trade_restricted and not data_backed,
+                    matched_port_id=port_id,
+                    stop_reason=None
+                    if independent
+                    else "fallback_other"
+                    if port_id == ROUTE_OTHER_PORT_ID
+                    else "matched_rule",
+                )
             )
-            final_m = replace(
-                cur,
-                evaluations=tuple(rule_evals[sub]),
-                trade_restricted=restricted,
-                name=evaluator.resolve_name(cur),
-                matched_port_id=port_id,
-                stop_reason="fallback_other" if port_id == ROUTE_OTHER_PORT_ID else "matched_rule",
-            )
-            routed[port_id].append(final_m)
 
-    valid_subjects = [m.subject for members in routed.values() for m in members]
-    evaluator.finalize_evidence(valid_subjects)
+    evaluator.finalize_evidence(sub for sub in evaluated_subjects if matches[sub])
     return RouteCalculation(
         by_port={port_id: tuple(members) for port_id, members in routed.items()},
         skipped=tuple(skipped_list),
         incomputable=tuple(incomputable_list),
         upstream_skipped=tuple(upstream_list),
+        skipped_by_port={port_id: tuple(items) for port_id, items in skipped_by_port.items()},
     )
 
 

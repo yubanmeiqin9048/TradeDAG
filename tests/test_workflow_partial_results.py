@@ -1044,7 +1044,8 @@ def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and
     assert out[0].problem is not None and out[0].problem.code == "missing_input"
 
 
-def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(workflow_setup) -> None:
+@pytest.mark.parametrize("independent", [False, True])
+def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(workflow_setup, independent) -> None:
     """
     同一条件分流的不同出口可接入同一集合运算（并集/交集/差集 minuend 与 subtrahend），
     并支持同一出口多连、任意无环嵌套与空输入/零命中空集汇合（无隐式合并或成对约束）。
@@ -1093,6 +1094,8 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             ),
         ),
     )
+    if independent:
+        r1 = replace(r1, match_mode="independent")
     # 嵌套分流 r2 对 tier-20 要求 >= 50（零命中，产生成功空集）
     r2_nested = RouteNode(
         "route",
@@ -1155,10 +1158,16 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
     states = {s.node_id: s for s in svc.results(run.run_id).items}
 
     assert all(states[nid].status == "succeeded" for nid in states)
-    # 同一分流两个互斥出口并集 -> [s_a, s_b]；交集 -> 空集；差集 (tier-20 \ tier-10) -> [s_a]
+    assert states["r1"].input_total == states["r1"].total == 3
+    assert sum(port.total for port in states["r1"].ports) == (4 if independent else 3)
+    trace = svc.member_trace(run.run_id, s_a)
+    assert {hop.port_id for hop in trace.hops if hop.node_id == "r1"} == (
+        {"tier-20", "tier-10"} if independent else {"tier-20"}
+    )
+    assert ("e4" in trace.edge_ids) is independent
     assert [m.subject for m in svc.members(states["u_same"].result_id).items] == [s_a, s_b]
-    assert [m.subject for m in svc.members(states["i_same"].result_id).items] == []
-    assert [m.subject for m in svc.members(states["d_same"].result_id).items] == [s_a]
+    assert [m.subject for m in svc.members(states["i_same"].result_id).items] == ([s_a] if independent else [])
+    assert [m.subject for m in svc.members(states["d_same"].result_id).items] == ([] if independent else [s_a])
     # 嵌套零命中出口与空来源出口均交付成功空集且可查，并集不悬挂等待
     assert svc.port_members(run.run_id, "r2", "ultra").items == ()
     assert [m.subject for m in svc.port_members(run.run_id, "r2", "other").items] == [s_a]

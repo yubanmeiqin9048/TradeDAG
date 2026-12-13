@@ -58,6 +58,7 @@ import { formatPortRatio, type Tone } from "@/lib/labels";
 import {
   isRouteIncomputableHidden,
   isRouteOtherHidden,
+  routeSummary,
   ruleSummary,
   visibleOutputPorts,
 } from "@/lib/route-rules";
@@ -1368,7 +1369,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   iconClassName="size-3"
                 />
                 <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] leading-none font-semibold tracking-[-0.01em] text-foreground">
-                  <span className="truncate">{kindName(kind)}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate">{kindName(kind)}</span>
+                    {n.config.kind === "route" && (
+                      <span className="mt-0.5 block truncate text-[10px] font-normal text-muted-foreground">
+                        {routeSummary(n.config)}
+                      </span>
+                    )}
+                  </span>
                   {!n.enabled && (
                     <span className="flex-none rounded bg-inset px-1 py-0.5 text-[9.5px] leading-none font-normal text-faint">
                       已停用
@@ -1478,7 +1486,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                         )}
                       >
                         {onReorderRouteRules && (
-                          <Tip content="拖动调整优先级">
+                            <Tip content="拖动调整规则顺序">
                             <span
                               role="button"
                               tabIndex={-1}

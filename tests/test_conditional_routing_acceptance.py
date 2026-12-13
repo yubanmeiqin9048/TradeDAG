@@ -2,7 +2,7 @@
 条件分流（Spec #242 / #254）全场景跨票离线宿主验收回归测试。
 
 通过真实 HTTP 接口、SQLite 持久化、触发入口授权、交易单元账本与内存替身插件，
-端到端验证多路互斥分流、三值短路、不可计算隔离与替代判断、显式集合汇合、
+端到端验证互斥与独立分流、三值短路、不可计算隔离与替代判断、显式集合汇合、
 公共行情故障零泄漏及修改规则/公式重开后的历史回放（不接真实交易终端）。
 """
 
@@ -280,7 +280,33 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
             ("sell", unit_a, "600002")
         ]
 
-        # 修改公式表达式/名称，同时改名并调换规则优先级，保存修订 2
+        independent_graph = {
+            "nodes": [
+                *rev1_graph["nodes"][:2],
+                node("tiers", {**rev1_graph["nodes"][2]["config"], "match_mode": "independent"}),
+                node("sell_mid", trade(priority=1)),
+                node("sell_high", trade(priority=2)),
+            ],
+            "edges": [*rev1_graph["edges"], edge("tiers", "sell_high", "data", source_port="r_20")],
+        }
+        independent_rev = s.call("POST", revisions_path, {"expected_revision_id": rev1_id, "graph": independent_graph})
+        independent_id = independent_rev["revision_id"]
+        multi_run = s.call("POST", f"{wf_path}/entries/entry/runs", {"revision_id": independent_id})["run_id"]
+        s.wait_run(multi_run, expected_status="partial")
+        (batch,) = s.call("GET", f"batches?run_id={multi_run}")["items"]
+        (merged,) = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
+        assert (merged["main_node_id"], merged["position"]["security"]["code"], merged["shares"]) == (
+            "sell_mid",
+            "600001",
+            100,
+        )
+        assert {intent["node_id"] for intent in batch["intents"] if intent["intent_id"] in merged["intent_ids"]} == {
+            "sell_mid",
+            "sell_high",
+        }
+        (blocked,) = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
+        assert blocked["blocking_plan_id"] == plans[0]["plan_id"]
+
         s.call(
             "PUT",
             "formulas/ret_custom",
@@ -315,7 +341,7 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
                 rev1_graph["nodes"][3],
             ],
         }
-        s.call("POST", revisions_path, {"expected_revision_id": rev1_id, "graph": rev2_graph})
+        s.call("POST", revisions_path, {"expected_revision_id": independent_id, "graph": rev2_graph})
 
     # 重开工作台：验证重启重置提交许可、原修订/快照/实测值/双单元成员追溯完好，且零行情/来源/终端请求
     with scene.open() as s, patch.object(scene.window, "identity", wraps=scene.window.identity) as terminal_read:
@@ -329,6 +355,15 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
 
         orig_rev = s.call("GET", f"{revisions_path}/{rev1_id}")
         orig_tiers = next(n for n in orig_rev["graph"]["nodes"] if n["node_id"] == "tiers")
+        assert orig_tiers["config"]["match_mode"] == "exclusive"
+        historical = s.call("GET", f"{revisions_path}/{independent_id}")
+        assert (
+            next(n for n in historical["graph"]["nodes"] if n["node_id"] == "tiers")["config"]["match_mode"]
+            == "independent"
+        )
+        multi_trace = s.call("GET", f"runs/{multi_run}/member-trace?market=SH&code=600001&unit_id={unit_a}")
+        assert {hop["port_id"] for hop in multi_trace["hops"] if hop["node_id"] == "tiers"} == {"r_20", "r_10"}
+        assert set(multi_trace["node_ids"]) == {"pos", "tiers", "sell_high", "sell_mid"}
         assert [(r["port_id"], r["name"]) for r in orig_tiers["config"]["rules"]] == [
             ("r_20", "至少20%"),
             ("r_10", "至少10%"),

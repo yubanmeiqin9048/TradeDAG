@@ -171,6 +171,7 @@ export function defaultConfig(kind: NodeKind): NodeConfig {
     case "route":
       return {
         kind,
+        match_mode: "exclusive",
         rules: [defaultRouteRule()],
         show_other: true,
         show_incomputable: false,

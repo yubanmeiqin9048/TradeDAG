@@ -364,7 +364,7 @@ def diagnose_route_rules(node_id: str, config: RouteNode) -> tuple[GraphWarning,
     对单个条件分流节点的规则列表执行确定性静态诊断，仅返回非阻断警告：
     1. 简单区间矛盾（同一规范操作数在且组内区间交集为空）；
     2. 重复规则（与先前规则规范条件完全相同）；
-    3. 同因子同参数确定遮蔽（先前规则在语义上确定包含后续规则）。
+    3. 仅互斥匹配检查同因子同参数确定遮蔽（先前规则在语义上确定包含后续规则）。
     不同参数、不同输入规范、不同输出以及因子间复杂比较均不做推测。
 
     :param node_id: 条件分流节点标识。
@@ -403,13 +403,14 @@ def diagnose_route_rules(node_id: str, config: RouteNode) -> tuple[GraphWarning,
             warnings.append(
                 GraphWarning(
                     kind="duplicate",
-                    message=f"规则「{rule.name}」与先前规则「{duplicate_of.name}」条件重复，将永远不会命中",
+                    message=f"规则「{rule.name}」与先前规则「{duplicate_of.name}」条件重复"
+                    + ("，将永远不会命中" if config.match_mode == "exclusive" else ""),
                     node_id=node_id,
                     port_id=rule.port_id,
                     related_port_id=duplicate_of.port_id,
                 )
             )
-        elif not unsat:
+        elif not unsat and config.match_mode == "exclusive":
             shadowed_by = next(
                 (prev_rule for prev_rule, prev_norm, _ in analyzed if _implies(norm, prev_norm)),
                 None,

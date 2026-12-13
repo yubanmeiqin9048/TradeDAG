@@ -13072,7 +13072,7 @@
             },
             "type": "array",
             "title": "Evaluations",
-            "description": "条件分流各规则按优先级的三值求值记录；非条件分流节点为空"
+            "description": "条件分流各规则按配置顺序的三值求值记录"
           },
           "score": {
             "anyOf": [
@@ -13157,7 +13157,7 @@
               }
             ],
             "title": "Matched Port Id",
-            "description": "条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空"
+            "description": "本条分流记录的实际出口，同一成员可以有多条出口记录"
           },
           "stop_reason": {
             "anyOf": [
@@ -13168,7 +13168,7 @@
                 "type": "null"
               }
             ],
-            "description": "条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空"
+            "description": "互斥匹配的停止原因，独立匹配为空"
           }
         },
         "type": "object",
@@ -13315,7 +13315,7 @@
                 "type": "null"
               }
             ],
-            "description": "条件分流停止匹配的原因；非条件分流节点为空"
+            "description": "互斥匹配的停止原因，独立匹配为空"
           },
           "evaluations": {
             "items": {
@@ -13323,7 +13323,7 @@
             },
             "type": "array",
             "title": "Evaluations",
-            "description": "条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空",
+            "description": "条件分流按原修订规则顺序的三值求值记录",
             "default": []
           },
           "outputs": {
@@ -16703,7 +16703,7 @@
             },
             "type": "array",
             "title": "Rules",
-            "description": "按优先级从高到低排列的普通规则，至少一条"
+            "description": "普通规则，至少一条，顺序仅在互斥匹配时决定优先级"
           },
           "show_other": {
             "type": "boolean",
@@ -16716,6 +16716,15 @@
             "title": "Show Incomputable",
             "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
             "default": false
+          },
+          "match_mode": {
+            "type": "string",
+            "enum": [
+              "exclusive",
+              "independent"
+            ],
+            "title": "Match Mode",
+            "description": "缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
           }
         },
         "additionalProperties": false,
@@ -16725,7 +16734,7 @@
           "rules"
         ],
         "title": "RouteNode",
-        "description": "逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
+        "description": "逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
       },
       "RouteNode-Output": {
         "properties": {
@@ -16740,7 +16749,7 @@
             },
             "type": "array",
             "title": "Rules",
-            "description": "按优先级从高到低排列的普通规则，至少一条"
+            "description": "普通规则，至少一条，顺序仅在互斥匹配时决定优先级"
           },
           "show_other": {
             "type": "boolean",
@@ -16753,6 +16762,15 @@
             "title": "Show Incomputable",
             "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
             "default": false
+          },
+          "match_mode": {
+            "type": "string",
+            "enum": [
+              "exclusive",
+              "independent"
+            ],
+            "title": "Match Mode",
+            "description": "缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
           }
         },
         "additionalProperties": false,
@@ -16762,7 +16780,7 @@
           "rules"
         ],
         "title": "RouteNode",
-        "description": "逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
+        "description": "逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
       },
       "RouteRule-Input": {
         "properties": {

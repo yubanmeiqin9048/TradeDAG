@@ -1,5 +1,5 @@
 /**
- * 条件分流（RouteNode）多路互斥规则的纯逻辑辅助：
+ * 条件分流（RouteNode）多路规则的纯逻辑辅助：
  * 条件摘要格式化、默认自动命名与同节点唯一性校验、安全复制/重排/删除规则、
  * 以及特殊出口（兜底「其他」等）在画布上的显隐判定。
  * 画布卡片、属性面板与图编辑器共用此模块，避免逻辑漂移。
@@ -28,6 +28,10 @@ import {
 
 export type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
 export type RouteCondition = ConditionNode;
+
+export function routeSummary(config: RouteConfig): string {
+  return `${config.match_mode === "independent" ? "独立匹配" : "互斥匹配"} · ${config.rules.length} 路`;
+}
 
 /** 同一条件分流节点内禁止普通规则使用的固定特殊出口名称。 */
 export const ROUTE_RESERVED_RULE_NAMES: ReadonlySet<string> = new Set(["其他", "不可计算"]);
@@ -749,7 +753,10 @@ function implies(sub: NormNode, sup: NormNode): boolean {
  * 对条件分流节点的规则列表执行确定性静态诊断（非阻断，不自动重排，不猜测复杂公式）：
  * 识别简单区间矛盾、重复规则以及同参数同因子的确定遮蔽。
  */
-export function diagnoseRouteRules(rules: readonly RouteRule[]): RouteRuleDiagnostic[] {
+export function diagnoseRouteRules(
+  rules: readonly RouteRule[],
+  mode: RouteConfig["match_mode"] = "exclusive",
+): RouteRuleDiagnostic[] {
   const warnings: RouteRuleDiagnostic[] = [];
   const analyzed: Array<{ rule: RouteRule; norm: NormNode; key: string }> = [];
   for (const rule of rules) {
@@ -779,9 +786,9 @@ export function diagnoseRouteRules(rules: readonly RouteRule[]): RouteRuleDiagno
         kind: "duplicate",
         port_id: rule.port_id,
         related_port_id: dupOf.port_id,
-        message: `规则「${rule.name}」与先前规则「${dupOf.name}」条件重复，将永远不会命中`,
+        message: `规则「${rule.name}」与先前规则「${dupOf.name}」条件重复${mode === "exclusive" ? "，将永远不会命中" : ""}`,
       });
-    } else if (!unsat) {
+    } else if (!unsat && mode === "exclusive") {
       const shadowedBy = analyzed.find((prev) => implies(norm, prev.norm))?.rule;
       if (shadowedBy) {
         warnings.push({
@@ -802,7 +809,7 @@ export function diagnoseGraph(g: Graph): GraphWarning[] {
   const warnings: GraphWarning[] = [];
   for (const node of g.nodes) {
     if (node.config.kind !== "route") continue;
-    for (const d of diagnoseRouteRules(node.config.rules)) {
+    for (const d of diagnoseRouteRules(node.config.rules, node.config.match_mode)) {
       warnings.push({
         kind: d.kind,
         message: d.message,

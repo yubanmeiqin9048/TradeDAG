@@ -258,12 +258,12 @@ class RouteRule:
 @dataclass(frozen=True)
 class RouteNode:
     """
-    逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+    逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。
     保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
     """
 
     kind: Literal["route"]
-    rules: Annotated[tuple[RouteRule, ...], Field(description="按优先级从高到低排列的普通规则，至少一条")]
+    rules: Annotated[tuple[RouteRule, ...], Field(description="普通规则，至少一条，顺序仅在互斥匹配时决定优先级")]
     show_other: Annotated[
         bool,
         Field(description="是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏"),
@@ -272,6 +272,10 @@ class RouteNode:
         bool,
         Field(description="是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏"),
     ] = False
+    match_mode: Annotated[
+        Literal["exclusive", "independent"],
+        Field(description="缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"),
+    ] = field(default_factory=lambda: "exclusive")
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -762,7 +766,7 @@ class Member:
     ]
     evaluations: Annotated[
         tuple[RuleEvaluation, ...],
-        Field(description="条件分流各规则按优先级的三值求值记录；非条件分流节点为空"),
+        Field(description="条件分流各规则按配置顺序的三值求值记录"),
     ]
     score: float | None
     rank: int | None
@@ -776,13 +780,11 @@ class Member:
     ] = False
     matched_port_id: Annotated[
         str | None,
-        Field(description="条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空"),
+        Field(description="本条分流记录的实际出口，同一成员可以有多条出口记录"),
     ] = None
     stop_reason: Annotated[
         RouteStopReason | None,
-        Field(
-            description="条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空"
-        ),
+        Field(description="互斥匹配的停止原因，独立匹配为空"),
     ] = None
 
 
@@ -811,11 +813,11 @@ class MemberTraceHop:
     ] = None
     stop_reason: Annotated[
         RouteStopReason | None,
-        Field(description="条件分流停止匹配的原因；非条件分流节点为空"),
+        Field(description="互斥匹配的停止原因，独立匹配为空"),
     ] = None
     evaluations: Annotated[
         tuple[RuleEvaluation, ...],
-        Field(description="条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空"),
+        Field(description="条件分流按原修订规则顺序的三值求值记录"),
     ] = ()
     outputs: Annotated[
         dict[str, dict[str, float]],

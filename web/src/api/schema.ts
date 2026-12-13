@@ -2923,7 +2923,7 @@ export interface components {
             };
             /**
              * Evaluations
-             * @description 条件分流各规则按优先级的三值求值记录；非条件分流节点为空
+             * @description 条件分流各规则按配置顺序的三值求值记录
              */
             evaluations: components["schemas"]["RuleEvaluation"][];
             /** Score */
@@ -2949,10 +2949,10 @@ export interface components {
             trade_restricted: boolean;
             /**
              * Matched Port Id
-             * @description 条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空
+             * @description 本条分流记录的实际出口，同一成员可以有多条出口记录
              */
             matched_port_id?: string | null;
-            /** @description 条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空 */
+            /** @description 互斥匹配的停止原因，独立匹配为空 */
             stop_reason?: components["schemas"]["RouteStopReason"] | null;
         };
         /**
@@ -3035,11 +3035,11 @@ export interface components {
              * @description 条件分流确定的实际去向输出端口身份；非条件分流节点为空
              */
             matched_port_id?: string | null;
-            /** @description 条件分流停止匹配的原因；非条件分流节点为空 */
+            /** @description 互斥匹配的停止原因，独立匹配为空 */
             stop_reason?: components["schemas"]["RouteStopReason"] | null;
             /**
              * Evaluations
-             * @description 条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空
+             * @description 条件分流按原修订规则顺序的三值求值记录
              * @default []
              */
             evaluations: components["schemas"]["RuleEvaluation"][];
@@ -4602,7 +4602,7 @@ export interface components {
         RouteDiagnosticKind: "duplicate" | "contradiction" | "shadowed";
         /**
          * RouteNode
-         * @description 逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+         * @description 逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。
          *     保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
          */
         "RouteNode-Input": {
@@ -4613,7 +4613,7 @@ export interface components {
             kind: "route";
             /**
              * Rules
-             * @description 按优先级从高到低排列的普通规则，至少一条
+             * @description 普通规则，至少一条，顺序仅在互斥匹配时决定优先级
              */
             rules: components["schemas"]["RouteRule-Input"][];
             /**
@@ -4628,10 +4628,16 @@ export interface components {
              * @default false
              */
             show_incomputable: boolean;
+            /**
+             * Match Mode
+             * @description 缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @enum {string}
+             */
+            match_mode?: "exclusive" | "independent";
         };
         /**
          * RouteNode
-         * @description 逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+         * @description 逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。
          *     保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
          */
         "RouteNode-Output": {
@@ -4642,7 +4648,7 @@ export interface components {
             kind: "route";
             /**
              * Rules
-             * @description 按优先级从高到低排列的普通规则，至少一条
+             * @description 普通规则，至少一条，顺序仅在互斥匹配时决定优先级
              */
             rules: components["schemas"]["RouteRule-Output"][];
             /**
@@ -4657,6 +4663,12 @@ export interface components {
              * @default false
              */
             show_incomputable: boolean;
+            /**
+             * Match Mode
+             * @description 缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @enum {string}
+             */
+            match_mode?: "exclusive" | "independent";
         };
         /**
          * RouteRule

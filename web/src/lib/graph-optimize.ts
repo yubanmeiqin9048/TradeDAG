@@ -132,7 +132,7 @@ function canonicalConfig(config: NodeConfig): string {
         port_id: rule.port_id,
         condition: canonicalConditionNode(rule.condition),
       }));
-      return canonicalJson({ kind: "route", rules });
+      return canonicalJson({ kind: "route", match_mode: config.match_mode ?? "exclusive", rules });
     }
     default:
       return canonicalJson(config);
@@ -335,7 +335,7 @@ function stateKey(s: FilterState): string {
 /** 仅对单规则、单输出合取条件尝试区间分析；改写后仍须逐路径核对短路顺序与阈值。 */
 function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readonly Edge[]): boolean {
   if (!node.enabled || node.config.kind !== "route" || inDegree !== 1) return false;
-  if (node.config.rules.length !== 1) return false;
+  if (node.config.match_mode === "independent" || node.config.rules.length !== 1) return false;
   const rule = node.config.rules[0]!;
   if (outEdges.some((e) => e.source_port_id !== rule.port_id)) return false;
   if (rule.condition.combine !== "all" || rule.condition.items.length === 0) return false;

@@ -1928,6 +1928,66 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
     assert [it.position for it in intents] == [p0]
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_independent_route_keeps_unknowns_local_and_traces_all_reasons(workflow_setup, reverse):
+    svc, _, sources, _, formulas, _, _, clock = workflow_setup
+    only_unknown = Security("SZ", "000001")
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (SEC, only_unknown), clock.now(), snapshot_id="source-snapshot"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+
+    def evaluate(snapshot, inputs):
+        if snapshot.use.formula_id != USE.formula_id:
+            raise Rejected(Problem("division_by_zero", snapshot.use.formula_id))
+        return {"out": 1 if inputs.subject == SEC else 0}
+
+    formulas.evaluate.side_effect = evaluate
+
+    def rule(port_id, use, threshold):
+        condition = FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(threshold))}, "all")
+        return RouteRule(port_id, port_id, ConditionGroup("all", (condition,)))
+
+    rules = (rule("a", USE, 1), rule("b", SKIP, 1), rule("c", USE, 2), rule("d", replace(USE, formula_id="bad"), 1))
+    route = RouteNode("route", rules[::-1] if reverse else rules, match_mode="independent")
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("route", route),
+            _n("ab", SetNode("set", "difference")),
+            _n("ac", SetNode("set", "difference")),
+        ),
+        (
+            Edge("src", "src", "out", "route", "in", "data"),
+            Edge("ab1", "route", "a", "ab", "minuend", "data"),
+            Edge("ab2", "route", "b", "ab", "subtrahend", "data"),
+            Edge("ac1", "route", "a", "ac", "minuend", "data"),
+            Edge("ac2", "route", "c", "ac", "subtrahend", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run_id = svc.trigger(wid, "entry", rev, "independent").run_id
+    _finished(svc, run_id)
+    states = {state.node_id: state for state in svc.results(run_id).items}
+    assert [(port.total, port.skipped_total) for port in states["route"].ports if port.port_id == "other"] == [(0, 1)]
+    assert svc.port_members(run_id, "route", "other", skipped=True).items[0].subject == only_unknown
+    assert svc.port_members(run_id, "route", "d", skipped=True).items[0].problem.message == "bad"
+    assert svc.port_members(run_id, "route", "b", skipped=True).items[0].problem.message == "unused"
+    assert svc.members(states["ab"].result_id, skipped=True).items[0].subject == SEC
+    assert svc.members(states["ac"].result_id).items[0].subject == SEC
+    hops = {hop.port_id: hop for hop in svc.member_trace(run_id, SEC).hops if hop.node_id == "route"}
+    assert set(hops) == {"a", "incomputable"}
+    assert hops["a"].problem is None and not hops["a"].trade_restricted
+    assert hops["incomputable"].trade_restricted
+    assert {ev.port_id: ev.condition.problem.message for ev in hops["a"].evaluations if ev.condition.problem} == {
+        "b": "unused",
+        "d": "bad",
+    }
+    assert all(hop.stop_reason is None for hop in hops.values())
+
+
 def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_setup):
     """
     验证条件分流节点持久化准确的 input_total（含空输入与嵌套分流排除上游未知随带成员）、

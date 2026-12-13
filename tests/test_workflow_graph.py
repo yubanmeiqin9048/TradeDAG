@@ -1202,6 +1202,7 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
     w = warnings[0]
     assert (w.kind, w.node_id, w.port_id, w.related_port_id) == ("shadowed", "rt", "r20", "r10")
     assert "至少20%" in w.message and "至少10%" in w.message
+    assert diagnose_route_rules("rt", replace(shadowed_cfg, match_mode="independent")) == ()
 
     # 调序为 至少20% 在 至少10% 之前后，遮蔽警告立即消失
     reordered_cfg = RouteNode("route", (ge_rule("r20", "至少20%", 20.0), ge_rule("r10", "至少10%", 10.0)))
@@ -1229,6 +1230,8 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
     )
     dup_warnings = diagnose_route_rules("rt", dup_cfg)
     assert len(dup_warnings) == 1
+    (duplicate,) = diagnose_route_rules("rt", replace(dup_cfg, match_mode="independent"))
+    assert duplicate.kind == "duplicate" and "不会命中" not in duplicate.message
     assert (dup_warnings[0].kind, dup_warnings[0].port_id, dup_warnings[0].related_port_id) == ("duplicate", "r2", "r1")
 
     # 3. 简单区间矛盾（含常见边界组合与区间交集为空）

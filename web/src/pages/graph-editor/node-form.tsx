@@ -1329,13 +1329,13 @@ function RouteForm({
   const otherCount = outgoingCounts?.get(ROUTE_OTHER_PORT_ID) ?? 0;
   const diagnosticsByPort = useMemo(() => {
     const map = new Map<string, RouteRuleDiagnostic[]>();
-    for (const d of diagnoseRouteRules(c.rules)) {
+    for (const d of diagnoseRouteRules(c.rules, c.match_mode)) {
       const list = map.get(d.port_id);
       if (list) list.push(d);
       else map.set(d.port_id, [d]);
     }
     return map;
-  }, [c.rules]);
+  }, [c.rules, c.match_mode]);
   const diagnosticBadgeLabel = (kind: RouteRuleDiagnostic["kind"]) =>
     kind === "duplicate" ? "重复" : kind === "contradiction" ? "区间矛盾" : "被遮蔽";
 
@@ -1425,10 +1425,19 @@ function RouteForm({
       )}
       <Section
         title="分流规则"
-        aside={`${c.rules.length} 路 · 首命中`}
+        aside={`${c.rules.length} 路`}
       >
+        <Segmented<"exclusive" | "independent">
+          label="匹配模式"
+          value={c.match_mode ?? "exclusive"}
+          options={[["exclusive", "互斥匹配"], ["independent", "独立匹配"]]}
+          onChange={(match_mode) => onChange({ ...c, match_mode })}
+        />
         <p className="text-2xs leading-relaxed text-muted-foreground">
-          按从上到下优先级逐项判断，首个满足即确定归属；拖动或上下键调整顺序，双击名称重命名，原连线随出口保留。
+          {c.match_mode === "independent"
+            ? "逐路判断，同一成员可以命中多路。顺序只影响展示，某路不可计算不影响其他路。"
+            : "从上到下逐路判断，首个满足或不可计算即停止，即使该出口未连接。"}
+          拖动或上下键调序，双击名称重命名，原连线随出口保留。
         </p>
         <div className="flex flex-col gap-1.5">
           {c.rules.map((rule, idx) => {
@@ -1477,7 +1486,7 @@ function RouteForm({
                     tabIndex={-1}
                     draggable
                     aria-label={`拖动调整规则「${rule.name}」顺序`}
-                    title="拖动调整优先级"
+                    title="拖动调整规则顺序"
                     onDragStart={(e) => {
                       draggingIdxRef.current = idx;
                       e.dataTransfer?.setData("text/plain", rule.port_id);
@@ -1668,7 +1677,7 @@ function RouteForm({
           aside={otherCount > 0 ? `其他 · 已连 ${otherCount}` : "其他 · 不可删除"}
         >
           <p className="text-2xs text-muted-foreground">
-            全部普通规则明确不满足的成员进入「其他」出口；命中未连接出口仍停止匹配，缺值或不可计算成员单独记录原因，不进入交易路径。
+            只有全部普通规则明确不满足的成员才进入「其他」。没有命中且有规则不可计算时，归属仍未知。
           </p>
           <Check
             label="在画布显示「其他」出口"

@@ -462,13 +462,13 @@ class Round:
                 else PortDelivery(
                     ps.port.port_id,
                     delivered=routed.by_port.get(ps.port.port_id, ()),
-                    skipped=routed.skipped,
+                    skipped=routed.skipped_by_port[ps.port.port_id],
                 )
                 for ps in s.output_ports
             )
             status: Literal["succeeded", "partial", "not_computable"] = "partial" if routed.skipped else "succeeded"
-            routed_total = sum(len(items) for items in routed.by_port.values())
-            input_total = routed_total + len(routed.incomputable)
+            routed_total = len({member.subject for items in routed.by_port.values() for member in items})
+            input_total = len(members) - len(routed.upstream_skipped)
             return NodeExecution(
                 status,
                 deliveries,

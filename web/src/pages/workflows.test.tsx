@@ -2331,7 +2331,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   expect(failDrawer.getAllByText(/公共行情服务不可用/).length).toBeGreaterThan(0);
 });
 
-it("修改公式名称、规则名与优先级后回看旧轮次，画布与成员追溯按原修订与冻结快照展示", async () => {
+it.each([false, true])("修改匹配模式、公式与规则后按原修订回放，原独立匹配为 %s", async (independent) => {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const priceUse = {
     formula_id: "f_hist",
@@ -2354,6 +2354,7 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
   };
   const origRouteConfig: Extract<GraphNode["config"], { kind: "route" }> = {
     kind: "route",
+    match_mode: independent ? "independent" : undefined,
     show_other: true,
     show_incomputable: true,
     rules: [
@@ -2403,6 +2404,7 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
     ...origRoute,
     config: {
       ...origRouteConfig,
+      match_mode: independent ? "exclusive" : "independent",
       rules: [
         { ...origRouteConfig.rules[1]!, name: "新调序二档" },
         { ...origRouteConfig.rules[0]!, name: "新改名一档" },
@@ -2459,7 +2461,7 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
         submission_problem: null,
         ports: [
           { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "r1", status: "succeeded", total: 1, skipped_total: 0 },
-          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "r2", status: "succeeded", total: 0, skipped_total: 0 },
+          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "r2", status: "succeeded", total: independent ? 1 : 0, skipped_total: 0 },
           { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 },
           { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 },
         ],
@@ -2478,7 +2480,7 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
     source_ids: [],
     outputs: { "snap-old": { 价: 22 } },
     matched_port_id: "r1",
-    stop_reason: "matched_rule",
+    stop_reason: independent ? null : "matched_rule",
     evaluations: [
       {
         port_id: "r1",
@@ -2538,6 +2540,12 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
     problem: null,
     trade_restricted: false,
   };
+  if (independent) {
+    const second = structuredClone(m1.evaluations[0]!);
+    second.port_id = "r2";
+    second.condition.items[0]!.measurement!.right_value = 10;
+    m1.evaluations[1] = second;
+  }
   vi.spyOn(api, "portMembers").mockResolvedValue(page([m1]));
   vi.spyOn(api, "memberTrace").mockResolvedValue({
     run_id: "run-old",
@@ -2546,16 +2554,15 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
     name: "上海机场",
     node_ids: ["rt"],
     edge_ids: [],
-    hops: [
-      {
+    hops: (independent ? ["r1", "r2"] : ["r1"]).map((port_id) => ({
         node_id: "rt",
         node_kind: "route",
         result_id: "res-old-rt",
         result_status: "succeeded",
-        port_id: "r1",
-        member_kind: "delivered",
-        matched_port_id: "r1",
-        stop_reason: "matched_rule",
+        port_id,
+        member_kind: "delivered" as const,
+        matched_port_id: port_id,
+        stop_reason: m1.stop_reason,
         evaluations: m1.evaluations,
         outputs: m1.outputs,
         snapshot_ids: ["snap-old"],
@@ -2564,8 +2571,7 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
         shares: null,
         trade_restricted: false,
         problem: null,
-      },
-    ],
+      })),
   });
   HTMLElement.prototype.scrollTo = vi.fn();
 
@@ -2580,6 +2586,7 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
   const rows = Array.from(rtCard.querySelectorAll("[data-rule-index]"));
   expect(rows.map((r) => r.getAttribute("data-route-row"))).toEqual(["r1", "r2"]);
   expect(rtCard.textContent).toContain("原第一档");
+  expect(rtCard).toHaveTextContent(independent ? "独立匹配 · 2 路" : "互斥匹配 · 2 路");
   expect(rtCard.textContent).toContain("原第二档");
   expect(rtCard.textContent).not.toContain("新调序二档");
   expect(rtCard.querySelector("[data-route-row='r1']")?.getAttribute("data-rule-summary")).not.toContain("新修改公式");
@@ -2592,6 +2599,12 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
   const trace = within(await drawer.findByTestId("member-trace-panel"));
   expect(trace.getByText(/原冻结公式 ≥ 20/)).toBeInTheDocument();
   expect(trace.getByText(/22 vs 20/)).toBeInTheDocument();
+  if (independent) {
+    expect(drawer.getByText(/独立匹配允许多路命中/)).toBeInTheDocument();
+    expect(trace.getByText(/22 vs 10/)).toBeInTheDocument();
+    expect(trace.getByText(/命中出口：原第一档、原第二档/)).toBeInTheDocument();
+    expect(rtCard.querySelectorAll("[data-port-path-active='true'][data-rule-index]")).toHaveLength(2);
+  }
   expect(trace.queryByText(/新修改公式/)).not.toBeInTheDocument();
   expect(trace.queryByText(/新改名一档/)).not.toBeInTheDocument();
 });
