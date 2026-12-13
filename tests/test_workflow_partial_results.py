@@ -16,6 +16,7 @@ from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
     Comparison,
     ConditionGroup,
+    ConstantOperand,
     Edge,
     FormulaCondition,
     Graph,
@@ -335,7 +336,9 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
                     "all",
                     (
                         FormulaCondition(
-                            snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"
+                            snapshot.use,
+                            {name: Comparison("ge", ConstantOperand(0), None) for name in snapshot.use.outputs},
+                            "all",
                         ),
                     ),
                 ),
@@ -411,7 +414,9 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
             RouteRule(
                 "rule-1",
                 "高于均线",
-                ConditionGroup("all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                ),
             ),
         ),
         show_incomputable=True,
@@ -422,7 +427,9 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
             RouteRule(
                 "rule-1",
                 "持有满5日",
-                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                ),
             ),
         ),
         show_incomputable=False,
@@ -524,7 +531,9 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
             RouteRule(
                 "rule-1",
                 "均线",
-                ConditionGroup("all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                ),
             ),
         ),
         show_incomputable=True,
@@ -535,7 +544,9 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
             RouteRule(
                 "rule-1",
                 "正常路径",
-                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                ),
             ),
         ),
     )
@@ -545,7 +556,9 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
             RouteRule(
                 "rule-1",
                 "纯常量",
-                ConditionGroup("all", (FormulaCondition(const_use, {"常量": Comparison("gt", 0)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(const_use, {"常量": Comparison("gt", ConstantOperand(0))}, "all"),)
+                ),
             ),
         ),
     )
@@ -607,7 +620,9 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                 RouteRule(
                     "rule-1",
                     "主条件",
-                    ConditionGroup("all", (FormulaCondition(ma_use, {"均线": Comparison("gt", 0)}, "all"),)),
+                    ConditionGroup(
+                        "all", (FormulaCondition(ma_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                    ),
                 ),
             ),
             show_incomputable=True,
@@ -618,7 +633,9 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                 RouteRule(
                     "rule-1",
                     "替代",
-                    ConditionGroup("all", (FormulaCondition(ma_use, {"均线": Comparison("gt", 1)}, "all"),)),
+                    ConditionGroup(
+                        "all", (FormulaCondition(ma_use, {"均线": Comparison("gt", ConstantOperand(1))}, "all"),)
+                    ),
                 ),
             ),
         )
@@ -688,7 +705,9 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
             RouteRule(
                 "rule-1",
                 "主条件",
-                ConditionGroup("all", (FormulaCondition(use, {out_name: Comparison("gt", 0)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(use, {out_name: Comparison("gt", ConstantOperand(0))}, "all"),)
+                ),
             ),
         ),
         show_incomputable=True,
@@ -699,7 +718,9 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
             RouteRule(
                 "rule-1",
                 "替代",
-                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 1)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(1))}, "all"),)
+                ),
             ),
         ),
     )
@@ -784,7 +805,9 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
             RouteRule(
                 "rule-1",
                 "均线达标",
-                ConditionGroup("all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                ),
             ),
         ),
     )
@@ -794,7 +817,9 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
             RouteRule(
                 "rule-1",
                 "量比达标",
-                ConditionGroup("all", (FormulaCondition(vol_use, {"量比": Comparison("gt", 0)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(vol_use, {"量比": Comparison("gt", ConstantOperand(0))}, "all"),)
+                ),
             ),
         ),
         show_incomputable=True,
@@ -805,7 +830,9 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
             RouteRule(
                 "rule-1",
                 "持有重判",
-                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                ),
             ),
         ),
     )
@@ -874,7 +901,9 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
         "route",
         (
             RouteRule(
-                "rule-1", "满足", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),))
+                "rule-1",
+                "满足",
+                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
             ),
         ),
     )
@@ -954,7 +983,9 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
         "route",
         (
             RouteRule(
-                "rule-1", "满足", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),))
+                "rule-1",
+                "满足",
+                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
             ),
         ),
     )
@@ -1047,10 +1078,14 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
         "route",
         (
             RouteRule(
-                "tier-20", "高档", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 20)}, "all"),))
+                "tier-20",
+                "高档",
+                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(20))}, "all"),)),
             ),
             RouteRule(
-                "tier-10", "中档", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 10)}, "all"),))
+                "tier-10",
+                "中档",
+                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(10))}, "all"),)),
             ),
         ),
     )
@@ -1059,7 +1094,9 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
         "route",
         (
             RouteRule(
-                "ultra", "超高档", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 50)}, "all"),))
+                "ultra",
+                "超高档",
+                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(50))}, "all"),)),
             ),
         ),
     )
@@ -1067,7 +1104,9 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
         "route",
         (
             RouteRule(
-                "hit", "命中", ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", 0)}, "all"),))
+                "hit",
+                "命中",
+                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
             ),
         ),
     )
@@ -1167,7 +1206,9 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
             RouteRule(
                 "r-long",
                 "持有>=5日",
-                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                ),
             ),
         ),
     )
@@ -1177,7 +1218,9 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
             RouteRule(
                 "r-mid",
                 "持有>=3日",
-                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 3)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(3))}, "all"),)
+                ),
             ),
         ),
     )
@@ -1272,7 +1315,9 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
             RouteRule(
                 "rule-1",
                 "均线",
-                ConditionGroup("all", (FormulaCondition(ma_use, {"均线": Comparison("gt", 0)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(ma_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                ),
             ),
         ),
         show_incomputable=True,
@@ -1283,7 +1328,9 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
             RouteRule(
                 "rule-1",
                 "持有",
-                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                ),
             ),
         ),
     )
@@ -1293,7 +1340,9 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
             RouteRule(
                 "rule-1",
                 "纯常量",
-                ConditionGroup("all", (FormulaCondition(const_use, {"常量": Comparison("gt", 0)}, "all"),)),
+                ConditionGroup(
+                    "all", (FormulaCondition(const_use, {"常量": Comparison("gt", ConstantOperand(0))}, "all"),)
+                ),
             ),
         ),
     )

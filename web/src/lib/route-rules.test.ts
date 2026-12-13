@@ -2,8 +2,10 @@
 import type { Definition } from "@/api/resources";
 import {
   blankGraph,
+  constantOperand,
   defaultConfig,
   emptyUse,
+  formulaOperand,
   ROUTE_OTHER_PORT_ID,
   validate,
   type Edge,
@@ -53,7 +55,7 @@ function tierConfig(): RouteConfig {
             {
               kind: "formula",
               use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-              comparisons: { 收益率: { operator: "ge", threshold: 20, upper: null } },
+              comparisons: { 收益率: { operator: "ge", threshold: constantOperand(20), upper: null } },
               combine: "all",
             },
           ],
@@ -70,7 +72,7 @@ function tierConfig(): RouteConfig {
             {
               kind: "formula",
               use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-              comparisons: { 收益率: { operator: "ge", threshold: 10, upper: null } },
+              comparisons: { 收益率: { operator: "ge", threshold: constantOperand(10), upper: null } },
               combine: "all",
             },
           ],
@@ -95,7 +97,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
           {
             kind: "formula" as const,
             use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-            comparisons: { 收益率: { operator: "ge" as const, threshold: 30, upper: null } },
+            comparisons: { 收益率: { operator: "ge" as const, threshold: constantOperand(30), upper: null } },
             combine: "all" as const,
           },
         ],
@@ -125,7 +127,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
           {
             kind: "formula" as const,
             use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 20 } },
-            comparisons: { 收益率: { operator: "ge" as const, threshold: 5, upper: null } },
+            comparisons: { 收益率: { operator: "ge" as const, threshold: constantOperand(5), upper: null } },
             combine: "all" as const,
           },
         ],
@@ -163,12 +165,12 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     const copyCond = next.rules[1]!.condition.items[0]!;
     if (copyCond.kind === "formula") {
       copyCond.use.parameters.N = 99;
-      copyCond.comparisons["收益率"]!.threshold = 50;
+      copyCond.comparisons["收益率"]!.threshold = constantOperand(50);
     }
     const origCond = next.rules[0]!.condition.items[0]!;
     if (origCond.kind === "formula") {
       expect(origCond.use.parameters.N).toBe(10);
-      expect(origCond.comparisons["收益率"]!.threshold).toBe(20);
+      expect(origCond.comparisons["收益率"]!.threshold).toEqual(constantOperand(20));
     }
   });
 
@@ -252,5 +254,72 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(validate(g)).toContainEqual(
       expect.objectContaining({ node_id: "rt", field: "show_other", port_id: "other" }),
     );
+  });
+
+  it("跨因子与区间比较生成清晰可读摘要（如 均线(5) > 均线(20)）", () => {
+    const defs: Definition[] = [
+      {
+        formula_id: "ma",
+        name: "技术 · 均线",
+        text: "均线:MA(C,N);",
+        parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 120 }],
+        outputs: [{ name: "均线", kind: "number" }],
+        archived: false,
+      },
+      {
+        formula_id: "close",
+        name: "行情 · 最新价",
+        text: "最新价:C;",
+        parameters: [],
+        outputs: [{ name: "最新价", kind: "number" }],
+        archived: false,
+      },
+    ];
+    const ma5 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 5 } };
+    const ma20 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 20 } };
+    const ma60 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 60 } };
+    const closeUse = { ...emptyUse(), formula_id: "close", outputs: ["最新价"] };
+
+    expect(
+      ruleSummary(
+        {
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [
+              {
+                kind: "compare",
+                left: formulaOperand(ma5, "均线"),
+                comparison: { operator: "gt", threshold: formulaOperand(ma20, "均线"), upper: null },
+              },
+            ],
+          },
+        },
+        defs,
+      ),
+    ).toBe("均线(5) > 均线(20)");
+
+    expect(
+      ruleSummary(
+        {
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [
+              {
+                kind: "compare",
+                left: formulaOperand(closeUse, "最新价"),
+                comparison: {
+                  operator: "between",
+                  threshold: formulaOperand(ma20, "均线"),
+                  upper: formulaOperand(ma60, "均线"),
+                },
+              },
+            ],
+          },
+        },
+        defs,
+      ),
+    ).toBe("最新价 ∈ [均线(20), 均线(60)]");
   });
 });

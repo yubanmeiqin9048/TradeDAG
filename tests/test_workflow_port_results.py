@@ -21,6 +21,7 @@ from contracts.formulas import Dependencies
 from contracts.workflows import (
     Comparison,
     ConditionGroup,
+    ConstantOperand,
     Edge,
     FormulaCondition,
     Graph,
@@ -451,7 +452,9 @@ def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_req
                         RouteRule(
                             "rule-1",
                             "满足",
-                            ConditionGroup("all", (FormulaCondition(USE, {"out": Comparison("ge", 8)}, "all"),)),
+                            ConditionGroup(
+                                "all", (FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(8))}, "all"),)
+                            ),
                         ),
                     ),
                 ),

@@ -94,7 +94,7 @@ const FILTER_NODE: GraphNode = {
                 parameters: { N: 5 },
                 inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
               },
-              comparisons: { 涨幅: { operator: "gt", threshold: 3, upper: null } },
+              comparisons: { 涨幅: { operator: "gt", threshold: { kind: "constant", value: 3 }, upper: null } },
             },
           ],
         },
@@ -1413,12 +1413,14 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
             kind: "group",
             combine: "any",
             items: [
-              FILTER_NODE.config.kind === "route" ? FILTER_NODE.config.rules[0]!.condition.items[0]! : { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+              FILTER_NODE.config.kind === "route"
+                ? FILTER_NODE.config.rules[0]!.condition.items[0]!
+                : { kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "gt", threshold: { kind: "constant", value: 0 }, upper: null } },
               {
                 kind: "formula",
                 combine: "all",
                 use: signalSnap.use,
-                comparisons: { OUT: { operator: "eq", threshold: 1, upper: null } },
+                comparisons: { OUT: { operator: "eq", threshold: { kind: "constant", value: 1 }, upper: null } },
               },
             ],
           },
@@ -1827,4 +1829,152 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
   expect(await drawer.findByText("邯郸钢铁")).toBeInTheDocument();
   expect(drawer.getByText("齐鲁石化")).toBeInTheDocument();
   expect(drawer.getAllByText("历史 K 线不足 60 根")).toHaveLength(2);
+});
+
+it("跨因子比较成员明细展示两侧实测值（含双均线与动态区间）", async () => {
+  const ma5Use = {
+    formula_id: "ma",
+    outputs: ["均线"],
+    parameters: { N: 5 },
+    inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 60 },
+  };
+  const ma20Use = {
+    formula_id: "ma",
+    outputs: ["均线"],
+    parameters: { N: 20 },
+    inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 60 },
+  };
+  const maDef = {
+    formula_id: "ma",
+    name: "技术 · 均线",
+    text: "均线:MA(C,N);",
+    parameters: [{ name: "N", kind: "integer" as const, default: 5, minimum: 1, maximum: 120 }],
+    outputs: [{ name: "均线", kind: "number" as const }],
+    archived: false,
+  };
+  const crossNode: GraphNode = {
+    node_id: "n-cross",
+    x: 200,
+    y: 0,
+    enabled: true,
+    config: {
+      kind: "route",
+      show_other: true,
+      show_incomputable: true,
+      rules: [
+        {
+          port_id: "golden",
+          name: "均线(5) > 均线(20)",
+          custom_name: false,
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [
+              {
+                kind: "compare",
+                left: { kind: "formula", use: ma5Use, output: "均线" },
+                comparison: {
+                  operator: "gt",
+                  threshold: { kind: "formula", use: ma20Use, output: "均线" },
+                  upper: null,
+                },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  };
+  const crossResult: NodeResult = {
+    result_id: "res-cross",
+    run_id: RUN.run_id,
+    node_id: "n-cross",
+    status: "succeeded",
+    total: 1,
+    skipped_total: 0,
+    deadline: NOW,
+    inputs: [],
+    snapshot_ids: ["snap-ma5", "snap-ma20"],
+    problem: null,
+    submission_problem: null,
+    ports: [
+      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "golden", status: "succeeded", total: 1, skipped_total: 0 },
+      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 },
+      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 },
+    ],
+  };
+
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [crossResult], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "snapshot").mockImplementation(async (id) => ({
+    snapshot_id: id,
+    run_id: RUN.run_id,
+    definition: maDef,
+    use: id === "snap-ma5" ? ma5Use : ma20Use,
+  }));
+  vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId) => {
+    if (portId === "golden") {
+      return {
+        items: [
+          {
+            subject: { market: "SH", code: "600001" },
+            name: "邯郸钢铁",
+            source_ids: [],
+            evaluations: [
+              {
+                port_id: "golden",
+                status: "matched",
+                condition: {
+                  kind: "group",
+                  status: "matched",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "compare",
+                      status: "matched",
+                      combine: null,
+                      items: [],
+                      outputs: {},
+                      problem: null,
+                      measurement: { left_value: 13.0, right_value: 11.75, upper_value: null },
+                      output_measurements: {},
+                    },
+                  ],
+                  outputs: {},
+                  problem: null,
+                  measurement: null,
+                  output_measurements: {},
+                },
+              },
+            ],
+            outputs: { "snap-ma5": { 均线: 13.0 }, "snap-ma20": { 均线: 11.75 } },
+            score: null,
+            rank: null,
+            sort_node_id: null,
+            shares: null,
+            problem: null,
+            trade_restricted: false,
+          },
+        ],
+        total: 1,
+        refreshed_at: NOW,
+      };
+    }
+    return { items: [], total: 0, refreshed_at: NOW };
+  });
+
+  render(
+    <RunDetail
+      run={{ ...RUN, status: "succeeded", node_ids: ["n-cross"] }}
+      graph={{ nodes: [crossNode], edges: [] }}
+      kindName={(k) => ({ route: "条件分流" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  fireEvent.click(pipeline.getByRole("button", { name: /条件分流/ }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("邯郸钢铁")).toBeInTheDocument();
+  expect(drawer.getByText(/13(\.00)? vs 11\.75/)).toBeInTheDocument();
 });

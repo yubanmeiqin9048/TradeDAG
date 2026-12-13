@@ -133,6 +133,10 @@ class WorkflowService(WorkflowCommands):
         for s in steps:
             keys: list[str] = []
             for u in uses(s.node.config):
+                try:
+                    self.formulas.validate_use(tx, u, s.context)
+                except Rejected as exc:
+                    raise Rejected(replace(exc.problem, workflow_id=workflow_id, node_id=s.node.node_id)) from exc
                 k = dump(u)
                 if k not in snapshots:
                     snapshots[k] = self.formulas.snapshot(tx, rid, u)

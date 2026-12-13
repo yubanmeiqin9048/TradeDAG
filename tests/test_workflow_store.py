@@ -15,6 +15,7 @@ from contracts.common import Problem, Rejected, Security
 from contracts.workflows import (
     ConditionEvaluation,
     ConditionGroup,
+    ConstantOperand,
     DailySchedule,
     Edge,
     Graph,
@@ -469,8 +470,8 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                         ConditionGroup(
                             "all",
                             (
-                                FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),
-                                FormulaCondition(use_bad, {"out": Comparison("ge", 0)}, "all"),
+                                FormulaCondition(use_ok, {"out": Comparison("ge", ConstantOperand(0))}, "all"),
+                                FormulaCondition(use_bad, {"out": Comparison("ge", ConstantOperand(0))}, "all"),
                             ),
                         ),
                     ),
@@ -488,7 +489,9 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                     RouteRule(
                         "rule-1",
                         "满足",
-                        ConditionGroup("all", (FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),)),
+                        ConditionGroup(
+                            "all", (FormulaCondition(use_ok, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)
+                        ),
                     ),
                 ),
             ),

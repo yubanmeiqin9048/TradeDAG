@@ -5,20 +5,26 @@
 from collections.abc import Sequence
 from dataclasses import replace
 from math import fsum
+from typing import Literal
 
 from contracts.common import PositionKey, Problem, Subject
 from contracts.formulas import FormulaSnapshot
 from contracts.workflows import (
+    CompareCondition,
     Comparison,
+    ComparisonMeasurement,
     ConditionEvaluation,
     ConditionGroup,
     ConditionNode,
     ConditionStatus,
+    ConstantOperand,
     FormulaCondition,
+    FormulaOperand,
     Member,
+    NumericOperand,
     RouteRule,
     RuleEvaluation,
-    ScalarCondition,
+    ScalarOperand,
     SetNode,
     SortNode,
 )
@@ -103,29 +109,36 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
     return tuple(rows)
 
 
-def compare_value(c: Comparison, value: float) -> bool:
+def compare_value(
+    operator: Literal["eq", "ne", "gt", "ge", "lt", "le", "between"],
+    left: float,
+    right: float,
+    upper: float | None = None,
+) -> bool:
     """
-    按单个数值比较规则判断实际值是否满足阈值或闭区间要求。
+    按单个数值比较运算符判断左侧实测值是否满足右侧（或闭区间 [right, upper]）要求。
 
-    :param c: 比较规则配置。
-    :param value: 待比较的有限数值。
+    :param operator: 比较运算符。
+    :param left: 左侧有限数值。
+    :param right: 右侧有限数值，或闭区间下限。
+    :param upper: 闭区间上限；仅 between 使用，当 right > upper 时返回 False。
     :return: 满足返回 True，否则返回 False。
     """
-    match c.operator:
+    match operator:
         case "eq":
-            return value == c.threshold
+            return left == right
         case "ne":
-            return value != c.threshold
+            return left != right
         case "gt":
-            return value > c.threshold
+            return left > right
         case "ge":
-            return value >= c.threshold
+            return left >= right
         case "lt":
-            return value < c.threshold
+            return left < right
         case "le":
-            return value <= c.threshold
+            return left <= right
         case "between":
-            return c.upper is not None and c.threshold <= value <= c.upper
+            return upper is not None and right <= left <= upper
 
 
 def not_evaluated_tree(node: ConditionNode) -> ConditionEvaluation:
@@ -149,7 +162,82 @@ def not_evaluated_tree(node: ConditionNode) -> ConditionEvaluation:
             combine=node.combine,
             outputs={name: "not_evaluated" for name in node.use.outputs},
         )
-    return ConditionEvaluation(kind="scalar", status="not_evaluated")
+    return ConditionEvaluation(kind="compare", status="not_evaluated")
+
+
+def _resolve_precomputed_operand(
+    op: NumericOperand,
+    member: Member,
+    snapshots: dict[str, FormulaSnapshot],
+) -> tuple[float | None, Problem | None]:
+    if isinstance(op, ConstantOperand):
+        return float(op.value), None
+    if isinstance(op, ScalarOperand):
+        val = member.rank if op.value == "rank" else member.score
+        if val is None:
+            return None, Problem("missing_input", "缺少排序依据", subject=member.subject)
+        return float(val), None
+    assert isinstance(op, FormulaOperand)
+    snap = snapshots.get(dump(op.use))
+    if snap is None:
+        return None, Problem(
+            "missing_input", "缺少公式快照", subject=member.subject, formula_id=op.use.formula_id, output=op.output
+        )
+    values = member.outputs.get(snap.snapshot_id, {})
+    if op.output not in values:
+        return None, Problem(
+            "missing_input", "缺少公式输出值", subject=member.subject, formula_id=op.use.formula_id, output=op.output
+        )
+    return float(values[op.output]), None
+
+
+def _eval_precomputed_comparison(
+    left_val: float | None,
+    left_problem: Problem | None,
+    comparison: Comparison,
+    member: Member,
+    snapshots: dict[str, FormulaSnapshot],
+) -> tuple[ConditionStatus, Problem | None, ComparisonMeasurement]:
+    right_val = float(comparison.threshold.value) if isinstance(comparison.threshold, ConstantOperand) else None
+    upper_val = (
+        float(comparison.upper.value)
+        if comparison.operator == "between" and isinstance(comparison.upper, ConstantOperand)
+        else None
+    )
+    if left_problem is not None or left_val is None:
+        return (
+            "not_computable",
+            left_problem or Problem("missing_input", "缺少左侧比较值", subject=member.subject),
+            ComparisonMeasurement(left_value=None, right_value=right_val, upper_value=upper_val),
+        )
+    r_val, r_prob = _resolve_precomputed_operand(comparison.threshold, member, snapshots)
+    if r_prob is not None or r_val is None:
+        return (
+            "not_computable",
+            r_prob or Problem("missing_input", "缺少右侧比较值", subject=member.subject),
+            ComparisonMeasurement(left_value=left_val, right_value=None, upper_value=upper_val),
+        )
+    u_val: float | None = None
+    if comparison.operator == "between":
+        if comparison.upper is None:
+            return (
+                "not_computable",
+                Problem("invalid", "闭区间缺少上限", subject=member.subject),
+                ComparisonMeasurement(left_value=left_val, right_value=r_val, upper_value=None),
+            )
+        u_val, u_prob = _resolve_precomputed_operand(comparison.upper, member, snapshots)
+        if u_prob is not None or u_val is None:
+            return (
+                "not_computable",
+                u_prob or Problem("missing_input", "缺少闭区间上限值", subject=member.subject),
+                ComparisonMeasurement(left_value=left_val, right_value=r_val, upper_value=None),
+            )
+    matched = compare_value(comparison.operator, left_val, r_val, u_val)
+    return (
+        "matched" if matched else "not_matched",
+        None,
+        ComparisonMeasurement(left_value=left_val, right_value=r_val, upper_value=u_val),
+    )
 
 
 def _eval_precomputed_node(
@@ -208,6 +296,7 @@ def _eval_precomputed_node(
             )
         values = member.outputs.get(snapshot_id, {})
         out_statuses: dict[str, ConditionStatus] = {}
+        out_measurements: dict[str, ComparisonMeasurement] = {}
         unknown_problem = None
         decided = None
         for name in node.use.outputs:
@@ -215,15 +304,25 @@ def _eval_precomputed_node(
                 out_statuses[name] = "not_evaluated"
                 continue
             if name not in values:
-                out_statuses[name] = "not_computable"
-                unknown_problem = unknown_problem or Problem(
-                    "missing_input", "缺少公式输出值", subject=member.subject, output=name
+                left_val = None
+                left_prob = Problem(
+                    "missing_input",
+                    "缺少公式输出值",
+                    subject=member.subject,
+                    formula_id=node.use.formula_id,
+                    output=name,
                 )
-                continue
-            out_status: ConditionStatus = (
-                "matched" if compare_value(node.comparisons[name], values[name]) else "not_matched"
+            else:
+                left_val = float(values[name])
+                left_prob = None
+            out_status, out_prob, measurement = _eval_precomputed_comparison(
+                left_val, left_prob, node.comparisons[name], member, snapshots
             )
             out_statuses[name] = out_status
+            out_measurements[name] = measurement
+            if out_status == "not_computable":
+                unknown_problem = unknown_problem or out_prob
+                continue
             if node.combine == "all" and out_status == "not_matched":
                 decided = "not_matched"
             elif node.combine == "any" and out_status == "matched":
@@ -243,18 +342,16 @@ def _eval_precomputed_node(
             combine=node.combine,
             outputs=out_statuses,
             problem=problem,
+            output_measurements=out_measurements,
         )
-    assert isinstance(node, ScalarCondition)
-    val = member.rank if node.value == "rank" else member.score
-    if val is None:
-        return ConditionEvaluation(
-            kind="scalar",
-            status="not_computable",
-            problem=Problem("missing_input", "缺少排序依据", subject=member.subject),
-        )
+    assert isinstance(node, CompareCondition)
+    left_val, left_prob = _resolve_precomputed_operand(node.left, member, snapshots)
+    status, problem, measurement = _eval_precomputed_comparison(left_val, left_prob, node.comparison, member, snapshots)
     return ConditionEvaluation(
-        kind="scalar",
-        status="matched" if compare_value(node.comparison, val) else "not_matched",
+        kind="compare",
+        status=status,
+        problem=problem,
+        measurement=measurement,
     )
 
 
