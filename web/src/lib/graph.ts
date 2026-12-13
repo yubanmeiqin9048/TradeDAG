@@ -634,9 +634,9 @@ export function downstreamNodes(g: Pick<Graph, "nodes" | "edges">, startId: stri
 }
 
 const SNAP_GRID = 8;
-const PLACE_NODE_W = 176;
-const PLACE_ROUTE_W = 196;
-const PLACE_NODE_H = 68;
+const PLACE_NODE_W = 180;
+const PLACE_ROUTE_W = 204;
+const PLACE_NODE_H = 76;
 const snapCoord = (v: number) => Math.round(v / SNAP_GRID) * SNAP_GRID;
 
 /** 为新节点找一个不与现有节点重叠的落位坐标（按 8px 网格对齐）。 */
@@ -1637,13 +1637,13 @@ const LAYOUT_X0 = 248;
 const LAYOUT_Y0 = 48;
 const LAYOUT_COL_GAP = 224;
 const LAYOUT_ROUTE_COL_GAP = 248;
-const LAYOUT_ROW_GAP = 96;
+const LAYOUT_ROW_GAP = 104;
 const LAYOUT_COMPONENT_GAP = 32;
 const LAYOUT_GRID = 8;
 
 function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
   if (n.config.kind === "set" && n.config.operation === "difference") {
-    return Math.max(LAYOUT_ROW_GAP, snapGrid(30 + 60 + 28));
+    return Math.max(LAYOUT_ROW_GAP, snapGrid(32 + 28 * 2 + 4 + 6 + 28));
   }
   if (n.config.kind !== "route") return LAYOUT_ROW_GAP;
   const otherConnected = edges.some(
@@ -1654,7 +1654,14 @@ function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
   );
   const showOther = n.config.show_other !== false || otherConnected;
   const showInc = Boolean(n.config.show_incomputable) || incConnected;
-  const cardH = 30 + n.config.rules.length * 38 + (showOther ? 26 : 0) + (showInc ? 26 : 0);
+  const count = n.config.rules.length + (showOther ? 1 : 0) + (showInc ? 1 : 0);
+  const cardH =
+    32 +
+    n.config.rules.length * 38 +
+    (showOther ? 24 : 0) +
+    (showInc ? 24 : 0) +
+    Math.max(0, count - 1) * 4 +
+    6;
   return Math.max(LAYOUT_ROW_GAP, snapGrid(cardH + 28));
 }
 

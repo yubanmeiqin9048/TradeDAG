@@ -61,8 +61,8 @@
   --surface-shadow: 0 1px 2px rgb(24 24 28 / 0.04), 0 1px 4px rgb(24 24 28 / 0.03);
   --control-shadow: 0 1px 2px rgb(24 24 28 / 0.05);
   --popover-shadow: 0 4px 12px rgb(24 24 28 / 0.08), 0 12px 32px rgb(24 24 28 / 0.08);
-  --node-shadow: 0 1px 2px rgb(24 24 28 / 0.05), 0 3px 10px rgb(24 24 28 / 0.05);
-  --node-shadow-hover: 0 4px 14px rgb(24 24 28 / 0.09);
+  --node-shadow: 0 1px 2px rgb(24 24 28 / 0.04), 0 4px 12px -2px rgb(24 24 28 / 0.06);
+  --node-shadow-hover: 0 2px 4px rgb(24 24 28 / 0.05), 0 8px 20px -4px rgb(24 24 28 / 0.10);
   --panel-up-shadow: 0 -2px 12px rgb(24 24 28 / 0.04);
   --danger-panel-shadow: 0 -2px 12px rgb(209 52 56 / 0.07);
   --scrim: rgb(24 24 28 / 0.34);
@@ -137,8 +137,8 @@
   --surface-shadow: 0 1px 2px rgb(6 7 14 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.04);
   --control-shadow: 0 1px 2px rgb(6 7 14 / 0.34);
   --popover-shadow: 0 8px 28px rgb(6 7 14 / 0.58);
-  --node-shadow: 0 2px 6px rgb(6 7 14 / 0.46), 0 6px 18px rgb(6 7 14 / 0.32);
-  --node-shadow-hover: 0 6px 22px rgb(6 7 14 / 0.52);
+  --node-shadow: 0 2px 6px rgb(6 7 14 / 0.44), 0 8px 20px -4px rgb(6 7 14 / 0.36), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --node-shadow-hover: 0 4px 10px rgb(6 7 14 / 0.50), 0 12px 26px -4px rgb(6 7 14 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.06);
   --panel-up-shadow: 0 -4px 20px rgb(6 7 14 / 0.36);
   --danger-panel-shadow: 0 -4px 18px rgb(6 7 14 / 0.4);
   --scrim: rgb(6 7 14 / 0.64);
