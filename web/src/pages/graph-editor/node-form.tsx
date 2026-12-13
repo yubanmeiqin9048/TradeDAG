@@ -70,6 +70,7 @@ import {
   addRouteRule,
   comparisonText,
   conditionSummary,
+  diagnoseRouteRules,
   duplicateRouteRule,
   formulaText,
   renameRouteRule,
@@ -79,6 +80,7 @@ import {
   unavailableScalarsInCondition,
   unavailableScalarsLabel,
   validateRuleName,
+  type RouteRuleDiagnostic,
 } from "@/lib/route-rules";
 import {
   encodeSourceRef,
@@ -1326,6 +1328,17 @@ function RouteForm({
   const activeRule = c.rules[activeIdx];
   const outgoingCounts = routeContext?.outgoingCountByPort;
   const otherCount = outgoingCounts?.get(ROUTE_OTHER_PORT_ID) ?? 0;
+  const diagnosticsByPort = useMemo(() => {
+    const map = new Map<string, RouteRuleDiagnostic[]>();
+    for (const d of diagnoseRouteRules(c.rules)) {
+      const list = map.get(d.port_id);
+      if (list) list.push(d);
+      else map.set(d.port_id, [d]);
+    }
+    return map;
+  }, [c.rules]);
+  const diagnosticBadgeLabel = (kind: RouteRuleDiagnostic["kind"]) =>
+    kind === "duplicate" ? "重复" : kind === "contradiction" ? "区间矛盾" : "被遮蔽";
 
   const focusPort = (portId: string) => {
     setActivePortId(portId);
@@ -1426,6 +1439,7 @@ function RouteForm({
             const connCount = outgoingCounts?.get(rule.port_id) ?? 0;
             const summaryText = ruleSummary(rule, formulas);
             const isRenaming = inlineRename?.portId === rule.port_id;
+            const ruleWarnings = diagnosticsByPort.get(rule.port_id) ?? [];
             const missingScalars = missingByRule.get(rule.port_id) ?? [];
             return (
               <div
@@ -1526,6 +1540,11 @@ function RouteForm({
                       缺少{unavailableScalarsLabel(missingScalars)}
                     </Badge>
                   )}
+                  {ruleWarnings.length > 0 && (
+                    <Badge tone="warn" className="h-4 flex-none px-1 text-[10px]">
+                      {diagnosticBadgeLabel(ruleWarnings[0]!.kind)}
+                    </Badge>
+                  )}
                   {connCount > 0 && (
                     <Badge className="h-4 flex-none px-1 text-[10px]">已连 {connCount}</Badge>
                   )}
@@ -1579,6 +1598,21 @@ function RouteForm({
                   <p className="border-t border-destructive/20 bg-destructive/[.05] px-2.5 py-1 text-2xs text-fail-fg">
                     {inlineRename.error}
                   </p>
+                )}
+                {ruleWarnings.length > 0 && (
+                  <div className="space-y-1 border-t border-warn/25 bg-warn/8 px-2.5 py-1.5">
+                    {ruleWarnings.map((d, wi) => (
+                      <p
+                        key={`${d.kind}-${wi}`}
+                        role="status"
+                        data-rule-warning={d.kind}
+                        className="flex items-start gap-1.5 text-2xs leading-snug text-warn-fg"
+                      >
+                        <AlertTriangle aria-hidden className="mt-0.5 size-3 flex-none" />
+                        <span>{d.message}</span>
+                      </p>
+                    ))}
+                  </div>
                 )}
               </div>
             );

@@ -14,7 +14,7 @@ from contracts.execution import Order, Plan
 from contracts.formulas import Definition, FormulaUse
 from contracts.ledger import Unit
 from contracts.workbench import Form
-from contracts.workflows import Graph, PortDescriptor, Run, Workflow
+from contracts.workflows import Graph, GraphWarning, PortDescriptor, Run, Workflow
 
 
 class SaveGraph(Form):
@@ -67,6 +67,10 @@ class Validation(Form):
     """
 
     valid: Literal[True] = Field(description="整份输入合法，尚未保存或提交")
+    warnings: tuple[GraphWarning, ...] = Field(
+        default=(),
+        description="非阻断的规则诊断警告（重复规则、简单区间矛盾、同参数同因子确定遮蔽）；不阻止保存",
+    )
 
 
 class Trial(Form):
