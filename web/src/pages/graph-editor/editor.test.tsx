@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api, type NodeType, type Revision, type Workflow } from "@/api/resources";
@@ -142,6 +142,8 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
           enabled: true,
           config: {
             kind: "route",
+            show_other: true,
+            show_incomputable: false,
             rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [] }, custom_name: false }],
           },
         },
@@ -232,6 +234,8 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
           enabled: true,
           config: {
             kind: "route",
+            show_other: true,
+            show_incomputable: false,
             rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false }],
           },
         },
@@ -242,6 +246,8 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
           enabled: true,
           config: {
             kind: "route",
+            show_other: true,
+            show_incomputable: false,
             rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false }],
           },
         },
@@ -487,4 +493,452 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`)).toBeInTheDocument();
   expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeInTheDocument();
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
+});
+
+it("多路互斥规则：画布点击定位、双击改名、拖动调序保接线、复制无连线、删已接弹确认保下游、删未接可撤销、隐藏兜底并保存重开", async () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({
+    items: [
+      {
+        formula_id: "f-ret",
+        name: "持仓收益率",
+        text: "收益率:1;",
+        parameters: [{ name: "N", kind: "integer", default: 10, minimum: 1, maximum: 100 }],
+        outputs: [{ name: "收益率", kind: "number" }],
+        archived: false,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  let savedRevision: Revision | undefined;
+  const saveSpy = vi.spyOn(api, "saveRevision").mockImplementation(async (wid, body) => {
+    savedRevision = {
+      workflow_id: wid,
+      revision_id: "rev-2",
+      graph: body.graph as unknown as Revision["graph"],
+    };
+    return { ...savedRevision, affected_entries: [] };
+  });
+
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "route", name: "条件分流", input_types: ["candidate", "position"], ports: [] },
+    { kind: "take", name: "截取", input_types: ["candidate"], ports: [] },
+  ];
+
+  const multiRev: Revision = {
+    workflow_id: "wf-1",
+    revision_id: "rev-1",
+    graph: {
+      nodes: [
+        REV.graph.nodes[0]!,
+        REV.graph.nodes[1]!,
+        {
+          node_id: "n-route",
+          x: 320,
+          y: 80,
+          enabled: true,
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [
+              {
+                port_id: "tier-20",
+                name: "收益率 ≥ 20%",
+                custom_name: false,
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "formula",
+                      use: {
+                        formula_id: "f-ret",
+                        outputs: ["收益率"],
+                        parameters: { N: 10 },
+                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+                      },
+                      comparisons: { 收益率: { operator: "ge", threshold: 20, upper: null } },
+                      combine: "all",
+                    },
+                  ],
+                },
+              },
+              {
+                port_id: "tier-10",
+                name: "收益率 ≥ 10%",
+                custom_name: false,
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "formula",
+                      use: {
+                        formula_id: "f-ret",
+                        outputs: ["收益率"],
+                        parameters: { N: 10 },
+                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+                      },
+                      comparisons: { 收益率: { operator: "ge", threshold: 10, upper: null } },
+                      combine: "all",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        { node_id: "n-take-20", x: 600, y: 40, enabled: true, config: { kind: "take", count: 2 } },
+        { node_id: "n-take-10", x: 600, y: 160, enabled: true, config: { kind: "take", count: 5 } },
+      ],
+      edges: [
+        ...REV.graph.edges,
+        { kind: "data", edge_id: "e-in", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-route", target_port_id: "in" },
+        { kind: "data", edge_id: "e-20", source_node_id: "n-route", source_port_id: "tier-20", target_node_id: "n-take-20", target_port_id: "in" },
+        { kind: "data", edge_id: "e-10", source_node_id: "n-route", source_port_id: "tier-10", target_node_id: "n-take-10", target_port_id: "in" },
+      ],
+    },
+  };
+
+  const { container } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={multiRev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  // 1. 点击画布第二路，检查器自动打开并定位到 tier-10
+  const row2 = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-10']") as HTMLElement;
+  fireEvent.pointerDown(row2, { button: 0, clientX: 400, clientY: 160 });
+  fireEvent.pointerUp(row2, { button: 0, clientX: 400, clientY: 160 });
+  const inspector = screen.getByLabelText("检查器");
+  expect(inspector.querySelector("[data-panel-rule='tier-10'][data-rule-focused='true']")).toBeTruthy();
+
+  // 2. 在画布双击第一路自定义改名，随后尝试重名被拒绝
+  const row1Name = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-20']") as HTMLElement;
+  fireEvent.doubleClick(within(row1Name).getByText("收益率 ≥ 20%"));
+  const inlineInput = screen.getByRole("textbox", { name: "重命名规则" });
+  fireEvent.change(inlineInput, { target: { value: "高收益止盈" } });
+  fireEvent.keyDown(inlineInput, { key: "Enter" });
+  expect(within(container.querySelector("[data-canvas-node='n-route']") as HTMLElement).getByText("高收益止盈")).toBeInTheDocument();
+
+  // 3. 在画布拖动 tier-10 到第一路，原连线仍按 port_id 保持（连线数不变）
+  const handle2 = container.querySelector("[data-rule-drag-handle='tier-10']") as HTMLElement;
+  const row1 = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-20']") as HTMLElement;
+  fireEvent.dragStart(handle2);
+  fireEvent.dragOver(row1);
+  fireEvent.drop(row1);
+  const reorderedRows = [...container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")].map(
+    (el) => el.getAttribute("data-route-row"),
+  );
+  expect(reorderedRows).toEqual(["tier-10", "tier-20", "other"]);
+  expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
+
+  // 4. 在检查器复制第一路（tier-10），副本紧随其后且不复制连线（仍为 4 条连线）
+  fireEvent.click(within(inspector).getByRole("button", { name: /复制规则 收益率 ≥ 10%/ }));
+  expect(container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")).toHaveLength(4);
+  expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
+
+  // 5. 删除未连接的副本规则：直接删除且 Ctrl+Z 可撤销恢复
+  fireEvent.click(within(inspector).getByRole("button", { name: /删除规则 .*副本/ }));
+  expect(container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")).toHaveLength(3);
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")).toHaveLength(4);
+  // 再次删掉副本保持干净
+  fireEvent.click(within(inspector).getByRole("button", { name: /删除规则 .*副本/ }));
+  expect(container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")).toHaveLength(3);
+
+  // 6. 删除已连接的「高收益止盈」规则：弹出确认框列出受影响连线与下游，确认后只删规则与连线、完整保留下游节点 n-take-20
+  fireEvent.click(within(inspector).getByRole("button", { name: "删除规则 高收益止盈" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent("高收益止盈");
+  expect(dialog).toHaveTextContent("取前 2 只");
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认删除规则" }));
+  // 规则从 2 条变 1 条，连线从 4 条变 3 条，节点仍为 5 个（下游 n-take-20 被保留！）
+  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(container.querySelector("[data-canvas-node='n-take-20']")).toBeTruthy();
+
+  // 7. 隐藏未连接的「其他」出口后保存并重开，状态与连线完整恢复
+  fireEvent.click(within(inspector).getByRole("checkbox", { name: /在画布显示「其他」出口/ }));
+  expect(container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
+
+  // 先删除孤立的 n-take-20 使整图合法可保存（因 n-take-20 已保留且此时无输入）
+  const take20El = container.querySelector("[data-canvas-node='n-take-20']") as HTMLElement;
+  fireEvent.pointerDown(take20El, { button: 0, clientX: 640, clientY: 60 });
+  fireEvent.pointerUp(take20El, { button: 0, clientX: 640, clientY: 60 });
+  fireEvent.keyDown(window, { key: "Delete" });
+
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  expect(savedRevision).toBeDefined();
+
+  cleanup();
+  const reopened = render(
+    <TooltipProvider>
+      <GraphEditor wf={{ ...WF, revision_id: "rev-2" }} revision={savedRevision!} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+  expect(reopened.container.querySelector("[data-port-node='n-route'][data-port-id='tier-10']")).toBeTruthy();
+  expect(reopened.container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
+});
+
+it("展开不可计算出口、阻止直连或经排序绕行交易，接入持有天数替代判断后保存并重开", async () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({
+    items: [
+      {
+        unit_id: "u1",
+        config: { name: "主单元", max_holdings: 10, allocation: "equal_batch" },
+        archived: false,
+        cash: "50000",
+        reserved_cash: "0",
+        occupied_holding_quota: 0,
+        blockers: [],
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "formulas").mockResolvedValue({
+    items: [
+      {
+        formula_id: "f-ma60",
+        name: "MA60",
+        text: "均线:MA(C,60);",
+        parameters: [],
+        outputs: [{ name: "均线", kind: "number" }],
+        archived: false,
+      },
+      {
+        formula_id: "f-held",
+        name: "持有交易日数",
+        text: "天数:持有交易日数;",
+        parameters: [],
+        outputs: [{ name: "天数", kind: "number" }],
+        archived: false,
+      },
+    ],
+    total: 2,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  let savedRevision: Revision | undefined;
+  const saveSpy = vi.spyOn(api, "saveRevision").mockImplementation(async (wid, body) => {
+    savedRevision = {
+      workflow_id: wid,
+      revision_id: "rev-2",
+      graph: body.graph as unknown as Revision["graph"],
+    };
+    return { ...savedRevision, affected_entries: [] };
+  });
+
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "positions", name: "读取持仓", input_types: ["start"], ports: [] },
+    { kind: "route", name: "条件分流", input_types: ["candidate", "position"], ports: [] },
+    { kind: "sort", name: "排序", input_types: ["candidate", "position"], ports: [] },
+    { kind: "sell", name: "卖出", input_types: ["position"], ports: [] },
+  ];
+
+  const baseRev: Revision = {
+    workflow_id: "wf-1",
+    revision_id: "rev-1",
+    graph: {
+      nodes: [
+        REV.graph.nodes[0]!,
+        { node_id: "n-pos", x: 220, y: 80, enabled: true, config: { kind: "positions", unit_ids: ["u1"] } },
+        {
+          node_id: "n-r1",
+          x: 420,
+          y: 80,
+          enabled: true,
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [
+              {
+                port_id: "rule-1",
+                name: "均线",
+                custom_name: false,
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "formula",
+                      combine: "all",
+                      use: {
+                        formula_id: "f-ma60",
+                        outputs: ["均线"],
+                        parameters: {},
+                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 60 },
+                      },
+                      comparisons: { 均线: { operator: "gt", threshold: 0, upper: null } },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        {
+          node_id: "n-sort",
+          x: 640,
+          y: 40,
+          enabled: true,
+          config: {
+            kind: "sort",
+            method: "single",
+            terms: [
+              {
+                direction: "descending",
+                weight: 1,
+                use: {
+                  formula_id: "f-held",
+                  outputs: ["天数"],
+                  parameters: {},
+                  inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
+                },
+              },
+            ],
+          },
+        },
+        {
+          node_id: "n-alt",
+          x: 640,
+          y: 180,
+          enabled: true,
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [
+              {
+                port_id: "rule-1",
+                name: "持有满5日",
+                custom_name: false,
+                condition: {
+                  kind: "group",
+                  combine: "all",
+                  items: [
+                    {
+                      kind: "formula",
+                      combine: "all",
+                      use: {
+                        formula_id: "f-held",
+                        outputs: ["天数"],
+                        parameters: {},
+                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
+                      },
+                      comparisons: { 天数: { operator: "ge", threshold: 5, upper: null } },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        {
+          node_id: "n-sell",
+          x: 860,
+          y: 120,
+          enabled: true,
+          config: {
+            kind: "sell",
+            rule: {
+              priority: 1,
+              pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "0" },
+              confirmation: "manual",
+              opening_auction: false,
+              closing_auction: false,
+              pre_submit: false,
+            },
+          },
+        },
+      ],
+      edges: [
+        { kind: "start", edge_id: "e-0", source_node_id: "n-trg", source_port_id: "start", target_node_id: "n-pos", target_port_id: "start" },
+        { kind: "data", edge_id: "e-1", source_node_id: "n-pos", source_port_id: "out", target_node_id: "n-r1", target_port_id: "in" },
+      ],
+    },
+  };
+
+  const { container, unmount } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={baseRev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  // 1. 默认未展开「不可计算」出口，画布上不展示该端口接线点
+  expect(container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']")).toBeNull();
+
+  // 2. 选中 n-r1 并在检查器展开「不可计算」出口
+  const r1Node = container.querySelector("[data-canvas-node='n-r1']") as HTMLElement;
+  fireEvent.pointerDown(r1Node, { button: 0, clientX: 460, clientY: 110 });
+  fireEvent.pointerUp(r1Node, { button: 0, clientX: 460, clientY: 110 });
+  const incSwitch = await screen.findByRole("switch", { name: "展开不可计算出口" });
+  expect(incSwitch).not.toBeChecked();
+  fireEvent.click(incSwitch);
+  expect(incSwitch).toBeChecked();
+  const incPort = container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']") as HTMLElement;
+  expect(incPort).not.toBeNull();
+
+  // 3. 尝试将不可计算出口直连卖出：即时拒绝，连线数不变
+  const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
+  fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
+  fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
+  expect(screen.getByText(/6 节点 · 2 连线/)).toBeInTheDocument();
+
+  // 4. 连接到排序节点成功，且此时「不可计算」出口已连接、开关被锁定禁止隐藏；再尝试从排序连到卖出同样被即时拒绝
+  const sortIn = container.querySelector("[data-port-node='n-sort'][data-port-id='in']") as HTMLElement;
+  fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
+  fireEvent.pointerUp(sortIn, { button: 0, clientX: 640, clientY: 68 });
+  expect(screen.getByText(/6 节点 · 3 连线/)).toBeInTheDocument();
+
+  fireEvent.pointerDown(r1Node, { button: 0, clientX: 460, clientY: 110 });
+  fireEvent.pointerUp(r1Node, { button: 0, clientX: 460, clientY: 110 });
+  expect(screen.getByRole("switch", { name: "展开不可计算出口" })).toBeDisabled();
+
+  const sortOut = container.querySelector("[data-port-node='n-sort'][data-port-id='out']") as HTMLElement;
+  fireEvent.pointerDown(sortOut, { button: 0, clientX: 812, clientY: 68 });
+  fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
+  expect(screen.getByText(/6 节点 · 3 连线/)).toBeInTheDocument();
+
+  // 5. 接入独立的持有天数替代判断节点并连到卖出，保存并重开核对
+  const altIn = container.querySelector("[data-port-node='n-alt'][data-port-id='in']") as HTMLElement;
+  fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
+  fireEvent.pointerUp(altIn, { button: 0, clientX: 640, clientY: 208 });
+  const altRuleOut = container.querySelector("[data-port-node='n-alt'][data-port-id='rule-1']") as HTMLElement;
+  fireEvent.pointerDown(altRuleOut, { button: 0, clientX: 812, clientY: 196 });
+  fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
+  expect(screen.getByText(/6 节点 · 5 连线/)).toBeInTheDocument();
+
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  expect(savedRevision?.graph.nodes.find((n) => n.node_id === "n-r1")?.config).toMatchObject({
+    kind: "route",
+    show_incomputable: true,
+  });
+  expect(savedRevision?.graph.edges).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ source_node_id: "n-r1", source_port_id: "incomputable", target_node_id: "n-alt" }),
+      expect.objectContaining({ source_node_id: "n-alt", source_port_id: "rule-1", target_node_id: "n-sell" }),
+    ]),
+  );
+
+  // 重开保存后的修订，确认不可计算出口仍保持展开与接线
+  unmount();
+  const reopened = render(
+    <TooltipProvider>
+      <GraphEditor wf={{ ...WF, revision_id: "rev-2" }} revision={savedRevision!} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+  expect(reopened.container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']")).not.toBeNull();
 });

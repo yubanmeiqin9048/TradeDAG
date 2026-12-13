@@ -27,7 +27,10 @@ export type InputSpec = S["InputSpec-Input"];
 export type TradeRule = S["TradeRule-Input"];
 
 export const ROUTE_OTHER_PORT_ID = "other";
-export const ROUTE_RESERVED_PORT_IDS = new Set(["in", ROUTE_OTHER_PORT_ID, "incomputable"]);
+export const ROUTE_INCOMPUTABLE_PORT_ID = "incomputable";
+export const ROUTE_RESERVED_PORT_IDS = new Set(["in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID]);
+
+export type TradeEligibility = "eligible" | "restricted" | "mixed";
 
 export interface Issue {
   message: string;
@@ -51,6 +54,9 @@ interface Step {
   context: Context;
   ranked: boolean;
   scored: boolean;
+  rankDataBacked: boolean;
+  defaultEligibility: TradeEligibility;
+  portEligibilities: Map<string, TradeEligibility>;
 }
 
 export function newId(prefix: string): string {
@@ -142,6 +148,8 @@ export function defaultConfig(kind: NodeKind): NodeConfig {
       return {
         kind,
         rules: [defaultRouteRule()],
+        show_other: true,
+        show_incomputable: false,
       };
     case "set":
       return { kind, operation: "union" };
@@ -324,6 +332,16 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           max_edges: null,
           dynamic: false,
         },
+        {
+          port_id: ROUTE_INCOMPUTABLE_PORT_ID,
+          direction: "out",
+          edge_kind: "data",
+          label: "不可计算",
+          data_types: [...BOTH_DATA_TYPES],
+          min_edges: 0,
+          max_edges: null,
+          dynamic: false,
+        },
       ];
     case "sort":
     case "take":
@@ -463,13 +481,14 @@ function createsDataCycle(g: Pick<Graph, "edges">, sourceNodeId: string, targetN
 
 export type ConnectCheck = { ok: true; kind: Edge["kind"] } | { ok: false; reason: string };
 
-/** 画布即时连线校验：检查端口存在性、方向、连线类型、数据类型、端口容量、重复端口对与循环。 */
+/** 画布即时连线校验：检查端口存在性、方向、连线类型、数据类型、端口容量、重复端口对、交易资格限制与循环。 */
 export function canConnectPorts(
   g: Pick<Graph, "nodes" | "edges">,
   sourceNodeId: string,
   sourcePortId: string,
   targetNodeId: string,
   targetPortId: string,
+  formulas: readonly FormulaCatalogEntry[] = [],
 ): ConnectCheck {
   const sourceNode = g.nodes.find((n) => n.node_id === sourceNodeId);
   const targetNode = g.nodes.find((n) => n.node_id === targetNodeId);
@@ -529,6 +548,18 @@ export function canConnectPorts(
     }
     if (createsDataCycle(g, sourceNodeId, targetNodeId)) {
       return { ok: false, reason: "图中不能有循环" };
+    }
+    const candidateEdge: Edge = {
+      edge_id: "__candidate__",
+      kind: "data",
+      source_node_id: sourceNodeId,
+      source_port_id: sourcePortId,
+      target_node_id: targetNodeId,
+      target_port_id: targetPortId,
+    };
+    const byFormula = new Map(formulas.map((f) => [f.formula_id, f]));
+    if (createsIllegalRestrictedTrade({ nodes: g.nodes, edges: [...g.edges, candidateEdge] }, byFormula)) {
+      return { ok: false, reason: "不可计算出口成员未经有效替代判断，不能直接连接交易节点" };
     }
   }
 
@@ -729,7 +760,223 @@ const decimal = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isFinite(n) ? n : NaN;
 };
-type FormulaCatalogEntry = Pick<Definition, "formula_id" | "outputs">;
+type FormulaCatalogEntry = Pick<Definition, "formula_id" | "outputs"> & Partial<Pick<Definition, "text">>;
+
+const DATA_SYMBOL_RE =
+  /(?:^|[^\p{L}\p{N}_])(?:C|CLOSE|L|LOW|H|HIGH|O|OPEN|VOL|V|AMOUNT|DYNAINFO|CAPITAL|TOTALCAPITAL|CODELIKE|NAMELIKE|NAMEINCLUDE|BARSCOUNT)(?![\p{L}\p{N}_])|(?:持仓成本价|持仓收益率|持有交易日数)/iu;
+
+function exprHasMemberData(expr: string): boolean {
+  const cleaned = expr.replace(/\{[^}]*\}/g, " ").replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, "''");
+  return DATA_SYMBOL_RE.test(cleaned);
+}
+
+/**
+ * 静态识别所选公式输出是否仅依赖字面量/参数常量（不引用行情、辅助事实、证券代码或持仓字段）。
+ * 无法读取公式文本时按非纯常量处理，交由后端最终裁决。
+ */
+export function isConstantOnlyFormulaUse(
+  use: FormulaUse,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+): boolean {
+  const text = formulas.get(use.formula_id)?.text;
+  if (!text) return false;
+  const noComments = text.replace(/\{[^}]*\}/g, " ");
+  if (!exprHasMemberData(noComments)) return true;
+
+  const statements = noComments
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const defs = new Map<string, string>();
+  let trailing = "";
+  for (const stmt of statements) {
+    const match = stmt.match(/^([^\W\d]\w*)\s*:?=\s*([\s\S]+)$|^([^\W\d]\w*)\s*:\s*([\s\S]+)$/u);
+    if (match) {
+      const name = (match[1] ?? match[3] ?? "").toUpperCase();
+      const body = match[2] ?? match[4] ?? "";
+      defs.set(name, body);
+    } else {
+      trailing = stmt;
+    }
+  }
+
+  const roots = use.outputs.length > 0 ? use.outputs.map((o) => o.toUpperCase()) : [null];
+  const hasData = (body: string, visited: Set<string>): boolean => {
+    if (exprHasMemberData(body)) return true;
+    const cleaned = body.replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, "''");
+    const ids = cleaned.match(/[^\W\d]\w*/gu) ?? [];
+    for (const raw of ids) {
+      const key = raw.toUpperCase();
+      if (!visited.has(key) && defs.has(key)) {
+        visited.add(key);
+        if (hasData(defs.get(key)!, visited)) return true;
+      }
+    }
+    return false;
+  };
+
+  for (const root of roots) {
+    const body = root === null ? trailing : defs.get(root);
+    if (body === undefined) return false;
+    if (hasData(body, new Set(root === null ? [] : [root]))) return false;
+  }
+  return true;
+}
+
+function isRealCondition(
+  cond: Exclude<ConditionNode, { kind: "group" }>,
+  rankDataBacked: boolean,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+): boolean {
+  if (cond.kind === "formula") {
+    return !isConstantOnlyFormulaUse(cond.use, formulas);
+  }
+  return rankDataBacked;
+}
+
+function nodeLiftsMatch(
+  cond: ConditionNode,
+  rankDataBacked: boolean,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+): boolean {
+  if (cond.kind === "group") {
+    const flags = cond.items.map((item) => nodeLiftsMatch(item, rankDataBacked, formulas));
+    return cond.combine === "all" ? flags.some(Boolean) : flags.length > 0 && flags.every(Boolean);
+  }
+  return isRealCondition(cond, rankDataBacked, formulas);
+}
+
+function nodeLiftsOther(
+  cond: ConditionNode,
+  rankDataBacked: boolean,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+): boolean {
+  if (cond.kind === "group") {
+    const flags = cond.items.map((item) => nodeLiftsOther(item, rankDataBacked, formulas));
+    return cond.combine === "all" ? flags.length > 0 && flags.every(Boolean) : flags.some(Boolean);
+  }
+  return isRealCondition(cond, rankDataBacked, formulas);
+}
+
+function ruleLiftsMatch(
+  rule: RouteRule,
+  rankDataBacked: boolean,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+): boolean {
+  return nodeLiftsMatch(rule.condition, rankDataBacked, formulas);
+}
+
+function ruleLiftsOther(
+  rule: RouteRule,
+  rankDataBacked: boolean,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+): boolean {
+  return nodeLiftsOther(rule.condition, rankDataBacked, formulas);
+}
+
+function portEligibilityOf(step: Step | undefined, portId: string): TradeEligibility {
+  if (!step) return "eligible";
+  return step.portEligibilities.get(portId) ?? step.defaultEligibility;
+}
+
+function createsIllegalRestrictedTrade(
+  g: Pick<Graph, "nodes" | "edges">,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+): boolean {
+  const nodes = new Map(g.nodes.map((n) => [n.node_id, n]));
+  const dataInputs = new Map<string, InputBinding[]>([...nodes.keys()].map((k) => [k, []]));
+  const parents = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
+  const children = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
+
+  for (const e of g.edges) {
+    if (e.kind !== "data") continue;
+    if (!nodes.has(e.source_node_id) || !nodes.has(e.target_node_id)) continue;
+    dataInputs.get(e.target_node_id)!.push({
+      edge_id: e.edge_id,
+      source_node_id: e.source_node_id,
+      source_port_id: e.source_port_id,
+      target_port_id: e.target_port_id,
+    });
+    if (!parents.get(e.target_node_id)!.includes(e.source_node_id)) {
+      parents.get(e.target_node_id)!.push(e.source_node_id);
+      children.get(e.source_node_id)!.push(e.target_node_id);
+    }
+  }
+
+  const degree = new Map([...parents].map(([k, v]) => [k, v.length]));
+  const queue = [...nodes.keys()].filter((k) => !degree.get(k));
+  const steps = new Map<string, Step>();
+
+  while (queue.length) {
+    const k = queue.shift()!;
+    const n = nodes.get(k)!;
+    const c = n.config;
+    const ins = dataInputs.get(k)!;
+    let defaultEligibility: TradeEligibility = "eligible";
+    let rankDataBacked = false;
+    const portEligibilities = new Map<string, TradeEligibility>();
+
+    if (c.kind === "set" && ins.length > 0) {
+      const inElig = ins.map((inp) => portEligibilityOf(steps.get(inp.source_node_id), inp.source_port_id));
+      if (c.operation === "union") {
+        defaultEligibility = inElig.every((e) => e === "eligible")
+          ? "eligible"
+          : inElig.every((e) => e === "restricted")
+            ? "restricted"
+            : "mixed";
+      } else if (c.operation === "intersection") {
+        defaultEligibility = inElig.some((e) => e === "restricted")
+          ? "restricted"
+          : inElig.some((e) => e === "mixed")
+            ? "mixed"
+            : "eligible";
+      } else {
+        const minInp = ins.find((inp) => inp.target_port_id === "minuend");
+        defaultEligibility = minInp ? portEligibilityOf(steps.get(minInp.source_node_id), minInp.source_port_id) : "eligible";
+      }
+    } else if (c.kind === "route") {
+      const prevInp = ins[0];
+      const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
+      const prevElig = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
+      rankDataBacked = prevStep?.rankDataBacked ?? false;
+      for (const rule of c.rules) {
+        const lifts = ruleLiftsMatch(rule, rankDataBacked, formulas);
+        portEligibilities.set(rule.port_id, prevElig === "eligible" || lifts ? "eligible" : prevElig);
+      }
+      const liftsOther = c.rules.some((r) => ruleLiftsOther(r, rankDataBacked, formulas));
+      portEligibilities.set(ROUTE_OTHER_PORT_ID, prevElig === "eligible" || liftsOther ? "eligible" : prevElig);
+      portEligibilities.set(ROUTE_INCOMPUTABLE_PORT_ID, "restricted");
+      defaultEligibility = prevElig;
+    } else if (c.kind === "sort") {
+      const prevInp = ins[0];
+      defaultEligibility = prevInp ? portEligibilityOf(steps.get(prevInp.source_node_id), prevInp.source_port_id) : "eligible";
+      rankDataBacked = c.terms.some((t) => t.weight > 0 && !isConstantOnlyFormulaUse(t.use, formulas));
+    } else if (c.kind === "take") {
+      const prevInp = ins[0];
+      const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
+      defaultEligibility = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
+      rankDataBacked = prevStep?.rankDataBacked ?? false;
+    } else if (c.kind === "buy" || c.kind === "sell") {
+      const prevInp = ins[0];
+      const prevElig = prevInp ? portEligibilityOf(steps.get(prevInp.source_node_id), prevInp.source_port_id) : "eligible";
+      if (prevElig === "restricted") return true;
+    }
+
+    steps.set(k, {
+      context: c.kind === "positions" ? "position" : "candidate",
+      ranked: false,
+      scored: false,
+      rankDataBacked,
+      defaultEligibility,
+      portEligibilities,
+    });
+    for (const child of children.get(k)!) {
+      degree.set(child, degree.get(child)! - 1);
+      if (!degree.get(child)) queue.push(child);
+    }
+  }
+  return false;
+}
 
 function formulaUseIssue(
   use: FormulaUse,
@@ -807,7 +1054,7 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
   if (c.kind === "route") {
     if (!c.rules.length) at("条件分流至少需要一条普通规则", "rules");
     const seenPorts = new Set<string>();
-    const seenNames = new Set<string>(["其他"]);
+    const seenNames = new Set<string>(["其他", "不可计算"]);
     for (const rule of c.rules) {
       if (!rule.port_id.trim() || ROUTE_RESERVED_PORT_IDS.has(rule.port_id) || seenPorts.has(rule.port_id)) {
         at("规则端口身份为空、重复或与保留端口冲突", "ports", rule.port_id);
@@ -1081,7 +1328,14 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       }
     }
 
-    let step: Step = { context: "candidate", ranked: false, scored: false };
+    let step: Step = {
+      context: "candidate",
+      ranked: false,
+      scored: false,
+      rankDataBacked: false,
+      defaultEligibility: "eligible",
+      portEligibilities: new Map(),
+    };
     if (c.kind === "trigger") {
       if (!c.name.trim()) at("须填写入口名称", "name");
       for (const { key, label } of ENTRY_DURATIONS) {
@@ -1140,13 +1394,77 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
     } else if (c.kind === "set") {
       const ctxs = new Set(ins.map((i) => steps.get(i.source_node_id)!.context));
       if (ins.length > 0 && ctxs.size !== 1) at("集合运算须有多个同类型输入", "edges");
-      if (ins.length) step = { ...step, context: steps.get(ins[0].source_node_id)!.context };
+      if (ins.length) {
+        const inElig = ins.map((inp) => portEligibilityOf(steps.get(inp.source_node_id), inp.source_port_id));
+        let defaultEligibility: TradeEligibility = "eligible";
+        if (c.operation === "union") {
+          defaultEligibility = inElig.every((e) => e === "eligible")
+            ? "eligible"
+            : inElig.every((e) => e === "restricted")
+              ? "restricted"
+              : "mixed";
+        } else if (c.operation === "intersection") {
+          defaultEligibility = inElig.some((e) => e === "restricted")
+            ? "restricted"
+            : inElig.some((e) => e === "mixed")
+              ? "mixed"
+              : "eligible";
+        } else {
+          const minInp = ins.find((inp) => inp.target_port_id === "minuend");
+          defaultEligibility = minInp
+            ? portEligibilityOf(steps.get(minInp.source_node_id), minInp.source_port_id)
+            : "eligible";
+        }
+        step = {
+          ...step,
+          context: steps.get(ins[0].source_node_id)!.context,
+          defaultEligibility,
+        };
+      }
     } else {
-      const prev = ins.length ? steps.get(ins[0].source_node_id)! : step;
-      step = { ...prev };
+      const prevInp = ins[0];
+      const prevStep = prevInp ? steps.get(prevInp.source_node_id)! : step;
+      const prevElig = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
+      const prev: Step = {
+        ...prevStep,
+        defaultEligibility: prevElig,
+        portEligibilities: new Map(),
+      };
+      step = { ...prev, portEligibilities: new Map() };
       configIssues(n, prev, out, byFormula);
-      if (c.kind === "sort")
-        step = { ...step, ranked: true, scored: c.method !== "lexicographic" };
+      if (c.kind === "route") {
+        if (c.show_other === false && (outgoingByPort.get(portKey(k, ROUTE_OTHER_PORT_ID))?.length ?? 0) > 0) {
+          at("已连接的「其他」出口不可隐藏", "show_other", ROUTE_OTHER_PORT_ID);
+        }
+        if (!c.show_incomputable && (outgoingByPort.get(portKey(k, ROUTE_INCOMPUTABLE_PORT_ID))?.length ?? 0) > 0) {
+          at("已连接的「不可计算」出口不可隐藏", "show_incomputable", ROUTE_INCOMPUTABLE_PORT_ID);
+        }
+        for (const rule of c.rules) {
+          const lifts = ruleLiftsMatch(rule, prev.rankDataBacked, byFormula);
+          step.portEligibilities.set(rule.port_id, prevElig === "eligible" || lifts ? "eligible" : prevElig);
+        }
+        const liftsOther = c.rules.some((r) => ruleLiftsOther(r, prev.rankDataBacked, byFormula));
+        step.portEligibilities.set(
+          ROUTE_OTHER_PORT_ID,
+          prevElig === "eligible" || liftsOther ? "eligible" : prevElig,
+        );
+        step.portEligibilities.set(ROUTE_INCOMPUTABLE_PORT_ID, "restricted");
+      } else if (c.kind === "sort") {
+        step = {
+          ...step,
+          ranked: true,
+          scored: c.method !== "lexicographic",
+          rankDataBacked: c.terms.some((t) => t.weight > 0 && !isConstantOnlyFormulaUse(t.use, byFormula)),
+        };
+      } else if ((c.kind === "buy" || c.kind === "sell") && prevInp && prevElig === "restricted") {
+        out.push({
+          message: "不可计算出口成员未经有效替代判断，不能直接连接交易节点",
+          field: "edges",
+          node_id: k,
+          edge_id: prevInp.edge_id,
+          port_id: prevInp.target_port_id,
+        });
+      }
     }
     steps.set(k, step);
     for (const child of children.get(k)!) {
@@ -1167,6 +1485,20 @@ const LAYOUT_COL_GAP = 224;
 const LAYOUT_ROW_GAP = 88;
 const LAYOUT_COMPONENT_GAP = 32;
 const LAYOUT_GRID = 8;
+
+function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
+  if (n.config.kind !== "route") return LAYOUT_ROW_GAP;
+  const otherConnected = edges.some(
+    (e) => e.source_node_id === n.node_id && e.source_port_id === ROUTE_OTHER_PORT_ID,
+  );
+  const incConnected = edges.some(
+    (e) => e.source_node_id === n.node_id && e.source_port_id === ROUTE_INCOMPUTABLE_PORT_ID,
+  );
+  const showOther = n.config.show_other !== false || otherConnected;
+  const showInc = Boolean(n.config.show_incomputable) || incConnected;
+  const cardH = 38 + n.config.rules.length * 40 + (showOther ? 28 : 0) + (showInc ? 28 : 0) + 6;
+  return Math.max(LAYOUT_ROW_GAP, snapGrid(cardH + 32));
+}
 
 function snapGrid(value: number): number {
   return Math.round(value / LAYOUT_GRID) * LAYOUT_GRID;
@@ -1477,14 +1809,27 @@ export function autoLayoutGraph(g: Graph): Graph {
     const minRow = Math.min(...realRows);
     const maxRow = Math.max(...realRows);
 
+    const rowHeight = new Map<number, number>();
+    for (const n of comp) {
+      const row = (rowOf.get(n.node_id) ?? 0) - minRow;
+      rowHeight.set(row, Math.max(rowHeight.get(row) ?? LAYOUT_ROW_GAP, estimatedNodeRowSpan(n, g.edges)));
+    }
+
+    const rowY = new Map<number, number>();
+    let curY = yOffset;
+    for (let r = 0; r <= maxRow - minRow; r += 1) {
+      rowY.set(r, snapGrid(curY));
+      curY += rowHeight.get(r) ?? LAYOUT_ROW_GAP;
+    }
+
     for (const n of comp) {
       const col = nodeCol.get(n.node_id) ?? 0;
       const row = (rowOf.get(n.node_id) ?? 0) - minRow;
       assignedX.set(n.node_id, snapGrid(LAYOUT_X0 + col * LAYOUT_COL_GAP));
-      assignedY.set(n.node_id, snapGrid(yOffset + row * LAYOUT_ROW_GAP));
+      assignedY.set(n.node_id, rowY.get(row) ?? snapGrid(yOffset + row * LAYOUT_ROW_GAP));
     }
 
-    yOffset = snapGrid(yOffset + (maxRow - minRow + 1) * LAYOUT_ROW_GAP + LAYOUT_COMPONENT_GAP);
+    yOffset = snapGrid(curY + LAYOUT_COMPONENT_GAP);
   }
 
   return {

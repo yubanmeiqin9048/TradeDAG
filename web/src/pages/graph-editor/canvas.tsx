@@ -12,6 +12,7 @@ import {
   Briefcase,
   Database,
   GitFork,
+  GripVertical,
   ListOrdered,
   Map as MapIcon,
   Maximize,
@@ -34,6 +35,7 @@ import {
   type PointerEvent,
 } from "react";
 
+import type { Definition } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
@@ -43,19 +45,52 @@ import {
   findPort,
   inputPorts,
   outputPorts,
+  ROUTE_INCOMPUTABLE_PORT_ID,
+  ROUTE_OTHER_PORT_ID,
   type DraftNode,
+  type Edge,
   type Graph,
   type NodeKind,
 } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
+import {
+  isRouteIncomputableHidden,
+  isRouteOtherHidden,
+  ruleSummary,
+  visibleOutputPorts,
+} from "@/lib/route-rules";
 import { cn } from "@/lib/utils";
 
 export const NODE_W = 172;
+export const ROUTE_NODE_W = 200;
 export const NODE_H = 56;
+export const ROUTE_HEADER_H = 38;
+export const ROUTE_ROW_H = 40;
+export const ROUTE_FOOTER_ROW_H = 28;
+export const ROUTE_PAD_B = 6;
 export const NODE_DRAG_MIME = "application/x-tradedag-node-kind";
 
-/** 计算节点卡片高度：单端口节点保持 56px，多输入/多输出节点按端口数量动态展开。 */
-export function nodeHeight(n: Pick<DraftNode, "config">): number {
+/** 计算节点卡片宽度：条件分流节点略宽以容纳序号、名称与实时条件摘要。 */
+export function nodeWidth(n: Pick<DraftNode, "config">): number {
+  return n.config.kind === "route" ? ROUTE_NODE_W : NODE_W;
+}
+
+/** 计算节点卡片高度：条件分流按可见规则行与底部特殊出口动态增高，其余多端口节点按端口数展开。 */
+export function nodeHeight(
+  n: Pick<DraftNode, "config"> & { node_id?: string },
+  edges: readonly Edge[] = [],
+): number {
+  if (n.config.kind === "route") {
+    const showOther = !isRouteOtherHidden(n.config, n.node_id ?? "", edges);
+    const showInc = !isRouteIncomputableHidden(n.config, n.node_id ?? "", edges);
+    return (
+      ROUTE_HEADER_H +
+      n.config.rules.length * ROUTE_ROW_H +
+      (showOther ? ROUTE_FOOTER_ROW_H : 0) +
+      (showInc ? ROUTE_FOOTER_ROW_H : 0) +
+      ROUTE_PAD_B
+    );
+  }
   const maxPorts = Math.max(inputPorts(n.config).length, outputPorts(n.config).length);
   return maxPorts > 1 ? Math.max(NODE_H, maxPorts * 26 + 20) : NODE_H;
 }
@@ -65,18 +100,45 @@ function portOffsetY(index: number, count: number, height: number): number {
   return (height / (count + 1)) * (index + 1);
 }
 
+function portOffsetYForNode(
+  node: DraftNode,
+  portId: string,
+  direction: "in" | "out",
+  edges: readonly Edge[] = [],
+): number {
+  const h = nodeHeight(node, edges);
+  if (direction === "out" && node.config.kind === "route") {
+    const idx = node.config.rules.findIndex((r) => r.port_id === portId);
+    if (idx >= 0) return ROUTE_HEADER_H + idx * ROUTE_ROW_H + ROUTE_ROW_H / 2;
+    if (portId === ROUTE_OTHER_PORT_ID) {
+      return ROUTE_HEADER_H + node.config.rules.length * ROUTE_ROW_H + ROUTE_FOOTER_ROW_H / 2;
+    }
+    if (portId === ROUTE_INCOMPUTABLE_PORT_ID) {
+      const showOther = !isRouteOtherHidden(node.config, node.node_id, edges);
+      return (
+        ROUTE_HEADER_H +
+        node.config.rules.length * ROUTE_ROW_H +
+        (showOther ? ROUTE_FOOTER_ROW_H : 0) +
+        ROUTE_FOOTER_ROW_H / 2
+      );
+    }
+    return h / 2;
+  }
+  const list = direction === "in" ? inputPorts(node.config) : outputPorts(node.config);
+  const idx = list.findIndex((p) => p.port_id === portId);
+  return idx >= 0 ? portOffsetY(idx, list.length, h) : h / 2;
+}
+
 function portPoint(
   node: DraftNode,
   portId: string,
   fallbackDirection: "in" | "out",
+  edges: readonly Edge[] = [],
 ): { x: number; y: number } {
   const port = findPort(node.config, portId);
   const direction = port?.direction ?? fallbackDirection;
-  const list = direction === "in" ? inputPorts(node.config) : outputPorts(node.config);
-  const idx = port ? list.findIndex((p) => p.port_id === port.port_id) : -1;
-  const h = nodeHeight(node);
-  const y = node.y + (idx >= 0 ? portOffsetY(idx, list.length, h) : h / 2);
-  const x = direction === "in" ? node.x - 2 : node.x + NODE_W;
+  const y = node.y + portOffsetYForNode(node, portId, direction, edges);
+  const x = direction === "in" ? node.x - 2 : node.x + nodeWidth(node);
   return { x, y };
 }
 
@@ -91,7 +153,7 @@ const MINIMAP_W = 168;
 const MINIMAP_H = 104;
 
 export type Selection =
-  | { node: string }
+  | { node: string; portId?: string }
   | { nodes: string[] }
   | { edge: string }
   | undefined;
@@ -232,6 +294,14 @@ export interface CanvasProps {
   onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }) => void;
   /** 右键节点或画布空白处。 */
   onContextMenu?: (event: CanvasContextMenuEvent) => void;
+  /** 公式定义目录，用于在画布条件分流卡片中实时展示每路条件摘要。 */
+  formulas?: readonly Definition[];
+  /** 在画布条件分流卡片上快捷新增一条规则。 */
+  onAddRouteRule?: (nodeId: string) => void;
+  /** 在画布条件分流卡片上拖动调整规则优先级顺序。 */
+  onReorderRouteRules?: (nodeId: string, fromIndex: number, toIndex: number) => void;
+  /** 在画布条件分流卡片上双击自定义重命名规则。 */
+  onRenameRouteRule?: (nodeId: string, portId: string, name: string) => void;
 }
 
 export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
@@ -251,6 +321,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     onQuickAddAt,
     onDropNodeKind,
     onContextMenu,
+    formulas,
+    onAddRouteRule,
+    onReorderRouteRules,
+    onRenameRouteRule,
   },
   ref,
 ) {
@@ -266,6 +340,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 
   const [drag, setDrag] = useState<{
     anchorId: string;
+    portId?: string;
     shiftKey: boolean;
     startWorldX: number;
     startWorldY: number;
@@ -276,6 +351,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     origins: Map<string, { x: number; y: number }>;
     moved: boolean;
   }>();
+  const [editingRule, setEditingRule] = useState<{
+    nodeId: string;
+    portId: string;
+    draft: string;
+  } | null>(null);
+  const draggingRuleRef = useRef<{ nodeId: string; fromIndex: number } | null>(null);
+  const [dropRuleTarget, setDropRuleTarget] = useState<{
+    nodeId: string;
+    index: number;
+  } | null>(null);
   const [press, setPress] = useState<{
     target: Exclude<Selection, undefined>;
     shiftKey: boolean;
@@ -367,8 +452,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     const ys = list.map((n) => n.y);
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
-    const boxW = Math.max(...xs) + NODE_W - minX;
-    const boxH = Math.max(...list.map((n) => n.y + nodeHeight(n))) - minY;
+    const boxW = Math.max(...list.map((n) => n.x + nodeWidth(n))) - minX;
+    const boxH = Math.max(...list.map((n) => n.y + nodeHeight(n, graphRef.current.edges))) - minY;
     const ratio = Math.min(vw / (boxW + 2 * MARGIN), vh / (boxH + 2 * MARGIN));
     const z = Math.min(1, Math.max(MIN_ZOOM, Math.floor(ratio * 100) / 100));
     const x = Math.round((vw - boxW * z) / 2 - minX * z);
@@ -387,8 +472,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     if (!vw || !vh) return;
     const z = Math.max(cameraRef.current.zoom, 0.85);
     const next: Camera = {
-      x: Math.round(vw / 2 - (target.x + NODE_W / 2) * z),
-      y: Math.round(vh / 2 - (target.y + nodeHeight(target) / 2) * z),
+      x: Math.round(vw / 2 - (target.x + nodeWidth(target) / 2) * z),
+      y: Math.round(vh / 2 - (target.y + nodeHeight(target, graphRef.current.edges) / 2) * z),
       zoom: z,
     };
     manualZoom.current = true;
@@ -607,9 +692,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         const hit = graph.nodes
           .filter(
             (n) =>
-              n.x + NODE_W >= minX &&
+              n.x + nodeWidth(n) >= minX &&
               n.x <= maxX &&
-              n.y + nodeHeight(n) >= minY &&
+              n.y + nodeHeight(n, graph.edges) >= minY &&
               n.y <= maxY,
           )
           .map((n) => n.node_id);
@@ -624,11 +709,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     }
     if (drag) {
       if (drag.moved) commitDrag(drag);
+      else if (drag.portId && !drag.shiftKey) onSelect?.({ node: drag.anchorId, portId: drag.portId });
       else toggleNodeSelect(drag.anchorId, drag.shiftKey);
     }
     if (press && !press.moved) {
-      if ("node" in press.target) toggleNodeSelect(press.target.node, press.shiftKey);
-      else onSelect?.(press.target);
+      if ("node" in press.target) {
+        if (press.target.portId && !press.shiftKey) onSelect?.(press.target);
+        else toggleNodeSelect(press.target.node, press.shiftKey);
+      } else {
+        onSelect?.(press.target);
+      }
     }
     if (link && link.moved && link.fromDir === "out" && onDropLink && e) {
       const world = clientToWorld(e.clientX, e.clientY);
@@ -852,8 +942,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               isNodeSelected(selection, e.target_node_id);
             const bad = flagged?.has(e.edge_id);
             const startEdge = e.kind === "start";
-            const p1 = portPoint(a, e.source_port_id, "out");
-            const p2 = portPoint(b, e.target_port_id, "in");
+            const p1 = portPoint(a, e.source_port_id, "out", graph.edges);
+            const p2 = portPoint(b, e.target_port_id, "in", graph.edges);
             const d = curve(p1.x, p1.y, p2.x, p2.y);
             const marker = bad
               ? "url(#edge-arrow-bad)"
@@ -906,7 +996,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             (() => {
               const a = byId.get(link.from);
               if (!a) return null;
-              const startPt = portPoint(a, link.fromPort, link.fromDir);
+              const startPt = portPoint(a, link.fromPort, link.fromDir, graph.edges);
               return (
                 <path
                   d={curve(startPt.x, startPt.y, link.x, link.y)}
@@ -934,27 +1024,76 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 
         {nodes.map((n) => {
           const kind = n.config.kind;
+          const isRoute = n.config.kind === "route";
           const ins = inputPorts(n.config);
-          const outs = outputPorts(n.config);
-          const h = nodeHeight(n);
+          const outs = visibleOutputPorts(n.config, n.node_id, graph.edges);
+          const w = nodeWidth(n);
+          const h = nodeHeight(n, graph.edges);
           const on = isNodeSelected(selection, n.node_id);
+          const focusedPortId =
+            selection && "node" in selection && selection.node === n.node_id ? selection.portId : undefined;
           const bad = flagged?.has(n.node_id);
           const res = overlay?.get(n.node_id);
           const muted = res?.quiet ?? (res?.tone === "mute" && !res.count && !res.label);
           const linkTargetValid = Boolean(
             link &&
               link.fromDir === "out" &&
-              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id).ok),
+              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id, formulas).ok),
           );
+          const startNodePointer = (e: PointerEvent, portId?: string) => {
+            if (spaceDown || e.button === 1) return;
+            e.stopPropagation();
+            if (e.button && e.button !== 0) return;
+            pointerPosRef.current = { clientX: e.clientX ?? 0, clientY: e.clientY ?? 0 };
+            if (canMove) {
+              const p = clientToWorld(e.clientX ?? 0, e.clientY ?? 0);
+              const activeIds =
+                isNodeSelected(selection, n.node_id) && !e.shiftKey
+                  ? selectedNodeIds(selection)
+                  : [n.node_id];
+              const origins = new Map<string, { x: number; y: number }>();
+              for (const id of activeIds) {
+                const target = graph.nodes.find((item) => item.node_id === id);
+                if (target) origins.set(id, { x: target.x, y: target.y });
+              }
+              if (!origins.has(n.node_id)) origins.set(n.node_id, { x: n.x, y: n.y });
+              setDrag({
+                anchorId: n.node_id,
+                portId,
+                shiftKey: e.shiftKey,
+                startWorldX: p.x,
+                startWorldY: p.y,
+                cx: e.clientX ?? 0,
+                cy: e.clientY ?? 0,
+                dx: 0,
+                dy: 0,
+                origins,
+                moved: false,
+              });
+            } else if (onSelect) {
+              setPress({
+                target: portId ? { node: n.node_id, portId } : { node: n.node_id },
+                shiftKey: e.shiftKey,
+                cx: e.clientX ?? 0,
+                cy: e.clientY ?? 0,
+                moved: false,
+              });
+            }
+          };
+          const commitInlineRename = (nodeId: string, portId: string, draft: string) => {
+            setEditingRule(null);
+            onRenameRouteRule?.(nodeId, portId, draft);
+          };
           return (
             <div
               key={n.node_id}
               data-canvas-node={n.node_id}
-              style={{ left: n.x, top: n.y, width: NODE_W, height: h }}
+              style={{ left: n.x, top: n.y, width: w, height: h }}
               className={cn(
-                "group/node pointer-events-auto absolute flex touch-none items-center gap-2.5 rounded-xl border bg-card pr-3 pl-3 shadow-node transition-[border-color,box-shadow] select-none",
-                ins.length > 1 && "pl-2",
-                outs.length > 1 && "pr-2",
+                "group/node pointer-events-auto absolute flex touch-none rounded-xl border bg-card shadow-node transition-[border-color,box-shadow] select-none",
+                isRoute ? "flex-col items-stretch" : "items-center gap-2.5 pr-3 pl-3",
+                !isRoute && ins.length > 1 && "pl-2",
+                !isRoute && outs.length > 1 && "pr-2",
                 onSelect && !spaceDown && "cursor-pointer hover:border-input hover:shadow-node-hover",
                 canMove && !spaceDown && "cursor-grab active:cursor-grabbing",
                 spaceDown && "cursor-grab",
@@ -984,45 +1123,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   worldY: world.y,
                 });
               }}
-              onPointerDown={(e) => {
-                if (spaceDown || e.button === 1) return;
-                e.stopPropagation();
-                if (e.button && e.button !== 0) return;
-                pointerPosRef.current = { clientX: e.clientX ?? 0, clientY: e.clientY ?? 0 };
-                if (canMove) {
-                  const p = clientToWorld(e.clientX ?? 0, e.clientY ?? 0);
-                  const activeIds =
-                    isNodeSelected(selection, n.node_id) && !e.shiftKey
-                      ? selectedNodeIds(selection)
-                      : [n.node_id];
-                  const origins = new Map<string, { x: number; y: number }>();
-                  for (const id of activeIds) {
-                    const target = graph.nodes.find((item) => item.node_id === id);
-                    if (target) origins.set(id, { x: target.x, y: target.y });
-                  }
-                  if (!origins.has(n.node_id)) origins.set(n.node_id, { x: n.x, y: n.y });
-                  setDrag({
-                    anchorId: n.node_id,
-                    shiftKey: e.shiftKey,
-                    startWorldX: p.x,
-                    startWorldY: p.y,
-                    cx: e.clientX ?? 0,
-                    cy: e.clientY ?? 0,
-                    dx: 0,
-                    dy: 0,
-                    origins,
-                    moved: false,
-                  });
-                } else if (onSelect) {
-                  setPress({
-                    target: { node: n.node_id },
-                    shiftKey: e.shiftKey,
-                    cx: e.clientX ?? 0,
-                    cy: e.clientY ?? 0,
-                    moved: false,
-                  });
-                }
-              }}
+              onPointerDown={(e) => startNodePointer(e)}
               onPointerUp={(e) => {
                 if (link && link.from !== n.node_id) {
                   e.stopPropagation();
@@ -1038,7 +1139,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               {ins.map((port, idx) => {
                 const topPx = portOffsetY(idx, ins.length, h);
                 const validDrop = Boolean(
-                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id).ok,
+                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas).ok,
                 );
                 return (
                   <span
@@ -1078,35 +1179,227 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   />
                 );
               })}
-              {ins.length > 1 && (
-                <span className="flex flex-none flex-col justify-around self-stretch py-1 text-[10px] leading-none text-muted-foreground">
-                  {ins.map((port) => (
-                    <span key={port.port_id} className="whitespace-nowrap">
-                      {port.label}
+              {n.config.kind === "route" ? (
+                <>
+                  <div
+                    style={{ height: ROUTE_HEADER_H }}
+                    className="flex flex-none items-center gap-2 border-b border-border-soft px-2.5"
+                  >
+                    <KindIcon kind={kind} className="size-6" />
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs leading-tight font-semibold">
+                      <span className="truncate">{kindName(kind)}</span>
+                      {!n.enabled && (
+                        <span className="text-2xs font-normal text-faint">已停用</span>
+                      )}
                     </span>
-                  ))}
-                </span>
-              )}
-              <KindIcon kind={kind} />
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="flex items-center gap-1.5 text-xs leading-tight font-semibold">
-                  {kindName(kind)}
-                  {!n.enabled && (
-                    <span className="text-2xs font-normal text-faint">已停用</span>
+                    {onAddRouteRule && (
+                      <Tip content="添加分流规则">
+                        <button
+                          type="button"
+                          aria-label="添加分流规则"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAddRouteRule(n.node_id);
+                          }}
+                          className="grid size-5 flex-none place-items-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                        >
+                          <Plus className="size-3.5" />
+                        </button>
+                      </Tip>
+                    )}
+                  </div>
+                  <div className="flex flex-col">
+                    {n.config.rules.map((rule, idx) => {
+                      const isRowFocused = focusedPortId === rule.port_id;
+                      const isEditing =
+                        editingRule?.nodeId === n.node_id && editingRule.portId === rule.port_id;
+                      const isDropHere =
+                        dropRuleTarget?.nodeId === n.node_id && dropRuleTarget.index === idx;
+                      const liveSummary = ruleSummary(rule, formulas ?? []);
+                      return (
+                        <div
+                          key={rule.port_id}
+                          data-route-row={rule.port_id}
+                          data-rule-index={idx}
+                          style={{ height: ROUTE_ROW_H }}
+                          onPointerDown={(e) => startNodePointer(e, rule.port_id)}
+                          onDragOver={(e) => {
+                            if (draggingRuleRef.current?.nodeId !== n.node_id) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (
+                              dropRuleTarget?.nodeId !== n.node_id ||
+                              dropRuleTarget.index !== idx
+                            ) {
+                              setDropRuleTarget({ nodeId: n.node_id, index: idx });
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (draggingRuleRef.current?.nodeId !== n.node_id) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const fromIndex = draggingRuleRef.current.fromIndex;
+                            draggingRuleRef.current = null;
+                            setDropRuleTarget(null);
+                            if (fromIndex !== idx) {
+                              onReorderRouteRules?.(n.node_id, fromIndex, idx);
+                            }
+                          }}
+                          className={cn(
+                            "flex flex-col justify-center border-b border-border-soft/70 pr-3 pl-2 transition-colors last:border-b-0",
+                            isRowFocused && "bg-primary/[.08]",
+                            !isRowFocused && "hover:bg-inset/60",
+                            isDropHere && "border-t-2 border-t-primary",
+                          )}
+                        >
+                          <div className="flex items-center gap-1">
+                            {onReorderRouteRules && (
+                              <span
+                                role="button"
+                                tabIndex={-1}
+                                draggable
+                                data-rule-drag-handle={rule.port_id}
+                                aria-label={`拖动调整规则「${rule.name}」顺序`}
+                                title="拖动调整优先级"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  draggingRuleRef.current = { nodeId: n.node_id, fromIndex: idx };
+                                  e.dataTransfer?.setData("text/plain", rule.port_id);
+                                }}
+                                onDragEnd={() => {
+                                  draggingRuleRef.current = null;
+                                  setDropRuleTarget(null);
+                                }}
+                                className="grid size-4 flex-none cursor-grab place-items-center rounded text-faint hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                              >
+                                <GripVertical className="size-3" />
+                              </span>
+                            )}
+                            <span className="inline-flex size-4 flex-none items-center justify-center rounded bg-muted font-mono text-[10px] font-semibold text-muted-foreground tabular-nums">
+                              {idx + 1}
+                            </span>
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                aria-label="重命名规则"
+                                value={editingRule.draft}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) =>
+                                  setEditingRule({ ...editingRule, draft: e.target.value })
+                                }
+                                onBlur={() =>
+                                  commitInlineRename(n.node_id, rule.port_id, editingRule.draft)
+                                }
+                                onKeyDown={(e) => {
+                                  e.stopPropagation();
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    commitInlineRename(n.node_id, rule.port_id, editingRule.draft);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    setEditingRule(null);
+                                  }
+                                }}
+                                className="h-5 min-w-0 flex-1 rounded border border-primary bg-background px-1 text-[11px] font-medium text-foreground outline-none"
+                              />
+                            ) : (
+                              <span
+                                title={onRenameRouteRule ? `${rule.name}（双击重命名）` : rule.name}
+                                onDoubleClick={(e) => {
+                                  if (!onRenameRouteRule) return;
+                                  e.stopPropagation();
+                                  setEditingRule({
+                                    nodeId: n.node_id,
+                                    portId: rule.port_id,
+                                    draft: rule.name,
+                                  });
+                                }}
+                                className="min-w-0 flex-1 truncate text-[11px] leading-tight font-medium text-foreground"
+                              >
+                                {rule.name}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            title={liveSummary}
+                            className="mt-0.5 truncate pl-5 text-[10px] leading-tight text-muted-foreground"
+                          >
+                            {liveSummary}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {!isRouteOtherHidden(n.config, n.node_id, graph.edges) && (
+                    <div
+                      data-route-row={ROUTE_OTHER_PORT_ID}
+                      style={{ height: ROUTE_FOOTER_ROW_H }}
+                      onPointerDown={(e) => startNodePointer(e, ROUTE_OTHER_PORT_ID)}
+                      className={cn(
+                        "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] text-muted-foreground transition-colors",
+                        focusedPortId === ROUTE_OTHER_PORT_ID && "bg-primary/[.08] text-foreground",
+                      )}
+                    >
+                      <span className="font-medium">其他</span>
+                      <span className="rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-faint">
+                        兜底
+                      </span>
+                    </div>
                   )}
-                </span>
-                <span className="truncate text-2xs leading-tight text-muted-foreground">
-                  {summary(n.node_id)}
-                </span>
-              </span>
-              {outs.length > 1 && (
-                <span className="ml-auto flex flex-none flex-col justify-around self-stretch py-1 text-right text-[10px] leading-none text-muted-foreground">
-                  {outs.map((port) => (
-                    <span key={port.port_id} className="max-w-[52px] truncate whitespace-nowrap">
-                      {port.label}
+                  {!isRouteIncomputableHidden(n.config, n.node_id, graph.edges) && (
+                    <div
+                      data-route-row={ROUTE_INCOMPUTABLE_PORT_ID}
+                      style={{ height: ROUTE_FOOTER_ROW_H }}
+                      onPointerDown={(e) => startNodePointer(e, ROUTE_INCOMPUTABLE_PORT_ID)}
+                      className={cn(
+                        "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] text-warn-fg transition-colors",
+                        focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID && "bg-primary/[.08]",
+                      )}
+                    >
+                      <span className="font-medium">不可计算</span>
+                      <span className="rounded bg-warn/15 px-1 py-0.5 text-[9.5px] leading-none text-warn-fg">
+                        异常
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {ins.length > 1 && (
+                    <span className="flex flex-none flex-col justify-around self-stretch py-1 text-[10px] leading-none text-muted-foreground">
+                      {ins.map((port) => (
+                        <span key={port.port_id} className="whitespace-nowrap">
+                          {port.label}
+                        </span>
+                      ))}
                     </span>
-                  ))}
-                </span>
+                  )}
+                  <KindIcon kind={kind} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="flex items-center gap-1.5 text-xs leading-tight font-semibold">
+                      {kindName(kind)}
+                      {!n.enabled && (
+                        <span className="text-2xs font-normal text-faint">已停用</span>
+                      )}
+                    </span>
+                    <span className="truncate text-2xs leading-tight text-muted-foreground">
+                      {summary(n.node_id)}
+                    </span>
+                  </span>
+                  {outs.length > 1 && (
+                    <span className="ml-auto flex flex-none flex-col justify-around self-stretch py-1 text-right text-[10px] leading-none text-muted-foreground">
+                      {outs.map((port) => (
+                        <span key={port.port_id} className="max-w-[52px] truncate whitespace-nowrap">
+                          {port.label}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </>
               )}
               {res && (
                 <Tip content={res.title}>
@@ -1146,22 +1439,22 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 </Tip>
               )}
               {!onConnect &&
-                outs.map((port, idx) => (
+                outs.map((port) => (
                   <span
                     key={port.port_id}
                     data-port-node={n.node_id}
                     data-port-id={port.port_id}
                     data-port-direction="out"
-                    style={{ top: portOffsetY(idx, outs.length, h) }}
+                    style={{ top: portOffsetYForNode(n, port.port_id, "out", graph.edges) }}
                     className="absolute -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card"
                   />
                 ))}
               {onConnect && outs.length > 0 && (
                 <>
-                  {outs.map((port, idx) => {
-                    const topPx = portOffsetY(idx, outs.length, h);
+                  {outs.map((port) => {
+                    const topPx = portOffsetYForNode(n, port.port_id, "out", graph.edges);
                     const ariaLabel =
-                      outs.length === 1
+                      outs.length === 1 && !isRoute
                         ? port.edge_kind === "start"
                           ? "拖到来源或持仓建立启动连线"
                           : "拖到下游节点建立数据连线"
@@ -1201,6 +1494,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                           onPointerUp={(e) => {
                             if (!link) return;
                             e.stopPropagation();
+                            if (link.from === n.node_id && link.fromPort === port.port_id && !link.moved) {
+                              if (isRoute) onSelect?.({ node: n.node_id, portId: port.port_id });
+                              setLink(undefined);
+                              return;
+                            }
                             onConnect?.(link.from, link.fromPort, n.node_id, port.port_id);
                             setLink(undefined);
                           }}
@@ -1373,8 +1671,8 @@ function Minimap({
   const pad = 120;
   const minX = Math.min(viewLeft, ...nodes.map((n) => n.x)) - pad;
   const minY = Math.min(viewTop, ...nodes.map((n) => n.y)) - pad;
-  const maxX = Math.max(viewRight, ...nodes.map((n) => n.x + NODE_W)) + pad;
-  const maxY = Math.max(viewBottom, ...nodes.map((n) => n.y + nodeHeight(n))) + pad;
+  const maxX = Math.max(viewRight, ...nodes.map((n) => n.x + nodeWidth(n))) + pad;
+  const maxY = Math.max(viewBottom, ...nodes.map((n) => n.y + nodeHeight(n, edges))) + pad;
   const spanW = Math.max(1, maxX - minX);
   const spanH = Math.max(1, maxY - minY);
   const scale = Math.min(MINIMAP_W / spanW, MINIMAP_H / spanH);
@@ -1426,10 +1724,10 @@ function Minimap({
           return (
             <line
               key={e.edge_id}
-              x1={toMiniX(a.x + NODE_W)}
-              y1={toMiniY(a.y + nodeHeight(a) / 2)}
+              x1={toMiniX(a.x + nodeWidth(a))}
+              y1={toMiniY(a.y + nodeHeight(a, edges) / 2)}
               x2={toMiniX(b.x)}
-              y2={toMiniY(b.y + nodeHeight(b) / 2)}
+              y2={toMiniY(b.y + nodeHeight(b, edges) / 2)}
               className="stroke-muted-foreground/45"
               strokeWidth={1}
             />
@@ -1442,8 +1740,8 @@ function Minimap({
               key={n.node_id}
               x={toMiniX(n.x)}
               y={toMiniY(n.y)}
-              width={Math.max(4, NODE_W * scale)}
-              height={Math.max(3, NODE_H * scale)}
+              width={Math.max(4, nodeWidth(n) * scale)}
+              height={Math.max(3, nodeHeight(n, edges) * scale)}
               rx={1.5}
               className={active ? "fill-primary" : "fill-muted-foreground/60"}
             />
