@@ -64,7 +64,11 @@ export type GraphInput = S["Graph-Input"];
 export type SaveGraph = S["SaveGraph"];
 export type NodeResult = S["NodeResult"];
 export type PortResult = S["PortResult"];
+export type ResultStatus = S["ResultStatus"];
 export type Member = S["Member"];
+export type MemberTrace = S["MemberTrace"];
+export type MemberTraceHop = S["MemberTraceHop"];
+export type RouteStopReason = NonNullable<Member["stop_reason"]>;
 export type FormulaSnapshot = S["FormulaSnapshot"];
 export type Evidence = S["OrderEvidence-Output"];
 export type EvidenceInput = S["OrderEvidence-Input"];
@@ -182,6 +186,13 @@ export const api = {
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
+  memberTrace: (runId: string, subject: Member["subject"], signal?: AbortSignal) => {
+    const query =
+      "security" in subject
+        ? { market: subject.security.market, code: subject.security.code, unit_id: subject.unit_id }
+        : { market: subject.market, code: subject.code };
+    return get<MemberTrace>(`/runs/${seg(runId)}/member-trace`, query, signal);
+  },
   portResult: (runId: string, nodeId: string, portId: string, signal?: AbortSignal) =>
     get<PortResult>(`/runs/${seg(runId)}/nodes/${seg(nodeId)}/ports/${seg(portId)}`, undefined, signal),
   portMembers: (

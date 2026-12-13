@@ -1917,6 +1917,280 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
     assert [it.position for it in intents] == [p0]
 
 
+def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_setup):
+    """
+    验证条件分流节点持久化准确的 input_total（含空输入与嵌套分流排除上游未知随带成员）、
+    每成员的 matched_port_id 与 stop_reason，且首个命中或不可计算后的后续规则绝不记录虚构实测值。
+    """
+    from contracts.data import Bar
+    from factors import FormulaService
+
+    svc, db, sources, market, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    now = clock.now()
+
+    formulas.save_formula(Definition("f_close", "收盘价", "价:C;", (), (Output("价", "number"),)))
+    formulas.save_formula(Definition("f_ma4", "四日均线", "均:MA(C,4);", (), (Output("均", "number"),)))
+    spec = InputSpec("day", "none", False, 10)
+    close_op = FormulaOperand(FormulaUse("f_close", ("价",), {}, spec), "价")
+    ma4_op = FormulaOperand(FormulaUse("f_ma4", ("均",), {}, spec), "均")
+
+    # 4 只股票：
+    # s_hit1: C=25 >= 20 -> 命中 r1 (stop_reason=matched_rule)，r2/r3 未求值
+    # s_hit2: C=15 < 20, C=15 >= 10 -> 命中 r2 (stop_reason=matched_rule)，r3 未求值
+    # s_other: C=5 < 20, C=5 < 10, MA4=5 < 100 -> 落入 other (stop_reason=fallback_other)
+    # s_inc: 仅 2 根K线 -> C=8 < 20, C=8 < 10, MA4 历史不足 -> 命中 r3 不可计算 (stop_reason=incomputable), r4 未求值
+    s_hit1 = Security("SH", "600001")
+    s_hit2 = Security("SH", "600002")
+    s_other = Security("SH", "600003")
+    s_inc = Security("SH", "600004")
+    bars_by_code = {
+        "600001": [20, 22, 24, 25],
+        "600002": [12, 13, 14, 15],
+        "600003": [5, 5, 5, 5],
+        "600004": [8, 8],
+    }
+
+    def fake_history(sec, in_spec, as_of, deadline):
+        closes = bars_by_code[sec.code]
+        bars = tuple(
+            Bar(
+                now - timedelta(days=len(closes) - idx),
+                now - timedelta(days=len(closes) - idx) + timedelta(hours=4),
+                True,
+                Decimal(c),
+                Decimal(c),
+                Decimal(c),
+                Decimal(c),
+                Decimal(1000),
+                Decimal(10000),
+            )
+            for idx, c in enumerate(closes)
+        )
+        return History(sec, in_spec, Stamp(f"h-{sec.code}", now, None, now.date(), "行情"), bars)
+
+    market.history.side_effect = fake_history
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_hit1, s_hit2, s_other, s_inc), now, snapshot_id="src-snap"
+    )
+
+    r_main = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "高档",
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(20))),)),
+            ),
+            RouteRule(
+                "r2",
+                "中档",
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(10))),)),
+            ),
+            RouteRule(
+                "r3",
+                "均线高档",
+                ConditionGroup("all", (CompareCondition(ma4_op, Comparison("ge", ConstantOperand(100))),)),
+            ),
+            RouteRule(
+                "r4", "末档", ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(9))),))
+            ),
+        ),
+        show_incomputable=True,
+    )
+    # 嵌套分流：接入 r1（1 个有效命中 + 1 个上游未知随带成员）与零命中出口 r3（0 个有效命中 -> 空输入）
+    r_nested = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "n1",
+                "高价确认",
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(25))),)),
+            ),
+        ),
+    )
+    r_empty = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "e1",
+                "空输入规则",
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(1))),)),
+            ),
+        ),
+    )
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("r_main", r_main),
+            _n("r_nested", r_nested),
+            _n("r_empty", r_empty),
+        ),
+        (
+            Edge("e0", "src", "out", "r_main", "in", "data"),
+            Edge("e1", "r_main", "r1", "r_nested", "in", "data"),
+            Edge("e2", "r_main", "r3", "r_empty", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "stats-trace-basic")
+    _finished(svc, run.run_id)
+
+    results = {r.node_id: r for r in svc.results(run.run_id).items}
+    assert results["src"].input_total == 4
+    assert results["r_main"].input_total == 4
+    assert sum(p.total for p in results["r_main"].ports) == 4
+    # 嵌套分流只收到了 1 个有效成员（r1 的 s_hit1），不把上游随带未知 s_inc 计入 input_total
+    assert results["r_nested"].input_total == 1
+    assert sum(p.total for p in results["r_nested"].ports) == 1
+    # 空输入分流节点 input_total == 0，各出口成功空集（0 有效成员）
+    assert results["r_empty"].input_total == 0
+    assert all(p.total == 0 for p in results["r_empty"].ports)
+
+    m_hit1 = svc.port_members(run.run_id, "r_main", "r1").items[0]
+    assert m_hit1.matched_port_id == "r1"
+    assert m_hit1.stop_reason == "matched_rule"
+    assert [ev.status for ev in m_hit1.evaluations] == ["matched", "not_evaluated", "not_evaluated", "not_evaluated"]
+    for later in m_hit1.evaluations[1:]:
+        assert later.condition.items[0].measurement is None
+        assert later.condition.items[0].output_measurements == {}
+
+    m_hit2 = svc.port_members(run.run_id, "r_main", "r2").items[0]
+    assert m_hit2.matched_port_id == "r2"
+    assert m_hit2.stop_reason == "matched_rule"
+    assert [ev.status for ev in m_hit2.evaluations] == ["not_matched", "matched", "not_evaluated", "not_evaluated"]
+    assert m_hit2.evaluations[0].condition.items[0].measurement == ComparisonMeasurement(15.0, 20.0, None)
+    assert m_hit2.evaluations[1].condition.items[0].measurement == ComparisonMeasurement(15.0, 10.0, None)
+    assert m_hit2.evaluations[2].condition.items[0].measurement is None
+    assert m_hit2.evaluations[3].condition.items[0].measurement is None
+
+    m_other = svc.port_members(run.run_id, "r_main", "other").items[0]
+    assert m_other.matched_port_id == "other"
+    assert m_other.stop_reason == "fallback_other"
+    assert [ev.status for ev in m_other.evaluations] == ["not_matched", "not_matched", "not_matched", "not_matched"]
+
+    m_inc = svc.port_members(run.run_id, "r_main", "incomputable").items[0]
+    assert m_inc.matched_port_id == "incomputable"
+    assert m_inc.stop_reason == "incomputable"
+    assert [ev.status for ev in m_inc.evaluations] == ["not_matched", "not_matched", "not_computable", "not_evaluated"]
+    assert m_inc.evaluations[3].condition.items[0].measurement is None
+
+
+def test_member_trace_distinguishes_position_units_and_records_union_and_blocked_hops(workflow_setup):
+    """
+    验证持仓成员按 (market, code, unit_id) 独立反查实际路径，准确追踪并集多路汇合与终端受限拦截节点，
+    且不把无关未经过的分流下游误计入路径。
+    """
+    from factors import FormulaService
+
+    svc, db, _, _, _, ledger, _, _ = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+
+    formulas.save_formula(Definition("f_held", "持有天数", "天数:持有交易日数;", (), (Output("天数", "number"),)))
+    formulas.save_formula(Definition("f_bad", "除零异常", "值:1/0;", (), (Output("值", "number"),)))
+    spec = InputSpec("day", "none", False, 1)
+    held_op = FormulaOperand(FormulaUse("f_held", ("天数",), {}, spec), "天数")
+    bad_op = FormulaOperand(FormulaUse("f_bad", ("值",), {}, spec), "值")
+
+    sec = Security("SH", "600000")
+    p_u1 = PositionKey("u1", sec)
+    p_u2 = PositionKey("u2", sec)
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(p_u1, 100, 10, 0, Decimal(10)),
+        Position(p_u2, 200, 2, 0, Decimal(10)),
+    )
+    ledger.context.side_effect = lambda tx, p, d, last, *, need_held_days: PositionContext(
+        p,
+        Decimal(10),
+        d,
+        10 if p.unit_id == "u1" else 2,
+        last,
+    )
+
+    r_days = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "long",
+                "持有满5天",
+                ConditionGroup("all", (CompareCondition(held_op, Comparison("ge", ConstantOperand(5))),)),
+            ),
+        ),
+    )
+    r_bad = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "bad",
+                "必然不可计算",
+                ConditionGroup("all", (CompareCondition(bad_op, Comparison("gt", ConstantOperand(0))),)),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    r_const = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "c1",
+                "纯常量",
+                ConditionGroup("all", (CompareCondition(ConstantOperand(2), Comparison("gt", ConstantOperand(1))),)),
+            ),
+        ),
+    )
+    sell_rule = TradeRule(1, Pricing("previous_close"))
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1", "u2"))),
+            _n("r_days", r_days),
+            _n("r_bad", r_bad),
+            _n("r_const", r_const),
+            _n("u", SetNode("set", "union")),
+            _n("sell", SellNode("sell", sell_rule)),
+        ),
+        (
+            Edge("e_p1", "pos", "out", "r_days", "in", "data"),
+            Edge("e_p2", "pos", "out", "r_bad", "in", "data"),
+            Edge("e_b_inc", "r_bad", "incomputable", "r_const", "in", "data"),
+            Edge("e_d_u", "r_days", "long", "u", "in", "data"),
+            Edge("e_c_u", "r_const", "c1", "u", "in", "data"),
+            Edge("e_u_s", "u", "out", "sell", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "pos-trace-run")
+    _finished(svc, run.run_id)
+
+    # p_u1 走 r_days(long) + r_bad(incomputable)->r_const(c1) 汇合 u -> sell 成功交付
+    tr1 = svc.member_trace(run.run_id, p_u1)
+    assert tr1.subject == p_u1
+    assert set(tr1.node_ids) == {"pos", "r_days", "r_bad", "r_const", "u", "sell"}
+    assert set(tr1.edge_ids) == {"e_p1", "e_p2", "e_b_inc", "e_d_u", "e_c_u", "e_u_s"}
+    sell_hop1 = next(h for h in tr1.hops if h.node_id == "sell")
+    assert sell_hop1.member_kind == "delivered"
+    assert sell_hop1.trade_restricted is False
+
+    # p_u2 在 r_days 落入未连接 other，仅经 r_bad(incomputable)->r_const(c1)->u->sell，在 sell 被受限拦截为 skipped
+    tr2 = svc.member_trace(run.run_id, p_u2)
+    assert tr2.subject == p_u2
+    assert set(tr2.node_ids) == {"pos", "r_days", "r_bad", "r_const", "u", "sell"}
+    # e_d_u 不在 tr2.edge_ids 中，因为 p_u2 在 r_days 走的是 other 而非 long
+    assert "e_d_u" not in tr2.edge_ids
+    assert set(tr2.edge_ids) == {"e_p1", "e_p2", "e_b_inc", "e_c_u", "e_u_s"}
+    days_hop2 = next(h for h in tr2.hops if h.node_id == "r_days")
+    assert days_hop2.port_id == "other"
+    assert days_hop2.stop_reason == "fallback_other"
+    sell_hop2 = next(h for h in tr2.hops if h.node_id == "sell")
+    assert sell_hop2.member_kind == "skipped"
+    assert sell_hop2.problem is not None and sell_hop2.problem.code == "blocked"
+
+
 def test_route_preserves_original_rank_and_score_take_uses_current_position_and_resort_renumbers(
     workflow_setup,
 ) -> None:
