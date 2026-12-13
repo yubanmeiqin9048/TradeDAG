@@ -1742,3 +1742,87 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         assert res3["r_rank2"]["status"] == "blocked"
         assert res3["buy"]["status"] == "blocked"
         assert s.call("GET", f"batches?run_id={run3['run_id']}")["items"] == []
+
+
+def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path: Path) -> None:
+    """
+    端到端验证 /validate 返回非阻断的规则遮蔽/重复/矛盾警告：
+    - 至少 10% 在至少 20% 之前时 /validate 返回 valid=True 且定位被遮蔽规则；
+    - 带警告的工作流草稿仍允许直接保存为新修订；
+    - 调序为 至少 20% 在至少 10% 之前后警告清空；
+    - 同公式不同参数（如 period=5 vs period=20）不产生误报遮蔽警告。
+    """
+    with Scene(tmp_path / "live").open() as s:
+        s.call(
+            "PUT",
+            "formulas/ma_param",
+            {
+                "formula_id": "ma_param",
+                "name": "均线参数",
+                "text": "val: MA(C, N);",
+                "parameters": [{"name": "N", "kind": "integer", "default": 5, "minimum": 1, "maximum": 120}],
+                "outputs": [{"name": "val", "kind": "number"}],
+            },
+        )
+        w = s.call("POST", "workflows", {"name": "遮蔽诊断"})
+        path = f"workflows/{w['workflow_id']}"
+
+        def make_use(n: int) -> dict:
+            return {
+                "formula_id": "ma_param",
+                "outputs": ["val"],
+                "parameters": {"N": n},
+                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 30},
+            }
+
+        def make_rule(port_id: str, name: str, n: int, threshold: float) -> dict:
+            return {
+                "port_id": port_id,
+                "name": name,
+                "condition": {
+                    "kind": "group",
+                    "combine": "all",
+                    "items": [
+                        {
+                            "kind": "compare",
+                            "left": {"kind": "formula", "use": make_use(n), "output": "val"},
+                            "comparison": {
+                                "operator": "ge",
+                                "threshold": {"kind": "constant", "value": threshold},
+                            },
+                        }
+                    ],
+                },
+            }
+
+        def make_graph(rules: list[dict]) -> dict:
+            return {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "手动"}),
+                    node("src", source("auction_long")),
+                    node("rt", {"kind": "route", "rules": rules}),
+                ],
+                "edges": [
+                    edge("entry", "src", "start"),
+                    edge("src", "rt", "data", source_port="out", target_port="in"),
+                ],
+            }
+
+        # 1. 同参数 N=5：至少 10 在至少 20 之前 -> 返回非阻断遮蔽警告，且保存成功
+        shadowed_graph = make_graph([make_rule("r10", "至少10", 5, 10), make_rule("r20", "至少20", 5, 20)])
+        validated = s.call("POST", f"{path}/validate", shadowed_graph)
+        assert validated["valid"] is True
+        assert len(validated["warnings"]) == 1
+        w0 = validated["warnings"][0]
+        assert (w0["kind"], w0["node_id"], w0["port_id"], w0["related_port_id"]) == ("shadowed", "rt", "r20", "r10")
+        saved = s.call("POST", f"{path}/revisions", {"expected_revision_id": w["revision_id"], "graph": shadowed_graph})
+        assert saved["revision_id"] != w["revision_id"]
+
+        # 2. 调序为 至少 20 在至少 10 之前 -> 警告消失
+        reordered_graph = make_graph([make_rule("r20", "至少20", 5, 20), make_rule("r10", "至少10", 5, 10)])
+        validated_ok = s.call("POST", f"{path}/validate", reordered_graph)
+        assert validated_ok == {"valid": True, "warnings": []}
+
+        # 3. 不同参数 N=5 vs N=20 -> 不误报遮蔽
+        diff_param_graph = make_graph([make_rule("r5", "5日线", 5, 10), make_rule("r20", "20日线", 20, 20)])
+        assert s.call("POST", f"{path}/validate", diff_param_graph) == {"valid": True, "warnings": []}

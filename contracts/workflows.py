@@ -489,6 +489,29 @@ class Graph:
     edges: tuple[Edge, ...]
 
 
+type RouteDiagnosticKind = Literal["duplicate", "contradiction", "shadowed"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class GraphWarning:
+    """
+    工作流草稿的非阻断诊断警告；不阻止校验通过或保存，用于定位重复规则、简单区间矛盾与确定遮蔽。
+    """
+
+    kind: Annotated[
+        RouteDiagnosticKind,
+        Field(description="诊断类型：duplicate 重复规则、contradiction 简单区间矛盾、shadowed 确定遮蔽"),
+    ]
+    message: Annotated[str, Field(description="面向编排者的中文说明，明确指出受影响规则与原因")]
+    node_id: Annotated[str, Field(description="所属条件分流节点标识")]
+    port_id: Annotated[str, Field(description="受影响规则对应的稳定出口身份")]
+    related_port_id: Annotated[
+        str | None,
+        Field(description="引起重复或遮蔽的先前规则出口身份；区间矛盾时为空"),
+    ] = None
+
+
 @dataclass(frozen=True)
 class Workflow:
     """

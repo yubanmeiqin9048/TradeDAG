@@ -168,7 +168,7 @@ export const api = {
   revision: (wid: string, rid: string, signal?: AbortSignal) =>
     get<Revision>(`/workflows/${seg(wid)}/revisions/${seg(rid)}`, undefined, signal),
   validateGraph: (id: string, graph: GraphInput) =>
-    write<{ valid: boolean }>("POST", `/workflows/${seg(id)}/validate`, graph),
+    write<S["Validation"]>("POST", `/workflows/${seg(id)}/validate`, graph),
   saveRevision: (id: string, body: SaveGraph) =>
     write<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, body),
   revisionImpact: (id: string, body: SaveGraph) =>

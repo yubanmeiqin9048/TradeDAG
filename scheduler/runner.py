@@ -27,7 +27,7 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
 )
-from scheduler.calculation import BEIJING, CalculationCache, Evidence, calculate, calculate_route
+from scheduler.calculation import BEIJING, CalculationCache, Evidence, RoundCache, calculate, calculate_route
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
@@ -128,7 +128,7 @@ class Round:
         r = self.run
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         self._rank_backed.clear()
-        cache: CalculationCache = {}
+        cache: CalculationCache = RoundCache()
         next_read: dict[str, datetime] = {}
         steps = self.steps
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
