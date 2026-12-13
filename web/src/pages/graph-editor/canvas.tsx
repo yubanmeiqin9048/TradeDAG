@@ -21,6 +21,7 @@ import {
   Minus,
   Plus,
   Scissors,
+  Trash2,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -227,6 +228,7 @@ export type Overlay = {
 
 export type CanvasContextMenuEvent =
   | { kind: "node"; nodeId: string; clientX: number; clientY: number; worldX: number; worldY: number }
+  | { kind: "edge"; edgeId: string; clientX: number; clientY: number; worldX: number; worldY: number }
   | { kind: "canvas"; clientX: number; clientY: number; worldX: number; worldY: number };
 
 export interface CanvasHandle {
@@ -327,6 +329,8 @@ export interface CanvasProps {
     targetNodeId: string,
     targetPortId: string,
   ) => void;
+  /** 点击连线中点快捷删除按钮时回调。 */
+  onDeleteEdge?: (edgeId: string) => void;
   /** 从端口拖线到空白处松手，用于就地弹出兼容节点选择器。 */
   onDropLink?: (
     sourceId: string,
@@ -369,6 +373,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     onMove,
     onMoveNodes,
     onConnect,
+    onDeleteEdge,
     onDropLink,
     onQuickAddFrom,
     onQuickAddAt,
@@ -390,6 +395,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const [spaceDown, setSpaceDown] = useState(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [dropActive, setDropActive] = useState(false);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [hoveredDeleteEdgeId, setHoveredDeleteEdgeId] = useState<string | null>(null);
 
   const [drag, setDrag] = useState<{
     anchorId: string;
@@ -455,7 +462,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const graphRef = useRef(graph);
   graphRef.current = graph;
 
-  const readOnly = !onMove && !onMoveNodes && !onConnect;
+  const readOnly = !onMove && !onMoveNodes && !onConnect && !onDeleteEdge;
   const canMove = Boolean(onMove || onMoveNodes);
 
   const clientToWorld = useCallback((clientX: number, clientY: number, cam = cameraRef.current) => {
@@ -823,14 +830,18 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 
   const handleBlankDoubleClick = (e: ReactMouseEvent) => {
     if (!onQuickAddAt) return;
-    if ((e.target as HTMLElement).closest("[data-canvas-node],[data-canvas-ui]")) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-node],[data-canvas-ui],[data-edge-id],[data-edge-delete]")) {
+      return;
+    }
     const world = clientToWorld(e.clientX, e.clientY);
     onQuickAddAt(world, { x: e.clientX, y: e.clientY });
   };
 
   const handleBlankContextMenu = (e: ReactMouseEvent) => {
     if (!onContextMenu) return;
-    if ((e.target as HTMLElement).closest("[data-canvas-node],[data-canvas-ui]")) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-node],[data-canvas-ui],[data-edge-id],[data-edge-delete]")) {
+      return;
+    }
     e.preventDefault();
     const world = clientToWorld(e.clientX, e.clientY);
     onContextMenu({
@@ -843,6 +854,45 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   };
 
   const selectedCount = selectedNodeIds(selection).length;
+  const showEdgeActions = Boolean(onDeleteEdge && !link && !drag && !pan && !marquee);
+  const edgeBtnScale = camera.zoom < 0.85 ? Math.min(1 / camera.zoom, 1.6) : 1;
+  const renderedEdges = graph.edges.flatMap((e) => {
+    const a = byId.get(e.source_node_id);
+    const b = byId.get(e.target_node_id);
+    if (!a || !b) return [];
+    const on = Boolean(selection && "edge" in selection && selection.edge === e.edge_id);
+    const hovered = Boolean(onDeleteEdge && hoveredEdgeId === e.edge_id);
+    const deleteHovered = Boolean(onDeleteEdge && hoveredDeleteEdgeId === e.edge_id);
+    const bothSelected =
+      selectedCount > 1 &&
+      isNodeSelected(selection, e.source_node_id) &&
+      isNodeSelected(selection, e.target_node_id);
+    const bad = Boolean(flagged?.has(e.edge_id));
+    const startEdge = e.kind === "start";
+    const edgePathActive = Boolean(highlight?.edgeIds.has(e.edge_id));
+    const edgePathDimmed = Boolean(highlight && !edgePathActive);
+    const aHasRunPorts = Boolean(overlay?.get(a.node_id)?.ports);
+    const bHasRunPorts = Boolean(overlay?.get(b.node_id)?.ports);
+    const p1 = portPoint(a, e.source_port_id, "out", graph.edges, aHasRunPorts);
+    const p2 = portPoint(b, e.target_port_id, "in", graph.edges, bHasRunPorts);
+    const d = curve(p1.x, p1.y, p2.x, p2.y);
+    return [
+      {
+        edge: e,
+        d,
+        midX: (p1.x + p2.x) / 2,
+        midY: (p1.y + p2.y) / 2,
+        on,
+        hovered,
+        deleteHovered,
+        bothSelected,
+        bad,
+        startEdge,
+        edgePathActive,
+        edgePathDimmed,
+      },
+    ];
+  });
 
   return (
     <div
@@ -953,6 +1003,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       onPointerUp={(e) => finishPointer(e)}
       onPointerLeave={() => {
         hoverPointerRef.current = null;
+        setHoveredEdgeId(null);
+        setHoveredDeleteEdgeId(null);
         cancelPointer();
       }}
       onPointerCancel={cancelPointer}
@@ -984,78 +1036,106 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-destructive" />
             </marker>
           </defs>
-          {graph.edges.map((e) => {
-            const a = byId.get(e.source_node_id);
-            const b = byId.get(e.target_node_id);
-            if (!a || !b) return null;
-            const on = selection && "edge" in selection && selection.edge === e.edge_id;
-            const bothSelected =
-              selectedCount > 1 &&
-              isNodeSelected(selection, e.source_node_id) &&
-              isNodeSelected(selection, e.target_node_id);
-            const bad = flagged?.has(e.edge_id);
-            const startEdge = e.kind === "start";
-            const edgePathActive = Boolean(highlight?.edgeIds.has(e.edge_id));
-            const edgePathDimmed = Boolean(highlight && !edgePathActive);
-            const aHasRunPorts = Boolean(overlay?.get(a.node_id)?.ports);
-            const bHasRunPorts = Boolean(overlay?.get(b.node_id)?.ports);
-            const p1 = portPoint(a, e.source_port_id, "out", graph.edges, aHasRunPorts);
-            const p2 = portPoint(b, e.target_port_id, "in", graph.edges, bHasRunPorts);
-            const d = curve(p1.x, p1.y, p2.x, p2.y);
-            const marker = bad
-              ? "url(#edge-arrow-bad)"
-              : on || bothSelected || edgePathActive
-                ? "url(#edge-arrow-active)"
-                : startEdge
-                  ? "url(#edge-arrow-start)"
-                  : "url(#edge-arrow-data)";
-            return (
-              <g
-                key={e.edge_id}
-                data-edge-id={e.edge_id}
-                data-source-node={e.source_node_id}
-                data-source-port={e.source_port_id}
-                data-target-node={e.target_node_id}
-                data-target-port={e.target_port_id}
-                data-edge-path-active={edgePathActive ? "true" : undefined}
-                data-edge-path-dimmed={edgePathDimmed ? "true" : undefined}
-                className={cn(onConnect && "pointer-events-auto cursor-pointer", edgePathDimmed && "opacity-25")}
-                onPointerDown={(ev) => {
-                  if (spaceDown || ev.button === 1) return;
-                  ev.stopPropagation();
-                  if ((!ev.button || ev.button === 0) && onSelect) {
-                    setPress({
-                      target: { edge: e.edge_id },
-                      shiftKey: ev.shiftKey,
-                      cx: ev.clientX ?? 0,
-                      cy: ev.clientY ?? 0,
-                      moved: false,
-                    });
-                  }
-                }}
-              >
-                <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
-                <path
-                  d={d}
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeWidth={edgePathActive ? 3 : on || bothSelected ? 2.5 : 1.75}
-                  strokeDasharray={startEdge ? "5 4" : undefined}
-                  markerEnd={marker}
+          {renderedEdges.map(
+            ({
+              edge: e,
+              d,
+              on,
+              hovered,
+              deleteHovered,
+              bothSelected,
+              bad,
+              startEdge,
+              edgePathActive,
+              edgePathDimmed,
+            }) => {
+              const marker =
+                bad || deleteHovered
+                  ? "url(#edge-arrow-bad)"
+                  : on || bothSelected || edgePathActive || hovered
+                    ? "url(#edge-arrow-active)"
+                    : startEdge
+                      ? "url(#edge-arrow-start)"
+                      : "url(#edge-arrow-data)";
+              return (
+                <g
+                  key={e.edge_id}
+                  data-edge-id={e.edge_id}
+                  data-source-node={e.source_node_id}
+                  data-source-port={e.source_port_id}
+                  data-target-node={e.target_node_id}
+                  data-target-port={e.target_port_id}
+                  data-edge-path-active={edgePathActive ? "true" : undefined}
+                  data-edge-path-dimmed={edgePathDimmed ? "true" : undefined}
                   className={cn(
-                    "transition-colors",
-                    bad
-                      ? "stroke-destructive"
-                      : on || bothSelected || edgePathActive
-                        ? "stroke-primary"
-                        : startEdge
-                          ? "stroke-faint/65"
-                          : "stroke-muted-foreground/55",
+                    (onConnect || onDeleteEdge) && "pointer-events-auto cursor-pointer",
+                    edgePathDimmed && "opacity-25",
                   )}
-                />
-              </g>
-            );
-          })}
+                  onMouseEnter={() => {
+                    if (onDeleteEdge) setHoveredEdgeId(e.edge_id);
+                  }}
+                  onMouseLeave={(ev) => {
+                    if (!onDeleteEdge) return;
+                    const related = ev.relatedTarget as Element | null;
+                    if (related?.closest("[data-edge-delete]")?.getAttribute("data-edge-delete") === e.edge_id) {
+                      return;
+                    }
+                    setHoveredEdgeId((cur) => (cur === e.edge_id ? null : cur));
+                  }}
+                  onPointerDown={(ev) => {
+                    if (spaceDown || ev.button === 1) return;
+                    ev.stopPropagation();
+                    if ((!ev.button || ev.button === 0) && onSelect) {
+                      setPress({
+                        target: { edge: e.edge_id },
+                        shiftKey: ev.shiftKey,
+                        cx: ev.clientX ?? 0,
+                        cy: ev.clientY ?? 0,
+                        moved: false,
+                      });
+                    }
+                  }}
+                  onContextMenu={(ev) => {
+                    if (!onContextMenu) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    onSelect?.({ edge: e.edge_id });
+                    const world = clientToWorld(ev.clientX, ev.clientY);
+                    onContextMenu({
+                      kind: "edge",
+                      edgeId: e.edge_id,
+                      clientX: ev.clientX,
+                      clientY: ev.clientY,
+                      worldX: world.x,
+                      worldY: world.y,
+                    });
+                  }}
+                >
+                  <path d={d} stroke="transparent" strokeWidth={16} fill="none" />
+                  <path
+                    d={d}
+                    fill="none"
+                    strokeLinecap="round"
+                    strokeWidth={edgePathActive ? 3 : on || bothSelected ? 2.5 : hovered ? 2.25 : 1.75}
+                    strokeDasharray={startEdge ? "5 4" : undefined}
+                    markerEnd={marker}
+                    className={cn(
+                      "transition-colors",
+                      bad || deleteHovered
+                        ? "stroke-destructive"
+                        : on || bothSelected || edgePathActive
+                          ? "stroke-primary"
+                          : hovered
+                            ? "stroke-foreground/80"
+                            : startEdge
+                              ? "stroke-faint/65"
+                              : "stroke-muted-foreground/55",
+                    )}
+                  />
+                </g>
+              );
+            },
+          )}
           {link &&
             (() => {
               const a = byId.get(link.from);
@@ -1779,13 +1859,61 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             </div>
           );
         })}
+
+        {showEdgeActions &&
+          renderedEdges
+            .filter(({ on, hovered }) => on || hovered)
+            .map(({ edge: e, midX, midY, hovered }) => (
+              <Tip key={e.edge_id} content="删除连线（Delete）">
+                <button
+                  type="button"
+                  data-edge-delete={e.edge_id}
+                  aria-label="删除连线"
+                  style={{
+                    left: midX,
+                    top: midY,
+                    transform:
+                      edgeBtnScale === 1
+                        ? "translate(-50%, -50%)"
+                        : `translate(-50%, -50%) scale(${edgeBtnScale})`,
+                  }}
+                  className={cn(
+                    "pointer-events-auto absolute grid size-6 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-colors hover:border-destructive hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    hovered ? "z-20" : "z-10",
+                  )}
+                  onMouseEnter={() => {
+                    setHoveredEdgeId(e.edge_id);
+                    setHoveredDeleteEdgeId(e.edge_id);
+                  }}
+                  onMouseLeave={(ev) => {
+                    setHoveredDeleteEdgeId((cur) => (cur === e.edge_id ? null : cur));
+                    const related = ev.relatedTarget as Element | null;
+                    if (related?.closest("[data-edge-id]")?.getAttribute("data-edge-id") === e.edge_id) {
+                      return;
+                    }
+                    setHoveredEdgeId((cur) => (cur === e.edge_id ? null : cur));
+                  }}
+                  onPointerDown={(ev) => ev.stopPropagation()}
+                  onDoubleClick={(ev) => ev.stopPropagation()}
+                  onContextMenu={(ev) => ev.stopPropagation()}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    setHoveredEdgeId(null);
+                    setHoveredDeleteEdgeId(null);
+                    onDeleteEdge?.(e.edge_id);
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </Tip>
+            ))}
       </div>
 
       {!graph.nodes.length && onConnect && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
           <p className="flex flex-col items-center gap-1 text-center text-xs text-faint">
             <span className="font-medium text-muted-foreground">空白画布</span>
-            从左侧面板点击或拖入节点，双击空白处也可快捷添加
+            点击左上角「添加节点」添加或拖入节点，双击空白处也可快捷添加
           </p>
         </div>
       )}

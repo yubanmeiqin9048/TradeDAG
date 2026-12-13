@@ -1,11 +1,12 @@
 /**
  * 节点图编辑器：以当前修订为底稿编辑整份图，嵌在工作流工作室的编辑模式中。
- * 布局为「编辑工具条 → 节点面板 | 画布 | 检查器 → 校验问题」，与查看模式共用同一画布视觉。
+ * 布局为「编辑工具条 → 画布（含左上角悬浮添加节点胶囊）| 检查器 → 校验问题」，与查看模式共用同一画布视觉。
  * 支持本地草稿撤销/重做（Ctrl+Z / Ctrl+Y）、一键 DAG 拓扑自动排版、Delete / Backspace 删除与 Ctrl+S 保存修订。
  */
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   CircleExclamationPoint,
   CircleHelp,
   ClipboardPaste,
@@ -15,13 +16,10 @@ import {
   LayoutGrid,
   Maximize,
   Network,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Redo2,
   Save,
   ShieldCheck,
-  Spline,
   Trash2,
   Undo2,
   X,
@@ -184,7 +182,7 @@ export function GraphEditor({
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuEvent | null>(null);
   const [checked, setChecked] = useState<string>();
-  const [paletteOpen, setPaletteOpen] = useState(true);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const [pendingRuleDelete, setPendingRuleDelete] = useState<{
     nodeId: string;
@@ -640,13 +638,18 @@ export function GraphEditor({
     }
   };
 
+  const handleDeleteEdge = (edgeId: string) => {
+    update(removeEdge(graphRef.current, edgeId));
+    setSel((prev) => (prev && "edge" in prev && prev.edge === edgeId ? undefined : prev));
+  };
+
   const removeSelected = () => {
     if (!sel) return;
     if ("edge" in sel) {
-      update(removeEdge(graph, sel.edge));
-    } else {
-      update(removeNodes(graph, selectedNodeIds(sel)));
+      handleDeleteEdge(sel.edge);
+      return;
     }
+    update(removeNodes(graph, selectedNodeIds(sel)));
     setSel(undefined);
   };
 
@@ -701,7 +704,8 @@ export function GraphEditor({
       if (inField) return;
 
       if (e.key === "Escape") {
-        if (quickAdd || contextMenu) {
+        if (addMenuOpen || quickAdd || contextMenu) {
+          setAddMenuOpen(false);
           setQuickAdd(null);
           setContextMenu(null);
         } else if (sel) {
@@ -783,19 +787,19 @@ export function GraphEditor({
 
   const selectedIds = selectedNodeIds(sel);
   const node = sel && "node" in sel ? graph.nodes.find((n) => n.node_id === sel.node) : undefined;
-  const edge = sel && "edge" in sel ? graph.edges.find((e) => e.edge_id === sel.edge) : undefined;
 
-  // 点击浮层外部时关闭快捷添加菜单与右键菜单。
+  // 点击浮层外部时关闭添加节点下拉、快捷添加菜单与右键菜单。
   useEffect(() => {
-    if (!quickAdd && !contextMenu) return;
+    if (!addMenuOpen && !quickAdd && !contextMenu) return;
     const closeMenus = (e: MouseEvent) => {
       if ((e.target as HTMLElement | null)?.closest("[data-editor-popover]")) return;
+      setAddMenuOpen(false);
       setQuickAdd(null);
       setContextMenu(null);
     };
     window.addEventListener("pointerdown", closeMenus);
     return () => window.removeEventListener("pointerdown", closeMenus);
-  }, [contextMenu, quickAdd]);
+  }, [addMenuOpen, contextMenu, quickAdd]);
 
   const quickAddSource = quickAdd?.sourceId
     ? graph.nodes.find((n) => n.node_id === quickAdd.sourceId)
@@ -916,11 +920,11 @@ export function GraphEditor({
             <PopoverContent align="end" className="w-80 p-4">
               <h3 className="text-xs font-semibold">快速编排步骤</h3>
               <p className="mt-1 text-xs leading-relaxed text-faint">
-                点击画布上的任意节点即可在右侧打开属性检查器；选中连线可按 Delete 或 Backspace 删除。
+                点击画布上的任意节点即可在右侧打开属性检查器；悬停或选中连线可点击删除按钮、右键或按 Delete 删除。
               </p>
               <ol className="mt-3 flex flex-col gap-2 text-xs text-body">
                 {[
-                  "从左侧节点面板添加「触发入口」，设置调度与时限",
+                  "点击左上角「添加节点」添加「触发入口」，设置调度与时限",
                   "从入口右侧端口拖线到来源或持仓，建立启动连线",
                   "依次连接筛选、集合、排序、截取等处理节点",
                   "可点击「自动排版」一键对齐，Ctrl+S 保存为新修订",
@@ -964,55 +968,6 @@ export function GraphEditor({
       </header>
 
       <div className="flex min-h-[440px] flex-1 overflow-hidden">
-        {paletteOpen && (
-          <nav
-            aria-label="节点面板"
-            className="flex w-[204px] flex-none flex-col overflow-hidden border-r border-border-soft bg-background"
-          >
-            <div className="flex h-9 flex-none items-center justify-between border-b border-border-soft bg-inset px-3">
-              <span className="text-xs font-semibold text-body">节点面板</span>
-              <Tip content="收起节点面板">
-                <button
-                  type="button"
-                  aria-label="收起节点面板"
-                  onClick={() => setPaletteOpen(false)}
-                  className="grid size-6 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
-                >
-                  <PanelLeftClose className="size-3.5" />
-                </button>
-              </Tip>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-2.5 py-3">
-              {groups.map(({ group, types }) => (
-                <div key={group} className="flex flex-col gap-0.5">
-                  <h3 className="px-2 pb-1 text-2xs font-medium tracking-[.06em] text-faint">{group}</h3>
-                  {types.map((t) => (
-                    <Tip key={t.kind} side="right" content={`点击添加或拖入画布：${t.name}`}>
-                      <button
-                        type="button"
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
-                          e.dataTransfer.effectAllowed = "copy";
-                        }}
-                        onClick={() => addNode(t.kind as NodeKind)}
-                        className="group flex h-8 cursor-grab items-center gap-2 rounded-lg px-1.5 text-left text-xs text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing"
-                      >
-                        <KindIcon kind={t.kind} className="size-6" />
-                        <span className="min-w-0 flex-1 truncate">{t.name}</span>
-                        <Plus aria-hidden className="size-3.5 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
-                      </button>
-                    </Tip>
-                  ))}
-                </div>
-              ))}
-            </div>
-            <p className="flex-none border-t border-border-soft bg-inset/60 px-3 py-2 text-[10.5px] leading-snug text-faint">
-              拖端口建节点 · Shift 框选 · Ctrl+D 克隆 · 滚轮缩放
-            </p>
-          </nav>
-        )}
-
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <Canvas
             ref={canvasRef}
@@ -1028,12 +983,15 @@ export function GraphEditor({
             onRenameRouteRule={handleRenameRouteRule}
             onSelect={(next) => {
               setSel(next);
+              setAddMenuOpen(false);
               setQuickAdd(null);
               setContextMenu(null);
             }}
             onMoveNodes={moveNodes}
             onConnect={connect}
+            onDeleteEdge={handleDeleteEdge}
             onDropLink={(sourceId, worldPos, screenPos, sourcePortId) => {
+              setAddMenuOpen(false);
               setContextMenu(null);
               setQuickAdd({
                 sourceId,
@@ -1044,6 +1002,7 @@ export function GraphEditor({
               });
             }}
             onQuickAddFrom={(sourceId, screenPos, sourcePortId) => {
+              setAddMenuOpen(false);
               setContextMenu(null);
               setQuickAdd({
                 sourceId,
@@ -1053,6 +1012,7 @@ export function GraphEditor({
               });
             }}
             onQuickAddAt={(worldPos, screenPos) => {
+              setAddMenuOpen(false);
               setContextMenu(null);
               setQuickAdd({
                 worldPos,
@@ -1061,9 +1021,11 @@ export function GraphEditor({
               });
             }}
             onDropNodeKind={(kind, worldPos) => {
+              setAddMenuOpen(false);
               createNodeAt(kind, worldPos, { avoidOverlap: false });
             }}
             onContextMenu={(ev) => {
+              setAddMenuOpen(false);
               setQuickAdd(null);
               setContextMenu(ev);
             }}
@@ -1107,193 +1069,203 @@ export function GraphEditor({
             </div>
           )}
 
-          {!paletteOpen && (
-            <div className="absolute top-3 left-3 z-20">
-              <Button size="sm" variant="secondary" onClick={() => setPaletteOpen(true)}>
-                <PanelLeftOpen />
-                添加节点
-              </Button>
-            </div>
-          )}
+          <div
+            data-canvas-ui
+            data-editor-popover
+            className="absolute top-3 left-3 z-20 flex flex-col items-start"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+              onClick={() => {
+                setQuickAdd(null);
+                setContextMenu(null);
+                setAddMenuOpen((open) => !open);
+              }}
+              className={cn(
+                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 text-xs font-medium text-foreground shadow-control backdrop-blur-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                addMenuOpen && "bg-muted",
+              )}
+            >
+              <Plus aria-hidden className="size-3.5 text-muted-foreground" />
+              <span>添加节点</span>
+              <ChevronDown
+                aria-hidden
+                className={cn("size-3.5 text-faint transition-transform", addMenuOpen && "rotate-180")}
+              />
+            </button>
+            {addMenuOpen && (
+              <div
+                role="menu"
+                aria-label="添加节点"
+                className="mt-1.5 flex max-h-[min(420px,calc(100vh-140px))] w-48 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
+              >
+                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-1.5">
+                  {groups.map(({ group, types }) => (
+                    <div key={group} className="flex flex-col gap-0.5">
+                      <div className="px-2 pt-1 pb-0.5 text-2xs font-medium tracking-[.06em] text-faint">
+                        {group}
+                      </div>
+                      {types.map((t) => (
+                        <button
+                          key={t.kind}
+                          type="button"
+                          role="menuitem"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
+                            e.dataTransfer.effectAllowed = "copy";
+                          }}
+                          onDragEnd={() => setAddMenuOpen(false)}
+                          onClick={() => {
+                            addNode(t.kind as NodeKind);
+                            setAddMenuOpen(false);
+                          }}
+                          className="group flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-xs text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        >
+                          <KindIcon kind={t.kind} className="size-5" />
+                          <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        {(node || edge) && (
+        {node && (
           <aside
             aria-label="检查器"
             className="flex w-[384px] flex-none flex-col overflow-hidden border-l border-border-soft bg-background"
           >
-            {node ? (
-              <>
-                <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset px-4 py-3">
-                  <KindIcon kind={node.config.kind} className="size-8 rounded-lg" />
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-sm font-semibold whitespace-nowrap">{kindName(node.config.kind)}</h3>
-                    <Tip content={`节点标识：${node.node_id}`}>
-                      <p className="mt-0.5 truncate font-mono text-2xs text-faint">
-                        {shortId(node.node_id.replace(/^n_/, ""), "n-")}
-                        {node.config.kind !== "trigger" && ` · ${node.enabled ? "已启用" : "已停用"}`}
-                      </p>
-                    </Tip>
-                  </div>
-                  {node.config.kind !== "trigger" && (
-                    <Tip content="停用的节点在轮次中记为已停用">
-                      <span className="inline-flex shrink-0 items-center">
-                        <Switch
-                          size="sm"
-                          aria-label="启用节点"
-                          checked={node.enabled}
-                          onCheckedChange={(checked) => putNode(node.node_id, { enabled: checked })}
-                        />
-                      </span>
-                    </Tip>
-                  )}
-                  <Tip content="删除节点（Delete / Backspace）">
-                    <Button
+            <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset px-4 py-3">
+              <KindIcon kind={node.config.kind} className="size-8 rounded-lg" />
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold whitespace-nowrap">{kindName(node.config.kind)}</h3>
+                <Tip content={`节点标识：${node.node_id}`}>
+                  <p className="mt-0.5 truncate font-mono text-2xs text-faint">
+                    {shortId(node.node_id.replace(/^n_/, ""), "n-")}
+                    {node.config.kind !== "trigger" && ` · ${node.enabled ? "已启用" : "已停用"}`}
+                  </p>
+                </Tip>
+              </div>
+              {node.config.kind !== "trigger" && (
+                <Tip content="停用的节点在轮次中记为已停用">
+                  <span className="inline-flex shrink-0 items-center">
+                    <Switch
                       size="sm"
-                      variant="ghost"
-                      className="shrink-0 px-1.5 hover:text-fail-fg"
-                      aria-label="删除节点"
-                      onClick={removeSelected}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </Tip>
-                  <Tip content="关闭检查器">
-                    <button
-                      type="button"
-                      aria-label="关闭检查器"
-                      onClick={() => setSel(undefined)}
-                      className="grid size-7 shrink-0 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </Tip>
-                </div>
-                <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3.5">
-                  {!node.enabled && (
-                    <Banner tone="mute" variant="inline">
-                      当前节点已停用，轮次执行时不会参与计算。
-                    </Banner>
-                  )}
-                  {nodeIssues.length > 0 && (
-                    <Banner tone="fail" variant="inline" icon={false} className="block rounded-xl px-3 py-2.5">
-                      <p className="mb-1 flex items-center gap-1.5 text-2xs font-semibold text-fail-fg">
-                        <CircleExclamationPoint aria-hidden className="size-3.5" />
-                        需修正 {nodeIssues.length} 项配置问题
-                      </p>
-                      <ul className="list-disc space-y-0.5 pl-4">
-                        {nodeIssues.map((i, k) => (
-                          <li key={k} className="text-2xs text-fail-fg">
-                            {i.message}
-                          </li>
-                        ))}
-                      </ul>
-                    </Banner>
-                  )}
-                  {node.config.kind === "trigger" && (
-                    <div className="flex items-center justify-between rounded-lg border border-border-soft bg-inset/60 px-3 py-2">
-                      <span className="text-2xs text-muted-foreground">快捷复用入口与启动连线</span>
-                      <Button size="sm" variant="secondary" className="h-6 px-2" onClick={() => copyEntry(node)}>
-                        <Copy />
-                        复制入口
-                      </Button>
-                    </div>
-                  )}
-                  <NodeForm
-                    key={node.node_id}
-                    config={node.config}
-                    catalog={catalog}
-                    inputs={graph.edges
-                      .filter((e) => e.target_node_id === node.node_id)
-                      .map((e) => {
-                        const srcNode = graph.nodes.find((n) => n.node_id === e.source_node_id);
-                        const srcPort = srcNode ? findPort(srcNode.config, e.source_port_id) : undefined;
-                        const tgtPort = findPort(node.config, e.target_port_id);
-                        return {
-                          edgeId: e.edge_id,
-                          sourceNodeId: e.source_node_id,
-                          sourcePortId: e.source_port_id,
-                          targetPortId: e.target_port_id,
-                          label: srcPort ? `${label(e.source_node_id)} · ${srcPort.label}` : label(e.source_node_id),
-                          targetPortLabel: tgtPort?.label ?? e.target_port_id,
-                        };
-                      })}
-                    connectedOutputPorts={
-                      new Set(
-                        graph.edges
-                          .filter((e) => e.source_node_id === node.node_id)
-                          .map((e) => e.source_port_id),
-                      )
-                    }
-                    onChange={(config) => putNode(node.node_id, { config })}
-                    routeContext={
-                      node.config.kind === "route"
-                        ? {
-                            focusedPortId:
-                              sel && "node" in sel && sel.node === node.node_id ? sel.portId : undefined,
-                            onFocusPort: (portId) => setSel({ node: node.node_id, portId }),
-                            outgoingCountByPort: (() => {
-                              const counts = new Map<string, number>();
-                              for (const e of graph.edges) {
-                                if (e.source_node_id === node.node_id) {
-                                  counts.set(e.source_port_id, (counts.get(e.source_port_id) ?? 0) + 1);
-                                }
-                              }
-                              return counts;
-                            })(),
-                            onDeleteRule: (portId) => handleRequestDeleteRule(node.node_id, portId),
-                            ...routeInputCapabilities(graph, node.node_id),
-                          }
-                        : undefined
-                    }
-                  />
-                </div>
-              </>
-            ) : edge ? (
-              <>
-                <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset px-4 py-3">
-                  <Spline aria-hidden className="size-4 text-muted-foreground" />
-                  <h3 className="text-sm font-semibold">{edge.kind === "start" ? "启动连线" : "数据连线"}</h3>
-                  <button
-                    type="button"
-                    aria-label="关闭检查器"
-                    onClick={() => setSel(undefined)}
-                    className="ml-auto grid size-7 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-                <div className="flex flex-col gap-3 px-4 py-3">
-                  {(() => {
-                    const srcNode = graph.nodes.find((n) => n.node_id === edge.source_node_id);
-                    const tgtNode = graph.nodes.find((n) => n.node_id === edge.target_node_id);
-                    const srcPort = srcNode ? findPort(srcNode.config, edge.source_port_id) : undefined;
-                    const tgtPort = tgtNode ? findPort(tgtNode.config, edge.target_port_id) : undefined;
-                    return (
-                      <div className="flex flex-col gap-1 rounded-lg border border-border-soft bg-inset px-3 py-2 text-xs">
-                        <span className="truncate">
-                          {label(edge.source_node_id)}
-                          <span className="ml-1.5 text-2xs text-muted-foreground">
-                            · {srcPort?.label ?? edge.source_port_id}
-                          </span>
-                        </span>
-                        <span className="text-2xs text-faint">↓</span>
-                        <span className="truncate">
-                          {label(edge.target_node_id)}
-                          <span className="ml-1.5 text-2xs text-muted-foreground">
-                            · {tgtPort?.label ?? edge.target_port_id}
-                          </span>
-                        </span>
-                      </div>
-                    );
-                  })()}
-                  <Button size="sm" variant="danger" className="self-start" onClick={removeSelected}>
-                    <Trash2 />
-                    删除连线
+                      aria-label="启用节点"
+                      checked={node.enabled}
+                      onCheckedChange={(checked) => putNode(node.node_id, { enabled: checked })}
+                    />
+                  </span>
+                </Tip>
+              )}
+              <Tip content="删除节点（Delete / Backspace）">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 px-1.5 hover:text-fail-fg"
+                  aria-label="删除节点"
+                  onClick={removeSelected}
+                >
+                  <Trash2 />
+                </Button>
+              </Tip>
+              <Tip content="关闭检查器">
+                <button
+                  type="button"
+                  aria-label="关闭检查器"
+                  onClick={() => setSel(undefined)}
+                  className="grid size-7 shrink-0 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </Tip>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3.5">
+              {!node.enabled && (
+                <Banner tone="mute" variant="inline">
+                  当前节点已停用，轮次执行时不会参与计算。
+                </Banner>
+              )}
+              {nodeIssues.length > 0 && (
+                <Banner tone="fail" variant="inline" icon={false} className="block rounded-xl px-3 py-2.5">
+                  <p className="mb-1 flex items-center gap-1.5 text-2xs font-semibold text-fail-fg">
+                    <CircleExclamationPoint aria-hidden className="size-3.5" />
+                    需修正 {nodeIssues.length} 项配置问题
+                  </p>
+                  <ul className="list-disc space-y-0.5 pl-4">
+                    {nodeIssues.map((i, k) => (
+                      <li key={k} className="text-2xs text-fail-fg">
+                        {i.message}
+                      </li>
+                    ))}
+                  </ul>
+                </Banner>
+              )}
+              {node.config.kind === "trigger" && (
+                <div className="flex items-center justify-between rounded-lg border border-border-soft bg-inset/60 px-3 py-2">
+                  <span className="text-2xs text-muted-foreground">快捷复用入口与启动连线</span>
+                  <Button size="sm" variant="secondary" className="h-6 px-2" onClick={() => copyEntry(node)}>
+                    <Copy />
+                    复制入口
                   </Button>
                 </div>
-              </>
-            ) : null}
+              )}
+              <NodeForm
+                key={node.node_id}
+                config={node.config}
+                catalog={catalog}
+                inputs={graph.edges
+                  .filter((e) => e.target_node_id === node.node_id)
+                  .map((e) => {
+                    const srcNode = graph.nodes.find((n) => n.node_id === e.source_node_id);
+                    const srcPort = srcNode ? findPort(srcNode.config, e.source_port_id) : undefined;
+                    const tgtPort = findPort(node.config, e.target_port_id);
+                    return {
+                      edgeId: e.edge_id,
+                      sourceNodeId: e.source_node_id,
+                      sourcePortId: e.source_port_id,
+                      targetPortId: e.target_port_id,
+                      label: srcPort ? `${label(e.source_node_id)} · ${srcPort.label}` : label(e.source_node_id),
+                      targetPortLabel: tgtPort?.label ?? e.target_port_id,
+                    };
+                  })}
+                connectedOutputPorts={
+                  new Set(
+                    graph.edges
+                      .filter((e) => e.source_node_id === node.node_id)
+                      .map((e) => e.source_port_id),
+                  )
+                }
+                onChange={(config) => putNode(node.node_id, { config })}
+                routeContext={
+                  node.config.kind === "route"
+                    ? {
+                        focusedPortId:
+                          sel && "node" in sel && sel.node === node.node_id ? sel.portId : undefined,
+                        onFocusPort: (portId) => setSel({ node: node.node_id, portId }),
+                        outgoingCountByPort: (() => {
+                          const counts = new Map<string, number>();
+                          for (const e of graph.edges) {
+                            if (e.source_node_id === node.node_id) {
+                              counts.set(e.source_port_id, (counts.get(e.source_port_id) ?? 0) + 1);
+                            }
+                          }
+                          return counts;
+                        })(),
+                        onDeleteRule: (portId) => handleRequestDeleteRule(node.node_id, portId),
+                        ...routeInputCapabilities(graph, node.node_id),
+                      }
+                    : undefined
+                }
+              />
+            </div>
           </aside>
         )}
       </div>
@@ -1306,7 +1278,7 @@ export function GraphEditor({
           <h3 className="flex flex-none items-center gap-2 border-b border-border-soft bg-destructive/[.06] px-5 py-2 text-2xs font-semibold text-fail-fg">
             <CircleExclamationPoint aria-hidden className="size-3.5" />
             校验问题 {issues.length + (problem ? 1 : 0)}
-            <span className="font-normal text-muted-foreground">点问题定位到对应节点或连线并打开检查器</span>
+            <span className="font-normal text-muted-foreground">点问题定位到对应节点或连线</span>
           </h3>
           <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto px-5 py-2">
             {problem && (
@@ -1508,6 +1480,20 @@ export function GraphEditor({
                 <span className="font-mono text-[10px] opacity-70">Del</span>
               </button>
             </>
+          ) : contextMenu.kind === "edge" ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-fail-fg hover:bg-destructive/10"
+              onClick={() => {
+                handleDeleteEdge(contextMenu.edgeId);
+                setContextMenu(null);
+              }}
+            >
+              <Trash2 className="size-3.5" />
+              <span className="flex-1">删除连线</span>
+              <span className="font-mono text-[10px] opacity-70">Del</span>
+            </button>
           ) : (
             <>
               <button

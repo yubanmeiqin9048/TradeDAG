@@ -807,3 +807,83 @@ it("普通节点与单规则条件分流共享统一高度与主端口基线，�
     expect(cx2).toBeGreaterThanOrEqual(x1!);
   }
 });
+
+it("编辑画布悬停或选中连线在中点展示快捷删除按钮并支持右键连线菜单，只读画布不展示删除按钮", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  const onSelect = vi.fn();
+  const onDeleteEdge = vi.fn();
+  const onContextMenu = vi.fn();
+  const graph: Graph = {
+    nodes: [
+      { node_id: "a", x: 0, y: 100, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
+      { node_id: "b", x: 320, y: 100, enabled: true, config: { kind: "take", count: 2 } },
+    ],
+    edges: [
+      { kind: "data", edge_id: "e1", source_node_id: "a", source_port_id: "out", target_node_id: "b", target_port_id: "in" },
+    ],
+  };
+
+  // 只读模式（无 onDeleteEdge）：即使悬停或传入边选中也不渲染快捷删除按钮
+  const ro = render(
+    <Canvas
+      graph={graph}
+      kindName={(k) => k}
+      summary={() => ""}
+      selection={{ edge: "e1" }}
+    />,
+  );
+  expect(ro.container.querySelector("[data-edge-delete='e1']")).toBeNull();
+  ro.unmount();
+
+  // 编辑模式：默认不展示删除按钮，悬停连线后在中点展示，移入按钮不闪烁，点击回调 onDeleteEdge
+  const { container, rerender } = render(
+    <Canvas
+      graph={graph}
+      kindName={(k) => k}
+      summary={() => ""}
+      selection={undefined}
+      onSelect={onSelect}
+      onDeleteEdge={onDeleteEdge}
+      onContextMenu={onContextMenu}
+    />,
+  );
+  expect(container.querySelector("[data-edge-delete='e1']")).toBeNull();
+
+  const edgeGroup = container.querySelector("[data-edge-id='e1']") as SVGGElement;
+  fireEvent.mouseEnter(edgeGroup);
+  const delBtn = container.querySelector("[data-edge-delete='e1']") as HTMLButtonElement;
+  expect(delBtn).not.toBeNull();
+
+  // 鼠标从连线移入删除按钮时按钮不消失，并且连线高亮为危险色
+  fireEvent.mouseLeave(edgeGroup, { relatedTarget: delBtn });
+  fireEvent.mouseEnter(delBtn);
+  expect(container.querySelector("[data-edge-delete='e1']")).not.toBeNull();
+  expect(edgeGroup.querySelector("path:last-of-type")?.getAttribute("class")).toContain("stroke-destructive");
+
+  // 点击快捷删除按钮触发 onDeleteEdge，且不触发画布选中变更
+  fireEvent.pointerDown(delBtn, { button: 0 });
+  fireEvent.click(delBtn);
+  expect(onDeleteEdge).toHaveBeenCalledWith("e1");
+  expect(onSelect).not.toHaveBeenCalled();
+
+  // 右键连线触发 kind="edge" 上下文菜单而非空白画布菜单
+  fireEvent.contextMenu(edgeGroup, { clientX: 240, clientY: 130 });
+  expect(onSelect).toHaveBeenLastCalledWith({ edge: "e1" });
+  expect(onContextMenu).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: "edge", edgeId: "e1", clientX: 240, clientY: 130 }),
+  );
+
+  // 选中态下无需悬停也持续展示快捷删除按钮
+  rerender(
+    <Canvas
+      graph={graph}
+      kindName={(k) => k}
+      summary={() => ""}
+      selection={{ edge: "e1" }}
+      onSelect={onSelect}
+      onDeleteEdge={onDeleteEdge}
+      onContextMenu={onContextMenu}
+    />,
+  );
+  expect(container.querySelector("[data-edge-delete='e1']")).not.toBeNull();
+});

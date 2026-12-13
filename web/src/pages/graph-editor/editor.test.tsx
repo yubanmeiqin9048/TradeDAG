@@ -360,12 +360,16 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   fireEvent.pointerUp(src1Out, { button: 0, clientX: 370, clientY: 28 });
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
-  // 3. 合法接入差集的「被减数」与「减数」端口，并核对连线检查器展示两端端口名称
+  // 3. 合法接入差集的「被减数」端口：建立连线且不弹出连线检查器侧栏，画布保留中点快捷删除按钮
   fireEvent.pointerDown(src1Out, { button: 0, clientX: 370, clientY: 28 });
   fireEvent.pointerUp(minuendIn, { button: 0, clientX: 440, clientY: 64 });
   expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
-  expect(screen.getByLabelText("检查器")).toHaveTextContent("候选输出");
-  expect(screen.getByLabelText("检查器")).toHaveTextContent("被减数");
+  expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();
+  const newEdgeGroup = container.querySelector(
+    "[data-source-node='n-src1'][data-source-port='out'][data-target-node='n-diff'][data-target-port='minuend']",
+  );
+  expect(newEdgeGroup).not.toBeNull();
+  expect(screen.getByRole("button", { name: "删除连线" })).toBeInTheDocument();
 
   // 4. 点击校验问题定位到缺少「减数」端口连线的集合运算节点
   const issueBtn = screen.getByRole("button", { name: /减数.*至少需要 1 条连线/ });
@@ -438,12 +442,18 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
     </TooltipProvider>,
   );
 
-  // 节点库仅有「条件分流」，没有独立的「筛选」节点
-  expect(screen.getByRole("button", { name: "条件分流" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "筛选" })).not.toBeInTheDocument();
+  // 编辑器不再渲染左侧常驻节点面板，改由左上角胶囊按钮下拉添加节点
+  expect(screen.queryByRole("navigation", { name: "节点面板" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
+  const addMenu = screen.getByRole("menu", { name: "添加节点" });
 
-  // 点击添加条件分流节点，默认生成「满足」与「其他」两个输出端口
-  fireEvent.click(screen.getByRole("button", { name: "条件分流" }));
+  // 节点库仅有「条件分流」，没有独立的「筛选」节点
+  expect(within(addMenu).getByRole("menuitem", { name: "条件分流" })).toBeInTheDocument();
+  expect(within(addMenu).queryByRole("menuitem", { name: "筛选" })).not.toBeInTheDocument();
+
+  // 点击添加条件分流节点，菜单自动收起，默认生成「满足」与「其他」两个输出端口
+  fireEvent.click(within(addMenu).getByRole("menuitem", { name: "条件分流" }));
+  expect(screen.queryByRole("menu", { name: "添加节点" })).not.toBeInTheDocument();
   const routeNodeEl = [...container.querySelectorAll("[data-canvas-node]")].find(
     (el) => !["n-trg", "n-src", "n-take-hit", "n-take-other"].includes(el.getAttribute("data-canvas-node") ?? ""),
   ) as HTMLElement;
@@ -1500,4 +1510,89 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
   fireEvent.click(screen.getByRole("button", { name: "上移规则 至少20%" }));
   expect(screen.queryByText(/项警告/)).toBeNull();
   expect(container.querySelector("[data-rule-warning]")).toBeNull();
+});
+
+it("点击连线不再打开侧栏，并支持画布快捷删除、右键删除与撤销恢复", async () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "take", name: "截取", input_types: ["candidate"], ports: [] },
+  ];
+
+  const rev: Revision = {
+    workflow_id: "wf-1",
+    revision_id: "rev-edge-del",
+    graph: {
+      nodes: [
+        {
+          node_id: "n-trg",
+          x: 0,
+          y: 80,
+          enabled: true,
+          config: {
+            kind: "trigger",
+            name: "开盘",
+            schedule: { mode: "manual" },
+            run_seconds: 60,
+            result_seconds: 60,
+            plan_seconds: 60,
+          },
+        },
+        { node_id: "n-src", x: 240, y: 80, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
+        { node_id: "n-tk", x: 480, y: 80, enabled: true, config: { kind: "take", count: 3 } },
+      ],
+      edges: [
+        { kind: "start", edge_id: "e-start", source_node_id: "n-trg", source_port_id: "start", target_node_id: "n-src", target_port_id: "start" },
+        { kind: "data", edge_id: "e-data", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-tk", target_port_id: "in" },
+      ],
+    },
+  };
+
+  const { container } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={rev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  // 先点击节点打开右侧检查器，再点击连线应关闭检查器且不再出现连线侧栏
+  const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
+  fireEvent.pointerDown(srcCard, { button: 0, clientX: 280, clientY: 100 });
+  fireEvent.pointerUp(srcCard, { button: 0, clientX: 280, clientY: 100 });
+  expect(screen.getByLabelText("检查器")).toBeInTheDocument();
+
+  const dataEdge = container.querySelector("[data-edge-id='e-data']") as SVGGElement;
+  fireEvent.pointerDown(dataEdge, { button: 0, clientX: 430, clientY: 110 });
+  fireEvent.pointerUp(dataEdge, { button: 0, clientX: 430, clientY: 110 });
+  expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();
+
+  // 点击连线中点快捷删除按钮删除该连线，并可 Ctrl+Z 撤销恢复
+  const quickDelBtn = container.querySelector("[data-edge-delete='e-data']") as HTMLButtonElement;
+  expect(quickDelBtn).not.toBeNull();
+  fireEvent.click(quickDelBtn);
+  expect(screen.getByText(/3 节点 · 1 连线/)).toBeInTheDocument();
+  expect(container.querySelector("[data-edge-id='e-data']")).toBeNull();
+
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(screen.getByText(/3 节点 · 2 连线/)).toBeInTheDocument();
+  expect(container.querySelector("[data-edge-id='e-data']")).not.toBeNull();
+
+  // 悬停启动连线直接点击中点删除按钮（无需先选中）
+  const startEdge = container.querySelector("[data-edge-id='e-start']") as SVGGElement;
+  fireEvent.mouseEnter(startEdge);
+  const startDelBtn = container.querySelector("[data-edge-delete='e-start']") as HTMLButtonElement;
+  expect(startDelBtn).not.toBeNull();
+  fireEvent.click(startDelBtn);
+  expect(screen.getByText(/3 节点 · 1 连线/)).toBeInTheDocument();
+
+  // 右键数据连线可通过快捷菜单删除，且不弹出检查器侧栏
+  const dataEdgeAgain = container.querySelector("[data-edge-id='e-data']") as SVGGElement;
+  fireEvent.contextMenu(dataEdgeAgain, { clientX: 430, clientY: 110 });
+  expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("menuitem", { name: /删除连线/ }));
+  expect(screen.getByText(/3 节点 · 0 连线/)).toBeInTheDocument();
 });

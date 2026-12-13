@@ -79,7 +79,6 @@ import {
   syncRuleAutoName,
   unavailableScalarsInCondition,
   unavailableScalarsLabel,
-  validateRuleName,
   type RouteRuleDiagnostic,
 } from "@/lib/route-rules";
 import {
@@ -1408,7 +1407,6 @@ function RouteForm({
   const affectedRules = c.rules
     .map((r) => ({ rule: r, missing: missingByRule.get(r.port_id) ?? [] }))
     .filter((entry) => entry.missing.length > 0);
-  const activeNameError = validateRuleName(activeRule.name, c.rules, activeRule.port_id);
   return (
     <>
       {affectedRules.length > 0 && (
@@ -1430,7 +1428,7 @@ function RouteForm({
         aside={`${c.rules.length} 路 · 首命中`}
       >
         <p className="text-2xs leading-relaxed text-muted-foreground">
-          按从上到下优先级逐项判断，首个满足即确定归属；拖动或上下键调整顺序，原连线随出口保留。
+          按从上到下优先级逐项判断，首个满足即确定归属；拖动或上下键调整顺序，双击名称重命名，原连线随出口保留。
         </p>
         <div className="flex flex-col gap-1.5">
           {c.rules.map((rule, idx) => {
@@ -1571,6 +1569,25 @@ function RouteForm({
                         </button>
                       </>
                     )}
+                    {rule.custom_name && (
+                      <Tip content="恢复随条件自动命名">
+                        <button
+                          type="button"
+                          aria-label={`恢复自动命名 ${rule.name}`}
+                          onClick={() => {
+                            const nextRules = syncRuleAutoName(
+                              c.rules.map((r, i) => (i === idx ? { ...r, custom_name: false } : r)),
+                              idx,
+                              formulas,
+                            );
+                            onChange({ ...c, rules: nextRules });
+                          }}
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+                        >
+                          <RotateCcw className="size-3" />
+                        </button>
+                      </Tip>
+                    )}
                     <Tip content="复制规则与参数到下一行（不复制连线）">
                       <button
                         type="button"
@@ -1630,44 +1647,6 @@ function RouteForm({
         </Button>
       </Section>
 
-      <Section title={`规则 ${activeIdx + 1} 配置`} aside={activeRule.port_id}>
-        <Field
-          label="出口名称"
-          aside={
-            activeRule.custom_name ? (
-              <button
-                type="button"
-                onClick={() => {
-                  const nextRules = syncRuleAutoName(
-                    c.rules.map((r, i) => (i === activeIdx ? { ...r, custom_name: false } : r)),
-                    activeIdx,
-                    formulas,
-                  );
-                  onChange({ ...c, rules: nextRules });
-                }}
-                className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
-              >
-                <RotateCcw className="size-3" />
-                恢复自动命名
-              </button>
-            ) : (
-              <span className="text-2xs text-faint">随条件自动更新</span>
-            )
-          }
-          hint="自定义名称后不随条件修改重写；同一节点内名称须唯一"
-        >
-          <Input
-            aria-label="规则名称"
-            value={activeRule.name}
-            onChange={(e) =>
-              updateRule(activeIdx, { ...activeRule, name: e.target.value, custom_name: true })
-            }
-          />
-          {activeNameError && (
-            <p className="text-2xs text-fail-fg">{activeNameError}</p>
-          )}
-        </Field>
-      </Section>
       <ConditionGroupEditor
         key={activeRule.port_id}
         group={activeRule.condition}

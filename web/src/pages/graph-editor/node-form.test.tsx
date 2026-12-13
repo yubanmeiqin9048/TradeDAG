@@ -559,8 +559,16 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("25");
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(false);
 
-  // 自定义改名后，再改条件阈值不覆盖自定义名
-  fireEvent.change(screen.getByLabelText("规则名称"), { target: { value: "高收益档" } });
+  // 不再渲染独立的「规则 1 配置」框或重复名称输入框，直接双击规则项改名
+  expect(screen.queryByText("规则 1 配置")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("规则名称")).not.toBeInTheDocument();
+
+  // 双击自定义改名后，再改条件阈值不覆盖自定义名，并可恢复自动命名
+  const autoName = saved!.kind === "route" ? saved!.rules[0]!.name : "";
+  fireEvent.doubleClick(screen.getByTitle(`${autoName}（双击自定义名称）`));
+  const renameInput = screen.getByLabelText(`重命名规则 ${autoName}`);
+  fireEvent.change(renameInput, { target: { value: "高收益档" } });
+  fireEvent.keyDown(renameInput, { key: "Enter" });
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(true);
   fireEvent.change(screen.getByLabelText("DIF 阈值"), { target: { value: "30" } });
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toBe("高收益档");
@@ -568,15 +576,26 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   // 复制规则：完整深拷贝条件和参数到下一行，分配独立 port_id 与唯一名称
   fireEvent.click(screen.getByRole("button", { name: "复制规则 高收益档" }));
   expect(saved!.kind === "route" && saved!.rules).toHaveLength(2);
+  let dupName = "";
   if (saved!.kind === "route") {
     expect(saved!.rules[1]!.port_id).not.toBe("tier-20");
     expect(saved!.rules[1]!.name).not.toBe("高收益档");
     expect(saved!.rules[1]!.condition).toEqual(saved!.rules[0]!.condition);
+    dupName = saved!.rules[1]!.name;
   }
 
-  // 同节点内重名提示
-  fireEvent.change(screen.getByLabelText("规则名称"), { target: { value: "高收益档" } });
+  // 双击第二路改为重名时给出错误提示
+  fireEvent.doubleClick(screen.getByTitle(`${dupName}（双击自定义名称）`));
+  const dupRenameInput = screen.getByLabelText(`重命名规则 ${dupName}`);
+  fireEvent.change(dupRenameInput, { target: { value: "高收益档" } });
+  fireEvent.keyDown(dupRenameInput, { key: "Enter" });
   expect(screen.getByText(/已存在名为「高收益档」/)).toBeInTheDocument();
+  fireEvent.keyDown(dupRenameInput, { key: "Escape" });
+
+  // 自定义名称的规则支持一键恢复自动命名
+  fireEvent.click(screen.getByRole("button", { name: "恢复自动命名 高收益档" }));
+  expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(false);
+  expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("30");
 
   // 兜底出口未连接时可隐藏，已连接时开关禁用
   const toggleOther = screen.getByRole("checkbox", { name: /在画布显示「其他」出口/ });

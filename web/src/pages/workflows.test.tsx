@@ -331,7 +331,8 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
   await screen.findByText("原始入口");
   fireEvent.click(screen.getByRole("button", { name: "编辑图" }));
   await screen.findByText("新版入口");
-  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
   fireEvent.change(screen.getByRole("textbox", { name: "入口名称" }), { target: { value: "正在编辑" } });
   expect(screen.getByText("正在编辑")).toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
@@ -819,7 +820,8 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   HTMLElement.prototype.scrollTo = vi.fn();
   window.location.hash="#/workflows/graph/edit";
   render(<WorkflowsPage/>);
-  fireEvent.click(await screen.findByRole("button",{name:"触发入口"}));
+  fireEvent.click(await screen.findByRole("button", { name: "添加节点" }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
   fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
   for (const [label, initial, value] of [
     ["最长轮次（秒）", 300, 90], ["实时结果有效期（秒）", 60, 25], ["计划有效期（秒）", 60, 18],
@@ -1213,7 +1215,8 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
   fireEvent.click(screen.getByRole("button", { name: "返回运行" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(dialog).toHaveTextContent("放弃未保存的修改？");
