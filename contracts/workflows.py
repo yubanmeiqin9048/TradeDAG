@@ -184,6 +184,10 @@ class RouteNode:
 
     kind: Literal["route"]
     rules: Annotated[tuple[RouteRule, ...], Field(description="按优先级从高到低排列的普通规则，至少一条")]
+    show_other: Annotated[
+        bool,
+        Field(description="是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏"),
+    ] = True
 
 
 @with_config(ConfigDict(extra="forbid"))

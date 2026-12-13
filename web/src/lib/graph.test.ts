@@ -48,6 +48,7 @@ const route = (
   name = "满足",
 ): NodeConfig => ({
   kind: "route",
+  show_other: true,
   rules: [{ port_id, name, conditions, combine, custom_name: false }],
 });
 
@@ -121,7 +122,7 @@ describe("图本地校验", () => {
       ["other", "其他", "out"],
     ]);
     const g = chain();
-    g.nodes[2] = node("flt", { kind: "route", rules: [] });
+    g.nodes[2] = node("flt", { kind: "route", show_other: true, rules: [] });
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
     g.nodes[2] = node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));

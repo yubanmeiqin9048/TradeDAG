@@ -4195,6 +4195,12 @@ export interface components {
              * @description 按优先级从高到低排列的普通规则，至少一条
              */
             rules: components["schemas"]["RouteRule-Input"][];
+            /**
+             * Show Other
+             * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
+             * @default true
+             */
+            show_other: boolean;
         };
         /**
          * RouteNode
@@ -4212,6 +4218,12 @@ export interface components {
              * @description 按优先级从高到低排列的普通规则，至少一条
              */
             rules: components["schemas"]["RouteRule-Output"][];
+            /**
+             * Show Other
+             * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
+             * @default true
+             */
+            show_other: boolean;
         };
         /**
          * RouteRule

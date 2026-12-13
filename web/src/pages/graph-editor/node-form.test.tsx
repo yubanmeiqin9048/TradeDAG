@@ -16,9 +16,11 @@ const catalog: Catalog = {
 const routeCfg = (
   conditions: Extract<NodeConfig, { kind: "route" }>["rules"][number]["conditions"],
   combine: "all" | "any" = "all",
+  name = "满足",
 ): NodeConfig => ({
   kind: "route",
-  rules: [{ port_id: "rule-1", name: "满足", conditions, combine, custom_name: false }],
+  show_other: true,
+  rules: [{ port_id: "rule-1", name, conditions, combine, custom_name: false }],
 });
 
 it("一个条件内各输出分别设置阈值和范围，保留参数及组合方式", () => {
@@ -43,7 +45,7 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   expect(saved!).toMatchObject({
     kind: "route",
     rules: [{
-      port_id: "rule-1", name: "满足", combine: "any", conditions: [{
+      port_id: "rule-1", custom_name: false, combine: "any", conditions: [{
         kind: "formula", use: { formula_id: "macd", outputs: ["DIF", "DEA", "柱值"], parameters: { N: 15 } },
         comparisons: { DIF: { operator: "between", threshold: -2, upper: 2 }, DEA: { operator: "le", threshold: 5, upper: null }, 柱值: { operator: "gt", threshold: 0, upper: null } }, combine: "any",
       }],
@@ -96,11 +98,17 @@ it.each([
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), formula.name);
-  expect(saved).toEqual(routeCfg([{
-    kind: "formula", combine: "all",
-    use: { ...emptyUse(), formula_id: formula.formula_id, outputs: [output] },
-    comparisons: { [output]: { operator, threshold, upper: null } },
-  }]));
+  expect(saved).toEqual(
+    routeCfg(
+      [{
+        kind: "formula", combine: "all",
+        use: { ...emptyUse(), formula_id: formula.formula_id, outputs: [output] },
+        comparisons: { [output]: { operator, threshold, upper: null } },
+      }],
+      "all",
+      `${formula.name}.${output} · ${output} ${operator === "eq" ? "=" : ">"} ${threshold}`,
+    ),
+  );
 });
 
 const boardFilter: Catalog["formulas"][number] = {
@@ -137,7 +145,7 @@ it("条件分流节点选择仅筛选公式时直接判断条件，不配置命�
     use: { formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: 1 }, inputs },
     comparisons: {},
     combine: "all",
-  }], "any"));
+  }], "any", "板块排除(1) · 条件为真时通过"));
   expect(screen.getByText("末尾未命名表达式为真时通过，无需选择输出或设置比较规则。")).toBeInTheDocument();
   expect(screen.queryByText("选择输出")).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: /比较符/ })).not.toBeInTheDocument();
@@ -145,7 +153,7 @@ it("条件分流节点选择仅筛选公式时直接判断条件，不配置命�
   fireEvent.change(screen.getByLabelText("STAR"), { target: { value: "0" } });
   expect(saved!).toMatchObject({ rules: [{ conditions: [{ use: { outputs: [], parameters: { STAR: 0 } }, comparisons: {}, combine: "all" }] }] });
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  expect(screen.getByText("板块排除(0) · 条件为真时通过")).toBeInTheDocument();
+  expect(screen.getAllByText("板块排除(0) · 条件为真时通过").length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
@@ -352,4 +360,85 @@ it("集合运算差集表单按显式端口展示被减数与减数，不提供�
   expect(screen.getByText("选股来源 · 候选输出 (A)")).toBeInTheDocument();
   expect(screen.getByText("减数")).toBeInTheDocument();
   expect(screen.getByText("选股来源 · 候选输出 (B)")).toBeInTheDocument();
+});
+
+it("条件分流面板支持多规则复制、自动/自定义命名与唯一性保护、兜底显隐锁定和最后一路不可删", () => {
+  let saved: NodeConfig;
+  const initial: NodeConfig = {
+    kind: "route",
+    show_other: true,
+    rules: [
+      {
+        port_id: "tier-20",
+        name: "MACD(15).DIF · DIF ≥ 20",
+        custom_name: false,
+        combine: "all",
+        conditions: [
+          {
+            kind: "formula",
+            use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
+            comparisons: { DIF: { operator: "ge", threshold: 20, upper: null } },
+            combine: "all",
+          },
+        ],
+      },
+    ],
+  };
+
+  function Editor({ otherConnected = false, focusedPortId }: { otherConnected?: boolean; focusedPortId?: string }) {
+    const [config, setConfig] = useState<NodeConfig>(initial);
+    saved = config;
+    const outgoing = new Map<string, number>(otherConnected ? [["other", 1]] : []);
+    return (
+      <NodeForm
+        config={config}
+        catalog={catalog}
+        inputs={[]}
+        onChange={setConfig}
+        routeContext={{
+          focusedPortId,
+          outgoingCountByPort: outgoing,
+        }}
+      />
+    );
+  }
+
+  const { rerender } = render(<Editor />);
+
+  // 仅剩一条普通规则时禁止删除
+  expect(screen.getByRole("button", { name: /删除规则/ })).toBeDisabled();
+
+  // 未自定义名称时修改阈值，规则名自动刷新
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  fireEvent.change(screen.getByLabelText("DIF 阈值"), { target: { value: "25" } });
+  expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("25");
+  expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(false);
+
+  // 自定义改名后，再改条件阈值绝不覆盖自定义名
+  fireEvent.change(screen.getByLabelText("规则名称"), { target: { value: "高收益档" } });
+  expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(true);
+  fireEvent.change(screen.getByLabelText("DIF 阈值"), { target: { value: "30" } });
+  expect(saved!.kind === "route" && saved!.rules[0]!.name).toBe("高收益档");
+
+  // 复制规则：完整深拷贝条件和参数到下一行，分配独立 port_id 与唯一名称
+  fireEvent.click(screen.getByRole("button", { name: "复制规则 高收益档" }));
+  expect(saved!.kind === "route" && saved!.rules).toHaveLength(2);
+  if (saved!.kind === "route") {
+    expect(saved!.rules[1]!.port_id).not.toBe("tier-20");
+    expect(saved!.rules[1]!.name).not.toBe("高收益档");
+    expect(saved!.rules[1]!.conditions).toEqual(saved!.rules[0]!.conditions);
+  }
+
+  // 同节点内重名提示
+  fireEvent.change(screen.getByLabelText("规则名称"), { target: { value: "高收益档" } });
+  expect(screen.getByText(/已存在名为「高收益档」/)).toBeInTheDocument();
+
+  // 兜底出口未连接时可隐藏，已连接时开关禁用
+  const toggleOther = screen.getByRole("checkbox", { name: /在画布显示「其他」出口/ });
+  expect(toggleOther).toBeEnabled();
+  fireEvent.click(toggleOther);
+  expect(saved!.kind === "route" && saved!.show_other).toBe(false);
+
+  rerender(<Editor otherConnected />);
+  expect(screen.getByRole("checkbox", { name: /在画布显示「其他」出口/ })).toBeDisabled();
 });

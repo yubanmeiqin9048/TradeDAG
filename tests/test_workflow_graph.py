@@ -335,3 +335,66 @@ def test_sort_term_requires_exactly_one_output(outputs):
     with pytest.raises(Rejected) as caught:
         analyze(graph)
     assert caught.value.problem.node_id == "sort"
+
+
+def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected():
+    """
+    兜底「其他」出口仅在未连接时可隐藏，已连接时拒绝保存。
+    """
+    rule = RouteRule("tier-1", "高收益", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all")
+    hidden_unconnected = Graph(
+        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, RouteNode("route", (rule,), show_other=False))),
+        (Edge("e1", "src", "out", "route", "in", "data"),),
+    )
+    steps = analyze(hidden_unconnected)
+    route_step = next(s for s in steps if s.node.node_id == "route")
+    assert [p.port.port_id for p in route_step.output_ports] == ["tier-1", "other"]
+
+    hidden_connected = Graph(
+        (
+            Node("src", 0, 0, True, SRC),
+            Node("route", 0, 0, True, RouteNode("route", (rule,), show_other=False)),
+            Node("take", 0, 0, True, TakeNode("take", 5)),
+        ),
+        (
+            Edge("e1", "src", "out", "route", "in", "data"),
+            Edge("e2", "route", "other", "take", "in", "data"),
+        ),
+    )
+    with pytest.raises(Rejected) as caught:
+        analyze(hidden_connected)
+    assert (caught.value.problem.node_id, caught.value.problem.field, caught.value.problem.port_id) == (
+        "route",
+        "show_other",
+        "other",
+    )
+
+
+def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
+    """
+    仅切换未连接「其他」出口显隐不影响执行依据；调整规则优先级顺序必须标记入口受影响。
+    """
+    r1 = RouteRule("tier-20", "收益率 >= 20%", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all")
+    r2 = RouteRule("tier-10", "收益率 >= 10%", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all")
+    base_nodes = (
+        Node("trg", 0, 0, True, TRG),
+        Node("src", 0, 0, True, SRC),
+        Node("route", 0, 0, True, RouteNode("route", (r1, r2), show_other=True)),
+    )
+    edges = (
+        Edge("s", "trg", "start", "src", "start", "start"),
+        Edge("d", "src", "out", "route", "in", "data"),
+    )
+    before = Graph(base_nodes, edges)
+    hidden_other = Graph(
+        (base_nodes[0], base_nodes[1], Node("route", 0, 0, True, RouteNode("route", (r1, r2), show_other=False))),
+        edges,
+    )
+    reordered = Graph(
+        (base_nodes[0], base_nodes[1], Node("route", 0, 0, True, RouteNode("route", (r2, r1), show_other=True))),
+        edges,
+    )
+    wf = Workflow("w1", "阶梯策略", "rev-1", True, False, False)
+    assert revision_impact(wf, before, hidden_other, analyze(hidden_other)) == ()
+    impact = revision_impact(wf, before, reordered, analyze(reordered))
+    assert [(i.entry_id, i.change) for i in impact] == [("trg", "updated")]
