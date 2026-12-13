@@ -594,3 +594,78 @@ it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链
   ]);
 });
 
+it("支持同一分流节点的多出口连入同一集合运算（并集/交集/差集）、扇出、嵌套与混合交易资格推导", () => {
+  const formulas = [
+    { formula_id: "ma", name: "MA", text: "值:MA(C,5);", outputs: [{ name: "值", kind: "number" as const }] },
+  ];
+  const rule = (port_id: string, name: string, threshold: number) => ({
+    port_id,
+    name,
+    custom_name: false,
+    condition: {
+      kind: "group" as const,
+      combine: "all" as const,
+      items: [
+        {
+          kind: "formula" as const,
+          use: {
+            formula_id: "ma",
+            outputs: ["值"],
+            parameters: {},
+            inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
+          },
+          comparisons: { 值: { operator: "ge" as const, threshold, upper: null } },
+          combine: "all" as const,
+        },
+      ],
+    },
+  });
+  const baseGraph: Graph = {
+    nodes: [
+      node("trg", defaultConfig("trigger")),
+      node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+      node("r1", {
+        kind: "route",
+        rules: [rule("tier-20", "高档", 20), rule("tier-10", "中档", 10)],
+        show_other: true,
+        show_incomputable: true,
+      }),
+      node("r2", { kind: "route", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false }),
+      node("u", { kind: "set", operation: "union" }),
+      node("inter", { kind: "set", operation: "intersection" }),
+      node("diff", { kind: "set", operation: "difference" }),
+      node("u_mixed", { kind: "set", operation: "union" }),
+      node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
+    ],
+    edges: [
+      edge("trg", "src", "start"),
+      edge("src", "r1"),
+      // 同一 r1 的两个不同出口连到同一并集、同一交集、同一差集（minuend/subtrahend）
+      edge("r1", "u", "data", "tier-20", "in"),
+      edge("r1", "u", "data", "tier-10", "in"),
+      edge("r1", "inter", "data", "tier-20", "in"),
+      edge("r1", "inter", "data", "tier-10", "in"),
+      edge("r1", "diff", "data", "tier-20", "minuend"),
+      edge("r1", "diff", "data", "tier-10", "subtrahend"),
+      // r1.tier-20 扇出到嵌套分流 r2
+      edge("r1", "r2", "data", "tier-20", "in"),
+      // 混合并集（正常 u + 受限 r1.incomputable）允许连到买入节点（运行时复核）
+      edge("u", "u_mixed", "data", "out", "in"),
+      edge("r1", "u_mixed", "data", "incomputable", "in"),
+      edge("u_mixed", "buy", "data", "out", "in"),
+    ],
+  };
+
+  expect(validate(baseGraph, formulas)).toEqual([]);
+  // 同源同目标但不同端口允许继续添加（如 diff.subtrahend 允许多条减数输入，r1.other 可再连入）
+  expect(canConnectPorts(baseGraph, "r1", "other", "diff", "subtrahend", formulas)).toEqual({ ok: true, kind: "data" });
+  // 同一对端口不可重复连线
+  expect(canConnectPorts(baseGraph, "r1", "tier-20", "u", "in", formulas).ok).toBe(false);
+  // 自动布局处理多边不出错且保持严格从左到右拓扑序
+  const laid = autoLayoutGraph(baseGraph);
+  const byId = new Map(laid.nodes.map((n) => [n.node_id, n]));
+  expect(byId.get("u")!.x).toBeGreaterThan(byId.get("r1")!.x);
+  expect(byId.get("diff")!.x).toBeGreaterThan(byId.get("r1")!.x);
+  expect(byId.get("buy")!.x).toBeGreaterThan(byId.get("u_mixed")!.x);
+});
+

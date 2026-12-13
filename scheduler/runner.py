@@ -285,11 +285,14 @@ class Round:
                                 delivery = deliveries_by_port[pid]
                                 self._rank_backed[nid, pid] = node_rank_backed
                                 if isinstance(step.node.config, RouteNode) and pid == ROUTE_INCOMPUTABLE_PORT_ID:
-                                    # 离开「不可计算」出口供下游重新判断时，清除上一跳失败原因以允许下游求值，
-                                    # 同时强制保留 trade_restricted=True，直到独立有效条件得出明确结果才可解除。
-                                    rows[nid, pid] = tuple(
-                                        replace(m, problem=None, evaluations=(), trade_restricted=True)
-                                        for m in delivery.delivered
+                                    # 离开「不可计算」出口供下游重新判断时，仅对本节点新产生的不可计算成员清除原因
+                                    # 并强制保留 trade_restricted=True；上游已未知的成员仍保持未知不得借道放行。
+                                    rows[nid, pid] = (
+                                        tuple(
+                                            replace(m, problem=None, evaluations=(), trade_restricted=True)
+                                            for m in delivery.delivered
+                                        )
+                                        + delivery.skipped
                                     )
                                 else:
                                     rows[nid, pid] = delivery.delivered + delivery.skipped
@@ -439,9 +442,13 @@ class Round:
                 rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
             )
             self._check(e)
-            incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in routed.skipped)
+            incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in routed.incomputable)
             deliveries = tuple(
-                PortDelivery(ROUTE_INCOMPUTABLE_PORT_ID, delivered=incomputable_delivered, skipped=())
+                PortDelivery(
+                    ROUTE_INCOMPUTABLE_PORT_ID,
+                    delivered=incomputable_delivered,
+                    skipped=routed.upstream_skipped,
+                )
                 if ps.port.port_id == ROUTE_INCOMPUTABLE_PORT_ID
                 else PortDelivery(
                     ps.port.port_id,
@@ -476,7 +483,7 @@ class Round:
             skipped = tuple(m for m in fetched if m.problem is not None)
             result = tuple(m for m in fetched if m.problem is None)
         self._check(e)
-        if skipped and not result:
+        if skipped and not result and not isinstance(s.node.config, (SetNode, TakeNode)):
             status = "not_computable"
             problem = skipped[0].problem
         else:
