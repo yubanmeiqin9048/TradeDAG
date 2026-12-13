@@ -2734,6 +2734,34 @@ export interface components {
             edges: components["schemas"]["Edge"][];
         };
         /**
+         * GraphWarning
+         * @description 工作流草稿的非阻断诊断警告；不阻止校验通过或保存，用于定位重复规则、简单区间矛盾与确定遮蔽。
+         */
+        GraphWarning: {
+            /** @description 诊断类型：duplicate 重复规则、contradiction 简单区间矛盾、shadowed 确定遮蔽 */
+            kind: components["schemas"]["RouteDiagnosticKind"];
+            /**
+             * Message
+             * @description 面向编排者的中文说明，明确指出受影响规则与原因
+             */
+            message: string;
+            /**
+             * Node Id
+             * @description 所属条件分流节点标识
+             */
+            node_id: string;
+            /**
+             * Port Id
+             * @description 受影响规则对应的稳定出口身份
+             */
+            port_id: string;
+            /**
+             * Related Port Id
+             * @description 引起重复或遮蔽的先前规则出口身份；区间矛盾时为空
+             */
+            related_port_id?: string | null;
+        };
+        /**
          * InputSpec
          * @description 实际 K 线选择；window 为根数，递推时含显式固定的 W。
          */
@@ -4402,6 +4430,8 @@ export interface components {
             revision_id: string;
             graph: components["schemas"]["Graph-Output"];
         };
+        /** @enum {string} */
+        RouteDiagnosticKind: "duplicate" | "contradiction" | "shadowed";
         /**
          * RouteNode
          * @description 逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
@@ -5264,6 +5294,12 @@ export interface components {
              * @constant
              */
             valid: true;
+            /**
+             * Warnings
+             * @description 非阻断的规则诊断警告（重复规则、简单区间矛盾、同参数同因子确定遮蔽）；不阻止保存
+             * @default []
+             */
+            warnings: components["schemas"]["GraphWarning"][];
         };
         /**
          * Workflow

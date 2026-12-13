@@ -81,6 +81,7 @@ import { nodeSummary } from "@/lib/node-summary";
 import {
   addRouteRule,
   connectedRuleImpact,
+  diagnoseGraph,
   removeRouteRule,
   renameRouteRule,
   reorderRouteRules,
@@ -218,6 +219,8 @@ export function GraphEditor({
   const kindName = (kind: string) => nodeTypes.find((t) => t.kind === kind)?.name ?? kind;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const issues = useMemo(() => validate(graphRef.current, formulaDefinitions), [structure, formulaDefinitions]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const warnings = useMemo(() => diagnoseGraph(graphRef.current), [structure]);
   const problem = (save.error ?? check.error)?.problem;
   const flagged = new Set(
     [
@@ -641,9 +644,14 @@ export function GraphEditor({
   };
 
   const runCheck = async () => {
-    if (await check.run(wf.workflow_id, graph)) {
+    const res = await check.run(wf.workflow_id, graph);
+    if (res) {
       setChecked(structure);
-      toast.success("后端校验通过", `${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线`);
+      const warnCount = res.warnings?.length ?? 0;
+      toast.success(
+        "后端校验通过",
+        `${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线${warnCount > 0 ? ` · ${warnCount} 项规则警告` : ""}`,
+      );
     }
   };
 
@@ -885,6 +893,7 @@ export function GraphEditor({
               后端校验通过
             </span>
           ) : null}
+          {warnings.length > 0 && <Badge tone="warn">{warnings.length} 项警告</Badge>}
           <EntryImpactPopover
             load={structuralDirty && issues.length === 0 ? preview : undefined}
             savedEntries={!dirty ? savedImpact : undefined}

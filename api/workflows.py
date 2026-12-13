@@ -113,8 +113,8 @@ def authorization(service: WorkflowsDep, workflow_id: str, body: Permission) -> 
 
 @router.post("/workflows/{workflow_id}/validate", operation_id="validate_graph")
 def validate_graph(service: WorkflowsDep, workflow_id: str, body: Graph) -> Validation:
-    service.validate(workflow_id, body)
-    return Validation(valid=True)
+    warnings = service.validate(workflow_id, body)
+    return Validation(valid=True, warnings=warnings)
 
 
 @router.post("/workflows/{workflow_id}/revisions", operation_id="save_revision")

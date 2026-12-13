@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.common import PositionKey, Problem, Rejected, Security
-from contracts.data import History, InputSpec, Quote, SourceResult, Stamp
+from contracts.common import PositionKey, Problem, Rejected, Security, Subject
+from contracts.data import Bar, History, InputSpec, Quote, SecurityFacts, SourceResult, Stamp
 from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
@@ -36,7 +36,7 @@ from contracts.workflows import (
     TakeNode,
     TradeRule,
 )
-from scheduler.calculation import Evidence, calculate_route
+from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
 from scheduler.store import WorkflowReferences, dump
 from storage.account_state import resource_revision
 from tests.test_execution import Clock
@@ -2245,3 +2245,463 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
     assert states["take"].status == "blocked"
     assert states["buy"].status == "blocked"
     execution.plan_batch.assert_not_called()
+
+
+def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_unit_and_short_circuit_isolation(
+    workflow_setup,
+):
+    """
+    验证同轮复用与严格隔离：
+    1. 同轮跨规则、跨分流节点与排序节点（含多输出与单输出交集）复用历史、报价、事实、持仓上下文与因子输出；
+    2. 同股不同交易单元（u1 与 u2）各自隔离持仓上下文与公式求值，不串用成本/收益，但共享同证券行情；
+    3. 已缓存因子在短路分支（False AND cached_factor）中仍记为 not_evaluated，不回填实测值；
+    4. 下游节点复用输入时仍保留完整输入依据 Stamp；
+    5. 不同轮次不跨轮复用任何输入或因子结果。
+    """
+    svc, _, _, market, formulas, ledger, _, clock = workflow_setup
+    now = clock.now()
+    sec_a = Security("SH", "600000")
+    p_u1 = PositionKey("u1", sec_a)
+    p_u2 = PositionKey("u2", sec_a)
+
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 10, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(p_u1, 100, 100, 0, Decimal("10.0")),
+        Position(p_u2, 100, 100, 0, Decimal("12.0")),
+    )
+
+    context_calls: list[tuple[PositionKey, Decimal | None, bool]] = []
+
+    def fake_context(tx, p, d, last, *, need_held_days):
+        context_calls.append((p, last, need_held_days))
+        cost = Decimal("10.0") if p == p_u1 else Decimal("12.0")
+        return PositionContext(p, cost, d, 10 if p == p_u1 else 2, last)
+
+    ledger.context.side_effect = fake_context
+
+    history_calls: list[tuple[Security, InputSpec]] = []
+
+    def fake_history(sec, spec, as_of, deadline):
+        history_calls.append((sec, spec))
+        return History(
+            sec,
+            spec,
+            Stamp(f"h-{len(history_calls)}-{sec.code}", now, None, now.date(), "测试历史"),
+            (
+                Bar(
+                    now, now, True, Decimal(10), Decimal(11), Decimal(9), Decimal("10.5"), Decimal(1000), Decimal(10500)
+                ),
+            ),
+        )
+
+    market.history.side_effect = fake_history
+
+    quote_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+
+    def fake_quote_many(secs, deadline, *, fields):
+        quote_calls.append((tuple(secs), tuple(fields)))
+        call_no = len(quote_calls)
+        return {
+            sec: Quote(
+                sec,
+                Stamp(f"q-{call_no}-{sec.code}", now, None, now.date(), "测试报价"),
+                Decimal("12.5"),
+                Decimal("12.0"),
+                None,
+                None,
+                None,
+                None,
+                (),
+                (),
+                None,
+                high=Decimal("12.8"),
+                low=Decimal("11.9"),
+                volume_shares=Decimal(1000),
+                amount=Decimal(12500),
+                problems=(),
+            )
+            for sec in secs
+        }
+
+    market.quote_many.side_effect = fake_quote_many
+
+    facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+
+    def fake_facts_many(secs, deadline, *, fields):
+        facts_calls.append((tuple(secs), tuple(fields)))
+        call_no = len(facts_calls)
+        return {
+            sec: SecurityFacts(
+                sec,
+                Stamp(f"f-{call_no}-{sec.code}", now, None, now.date(), "测试事实"),
+                name="测试股",
+                ordinary_a_share=True,
+                st=False,
+                suspended=False,
+            )
+            for sec in secs
+        }
+
+    market.facts_many.side_effect = fake_facts_many
+
+    snap_counter = 0
+
+    def unique_snap(tx, r, u):
+        nonlocal snap_counter
+        snap_counter += 1
+        return FormulaSnapshot(
+            f"{r}-{snap_counter}", r, Definition(u.formula_id, "值", "out:1;", (), (Output("out", "number"),)), u
+        )
+
+    formulas.snapshot.side_effect = unique_snap
+
+    def fake_deps(definition, use):
+        if use.formula_id == "f_combo":
+            return Dependencies(("close",), ("last",), (), 1, ("is_st",))
+        if use.formula_id == "f_pos":
+            return Dependencies((), ("last",), ("return_pct", "held_days"), 0, ())
+        return Dependencies((), (), (), 0, ())
+
+    formulas.dependencies.side_effect = fake_deps
+
+    eval_calls: list[tuple[str, tuple[str, ...], Subject, float | None]] = []
+
+    def fake_evaluate(snap, inputs):
+        n_param = snap.use.parameters.get("N")
+        eval_calls.append((snap.use.formula_id, snap.use.outputs, inputs.subject, n_param))
+        if snap.use.formula_id == "f_combo":
+            base = 20.0 if n_param == 5.0 else 50.0
+            all_vals = {"ma": base, "sig": 1.0}
+            return {k: all_vals[k] for k in snap.use.outputs}
+        if snap.use.formula_id == "f_pos":
+            assert inputs.position is not None and inputs.current is not None and inputs.current.last is not None
+            ret = float((inputs.current.last - inputs.position.cost_price) / inputs.position.cost_price * 100)
+            return {"ret": ret}
+        raise AssertionError(f"unexpected formula {snap.use.formula_id}")
+
+    formulas.evaluate.side_effect = fake_evaluate
+
+    spec10 = InputSpec("day", "none", False, 10)
+    combo_multi = FormulaUse("f_combo", ("ma", "sig"), {"N": 5.0}, spec10)
+    combo_single = FormulaUse("f_combo", ("ma",), {"N": 5.0}, spec10)
+    pos_use = FormulaUse("f_pos", ("ret",), {}, InputSpec("day", "none", False, 1))
+
+    # r1：
+    # - 规则1 要求 ma >= 100（实测 20 -> 明确不满足，但已把 ma 写入同轮缓存）
+    # - 规则2 要求 ma >= 10 AND ret >= 15%（u1 收益 25% 命中；u2 收益 4.17% 不命中）
+    # - 规则3 要求 1 > 2 AND ma >= 0（常量首项为否立即短路；u2 的第二项虽已缓存，但必须记为 not_evaluated 且无 measurement）
+    r1 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1_high",
+                "高阈值",
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(
+                            combo_multi,
+                            {
+                                "ma": Comparison("ge", ConstantOperand(100.0)),
+                                "sig": Comparison("eq", ConstantOperand(1.0)),
+                            },
+                            "all",
+                        ),
+                    ),
+                ),
+            ),
+            RouteRule(
+                "r1_mid",
+                "中档收益",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(10.0))),
+                        CompareCondition(FormulaOperand(pos_use, "ret"), Comparison("ge", ConstantOperand(15.0))),
+                    ),
+                ),
+            ),
+            RouteRule(
+                "r1_short",
+                "短路验证",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(ConstantOperand(1.0), Comparison("gt", ConstantOperand(2.0))),
+                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(0.0))),
+                    ),
+                ),
+            ),
+        ),
+    )
+    # r2：复核同一因子 ma 与同一持仓因子 ret
+    r2 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r2_ok",
+                "二阶段复核",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(15.0))),
+                        CompareCondition(FormulaOperand(pos_use, "ret"), Comparison("ge", ConstantOperand(20.0))),
+                    ),
+                ),
+            ),
+        ),
+    )
+    # sort：按同一因子 combo_single.ma 排序
+    sort_node = SortNode("sort", "single", (SortTerm(combo_single, "descending", 1.0),))
+
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1", "u2"))),
+            _n("r1", r1),
+            _n("r2", r2),
+            _n("sort", sort_node),
+        ),
+        (
+            Edge("e1", "pos", "out", "r1", "in", "data"),
+            Edge("e2", "r1", "r1_mid", "r2", "in", "data"),
+            Edge("e3", "r2", "r2_ok", "sort", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+
+    # 第一轮：验证跨规则、跨分流节点与排序节点完全复用输入与因子值
+    run1 = svc.trigger(wid, "entry", rev, "reuse-run-1")
+    assert _finished(svc, run1.run_id).status == "succeeded"
+
+    # 1. 行情、历史、事实各仅请求 1 次（跨 u1/u2、跨规则、跨 r1/r2/sort）
+    assert len(history_calls) == 1
+    assert len(quote_calls) == 1
+    assert len(facts_calls) == 1
+    # 2. 持仓上下文按交易单元严格隔离：u1 与 u2 各读 1 次，r2 复用 u1 的上下文不再重读
+    assert [p for p, _, _ in context_calls] == [p_u1, p_u2]
+    # 3. 因子求值：f_combo(ma) 对 p_u1 与 p_u2 各算 1 次，r1_mid / r2 / sort 全部命中缓存；
+    #    f_pos(ret) 对 p_u1 与 p_u2 各算 1 次，r2 复用 p_u1 不再重算；
+    #    r1_high 中 ma>=100 已短路，sig 不会被多余计算。
+    assert eval_calls == [
+        ("f_combo", ("ma",), p_u1, 5.0),
+        ("f_combo", ("ma",), p_u2, 5.0),
+        ("f_pos", ("ret",), p_u1, None),
+        ("f_pos", ("ret",), p_u2, None),
+    ]
+
+    # 4. 归属与短路记录正确：u1 命中 r1_mid -> r2_ok -> sort；u2 落入 r1.other，且 r1_short 的第二项记为 not_evaluated 不回填缓存值
+    assert [m.subject for m in svc.port_members(run1.run_id, "r1", "r1_mid").items] == [p_u1]
+    assert [m.subject for m in svc.port_members(run1.run_id, "r2", "r2_ok").items] == [p_u1]
+    assert [m.subject for m in svc.port_members(run1.run_id, "sort", "out").items] == [p_u1]
+    other_members = svc.port_members(run1.run_id, "r1", "other").items
+    assert [m.subject for m in other_members] == [p_u2]
+    short_rule_eval = other_members[0].evaluations[2]
+    assert short_rule_eval.port_id == "r1_short"
+    assert short_rule_eval.status == "not_matched"
+    assert short_rule_eval.condition.items[0].status == "not_matched"
+    assert short_rule_eval.condition.items[1].status == "not_evaluated"
+    assert short_rule_eval.condition.items[1].measurement is None
+
+    # 5. 下游 r2 与 sort 复用缓存输入时，仍保留对应采集依据 Stamp
+    results_by_node = {r.node_id: r for r in svc.results(run1.run_id).items}
+    r1_stamps = {s.input_id for s in results_by_node["r1"].inputs}
+    r2_stamps = {s.input_id for s in results_by_node["r2"].inputs}
+    sort_stamps = {s.input_id for s in results_by_node["sort"].inputs}
+    assert "h-1-600000" in r1_stamps and "h-1-600000" in r2_stamps and "h-1-600000" in sort_stamps
+    assert "q-1-600000" in r1_stamps and "q-1-600000" in r2_stamps and "q-1-600000" in sort_stamps
+    assert "f-1-600000" in r1_stamps and "f-1-600000" in r2_stamps and "f-1-600000" in sort_stamps
+
+    # 第二轮：绝不跨轮复用（历史、报价、事实、持仓上下文、公式求值均重新执行）
+    run2 = svc.trigger(wid, "entry", rev, "reuse-run-2")
+    assert _finished(svc, run2.run_id).status == "succeeded"
+    assert len(history_calls) == 2
+    assert len(quote_calls) == 2
+    assert len(facts_calls) == 2
+    assert len(context_calls) == 4
+    assert len(eval_calls) == 8
+
+
+def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identical_results(workflow_setup):
+    """
+    验证同轮缓存对不同参数、不同输入规范与不同数据证据严格隔离，且开启复用与不复用时归属和输出完全一致。
+    """
+    svc, _, sources, market, formulas, _, _, clock = workflow_setup
+    now = clock.now()
+    s1 = Security("SH", "600000")
+    s2 = Security("SZ", "000001")
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s1, s2), now, snapshot_id="src-snap"
+    )
+
+    history_calls: list[tuple[Security, InputSpec]] = []
+
+    def fake_history(sec, spec, as_of, deadline):
+        history_calls.append((sec, spec))
+        return History(
+            sec,
+            spec,
+            Stamp(f"h-{spec.window}-{sec.code}-{len(history_calls)}", now, None, now.date(), "测试历史"),
+            (Bar(now, now, True, Decimal(10), Decimal(11), Decimal(9), Decimal(10), Decimal(100), Decimal(1000)),),
+        )
+
+    market.history.side_effect = fake_history
+    snap_counter = 0
+
+    def unique_snap(tx, r, u):
+        nonlocal snap_counter
+        snap_counter += 1
+        return FormulaSnapshot(
+            f"{r}-{snap_counter}", r, Definition(u.formula_id, "值", "out:1;", (), (Output("out", "number"),)), u
+        )
+
+    formulas.snapshot.side_effect = unique_snap
+    formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
+
+    eval_calls: list[tuple[float, int, Subject]] = []
+
+    def fake_evaluate(snap, inputs):
+        n_param = float(snap.use.parameters["N"])
+        window = snap.use.inputs.window
+        eval_calls.append((n_param, window, inputs.subject))
+        # s1: N=5 w=10 -> 15, N=20 w=10 -> 25, N=5 w=20 -> 35
+        # s2: 对应均减 10
+        offset = 0.0 if inputs.subject == s1 else -10.0
+        return {"ma": n_param + window + offset}
+
+    formulas.evaluate.side_effect = fake_evaluate
+
+    spec10 = InputSpec("day", "none", False, 10)
+    spec20 = InputSpec("day", "none", False, 20)
+    use_n5_w10 = FormulaUse("ma", ("ma",), {"N": 5.0}, spec10)
+    use_n20_w10 = FormulaUse("ma", ("ma",), {"N": 20.0}, spec10)
+    use_n5_w20 = FormulaUse("ma", ("ma",), {"N": 5.0}, spec20)
+
+    r1 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r_hit",
+                "组合阈值",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(FormulaOperand(use_n5_w10, "ma"), Comparison("ge", ConstantOperand(10.0))),
+                        CompareCondition(FormulaOperand(use_n20_w10, "ma"), Comparison("ge", ConstantOperand(25.0))),
+                        CompareCondition(FormulaOperand(use_n5_w20, "ma"), Comparison("ge", ConstantOperand(20.0))),
+                    ),
+                ),
+            ),
+        ),
+    )
+    graph = Graph(
+        (_n("src", SourceNode("source", "niulai", "s")), _n("r1", r1)),
+        (Edge("e1", "src", "out", "r1", "in", "data"),),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "isolation-params-specs")
+    assert _finished(svc, run.run_id).status == "succeeded"
+
+    # s1 全部满足入 r_hit；s2 第一项 5+10-10=5 < 10 短路入 other
+    assert [m.subject for m in svc.port_members(run.run_id, "r1", "r_hit").items] == [s1]
+    assert [m.subject for m in svc.port_members(run.run_id, "r1", "other").items] == [s2]
+    # 历史按 (sec, spec) 隔离：spec10 对 s1/s2 各 1 次，spec20 仅对未短路的 s1 请求 1 次（共 3 次）
+    assert history_calls == [(s1, spec10), (s2, spec10), (s1, spec20)]
+    # 因子按 (params, spec) 隔离：use_n5_w10 与 use_n20_w10 共享 spec10 历史但各自求值，use_n5_w20 独立求值
+    assert eval_calls == [
+        (5.0, 10, s1),
+        (5.0, 10, s2),
+        (20.0, 10, s1),
+        (5.0, 20, s1),
+    ]
+
+    # 额外直接验证：不同数据依据（不同 history input_id）即使传入同一缓存也绝不串用
+    snap = FormulaSnapshot(
+        "snap-1", "run-x", Definition("ma", "均线", "ma:1;", (), (Output("ma", "number"),)), use_n5_w10
+    )
+    rows = (Member(s1, (), {}, (), None, None, None, None),)
+    cfg = _route_config(CompareCondition(FormulaOperand(use_n5_w10, "ma"), Comparison("ge", ConstantOperand(15.0))))
+    calls_direct = 0
+
+    def direct_eval(sn, inp):
+        nonlocal calls_direct
+        calls_direct += 1
+        assert inp.history is not None
+        return {"ma": 20.0 if inp.history.stamp.input_id == "h-v1" else 5.0}
+
+    svc_mock = Mock()
+    svc_mock.clock = clock
+    svc_mock.formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
+    svc_mock.formulas.evaluate.side_effect = direct_eval
+    svc_mock.market.cached_name.return_value = None
+    svc_mock.market.history.side_effect = [
+        History(s1, spec10, Stamp("h-v1", now, None, now.date(), "v1"), ()),
+        History(s1, spec10, Stamp("h-v2", now, None, now.date(), "v2"), ()),
+    ]
+    shared_values: dict[tuple, float | bool] = {}
+    out1 = calculate_route(
+        svc_mock,
+        "r1",
+        cfg,
+        rows,
+        {dump(use_n5_w10): snap},
+        shared_values,
+        Evidence(now + timedelta(seconds=60)),
+        60,
+        lambda: None,
+    )
+    out2 = calculate_route(
+        svc_mock,
+        "r2",
+        cfg,
+        rows,
+        {dump(use_n5_w10): snap},
+        shared_values,
+        Evidence(now + timedelta(seconds=60)),
+        60,
+        lambda: None,
+    )
+    assert calls_direct == 2
+    assert [m.subject for m in out1.by_port["rule-1"]] == [s1]
+    assert [m.subject for m in out2.by_port["other"]] == [s1]
+
+    # 验证同一数据依据下，开启同轮 RoundCache 复用与完全不复用时的分流归属、实测记录与排序结果 100% 一致
+    def run_pipeline(shared: bool):
+        m_svc = Mock()
+        m_svc.clock = clock
+        m_svc.formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
+        m_svc.formulas.evaluate.side_effect = lambda sn, inp: {"ma": 22.0 if inp.subject == s1 else 8.0}
+        m_svc.market.cached_name.return_value = None
+        m_svc.market.history.side_effect = lambda sec, sp, as_of, dl: History(
+            sec, sp, Stamp(f"same-h-{sec.code}", now, None, now.date(), "v"), ()
+        )
+        init_rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in (s1, s2))
+        snaps = {dump(use_n5_w10): snap}
+        rc = RoundCache() if shared else None
+        ev1 = Evidence(now + timedelta(seconds=60))
+        res_r1 = calculate_route(
+            m_svc, "r1", cfg, init_rows, snaps, rc if rc is not None else RoundCache(), ev1, 60, lambda: None
+        )
+        ev2 = Evidence(now + timedelta(seconds=60))
+        sort_cfg = SortNode("sort", "single", (SortTerm(use_n5_w10, "descending", 1.0),))
+        res_sort = calculate(
+            m_svc,
+            "sort",
+            sort_cfg,
+            res_r1.by_port["rule-1"],
+            snaps,
+            rc if rc is not None else RoundCache(),
+            ev2,
+            60,
+            lambda: None,
+        )
+        return res_r1, res_sort, m_svc.market.history.call_count, m_svc.formulas.evaluate.call_count
+
+    r1_cached, sort_cached, h_cached, e_cached = run_pipeline(shared=True)
+    r1_fresh, sort_fresh, h_fresh, e_fresh = run_pipeline(shared=False)
+    assert r1_cached == r1_fresh
+    assert sort_cached == sort_fresh
+    assert (h_cached, e_cached) == (2, 2)
+    assert (h_fresh, e_fresh) == (3, 3)
