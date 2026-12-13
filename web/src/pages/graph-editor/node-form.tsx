@@ -70,7 +70,8 @@ export interface Catalog {
 }
 
 type Of<K extends NodeConfig["kind"]> = Extract<NodeConfig, { kind: K }>;
-type Cond = Of<"filter">["conditions"][number];
+type RouteRuleCfg = Of<"route">["rules"][number];
+type Cond = RouteRuleCfg["conditions"][number];
 type Pricing = TradeRule["pricing"];
 type Mode = Pricing["mode"];
 
@@ -855,9 +856,9 @@ export function NodeForm({
         </Section>
       );
     }
-    case "filter":
+    case "route":
       return (
-        <FilterForm c={c} onChange={onChange} formulas={catalog.formulas} />
+        <RouteForm c={c} onChange={onChange} formulas={catalog.formulas} />
       );
     case "set": {
       const minuends = inputs.filter((i) => i.targetPortId === "minuend");
@@ -983,41 +984,59 @@ export function NodeForm({
   }
 }
 
-function FilterForm({
+function RouteForm({
   c,
   onChange,
   formulas,
 }: {
-  c: Of<"filter">;
+  c: Of<"route">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
 }) {
-  const put = (i: number, cond: Cond) =>
+  const rule = c.rules[0];
+  const updateRule = (idx: number, next: RouteRuleCfg) =>
     onChange({
       ...c,
-      conditions: c.conditions.map((x, j) => (j === i ? cond : x)),
+      rules: c.rules.map((r, i) => (i === idx ? next : r)),
     });
   const [open, setOpen] = useState<number | null>(null);
+  if (!rule) {
+    return <Empty>尚无分流规则</Empty>;
+  }
+  const put = (i: number, cond: Cond) =>
+    updateRule(0, {
+      ...rule,
+      conditions: rule.conditions.map((x, j) => (j === i ? cond : x)),
+    });
   return (
     <>
-      {c.conditions.length > 1 && (
-        <Section title="组合逻辑" aside={`${c.conditions.length} 个条件`}>
+      <Section title="规则出口" aside={rule.port_id}>
+        <Field label="出口名称" hint="连接此出口接收明确满足条件的成员；仅连接此出口即等价于筛选">
+          <Input
+            aria-label="规则名称"
+            value={rule.name}
+            onChange={(e) => updateRule(0, { ...rule, name: e.target.value, custom_name: true })}
+          />
+        </Field>
+      </Section>
+      {rule.conditions.length > 1 && (
+        <Section title="组合逻辑" aside={`${rule.conditions.length} 个条件`}>
           <Field label="条件之间">
             <Segmented
               label="条件组合"
-              value={c.combine}
+              value={rule.combine}
               options={[
                 ["all", "全部满足（且）"],
                 ["any", "任一满足（或）"],
               ]}
-              onChange={(v) => onChange({ ...c, combine: v })}
+              onChange={(v) => updateRule(0, { ...rule, combine: v })}
             />
           </Field>
         </Section>
       )}
-      {!c.conditions.length && <Empty>尚无筛选条件，点击下方按钮添加</Empty>}
+      {!rule.conditions.length && <Empty>尚无分流条件，点击下方按钮添加</Empty>}
       <div className="flex flex-col gap-2">
-        {c.conditions.map((cond, i) => {
+        {rule.conditions.map((cond, i) => {
           const source = cond.kind === "scalar" ? cond.value : "formula";
           return (
             <Item
@@ -1030,9 +1049,9 @@ function FilterForm({
               removeLabel="删除条件"
               onRemove={() => {
                 setOpen(shiftOpen(open, i));
-                onChange({
-                  ...c,
-                  conditions: c.conditions.filter((_, j) => j !== i),
+                updateRule(0, {
+                  ...rule,
+                  conditions: rule.conditions.filter((_, j) => j !== i),
                 });
               }}
             >
@@ -1134,15 +1153,20 @@ function FilterForm({
       </div>
       <AddButton
         onClick={() => {
-          setOpen(c.conditions.length);
-          onChange({
-            ...c,
-            conditions: [...c.conditions, emptyCondition()],
+          setOpen(rule.conditions.length);
+          updateRule(0, {
+            ...rule,
+            conditions: [...rule.conditions, emptyCondition()],
           });
         }}
       >
         添加条件
       </AddButton>
+      <Section title="固定兜底出口" aside="其他">
+        <p className="text-2xs text-muted-foreground">
+          明确不满足规则的成员进入「其他」出口；命中未连接出口仍停止匹配，缺值或不可计算成员单独记录原因，不进入交易路径。
+        </p>
+      </Section>
     </>
   );
 }

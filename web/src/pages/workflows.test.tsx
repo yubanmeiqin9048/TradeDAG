@@ -74,19 +74,26 @@ const FILTER_NODE: GraphNode = {
   y: 0,
   enabled: true,
   config: {
-    kind: "filter",
-    combine: "all",
-    conditions: [
+    kind: "route",
+    rules: [
       {
-        kind: "formula",
+        port_id: "rule-1",
+        name: "满足",
         combine: "all",
-        use: {
-          formula_id: "f1",
-          outputs: ["涨幅"],
-          parameters: { N: 5 },
-          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
-        },
-        comparisons: { 涨幅: { operator: "gt", threshold: 3, upper: null } },
+        custom_name: false,
+        conditions: [
+          {
+            kind: "formula",
+            combine: "all",
+            use: {
+              formula_id: "f1",
+              outputs: ["涨幅"],
+              parameters: { N: 5 },
+              inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+            },
+            comparisons: { 涨幅: { operator: "gt", threshold: 3, upper: null } },
+          },
+        ],
       },
     ],
   },
@@ -180,7 +187,7 @@ function historyPage() {
   ]);
   vi.spyOn(api, "runResults").mockImplementation(async id => page([{
     run_id: id, result_id: id + "-result", node_id: "shared", status: "succeeded",
-    total: id === old.run_id ? 3 : 7, rejected_total: 0, skipped_total: 0,
+    total: id === old.run_id ? 3 : 7, skipped_total: 0,
     deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
     ports: [{
       result_id: id + "-result", run_id: id, node_id: "shared", port_id: "out", status: "succeeded",
@@ -383,19 +390,19 @@ it("事件连接可用且轮次仍在运行时刷新已完成的分支", async (
   try {
     const result: NodeResult = {
       result_id: "part", node_id: FILTER_NODE.node_id, run_id: RUN.run_id, status: "waiting",
-      total: 0, rejected_total: 0, skipped_total: 0, deadline: RUN.deadline,
+      total: 0, skipped_total: 0, deadline: RUN.deadline,
       inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
-      ports: [{
-        result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "out",
-        status: "waiting", total: 0, skipped_total: 0,
-      }],
+      ports: [
+        { result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "waiting", total: 0, skipped_total: 0 },
+        { result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "waiting", total: 0, skipped_total: 0 },
+      ],
     };
     const load = vi.spyOn(api, "runResults").mockImplementation(async () => ({
       items: [{...result}], total: 1, refreshed_at: NOW,
     }));
     render(<LiveProvider source={fakeEventSource}>
       <RunDetail run={{...RUN, status: "running", ended_at: null}} graph={{nodes: [FILTER_NODE], edges: []}}
-        kindName={() => "筛选"} catalog={CATALOG} />
+        kindName={() => "条件分流"} catalog={CATALOG} />
     </LiveProvider>);
     await act(async () => FakeEventSource.instances.at(-1)!.emit("open"));
     result.status = "succeeded";
@@ -405,7 +412,7 @@ it("事件连接可用且轮次仍在运行时刷新已完成的分支", async (
     expect(load).toHaveBeenCalledTimes(previous);
     await act(async () => FakeEventSource.instances.at(-1)!.emit("change", '["runs"]'));
     expect(load.mock.calls.length).toBeGreaterThan(previous);
-    expect(screen.getByRole("region", { name: "轮次原修订画布" })).toHaveTextContent("通过 3");
+    expect(screen.getByRole("region", { name: "轮次原修订画布" })).toHaveTextContent("已分流 3");
   } finally {
     vi.useRealTimers();
   }
@@ -418,18 +425,17 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
       run_id: RUN.run_id,
       node_id: FILTER_NODE.node_id,
       status: "succeeded",
-      total: 1,
-      rejected_total: 1,
+      total: 2,
       skipped_total: 0,
       deadline: RUN.deadline,
       inputs: [],
       snapshot_ids: [SNAP.snapshot_id],
       problem: null,
       submission_problem: null,
-      ports: [{
-        result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "out",
-        status: "succeeded", total: 1, skipped_total: 0,
-      }],
+      ports: [
+        { result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 1, skipped_total: 0 },
+        { result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 1, skipped_total: 0 },
+      ],
     },
     {
       result_id: "res-sort",
@@ -437,7 +443,6 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
       node_id: SORT_NODE.node_id,
       status: "succeeded",
       total: 1,
-      rejected_total: 0,
       skipped_total: 0,
       deadline: RUN.deadline,
       inputs: [],
@@ -484,6 +489,11 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
     total: results.length,
     refreshed_at: NOW,
   });
+  vi.spyOn(api, "portMembers").mockResolvedValue({
+    items: filterMembers,
+    total: 1,
+    refreshed_at: NOW,
+  });
   vi.spyOn(api, "members").mockImplementation(async (rid) => ({
     items: rid === "res-filter" ? filterMembers : sortMembers,
     total: 1,
@@ -495,7 +505,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
     <RunDetail
       run={RUN}
       graph={{ nodes: [FILTER_NODE, SORT_NODE], edges: [] }}
-      kindName={(k) => ({ filter: "筛选", sort: "排序" }[k] ?? k)}
+      kindName={(k) => ({ route: "条件分流", sort: "排序" }[k] ?? k)}
       catalog={CATALOG}
     />,
   );
@@ -503,7 +513,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   // 底部汇总表默认折叠；从底栏管线横条点选节点直接打开右侧抽屉，并在抽屉内一步切换相邻节点。
   expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  fireEvent.click(pipeline.getByRole("button", { name: /筛选通过 1/ }));
+  fireEvent.click(pipeline.getByRole("button", { name: /条件分流 2/ }));
 
   const drawerEl = await screen.findByRole("dialog");
   // 抽屉打开时聚焦容器本身，不应自动聚焦左上角带 Tip 的步骤按钮而弹出气泡提示。
@@ -512,14 +522,14 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   const drawer = within(drawerEl);
   expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
   expect(drawer.getByText("（SH600000）")).toBeInTheDocument();
-  expect(drawer.getByText("筛选条件（全部满足）")).toBeInTheDocument();
-  expect(drawer.getByText("1. 涨幅(5) > 3")).toBeInTheDocument();
-  expect(drawer.getByRole("tab", { name: "通过 1" })).toBeInTheDocument();
-  expect(drawer.getByRole("tab", { name: "未通过 1" })).toBeInTheDocument();
+  expect(drawer.getByText("条件分流规则")).toBeInTheDocument();
+  expect(drawer.getByText("1. 满足：涨幅(5) > 3")).toBeInTheDocument();
+  expect(drawer.getByRole("tab", { name: /满足.*1/ })).toBeInTheDocument();
+  expect(drawer.getByRole("tab", { name: /其他.*1/ })).toBeInTheDocument();
   expect(drawer.getByRole("tab", { name: "不可计算 0" })).toBeInTheDocument();
   expect(drawer.getByText("条件（全部）")).toBeInTheDocument();
 
-  // 在抽屉内切换到下一节点（排序）：展示排序规则（加权）、名次与综合分列、方向与权重提示，不出现“未通过”切页
+  // 在抽屉内切换到下一节点（排序）：展示排序规则（加权）、名次与综合分列、方向与权重提示
   fireEvent.click(drawer.getByRole("button", { name: "下一节点" }));
   expect(await drawer.findByText("排序规则（加权）")).toBeInTheDocument();
   expect(drawer.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
@@ -532,15 +542,15 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
 it("历史公式快照读取失败时保留原始原因及成员数值", async () => {
   const result: NodeResult = {
     result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, status: "succeeded",
-    total: 1, rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [],
+    total: 1, skipped_total: 0, deadline: RUN.deadline, inputs: [],
     snapshot_ids: [SNAP.snapshot_id], problem: null, submission_problem: null,
-    ports: [{
-      result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "out",
-      status: "succeeded", total: 1, skipped_total: 0,
-    }],
+    ports: [
+      { result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 1, skipped_total: 0 },
+      { result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 0, skipped_total: 0 },
+    ],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
-  vi.spyOn(api, "members").mockResolvedValue({ items: [{
+  vi.spyOn(api, "portMembers").mockResolvedValue({ items: [{
     subject: { market: "SZ", code: "000001" }, name: "平安银行", source_ids: [], conditions: [true],
     outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
   }], total: 1, refreshed_at: NOW });
@@ -550,18 +560,18 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
   fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
   expect(await screen.findByText(/快照读取失败/)).toBeInTheDocument();
   expect(screen.getByText("6.8")).toBeInTheDocument();
-  expect(screen.queryByText("1. 涨幅(5) > 3")).not.toBeInTheDocument();
+  expect(screen.queryByText("1. 满足：涨幅(5) > 3")).not.toBeInTheDocument();
 });
 
-it("翻页读取所选节点的成员，切换结果类别从第一页开始", async () => {
+it("翻页读取所选节点的成员，切换出口或结果类别从第一页开始", async () => {
   const result: NodeResult = {
     result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, status: "succeeded",
-    total: 101, rejected_total: 1, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [],
+    total: 102, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [],
     problem: null, submission_problem: null,
-    ports: [{
-      result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "out",
-      status: "succeeded", total: 101, skipped_total: 0,
-    }],
+    ports: [
+      { result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 101, skipped_total: 0 },
+      { result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 1, skipped_total: 0 },
+    ],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
@@ -569,8 +579,8 @@ it("翻页读取所选节点的成员，切换结果类别从第一页开始", a
     conditions: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
-  vi.spyOn(api, "members").mockImplementation(async (_, kind, { offset = 0, limit = 100 }) => {
-    const items = kind === "members" ? members : [stock(202)];
+  vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100 }) => {
+    const items = portId === "rule-1" ? members : [stock(202)];
     return { items: items.slice(offset, offset + limit), total: items.length, refreshed_at: NOW };
   });
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
@@ -580,7 +590,7 @@ it("翻页读取所选节点的成员，切换结果类别从第一页开始", a
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
   expect(await screen.findByText("成员101")).toBeInTheDocument();
   expect(screen.queryByText("成员1")).not.toBeInTheDocument();
-  activateRadixTab(screen.getByRole("tab", { name: "未通过 1" }));
+  activateRadixTab(screen.getByRole("tab", { name: /其他.*1/ }));
   expect(await screen.findByText("成员202")).toBeInTheDocument();
   expect(screen.queryByText("成员101")).not.toBeInTheDocument();
 });
@@ -603,7 +613,7 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
   vi.spyOn(api, "runResults").mockResolvedValue({
     items: [{
       result_id: "source-result", run_id: run.run_id, node_id: node.node_id, status: "timed_out",
-      total: 0, rejected_total: 0, skipped_total: 0, deadline: NOW, inputs: [], snapshot_ids: [], submission_problem: null,
+      total: 0, skipped_total: 0, deadline: NOW, inputs: [], snapshot_ids: [], submission_problem: null,
       ports: [{
         result_id: "source-result", run_id: run.run_id, node_id: node.node_id, port_id: "out",
         status: "timed_out", total: 0, skipped_total: 0,
@@ -628,7 +638,7 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
   vi.spyOn(api, "runResults").mockResolvedValue({
     items: [{
       result_id: "res-buy", run_id: RUN.run_id, node_id: node.node_id, status: "succeeded", total: 1,
-      rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
+      skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
       ports: [],
       submission_problem: {
         entry_id: RUN.entry_id, current_run_id: null, code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
@@ -661,7 +671,6 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
     node_id,
     status: "succeeded",
     total: node_id === "sell" ? 2 : 1,
-    rejected_total: 0,
     skipped_total: 0,
     deadline: RUN.deadline,
     inputs: [],
@@ -926,7 +935,6 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
         node_id: FILTER_NODE.node_id,
         status: "succeeded",
         total: 1,
-        rejected_total: 0,
         skipped_total: 0,
         deadline: RUN.deadline,
         inputs: [],
@@ -934,7 +942,7 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
         problem: null,
         submission_problem: null,
         ports: [{
-          result_id: "res-drawer", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "out",
+          result_id: "res-drawer", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1",
           status: "succeeded", total: 1, skipped_total: 0,
         }],
       },
@@ -966,15 +974,15 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
     <RunDetail
       run={{ ...RUN, node_ids: [FILTER_NODE.node_id] }}
       graph={{ nodes: [FILTER_NODE], edges: [] }}
-      kindName={(k) => ({ filter: "筛选" }[k] ?? k)}
+      kindName={(k) => ({ route: "条件分流" }[k] ?? k)}
       catalog={CATALOG}
     />,
   );
 
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  fireEvent.click(pipeline.getByRole("button", { name: /筛选通过 1/ }));
+  fireEvent.click(pipeline.getByRole("button", { name: /条件分流 1/ }));
   const drawer = await screen.findByRole("dialog");
-  expect(within(drawer).getByText("筛选 · 成员明细")).toBeInTheDocument();
+  expect(within(drawer).getByText("条件分流 · 成员明细")).toBeInTheDocument();
   expect(await within(drawer).findByText("贵州茅台")).toBeInTheDocument();
   fireEvent.click(within(drawer).getByRole("button", { name: "关闭抽屉" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -997,7 +1005,6 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
     node_id: n.node_id,
     status: n.node_id === "n-filter-pending" ? "waiting" : "succeeded",
     total: counts[idx],
-    rejected_total: 0,
     skipped_total: 0,
     deadline: RUN.deadline,
     inputs: [],
@@ -1050,12 +1057,12 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
     <RunDetail
       run={{ ...RUN, node_ids: nodes.map((n) => n.node_id) }}
       graph={{ nodes, edges: [] }}
-      kindName={(k) => ({ source: "选股来源", filter: "筛选", sort: "排序", take: "截取", buy: "买入" }[k] ?? k)}
+      kindName={(k) => ({ source: "选股来源", route: "条件分流", sort: "排序", take: "截取", buy: "买入" }[k] ?? k)}
       catalog={CATALOG}
     />,
   );
 
-  const expectedLabels = ["候选 8", "筛选通过 8", "已排序 8", "保留 2", "筛选通过 2", "买入意图 2", "筛选 —"];
+  const expectedLabels = ["候选 8", "条件分流 8", "已排序 8", "保留 2", "条件分流 2", "买入意图 2", "条件分流 —"];
   const stepText = (btn: HTMLElement) => Array.from(btn.querySelectorAll("span"), (el) => el.textContent).join(" ");
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(expectedLabels);
@@ -1087,7 +1094,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
   ];
   const edges = [
     { edge_id: "e1", kind: "data" as const, source_node_id: "n-source", source_port_id: "out", target_node_id: "n-main-flt", target_port_id: "in" },
-    { edge_id: "e2", kind: "data" as const, source_node_id: "n-main-flt", source_port_id: "out", target_node_id: "n-buy", target_port_id: "in" },
+    { edge_id: "e2", kind: "data" as const, source_node_id: "n-main-flt", source_port_id: "rule-1", target_node_id: "n-buy", target_port_id: "in" },
     { edge_id: "e3", kind: "data" as const, source_node_id: "n-source", source_port_id: "out", target_node_id: "n-var-sort", target_port_id: "in" },
     { edge_id: "e4", kind: "data" as const, source_node_id: "n-var-sort", source_port_id: "out", target_node_id: "n-var-take", target_port_id: "in" },
   ];
@@ -1100,7 +1107,6 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
     node_id,
     status: "succeeded",
     total: counts[node_id],
-    rejected_total: 0,
     skipped_total: 0,
     deadline: RUN.deadline,
     inputs: [],
@@ -1111,7 +1117,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
       result_id: `res-${node_id}`,
       run_id: RUN.run_id,
       node_id,
-      port_id: "out",
+      port_id: node_id === "n-main-flt" ? "rule-1" : "out",
       status: "succeeded",
       total: counts[node_id],
       skipped_total: 0,
@@ -1127,7 +1133,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
     <RunDetail
       run={{ ...RUN, node_ids: runNodeIds }}
       graph={{ nodes, edges }}
-      kindName={(k) => ({ source: "选股来源", filter: "筛选", sort: "排序", take: "截取", buy: "买入" }[k] ?? k)}
+      kindName={(k) => ({ source: "选股来源", route: "条件分流", sort: "排序", take: "截取", buy: "买入" }[k] ?? k)}
       catalog={CATALOG}
     />,
   );
@@ -1135,20 +1141,20 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
   const stepText = (btn: HTMLElement) => Array.from(btn.querySelectorAll("span"), (el) => el.textContent).join(" ");
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
   // 默认优先展示买入链路，不混入另一条变体的排序/截取节点
-  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "筛选通过 4", "买入意图 2"]);
+  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "条件分流 4", "买入意图 2"]);
 
   // 在底部结果栏切换到仅排序变体分支，再切回买入链路
   const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
   selectRadixOption(barSelect, "分支 2 · 截取 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
   selectRadixOption(barSelect, "买入链路 (3)");
-  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "筛选通过 4", "买入意图 2"]);
+  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "条件分流 4", "买入意图 2"]);
 
   // 点开买入节点抽屉：仅显示买入链路 3 步
   fireEvent.click(pipeline.getByRole("button", { name: /买入意图 2/ }));
   const drawer = await screen.findByRole("dialog");
   const drawerSteps = within(within(drawer).getByRole("navigation", { name: "抽屉步骤切换" }));
-  expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "筛选通过 4", "买入意图 2"]);
+  expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "条件分流 4", "买入意图 2"]);
   expect(drawer).toHaveTextContent("买入链路 · 步骤 03/03");
 
   // 在抽屉中切换到仅排序变体分支
@@ -1373,15 +1379,22 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     y: 0,
     enabled: true,
     config: {
-      kind: "filter",
-      combine: "any",
-      conditions: [
-        FILTER_NODE.config.kind === "filter" ? FILTER_NODE.config.conditions[0] : { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+      kind: "route",
+      rules: [
         {
-          kind: "formula",
-          combine: "all",
-          use: signalSnap.use,
-          comparisons: { OUT: { operator: "eq", threshold: 1, upper: null } },
+          port_id: "rule-1",
+          name: "满足",
+          combine: "any",
+          custom_name: false,
+          conditions: [
+            FILTER_NODE.config.kind === "route" ? FILTER_NODE.config.rules[0]!.conditions[0]! : { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+            {
+              kind: "formula",
+              combine: "all",
+              use: signalSnap.use,
+              comparisons: { OUT: { operator: "eq", threshold: 1, upper: null } },
+            },
+          ],
         },
       ],
     },
@@ -1400,7 +1413,6 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       node_id: filterNode.node_id,
       status: "succeeded",
       total: 2,
-      rejected_total: 0,
       skipped_total: 0,
       deadline: RUN.deadline,
       inputs: [],
@@ -1408,7 +1420,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       problem: null,
       submission_problem: null,
       ports: [{
-        result_id: "res-filter-mix", run_id: RUN.run_id, node_id: filterNode.node_id, port_id: "out",
+        result_id: "res-filter-mix", run_id: RUN.run_id, node_id: filterNode.node_id, port_id: "rule-1",
         status: "succeeded", total: 2, skipped_total: 0,
       }],
     },
@@ -1418,7 +1430,6 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       node_id: buyNode.node_id,
       status: "succeeded",
       total: 1,
-      rejected_total: 0,
       skipped_total: 0,
       deadline: RUN.deadline,
       inputs: [],
@@ -1508,13 +1519,13 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     <RunDetail
       run={{ ...RUN, node_ids: [filterNode.node_id, buyNode.node_id] }}
       graph={{ nodes: [filterNode, buyNode], edges: [] }}
-      kindName={(k) => ({ filter: "筛选", buy: "买入" }[k] ?? k)}
+      kindName={(k) => ({ route: "条件分流", buy: "买入" }[k] ?? k)}
       catalog={CATALOG}
     />,
   );
 
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  fireEvent.click(pipeline.getByRole("button", { name: /筛选通过 2/ }));
+  fireEvent.click(pipeline.getByRole("button", { name: /条件分流 2/ }));
   const drawer = within(await screen.findByRole("dialog"));
   await drawer.findByText("古越龙山");
 
@@ -1555,7 +1566,6 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
     node_id: FILTER_NODE.node_id,
     status: "succeeded",
     total: 2,
-    rejected_total: 0,
     skipped_total: 0,
     deadline: RUN.deadline,
     inputs: [],
@@ -1574,7 +1584,6 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
     node_id: targetTake.node_id,
     status: "succeeded",
     total: 1,
-    rejected_total: 0,
     skipped_total: 0,
     deadline: RUN.deadline,
     inputs: [],
@@ -1624,13 +1633,13 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
           kind: "data",
         }],
       }}
-      kindName={(k) => ({ filter: "筛选", take: "截取" }[k] ?? k)}
+      kindName={(k) => ({ route: "条件分流", take: "截取" }[k] ?? k)}
       catalog={CATALOG}
     />,
   );
 
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  fireEvent.click(pipeline.getByRole("button", { name: /筛选通过 2/ }));
+  fireEvent.click(pipeline.getByRole("button", { name: /条件分流 2/ }));
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
   expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "high", "members", { offset: 0, limit: 100 }, expect.anything());

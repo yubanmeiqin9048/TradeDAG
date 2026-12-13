@@ -13,7 +13,6 @@ from contracts.workflows import (
     BuyNode,
     Entry,
     EntryOverview,
-    FilterNode,
     Graph,
     ManualSchedule,
     Member,
@@ -23,6 +22,8 @@ from contracts.workflows import (
     PositionsNode,
     Pricing,
     Revision,
+    RouteNode,
+    RouteRule,
     Run,
     SavedRevision,
     ScheduleSkip,
@@ -59,7 +60,7 @@ def node_types() -> tuple[NodeType, ...]:
         ("trigger", "触发入口", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
         ("source", "选股来源", (), SourceNode("source", "", "")),
         ("positions", "读取持仓", (), PositionsNode("positions", ())),
-        ("filter", "筛选", both, FilterNode("filter", (), "all")),
+        ("route", "条件分流", both, RouteNode("route", (RouteRule("rule-1", "满足", (), "all"),))),
         ("set", "集合运算", both, SetNode("set", "union")),
         ("sort", "排序", both, SortNode("sort", "single", ())),
         ("take", "截取", both, TakeNode("take", 5)),
@@ -204,11 +205,6 @@ def port_skipped_members(
     service: WorkflowsDep, run_id: str, node_id: str, port_id: str, offset: Offset = 0, limit: Limit = 50
 ) -> Page[Member]:
     return service.port_members(run_id, node_id, port_id, offset, limit, skipped=True)
-
-
-@router.get("/results/{result_id}/rejected-members", operation_id="rejected_members")
-def rejected_members(service: WorkflowsDep, result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
-    return service.members(result_id, offset, limit, rejected=True)
 
 
 @router.get("/results/{result_id}/members", operation_id="result_members")

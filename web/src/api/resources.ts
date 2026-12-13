@@ -199,7 +199,7 @@ export const api = {
     ),
   members: (
     id: string,
-    kind: "members" | "rejected-members" | "skipped-members",
+    kind: "members" | "skipped-members",
     q: Paging & { port_id?: string },
     signal?: AbortSignal,
   ) =>

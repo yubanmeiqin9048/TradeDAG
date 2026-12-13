@@ -10,15 +10,16 @@ from typing import Literal, NoReturn
 from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import FormulaUse
 from contracts.workflows import (
+    ROUTE_RESERVED_PORT_IDS,
     BuyNode,
     Edge,
-    FilterNode,
     FormulaCondition,
     Graph,
     Node,
     NodeConfig,
     PortDescriptor,
     PositionsNode,
+    RouteNode,
     SellNode,
     SetNode,
     SortNode,
@@ -102,8 +103,8 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
     """
     返回全部配置引用（含零权重），供保存校验与轮次快照使用。
     """
-    if isinstance(config, FilterNode):
-        return tuple(c.use for c in config.conditions if isinstance(c, FormulaCondition))
+    if isinstance(config, RouteNode):
+        return tuple(c.use for rule in config.rules for c in rule.conditions if isinstance(c, FormulaCondition))
     if isinstance(config, SortNode):
         return tuple(t.use for t in config.terms)
     return ()
@@ -119,6 +120,10 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
 
 
 def _ports_by_id(node: Node) -> dict[str, PortDescriptor]:
+    if isinstance(node.config, RouteNode):
+        for rule in node.config.rules:
+            if not rule.port_id.strip() or rule.port_id in ROUTE_RESERVED_PORT_IDS:
+                invalid("规则端口身份为空或与保留端口冲突", "ports", node.node_id, port=rule.port_id)
     declared: dict[str, PortDescriptor] = {}
     for port in node_ports(node.config):
         if not port.port_id.strip() or port.port_id in declared:
@@ -246,36 +251,46 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                     prev_binding.edge_id,
                     target_port.port_id,
                 )
-            if isinstance(c, FilterNode):
-                if not c.conditions:
-                    invalid("至少需要一个条件", "conditions", k)
-                for cond in c.conditions:
-                    if isinstance(cond, FormulaCondition):
-                        if len(set(cond.use.outputs)) != len(cond.use.outputs):
-                            invalid("所选输出不能重复", "outputs", k)
-                        if set(cond.comparisons) != set(cond.use.outputs):
-                            invalid("每个选定输出必须且只能配置一条比较规则", "comparisons", k)
-                        if not cond.use.outputs and cond.combine != "all":
-                            invalid("仅筛选公式无需组合输出", "combine", k)
-                        comparisons = cond.comparisons.values()
-                    else:
-                        if (cond.value == "score" and not scored) or (cond.value == "rank" and not ranked):
-                            invalid("须有本路径可用的排序依据", "value", k)
-                        comparisons = (cond.comparison,)
-                    for comparison in comparisons:
-                        if (
-                            not isfinite(comparison.threshold)
-                            or (
-                                comparison.operator == "between"
-                                and (
-                                    comparison.upper is None
-                                    or not isfinite(comparison.upper)
-                                    or comparison.upper < comparison.threshold
+            if isinstance(c, RouteNode):
+                if not c.rules:
+                    invalid("条件分流至少需要一条普通规则", "rules", k)
+                seen_names: set[str] = {"其他"}
+                for rule in c.rules:
+                    clean_name = rule.name.strip()
+                    if not clean_name:
+                        invalid("规则名称不能为空", "rules", k, port=rule.port_id)
+                    if clean_name in seen_names:
+                        invalid("同一节点内的规则名称不能重复或与固定出口重名", "rules", k, port=rule.port_id)
+                    seen_names.add(clean_name)
+                    if not rule.conditions:
+                        invalid("每条规则至少需要一个条件", "conditions", k, port=rule.port_id)
+                    for cond in rule.conditions:
+                        if isinstance(cond, FormulaCondition):
+                            if len(set(cond.use.outputs)) != len(cond.use.outputs):
+                                invalid("所选输出不能重复", "outputs", k, port=rule.port_id)
+                            if set(cond.comparisons) != set(cond.use.outputs):
+                                invalid("每个选定输出必须且只能配置一条比较规则", "comparisons", k, port=rule.port_id)
+                            if not cond.use.outputs and cond.combine != "all":
+                                invalid("仅筛选公式无需组合输出", "combine", k, port=rule.port_id)
+                            comparisons = cond.comparisons.values()
+                        else:
+                            if (cond.value == "score" and not scored) or (cond.value == "rank" and not ranked):
+                                invalid("须有本路径可用的排序依据", "value", k, port=rule.port_id)
+                            comparisons = (cond.comparison,)
+                        for comparison in comparisons:
+                            if (
+                                not isfinite(comparison.threshold)
+                                or (
+                                    comparison.operator == "between"
+                                    and (
+                                        comparison.upper is None
+                                        or not isfinite(comparison.upper)
+                                        or comparison.upper < comparison.threshold
+                                    )
                                 )
-                            )
-                            or (comparison.operator != "between" and comparison.upper is not None)
-                        ):
-                            invalid("阈值或闭区间无效", "comparisons", k)
+                                or (comparison.operator != "between" and comparison.upper is not None)
+                            ):
+                                invalid("阈值或闭区间无效", "comparisons", k, port=rule.port_id)
             elif isinstance(c, SortNode):
                 if (
                     not c.terms

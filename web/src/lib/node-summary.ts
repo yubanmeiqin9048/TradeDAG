@@ -56,8 +56,13 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       return c.unit_ids.length <= 2
         ? `${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")} 持仓`
         : `${c.unit_ids.length} 个单元的持仓`;
-    case "filter":
-      return `${c.conditions.length} 个条件 · ${c.combine === "all" ? "全部满足" : "任一满足"}`;
+    case "route": {
+      if (c.rules.length === 1) {
+        const rule = c.rules[0]!;
+        return `${rule.conditions.length} 个条件 · ${rule.combine === "all" ? "全部满足" : "任一满足"}`;
+      }
+      return `${c.rules.length} 条规则 + 其他`;
+    }
     case "set":
       return SET_LABEL[c.operation] ?? c.operation;
     case "sort":
