@@ -1135,3 +1135,134 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
   expect(diffPaths).toHaveLength(2);
   expect(new Set(diffPaths).size).toBe(2);
 });
+
+test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警告消失", async () => {
+  vi.spyOn(api, "strategies").mockResolvedValue([
+    {
+      plugin_id: "niulai",
+      plugin_name: "牛来",
+      available: true,
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略1" }],
+    },
+  ]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  vi.spyOn(api, "formulas").mockResolvedValue({
+    items: [
+      {
+        formula_id: "f",
+        name: "收益率",
+        text: "out:1;",
+        parameters: [],
+        outputs: [{ name: "out", kind: "number" }],
+        archived: false,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  const saveSpy = vi.spyOn(api, "saveRevision").mockImplementation(async (wid, body) => ({
+    workflow_id: wid,
+    revision_id: "rev-warn-saved",
+    graph: structuredClone(body.graph) as unknown as Revision["graph"],
+    affected_entries: [],
+  }));
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "route", name: "条件分流", input_types: ["candidate", "position"], ports: [] },
+  ];
+  const makeRule = (port_id: string, name: string, threshold: number) => ({
+    port_id,
+    name,
+    custom_name: true,
+    condition: {
+      kind: "group" as const,
+      combine: "all" as const,
+      items: [
+        {
+          kind: "formula" as const,
+          use: {
+            formula_id: "f",
+            outputs: ["out"],
+            parameters: {},
+            inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 10 },
+          },
+          comparisons: { out: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold }, upper: null } },
+          combine: "all" as const,
+        },
+      ],
+    },
+  });
+
+  const rev: Revision = {
+    workflow_id: WF.workflow_id,
+    revision_id: WF.revision_id,
+    graph: {
+      nodes: [
+        {
+          node_id: "n-trg",
+          x: 40,
+          y: 120,
+          enabled: true,
+          config: {
+            kind: "trigger",
+            name: "手动",
+            schedule: { mode: "manual" },
+            run_seconds: 300,
+            result_seconds: 60,
+            plan_seconds: 60,
+          },
+        },
+        { node_id: "n-src", x: 240, y: 120, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
+        {
+          node_id: "n-rt",
+          x: 460,
+          y: 120,
+          enabled: true,
+          config: {
+            kind: "route",
+            show_other: true,
+            show_incomputable: false,
+            rules: [makeRule("r10", "至少10%", 10), makeRule("r20", "至少20%", 20)],
+          },
+        },
+      ],
+      edges: [
+        { kind: "start", edge_id: "e-0", source_node_id: "n-trg", source_port_id: "start", target_node_id: "n-src", target_port_id: "start" },
+        { kind: "data", edge_id: "e-1", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-rt", target_port_id: "in" },
+      ],
+    },
+  };
+
+  const { container } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={rev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  // 顶部显示非阻断警告徽标，且无阻塞错误
+  expect(screen.getByText("1 项警告")).toBeInTheDocument();
+  expect(screen.queryByText(/个问题/)).toBeNull();
+
+  // 选中条件分流节点，验证面板定位被遮蔽规则 r20 且仍允许保存（警告不阻断保存）
+  const r20Row = container.querySelector("[data-canvas-node='n-rt'] [data-route-row='r20']") as HTMLElement;
+  fireEvent.pointerDown(r20Row, { button: 0, clientX: 480, clientY: 160 });
+  fireEvent.pointerUp(r20Row, { button: 0, clientX: 480, clientY: 160 });
+  expect(container.querySelector("[data-panel-rule='r20'] [data-rule-warning='shadowed']")).not.toBeNull();
+
+  // 通过复制一条规则制造脏状态且仍有警告，验证保存按钮可用并成功保存
+  fireEvent.click(screen.getByRole("button", { name: "复制规则 至少20%" }));
+  const saveBtn = screen.getByRole("button", { name: "保存为新修订" });
+  expect(saveBtn).not.toBeDisabled();
+  fireEvent.click(saveBtn);
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+
+  // 删除复制出的规则并把 至少20% 上移到 至少10% 之前 -> 所有警告清空
+  const dupDeleteBtn = screen
+    .getAllByRole("button", { name: /^删除规则 至少20%/ })
+    .find((btn) => btn.getAttribute("aria-label") !== "删除规则 至少20%")!;
+  fireEvent.click(dupDeleteBtn);
+  fireEvent.click(screen.getByRole("button", { name: "上移规则 至少20%" }));
+  expect(screen.queryByText(/项警告/)).toBeNull();
+  expect(container.querySelector("[data-rule-warning]")).toBeNull();
+});

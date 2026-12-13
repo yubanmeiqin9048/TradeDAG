@@ -4,12 +4,13 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import cast
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
-from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, PositionContext
+from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workflows import (
     ROUTE_OTHER_PORT_ID,
     CompareCondition,
@@ -36,7 +37,32 @@ from scheduler.store import dump, identity
 BEIJING = timezone(timedelta(hours=8))
 
 
-type CalculationCache = dict[tuple, dict[str, float] | bool]
+@dataclass
+class RoundCache:
+    """
+    单轮独占的因子计算与采集输入复用缓存；仅在同一轮内跨规则、跨分流节点与排序节点共享，
+    按成员主体与持仓上下文、输入证据、公式定义快照、参数及输出严格隔离。
+    """
+
+    values: dict[tuple, float | bool] = field(default_factory=dict)
+    history: dict[tuple[Security, InputSpec], History | Problem] = field(default_factory=dict)
+    facts: dict[Security, list[tuple[frozenset[str], SecurityFacts | Problem]]] = field(default_factory=dict)
+    quotes: dict[Security, list[tuple[frozenset[str], Quote | Problem]]] = field(default_factory=dict)
+    contexts: dict[tuple[PositionKey, date, Decimal | None, bool], tuple[PositionContext, Stamp]] = field(
+        default_factory=dict
+    )
+    dependencies: dict[tuple[str, tuple[tuple[str, float], ...], InputSpec, tuple[str, ...]], Dependencies] = field(
+        default_factory=dict
+    )
+    definition_keys: dict[str, str] = field(default_factory=dict)
+    names: dict[Security, str] = field(default_factory=dict)
+
+
+type CalculationCache = RoundCache | dict[tuple, float | bool]
+
+
+def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
+    return tuple(sorted((k, 0.0 if float(v) == 0.0 else float(v)) for k, v in use.parameters.items()))
 
 
 @dataclass
@@ -85,7 +111,8 @@ class _EvalOutcome:
 
 class _BatchEvaluator:
     """
-    单节点单轮批处理求值器：在节点内复用历史、事实、实时报价与持仓上下文，隔离成员级不可计算错误并立即上抛公共失败。
+    单节点单轮批处理求值器：通过单轮共享的 RoundCache 跨规则、跨分流节点与排序节点复用历史、事实、
+    实时报价、持仓上下文与因子输出，隔离成员级不可计算错误并立即上抛公共失败。
     """
 
     def __init__(
@@ -100,22 +127,111 @@ class _BatchEvaluator:
     ) -> None:
         self.service = service
         self.node_id = node_id
-        self.cache = cache
+        self.round_cache = cache if isinstance(cache, RoundCache) else RoundCache(values=cache)
         self.evidence = evidence
         self.ttl = ttl
         self.check = check
         self.now = service.clock.now()
         self.day = self.now.astimezone(BEIJING).date()
-        self.history: dict[tuple[Security, InputSpec], History] = {}
-        self.contexts: dict[tuple, PositionContext] = {}
-        self.facts: dict[tuple[Security, tuple[str, ...]], SecurityFacts | Problem] = {}
-        self.quotes: dict[Security, tuple[frozenset[str], Quote | Problem]] = {}
         self.dependencies: dict[str, Dependencies] = {}
         self.leaf_dependencies: dict[tuple[str, str | None], Dependencies] = {}
-        self.names: dict[Security, str] = {}
         self.skipped: dict[Subject, Member] = {m.subject: m for m in rows if m.problem is not None}
         self.member_evidence: dict[Subject, Evidence] = {m.subject: Evidence(evidence.deadline) for m in rows}
         self.matched: dict[tuple[Subject, str], bool] = {}
+
+    def _definition_key(self, snap: FormulaSnapshot) -> str:
+        cached = self.round_cache.definition_keys.get(snap.snapshot_id)
+        if cached is None:
+            cached = dump(snap.definition)
+            self.round_cache.definition_keys[snap.snapshot_id] = cached
+        return cached
+
+    def _get_dependencies(self, eval_snap: FormulaSnapshot) -> Dependencies:
+        dk = (self._definition_key(eval_snap), _params_key(eval_snap.use), eval_snap.use.inputs, eval_snap.use.outputs)
+        dep = self.round_cache.dependencies.get(dk)
+        if dep is None:
+            dep = self.service.formulas.dependencies(eval_snap.definition, eval_snap.use)
+            self.round_cache.dependencies[dk] = dep
+        return dep
+
+    def _value_cache_key(
+        self, eval_snap: FormulaSnapshot, output: str | None, subject: Subject, inputs: FormulaInputs
+    ) -> tuple:
+        return (
+            self._definition_key(eval_snap),
+            _params_key(eval_snap.use),
+            eval_snap.use.inputs,
+            output,
+            subject,
+            inputs.history.stamp.input_id if inputs.history else None,
+            inputs.current.stamp.input_id if inputs.current else None,
+            inputs.position,
+            inputs.facts,
+        )
+
+    def _lookup_facts(self, sec: Security, need: frozenset[str]) -> SecurityFacts | Problem | None:
+        for fields, val in self.round_cache.facts.get(sec, ()):
+            if need.issubset(fields):
+                return val
+        return None
+
+    def _store_facts(self, sec: Security, fields: frozenset[str], val: SecurityFacts | Problem) -> None:
+        entries = self.round_cache.facts.setdefault(sec, [])
+        for idx, (existing_fields, _) in enumerate(entries):
+            if existing_fields == fields:
+                entries[idx] = (fields, val)
+                break
+        else:
+            entries.append((fields, val))
+        if isinstance(val, SecurityFacts) and val.name:
+            self.round_cache.names.setdefault(sec, val.name)
+
+    def _lookup_quote(self, sec: Security, need: frozenset[str]) -> Quote | Problem | None:
+        for fields, val in self.round_cache.quotes.get(sec, ()):
+            if need.issubset(fields):
+                return val
+        return None
+
+    def _store_quote(self, sec: Security, fields: frozenset[str], val: Quote | Problem) -> None:
+        entries = self.round_cache.quotes.setdefault(sec, [])
+        for idx, (existing_fields, _) in enumerate(entries):
+            if existing_fields == fields:
+                entries[idx] = (fields, val)
+                break
+        else:
+            entries.append((fields, val))
+
+    def _get_history(self, sec: Security, spec: InputSpec, member: Member) -> History:
+        hk = (sec, spec)
+        if hk in self.round_cache.history:
+            cached = self.round_cache.history[hk]
+            if isinstance(cached, Problem):
+                raise Rejected(cached)
+            return cached
+        try:
+            history = self.service.market.history(sec, spec, self.now, self.evidence.deadline)
+        except Rejected as exc:
+            sub = member.subject
+            if exc.problem.code in {"history_short", "warmup_short"} or (
+                exc.problem.code in {"missing_input", "expired"} and exc.problem.subject in (sub, sec)
+            ):
+                self.round_cache.history[hk] = exc.problem
+            raise
+        self.round_cache.history[hk] = history
+        return history
+
+    def _get_context(
+        self, sub: PositionKey, last: Decimal | None, need_held_days: bool, proof: Evidence
+    ) -> PositionContext:
+        ck = (sub, self.day, last, need_held_days)
+        if ck not in self.round_cache.contexts:
+            with self.service.uow.read() as tx:
+                ctx = self.service.ledger.context(tx, sub, self.day, last, need_held_days=need_held_days)
+            ctx_stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.context")
+            self.round_cache.contexts[ck] = (ctx, ctx_stamp)
+        ctx, ctx_stamp = self.round_cache.contexts[ck]
+        proof.add(ctx_stamp)
+        return ctx
 
     def _classify_input_error(
         self, snap: FormulaSnapshot, member: Member, exc: Rejected, output: str | None = None
@@ -142,7 +258,7 @@ class _BatchEvaluator:
 
     def resolve_name(self, member: Member) -> str | None:
         sec = member.subject.security if isinstance(member.subject, PositionKey) else member.subject
-        return member.name or self.names.get(sec) or self.service.market.cached_name(sec)
+        return member.name or self.round_cache.names.get(sec) or self.service.market.cached_name(sec)
 
     def evaluate_leaf(
         self, rows: list[Member], snap: FormulaSnapshot, output: str | None = None
@@ -158,14 +274,14 @@ class _BatchEvaluator:
         """
         if not rows:
             return {}
-        if output is None or len(snap.use.outputs) == 1 and snap.use.outputs[0] == output:
+        if output is None or (len(snap.use.outputs) == 1 and snap.use.outputs[0] == output):
             eval_snap = snap
         else:
             eval_snap = replace(snap, use=replace(snap.use, outputs=(output,)))
 
         dep_key = (snap.snapshot_id, output)
         if dep_key not in self.leaf_dependencies:
-            self.leaf_dependencies[dep_key] = self.service.formulas.dependencies(eval_snap.definition, eval_snap.use)
+            self.leaf_dependencies[dep_key] = self._get_dependencies(eval_snap)
         dep = self.leaf_dependencies[dep_key]
 
         member_problems: dict[Subject, Problem] = {}
@@ -174,8 +290,9 @@ class _BatchEvaluator:
         securities = tuple(
             dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
         )
+        fact_field_set = frozenset(dep.fact_fields)
         if dep.fact_fields and securities:
-            needed_facts = tuple(sec for sec in securities if (sec, dep.fact_fields) not in self.facts)
+            needed_facts = tuple(sec for sec in securities if self._lookup_facts(sec, fact_field_set) is None)
             if needed_facts:
                 self.check()
                 try:
@@ -184,7 +301,8 @@ class _BatchEvaluator:
                     )
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, node_id=self.node_id, formula_id=snap.use.formula_id)) from exc
-                self.facts.update(((sec, dep.fact_fields), value) for sec, value in collected.items())
+                for sec, value in collected.items():
+                    self._store_facts(sec, fact_field_set, value)
 
         for m in rows:
             self.check()
@@ -194,7 +312,8 @@ class _BatchEvaluator:
             h = f = None
             try:
                 if dep.fact_fields:
-                    value = self.facts[sec, dep.fact_fields]
+                    value = self._lookup_facts(sec, fact_field_set)
+                    assert value is not None
                     if isinstance(value, Problem):
                         raise Rejected(value)
                     f = value
@@ -202,12 +321,7 @@ class _BatchEvaluator:
                     if f.finance_stamp:
                         proof.add(f.finance_stamp)
                 if dep.history_fields or dep.minimum_bars:
-                    hk = (sec, eval_snap.use.inputs)
-                    if hk not in self.history:
-                        self.history[hk] = self.service.market.history(
-                            sec, eval_snap.use.inputs, self.now, self.evidence.deadline
-                        )
-                    h = self.history[hk]
+                    h = self._get_history(sec, eval_snap.use.inputs, m)
                     proof.add(h.stamp, self.ttl if any(not b.complete for b in h.bars) else None)
                 fixed[sub] = FormulaInputs(sub, h, None, None, f)
             except Rejected as exc:
@@ -215,8 +329,8 @@ class _BatchEvaluator:
 
         needs_return = "return_pct" in dep.position_fields
         current_fields = tuple(sorted(set(dep.current_fields) | ({"last"} if needs_return else set())))
+        need_field_set = frozenset(current_fields)
         if current_fields:
-            need_field_set = frozenset(current_fields)
             pending_secs = tuple(
                 dict.fromkeys(
                     m.subject.security if isinstance(m.subject, PositionKey) else m.subject
@@ -224,11 +338,7 @@ class _BatchEvaluator:
                     if m.subject not in member_problems
                 )
             )
-            missing_secs = tuple(
-                sec
-                for sec in pending_secs
-                if sec not in self.quotes or not need_field_set.issubset(self.quotes[sec][0])
-            )
+            missing_secs = tuple(sec for sec in pending_secs if self._lookup_quote(sec, need_field_set) is None)
             if missing_secs:
                 self.check()
                 try:
@@ -238,7 +348,7 @@ class _BatchEvaluator:
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, node_id=self.node_id, formula_id=snap.use.formula_id)) from exc
                 for sec, q_val in collected_quotes.items():
-                    self.quotes[sec] = (need_field_set, q_val)
+                    self._store_quote(sec, need_field_set, q_val)
 
         for m in rows:
             self.check()
@@ -250,7 +360,8 @@ class _BatchEvaluator:
             q = p = None
             try:
                 if dep.current_fields or needs_return:
-                    _, value = self.quotes[sec]
+                    value = self._lookup_quote(sec, need_field_set)
+                    assert value is not None
                     if isinstance(value, Problem):
                         raise Rejected(value)
                     q = value
@@ -259,25 +370,15 @@ class _BatchEvaluator:
                     )
                     proof.add(q.stamp, self.ttl if live else None)
                 if dep.position_fields:
-                    ck = (
+                    p = self._get_context(
                         cast(PositionKey, sub),
                         q.last if q and needs_return else None,
                         "held_days" in dep.position_fields,
+                        proof,
                     )
-                    if ck not in self.contexts:
-                        with self.service.uow.read() as tx:
-                            self.contexts[ck] = self.service.ledger.context(
-                                tx, ck[0], self.day, ck[1], need_held_days=ck[2]
-                            )
-                        proof.add(Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.context"))
-                    p = self.contexts[ck]
                 fixed[sub] = replace(fixed[sub], current=q, position=p)
             except Rejected as exc:
                 member_problems[sub] = self._classify_input_error(snap, m, exc, output)
-
-        for (security, _), value in self.facts.items():
-            if isinstance(value, SecurityFacts) and value.name:
-                self.names.setdefault(security, value.name)
 
         outcomes: dict[Subject, _LeafResult] = {}
         for m in rows:
@@ -290,22 +391,17 @@ class _BatchEvaluator:
             member_deadline = min(self.evidence.deadline, proof.deadline)
             self._check_deadline(member_deadline)
             i = fixed[sub]
-            key = (
-                snap.snapshot_id,
-                eval_snap.use.outputs,
-                sub,
-                i.history.stamp.input_id if i.history else None,
-                i.current.stamp.input_id if i.current else None,
-                i.position,
-                i.facts,
-            )
-            if key not in self.cache:
+            key = self._value_cache_key(eval_snap, output, sub, i)
+            if key not in self.round_cache.values:
                 try:
-                    computed = (
-                        self.service.formulas.evaluate(eval_snap, i)
-                        if eval_snap.use.outputs
-                        else self.service.formulas.matches(eval_snap, i)
-                    )
+                    if output is None:
+                        computed_val: float | bool = self.service.formulas.matches(eval_snap, i)
+                        self.round_cache.values[key] = computed_val
+                    else:
+                        computed_map = self.service.formulas.evaluate(eval_snap, i)
+                        for out_name, out_val in computed_map.items():
+                            out_key = self._value_cache_key(eval_snap, out_name, sub, i)
+                            self.round_cache.values[out_key] = float(out_val)
                 except Rejected as exc:
                     problem = replace(
                         exc.problem,
@@ -324,14 +420,13 @@ class _BatchEvaluator:
                         raise Rejected(problem) from exc
                     outcomes[sub] = _LeafResult(replace(m, name=name), problem=problem)
                     continue
-                self.cache[key] = computed
-            cached = self.cache[key]
+            cached = self.round_cache.values[key]
             if output is None:
                 assert isinstance(cached, bool)
                 outcomes[sub] = _LeafResult(replace(m, name=name), value=cached)
             else:
-                assert isinstance(cached, dict)
-                num = float(cached[output])
+                assert not isinstance(cached, bool)
+                num = float(cached)
                 next_outputs = m.outputs.copy()
                 snap_outputs = dict(next_outputs.get(snap.snapshot_id, {}))
                 snap_outputs[output] = num
@@ -355,14 +450,12 @@ class _BatchEvaluator:
             for m in rows:
                 if m.subject in self.skipped:
                     continue
-                sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
-                name = m.name or self.names.get(sec) or self.service.market.cached_name(sec)
-                result.append(replace(m, name=name))
+                result.append(replace(m, name=self.resolve_name(m)))
             return result
 
         for snap in active:
             if snap.snapshot_id not in self.dependencies:
-                self.dependencies[snap.snapshot_id] = self.service.formulas.dependencies(snap.definition, snap.use)
+                self.dependencies[snap.snapshot_id] = self._get_dependencies(snap)
 
         fixed: dict[tuple[str, Subject], FormulaInputs] = {}
 
@@ -373,8 +466,9 @@ class _BatchEvaluator:
             securities = tuple(
                 dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in pending)
             )
+            fact_field_set = frozenset(dep.fact_fields)
             if dep.fact_fields and securities:
-                needed_facts = tuple(sec for sec in securities if (sec, dep.fact_fields) not in self.facts)
+                needed_facts = tuple(sec for sec in securities if self._lookup_facts(sec, fact_field_set) is None)
                 if needed_facts:
                     self.check()
                     try:
@@ -385,7 +479,8 @@ class _BatchEvaluator:
                         raise Rejected(
                             replace(exc.problem, node_id=self.node_id, formula_id=snap.use.formula_id)
                         ) from exc
-                    self.facts.update(((sec, dep.fact_fields), value) for sec, value in collected.items())
+                    for sec, value in collected.items():
+                        self._store_facts(sec, fact_field_set, value)
             for m in pending:
                 self.check()
                 sub = m.subject
@@ -394,7 +489,8 @@ class _BatchEvaluator:
                 h = f = None
                 try:
                     if dep.fact_fields:
-                        value = self.facts[sec, dep.fact_fields]
+                        value = self._lookup_facts(sec, fact_field_set)
+                        assert value is not None
                         if isinstance(value, Problem):
                             raise Rejected(value)
                         f = value
@@ -402,12 +498,7 @@ class _BatchEvaluator:
                         if f.finance_stamp:
                             proof.add(f.finance_stamp)
                     if dep.history_fields or dep.minimum_bars:
-                        hk = (sec, snap.use.inputs)
-                        if hk not in self.history:
-                            self.history[hk] = self.service.market.history(
-                                sec, snap.use.inputs, self.now, self.evidence.deadline
-                            )
-                        h = self.history[hk]
+                        h = self._get_history(sec, snap.use.inputs, m)
                         proof.add(h.stamp, self.ttl if any(not b.complete for b in h.bars) else None)
                     fixed[snap.snapshot_id, sub] = FormulaInputs(sub, h, None, None, f)
                 except Rejected as exc:
@@ -420,8 +511,8 @@ class _BatchEvaluator:
                 | ({"last"} if any("return_pct" in dep.position_fields for dep in active_deps) else set())
             )
         )
+        need_field_set = frozenset(current_fields)
         if current_fields:
-            need_field_set = frozenset(current_fields)
             securities = tuple(
                 dict.fromkeys(
                     m.subject.security if isinstance(m.subject, PositionKey) else m.subject
@@ -429,9 +520,7 @@ class _BatchEvaluator:
                     if m.subject not in self.skipped
                 )
             )
-            missing_secs = tuple(
-                sec for sec in securities if sec not in self.quotes or not need_field_set.issubset(self.quotes[sec][0])
-            )
+            missing_secs = tuple(sec for sec in securities if self._lookup_quote(sec, need_field_set) is None)
             if missing_secs:
                 self.check()
                 try:
@@ -449,7 +538,7 @@ class _BatchEvaluator:
                         replace(exc.problem, node_id=self.node_id, formula_id=quote_snapshot.use.formula_id)
                     ) from exc
                 for sec, q_val in collected_quotes.items():
-                    self.quotes[sec] = (need_field_set, q_val)
+                    self._store_quote(sec, need_field_set, q_val)
 
         for snap in active:
             dep = self.dependencies[snap.snapshot_id]
@@ -464,7 +553,8 @@ class _BatchEvaluator:
                 try:
                     needs_return = "return_pct" in dep.position_fields
                     if dep.current_fields or needs_return:
-                        _, value = self.quotes[sec]
+                        value = self._lookup_quote(sec, need_field_set)
+                        assert value is not None
                         if isinstance(value, Problem):
                             raise Rejected(value)
                         q = value
@@ -474,25 +564,15 @@ class _BatchEvaluator:
                         proof.add(q.stamp, self.ttl if live else None)
                     if dep.position_fields:
                         # 保存图时已拒绝候选路径引用持仓字段，这里的成员必然是持仓。
-                        ck = (
+                        p = self._get_context(
                             cast(PositionKey, sub),
                             q.last if q and needs_return else None,
                             "held_days" in dep.position_fields,
+                            proof,
                         )
-                        if ck not in self.contexts:
-                            with self.service.uow.read() as tx:
-                                self.contexts[ck] = self.service.ledger.context(
-                                    tx, ck[0], self.day, ck[1], need_held_days=ck[2]
-                                )
-                            proof.add(Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.context"))
-                        p = self.contexts[ck]
                     fixed[snap.snapshot_id, sub] = replace(fixed[snap.snapshot_id, sub], current=q, position=p)
                 except Rejected as exc:
                     self._reject_member(snap, m, exc)
-
-        for (security, _), value in self.facts.items():
-            if isinstance(value, SecurityFacts) and value.name:
-                self.names.setdefault(security, value.name)
 
         result: list[Member] = []
         for m in rows:
@@ -504,50 +584,66 @@ class _BatchEvaluator:
             for snap in active:
                 self._check_deadline(member_deadline)
                 i = fixed[snap.snapshot_id, m.subject]
-                key = (
-                    snap.snapshot_id,
-                    snap.use.outputs,
-                    m.subject,
-                    i.history.stamp.input_id if i.history else None,
-                    i.current.stamp.input_id if i.current else None,
-                    i.position,
-                    i.facts,
-                )
-                if key not in self.cache:
-                    try:
-                        value = (
-                            self.service.formulas.evaluate(snap, i)
-                            if snap.use.outputs
-                            else self.service.formulas.matches(snap, i)
-                        )
-                    except Rejected as exc:
-                        problem = replace(
-                            exc.problem,
-                            node_id=self.node_id,
-                            subject=m.subject,
-                            formula_id=snap.use.formula_id,
-                            output=exc.problem.output or (snap.use.outputs[0] if len(snap.use.outputs) == 1 else None),
-                        )
-                        if problem.code not in {
-                            "missing_input",
-                            "history_short",
-                            "warmup_short",
-                            "division_by_zero",
-                            "overflow",
-                        }:
-                            raise Rejected(problem) from exc
-                        self.skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
-                        break
-                    self.cache[key] = value
-                value = self.cache[key]
-                if isinstance(value, bool):
-                    self.matched[m.subject, snap.snapshot_id] = value
+                if not snap.use.outputs:
+                    key = self._value_cache_key(snap, None, m.subject, i)
+                    if key not in self.round_cache.values:
+                        try:
+                            self.round_cache.values[key] = self.service.formulas.matches(snap, i)
+                        except Rejected as exc:
+                            problem = replace(
+                                exc.problem,
+                                node_id=self.node_id,
+                                subject=m.subject,
+                                formula_id=snap.use.formula_id,
+                                output=exc.problem.output,
+                            )
+                            if problem.code not in {
+                                "missing_input",
+                                "history_short",
+                                "warmup_short",
+                                "division_by_zero",
+                                "overflow",
+                            }:
+                                raise Rejected(problem) from exc
+                            self.skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
+                            break
+                    matched_val = self.round_cache.values[key]
+                    assert isinstance(matched_val, bool)
+                    self.matched[m.subject, snap.snapshot_id] = matched_val
                 else:
-                    outputs[snap.snapshot_id] = value
+                    out_keys = [
+                        (out_name, self._value_cache_key(snap, out_name, m.subject, i)) for out_name in snap.use.outputs
+                    ]
+                    if any(k not in self.round_cache.values for _, k in out_keys):
+                        try:
+                            computed = self.service.formulas.evaluate(snap, i)
+                        except Rejected as exc:
+                            problem = replace(
+                                exc.problem,
+                                node_id=self.node_id,
+                                subject=m.subject,
+                                formula_id=snap.use.formula_id,
+                                output=exc.problem.output
+                                or (snap.use.outputs[0] if len(snap.use.outputs) == 1 else None),
+                            )
+                            if problem.code not in {
+                                "missing_input",
+                                "history_short",
+                                "warmup_short",
+                                "division_by_zero",
+                                "overflow",
+                            }:
+                                raise Rejected(problem) from exc
+                            self.skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
+                            break
+                        for out_name, out_val in computed.items():
+                            out_key = self._value_cache_key(snap, out_name, m.subject, i)
+                            self.round_cache.values[out_key] = float(out_val)
+                    outputs[snap.snapshot_id] = {
+                        out_name: float(self.round_cache.values[k]) for out_name, k in out_keys
+                    }
             if m.subject not in self.skipped:
-                sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
-                name = m.name or self.names.get(sec) or self.service.market.cached_name(sec)
-                result.append(replace(m, outputs=outputs, name=name))
+                result.append(replace(m, outputs=outputs, name=self.resolve_name(m)))
         return result
 
     def finalize_evidence(self, valid_subjects: Iterable[Subject]) -> None:

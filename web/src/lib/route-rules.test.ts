@@ -15,6 +15,7 @@ import {
 import {
   addRouteRule,
   connectedRuleImpact,
+  diagnoseRouteRules,
   duplicateRouteRule,
   isRouteOtherHidden,
   removeRouteRule,
@@ -321,5 +322,175 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         defs,
       ),
     ).toBe("最新价 ∈ [均线(20), 均线(60)]");
+  });
+
+  it("静态诊断准确识别同参数确定遮蔽、重复规则与简单区间矛盾，调序后立即更新且不误报不同参数或复杂公式", () => {
+    const retUse = { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { scale: 1 } };
+    const ma5 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 5 } };
+    const ma20 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 20 } };
+    const ma20Week = {
+      ...emptyUse(),
+      formula_id: "ma",
+      outputs: ["均线"],
+      parameters: { N: 20 },
+      inputs: { period: "60m" as const, adjustment: "none" as const, include_in_progress: false, window: 20 },
+    };
+
+    const geRule = (port_id: string, name: string, threshold: number) => ({
+      port_id,
+      name,
+      custom_name: false,
+      condition: {
+        kind: "group" as const,
+        combine: "all" as const,
+        items: [
+          {
+            kind: "formula" as const,
+            use: retUse,
+            comparisons: { 收益率: { operator: "ge" as const, threshold: constantOperand(threshold), upper: null } },
+            combine: "all" as const,
+          },
+        ],
+      },
+    });
+
+    // 1. 至少 10% 在至少 20% 之前 -> 定位被遮蔽规则 r20，并指出先前规则 r10
+    const shadowed = diagnoseRouteRules([geRule("r10", "至少10%", 10), geRule("r20", "至少20%", 20)]);
+    expect(shadowed).toHaveLength(1);
+    expect(shadowed[0]).toMatchObject({
+      kind: "shadowed",
+      port_id: "r20",
+      related_port_id: "r10",
+    });
+    expect(shadowed[0]!.message).toContain("至少20%");
+    expect(shadowed[0]!.message).toContain("至少10%");
+
+    // 调序为 至少20% 在 至少10% 之前 -> 警告清空
+    expect(diagnoseRouteRules([geRule("r20", "至少20%", 20), geRule("r10", "至少10%", 10)])).toEqual([]);
+
+    // 2. 重复规则（FormulaCondition 与等价 CompareCondition）
+    const dup = diagnoseRouteRules([
+      geRule("r1", "首路", 10),
+      {
+        port_id: "r2",
+        name: "次路",
+        custom_name: false,
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: [
+            {
+              kind: "compare",
+              left: formulaOperand(retUse, "收益率"),
+              comparison: { operator: "ge", threshold: constantOperand(10), upper: null },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(dup).toHaveLength(1);
+    expect(dup[0]).toMatchObject({ kind: "duplicate", port_id: "r2", related_port_id: "r1" });
+
+    // 3. 简单区间矛盾（>=20 AND <=10）
+    const contra = diagnoseRouteRules([
+      {
+        port_id: "c1",
+        name: "矛盾规则",
+        custom_name: false,
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: [
+            {
+              kind: "compare",
+              left: formulaOperand(retUse, "收益率"),
+              comparison: { operator: "ge", threshold: constantOperand(20), upper: null },
+            },
+            {
+              kind: "compare",
+              left: formulaOperand(retUse, "收益率"),
+              comparison: { operator: "le", threshold: constantOperand(10), upper: null },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(contra).toHaveLength(1);
+    expect(contra[0]).toMatchObject({ kind: "contradiction", port_id: "c1" });
+
+    // 4. 防误报：不同参数 MA(5) vs MA(20)、不同输入周期、因子间比较均不报遮蔽或矛盾
+    expect(
+      diagnoseRouteRules([
+        {
+          port_id: "r1",
+          name: "MA5",
+          custom_name: false,
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [
+              {
+                kind: "compare",
+                left: formulaOperand(ma5, "均线"),
+                comparison: { operator: "ge", threshold: constantOperand(10), upper: null },
+              },
+            ],
+          },
+        },
+        {
+          port_id: "r2",
+          name: "MA20",
+          custom_name: false,
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [
+              {
+                kind: "compare",
+                left: formulaOperand(ma20, "均线"),
+                comparison: { operator: "ge", threshold: constantOperand(20), upper: null },
+              },
+            ],
+          },
+        },
+      ]),
+    ).toEqual([]);
+
+    expect(
+      diagnoseRouteRules([
+        {
+          port_id: "r1",
+          name: "交叉1",
+          custom_name: false,
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [
+              {
+                kind: "compare",
+                left: formulaOperand(ma5, "均线"),
+                comparison: { operator: "gt", threshold: formulaOperand(ma20, "均线"), upper: null },
+              },
+            ],
+          },
+        },
+        {
+          port_id: "r2",
+          name: "交叉2",
+          custom_name: false,
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [
+              {
+                kind: "compare",
+                left: formulaOperand(ma5, "均线"),
+                comparison: { operator: "gt", threshold: formulaOperand(ma20Week, "均线"), upper: null },
+              },
+            ],
+          },
+        },
+      ]),
+    ).toEqual([]);
   });
 });
