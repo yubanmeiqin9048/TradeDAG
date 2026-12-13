@@ -13,8 +13,11 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
+  GripVertical,
   Layers,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -46,6 +49,7 @@ import { yuan } from "@/lib/format";
 import {
   ENTRY_DURATIONS,
   ROUTE_INCOMPUTABLE_PORT_ID,
+  ROUTE_OTHER_PORT_ID,
   defaultComparison,
   emptyCondition,
   emptyUse,
@@ -56,6 +60,18 @@ import {
   type TradeRule,
 } from "@/lib/graph";
 import { TRADING_SESSIONS, sessionsText } from "@/lib/labels";
+import {
+  addRouteRule,
+  comparisonText,
+  conditionSummary,
+  duplicateRouteRule,
+  formulaText,
+  renameRouteRule,
+  reorderRouteRules,
+  ruleSummary,
+  syncRuleAutoName,
+  validateRuleName,
+} from "@/lib/route-rules";
 import {
   encodeSourceRef,
   formatSourceRefLabel,
@@ -115,54 +131,9 @@ const ADJUST: [InputSpec["adjustment"], string][] = [
 const nameOf = <T extends string>(list: [T, string][], v: T) =>
   list.find(([k]) => k === v)?.[1] ?? v;
 
-const OP_SIGN: Record<Comparison["operator"], string> = {
-  gt: ">",
-  ge: "≥",
-  lt: "<",
-  le: "≤",
-  eq: "=",
-  ne: "≠",
-  between: "∈",
-};
-
 function uniqueSignalOutput(def: Definition | undefined) {
   const signals = def?.outputs.filter((output) => output.kind === "signal");
   return signals?.length === 1 ? signals[0] : undefined;
-}
-
-/** 公式引用的一行摘要，如「N 周期涨幅(10)」；多输出时附 `.输出名`。 */
-function formulaText(use: FormulaUse, formulas: Definition[]): string {
-  const def = formulas.find((f) => f.formula_id === use.formula_id);
-  if (!def) return use.formula_id || "未选公式";
-  const name = def.name.split(" · ").pop() || def.name;
-  const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
-  const output = use.outputs.join("、");
-  const out = def.outputs.length > 1 && output ? `.${output}` : "";
-  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
-}
-
-function comparisonText(comparison: Comparison): string {
-  const rhs =
-    comparison.operator === "between"
-      ? `[${comparison.threshold}, ${comparison.upper ?? comparison.threshold}]`
-      : String(comparison.threshold);
-  return `${OP_SIGN[comparison.operator]} ${rhs}`;
-}
-
-function condText(cond: Cond, formulas: Definition[]): string {
-  if (cond.kind === "scalar") {
-    return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonText(cond.comparison)}`;
-  }
-  const formula = formulaText(cond.use, formulas);
-  if (!cond.use.formula_id) return formula;
-  if (cond.use.outputs.length === 0) {
-    const def = formulas.find((f) => f.formula_id === cond.use.formula_id);
-    return `${formula} · ${def?.outputs.length ? "未选输出" : "条件为真时通过"}`;
-  }
-  const rules = cond.use.outputs.map(
-    (name) => `${name} ${comparisonText(cond.comparisons[name])}`,
-  );
-  return `${formula} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
 
 /** 删除第 i 项后，展开项下标的去向。 */
@@ -660,12 +631,24 @@ export interface NodeInputBinding {
   targetPortLabel?: string;
 }
 
+export interface RouteEditorContext {
+  /** 画布点选或外部定位到的条件分流出口端口身份。 */
+  focusedPortId?: string;
+  /** 面板切换焦点出口时回传给画布高亮。 */
+  onFocusPort?: (portId: string) => void;
+  /** 各出口端口当前连出的连线数量。 */
+  outgoingCountByPort?: ReadonlyMap<string, number>;
+  /** 请求删除普通规则（已连接时由编辑器弹确认框；未连接时直接删除并入撤销栈）。 */
+  onDeleteRule?: (portId: string) => void;
+}
+
 export function NodeForm({
   config,
   onChange,
   catalog,
   inputs,
   connectedOutputPorts,
+  routeContext,
 }: {
   config: NodeConfig;
   onChange: (c: NodeConfig) => void;
@@ -674,6 +657,8 @@ export function NodeForm({
   inputs: NodeInputBinding[];
   /** 当前节点已有出边连接的输出端口身份集合，用于保护已连接的特殊出口不可隐藏。 */
   connectedOutputPorts?: ReadonlySet<string>;
+  /** 条件分流节点的画布同步与安全删除上下文。 */
+  routeContext?: RouteEditorContext;
 }) {
   const c = config;
   switch (c.kind) {
@@ -867,7 +852,11 @@ export function NodeForm({
           c={c}
           onChange={onChange}
           formulas={catalog.formulas}
-          incomputableConnected={connectedOutputPorts?.has(ROUTE_INCOMPUTABLE_PORT_ID) ?? false}
+          incomputableConnected={
+            (routeContext?.outgoingCountByPort?.get(ROUTE_INCOMPUTABLE_PORT_ID) ?? 0) > 0 ||
+            (connectedOutputPorts?.has(ROUTE_INCOMPUTABLE_PORT_ID) ?? false)
+          }
+          routeContext={routeContext}
         />
       );
     case "set": {
@@ -999,72 +988,367 @@ function RouteForm({
   onChange,
   formulas,
   incomputableConnected = false,
+  routeContext,
 }: {
   c: Of<"route">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
   incomputableConnected?: boolean;
+  routeContext?: RouteEditorContext;
 }) {
-  const rule = c.rules[0];
-  const updateRule = (idx: number, next: RouteRuleCfg) =>
+  const [activePortId, setActivePortId] = useState<string>(
+    () => routeContext?.focusedPortId ?? c.rules[0]?.port_id ?? "",
+  );
+  const [open, setOpen] = useState<number | null>(null);
+  const [inlineRename, setInlineRename] = useState<{ portId: string; draft: string; error?: string } | null>(null);
+  const draggingIdxRef = useRef<number | null>(null);
+  const [dropIdx, setDropIdx] = useState<number | null>(null);
+  const ruleRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const specialOtherRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!routeContext?.focusedPortId) return;
+    setActivePortId(routeContext.focusedPortId);
+    setOpen(null);
+    if (routeContext.focusedPortId === ROUTE_OTHER_PORT_ID) {
+      specialOtherRef.current?.scrollIntoView?.({ block: "nearest" });
+    } else {
+      ruleRefs.current.get(routeContext.focusedPortId)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [routeContext?.focusedPortId]);
+
+  const resolvedIdx = c.rules.findIndex((r) => r.port_id === activePortId);
+  const activeIdx = resolvedIdx >= 0 ? resolvedIdx : 0;
+  const activeRule = c.rules[activeIdx];
+  const outgoingCounts = routeContext?.outgoingCountByPort;
+  const otherCount = outgoingCounts?.get(ROUTE_OTHER_PORT_ID) ?? 0;
+
+  const focusPort = (portId: string) => {
+    setActivePortId(portId);
+    setOpen(null);
+    routeContext?.onFocusPort?.(portId);
+  };
+
+  const updateRule = (idx: number, next: RouteRuleCfg, autoRefreshName = false) => {
+    let nextRules = c.rules.map((r, i) => (i === idx ? next : r));
+    if (autoRefreshName) {
+      nextRules = syncRuleAutoName(nextRules, idx, formulas);
+    }
     onChange({
       ...c,
-      rules: c.rules.map((r, i) => (i === idx ? next : r)),
+      rules: nextRules,
     });
-  const [open, setOpen] = useState<number | null>(null);
-  if (!rule) {
+  };
+
+  const handleAddRule = () => {
+    const { config: next, portId } = addRouteRule(c, formulas);
+    onChange(next);
+    focusPort(portId);
+  };
+
+  const handleDuplicateRule = (idx: number) => {
+    const { config: next, portId } = duplicateRouteRule(c, idx);
+    onChange(next);
+    focusPort(portId);
+  };
+
+  const handleReorder = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    onChange(reorderRouteRules(c, fromIndex, toIndex));
+  };
+
+  const handleDeleteRule = (portId: string) => {
+    if (c.rules.length <= 1) return;
+    if (routeContext?.onDeleteRule) {
+      routeContext.onDeleteRule(portId);
+      return;
+    }
+    const nextRules = c.rules.filter((r) => r.port_id !== portId);
+    onChange({ ...c, rules: nextRules });
+    if (activePortId === portId && nextRules[0]) {
+      focusPort(nextRules[0].port_id);
+    }
+  };
+
+  const commitInlineRename = (portId: string, draft: string) => {
+    const res = renameRouteRule(c, portId, draft);
+    if (!res.ok) {
+      setInlineRename({ portId, draft, error: res.error });
+      return;
+    }
+    setInlineRename(null);
+    onChange(res.config);
+  };
+
+  if (!activeRule) {
     return <Empty>尚无分流规则</Empty>;
   }
+
   const put = (i: number, cond: Cond) =>
-    updateRule(0, {
-      ...rule,
-      conditions: rule.conditions.map((x, j) => (j === i ? cond : x)),
-    });
+    updateRule(
+      activeIdx,
+      {
+        ...activeRule,
+        conditions: activeRule.conditions.map((x, j) => (j === i ? cond : x)),
+      },
+      true,
+    );
+
+  const activeNameError = validateRuleName(activeRule.name, c.rules, activeRule.port_id);
+
   return (
     <>
-      <Section title="规则出口" aside={rule.port_id}>
-        <Field label="出口名称" hint="连接此出口接收明确满足条件的成员；仅连接此出口即等价于筛选">
+      <Section
+        title="分流规则"
+        aside={`${c.rules.length} 路 · 首命中`}
+      >
+        <p className="text-2xs leading-relaxed text-muted-foreground">
+          按从上到下优先级逐项判断，首个满足即确定归属；拖动或上下键调整顺序，原连线随出口保留。
+        </p>
+        <div className="flex flex-col gap-1.5">
+          {c.rules.map((rule, idx) => {
+            const isFocused =
+              activePortId === rule.port_id || (resolvedIdx < 0 && idx === 0 && activePortId !== ROUTE_OTHER_PORT_ID);
+            const connCount = outgoingCounts?.get(rule.port_id) ?? 0;
+            const summaryText = ruleSummary(rule, formulas);
+            const isRenaming = inlineRename?.portId === rule.port_id;
+            return (
+              <div
+                key={rule.port_id}
+                ref={(el) => {
+                  if (el) ruleRefs.current.set(rule.port_id, el);
+                  else ruleRefs.current.delete(rule.port_id);
+                }}
+                data-panel-rule={rule.port_id}
+                data-rule-focused={isFocused ? "true" : "false"}
+                onDragOver={(e) => {
+                  if (draggingIdxRef.current === null) return;
+                  e.preventDefault();
+                  if (dropIdx !== idx) setDropIdx(idx);
+                }}
+                onDrop={(e) => {
+                  if (draggingIdxRef.current === null) return;
+                  e.preventDefault();
+                  const from = draggingIdxRef.current;
+                  draggingIdxRef.current = null;
+                  setDropIdx(null);
+                  handleReorder(from, idx);
+                }}
+                className={cn(
+                  "rounded-lg border bg-card transition-colors",
+                  isFocused ? "border-primary/65 ring-1 ring-primary/20" : "border-border-soft hover:border-border",
+                  dropIdx === idx && "border-t-2 border-t-primary",
+                )}
+              >
+                <div className="flex items-center gap-1.5 px-2 py-1.5">
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    draggable
+                    aria-label={`拖动调整规则「${rule.name}」顺序`}
+                    title="拖动调整优先级"
+                    onDragStart={(e) => {
+                      draggingIdxRef.current = idx;
+                      e.dataTransfer?.setData("text/plain", rule.port_id);
+                    }}
+                    onDragEnd={() => {
+                      draggingIdxRef.current = null;
+                      setDropIdx(null);
+                    }}
+                    className="grid size-5 flex-none cursor-grab place-items-center rounded text-faint hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                  >
+                    <GripVertical className="size-3.5" />
+                  </span>
+                  <span className="inline-flex size-4 flex-none items-center justify-center rounded bg-muted font-mono text-[10px] font-semibold text-muted-foreground tabular-nums">
+                    {idx + 1}
+                  </span>
+                  {isRenaming ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      aria-label={`重命名规则 ${rule.name}`}
+                      value={inlineRename.draft}
+                      onChange={(e) =>
+                        setInlineRename({ portId: rule.port_id, draft: e.target.value })
+                      }
+                      onBlur={() => commitInlineRename(rule.port_id, inlineRename.draft)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitInlineRename(rule.port_id, inlineRename.draft);
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setInlineRename(null);
+                        }
+                      }}
+                      className="h-6 min-w-0 flex-1 rounded border border-primary bg-background px-1.5 text-xs font-medium text-foreground outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => focusPort(rule.port_id)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setInlineRename({ portId: rule.port_id, draft: rule.name });
+                      }}
+                      title={`${rule.name}（双击自定义名称）`}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <span className="block truncate text-xs font-medium text-foreground">
+                        {rule.name}
+                      </span>
+                      <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
+                        {summaryText}
+                      </span>
+                    </button>
+                  )}
+                  {connCount > 0 && (
+                    <Badge className="h-4 flex-none px-1 text-[10px]">已连 {connCount}</Badge>
+                  )}
+                  <div className="flex flex-none items-center gap-0.5">
+                    {c.rules.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`上移规则 ${rule.name}`}
+                          disabled={idx === 0}
+                          onClick={() => handleReorder(idx, idx - 1)}
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                        >
+                          <ArrowUp className="size-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`下移规则 ${rule.name}`}
+                          disabled={idx === c.rules.length - 1}
+                          onClick={() => handleReorder(idx, idx + 1)}
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                        >
+                          <ArrowDown className="size-3" />
+                        </button>
+                      </>
+                    )}
+                    <Tip content="复制规则与参数到下一行（不复制连线）">
+                      <button
+                        type="button"
+                        aria-label={`复制规则 ${rule.name}`}
+                        onClick={() => handleDuplicateRule(idx)}
+                        className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+                      >
+                        <Copy className="size-3" />
+                      </button>
+                    </Tip>
+                    <Tip content={c.rules.length <= 1 ? "至少保留一条普通规则" : "删除规则"}>
+                      <button
+                        type="button"
+                        aria-label={`删除规则 ${rule.name}`}
+                        disabled={c.rules.length <= 1}
+                        onClick={() => handleDeleteRule(rule.port_id)}
+                        className="grid size-6 place-items-center rounded text-faint hover:bg-destructive/10 hover:text-fail-fg disabled:pointer-events-none disabled:opacity-30"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    </Tip>
+                  </div>
+                </div>
+                {isRenaming && inlineRename.error && (
+                  <p className="border-t border-destructive/20 bg-destructive/[.05] px-2.5 py-1 text-2xs text-fail-fg">
+                    {inlineRename.error}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={handleAddRule}
+          className="h-7 w-full rounded-lg border border-dashed border-input bg-card text-2xs hover:border-foreground/35"
+        >
+          <Plus className="size-3.5" />
+          添加分流规则
+        </Button>
+      </Section>
+
+      <Section title={`规则 ${activeIdx + 1} 配置`} aside={activeRule.port_id}>
+        <Field
+          label="出口名称"
+          aside={
+            activeRule.custom_name ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextRules = syncRuleAutoName(
+                    c.rules.map((r, i) => (i === activeIdx ? { ...r, custom_name: false } : r)),
+                    activeIdx,
+                    formulas,
+                  );
+                  onChange({ ...c, rules: nextRules });
+                }}
+                className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
+              >
+                <RotateCcw className="size-3" />
+                恢复自动命名
+              </button>
+            ) : (
+              <span className="text-2xs text-faint">随条件自动更新</span>
+            )
+          }
+          hint="自定义名称后不随条件修改重写；同一节点内名称须唯一"
+        >
           <Input
             aria-label="规则名称"
-            value={rule.name}
-            onChange={(e) => updateRule(0, { ...rule, name: e.target.value, custom_name: true })}
+            value={activeRule.name}
+            onChange={(e) =>
+              updateRule(activeIdx, { ...activeRule, name: e.target.value, custom_name: true })
+            }
           />
+          {activeNameError && (
+            <p className="text-2xs text-fail-fg">{activeNameError}</p>
+          )}
         </Field>
       </Section>
-      {rule.conditions.length > 1 && (
-        <Section title="组合逻辑" aside={`${rule.conditions.length} 个条件`}>
+
+      {activeRule.conditions.length > 1 && (
+        <Section title="组合逻辑" aside={`${activeRule.conditions.length} 个条件`}>
           <Field label="条件之间">
             <Segmented
               label="条件组合"
-              value={rule.combine}
+              value={activeRule.combine}
               options={[
                 ["all", "全部满足（且）"],
                 ["any", "任一满足（或）"],
               ]}
-              onChange={(v) => updateRule(0, { ...rule, combine: v })}
+              onChange={(v) => updateRule(activeIdx, { ...activeRule, combine: v }, true)}
             />
           </Field>
         </Section>
       )}
-      {!rule.conditions.length && <Empty>尚无分流条件，点击下方按钮添加</Empty>}
+      {!activeRule.conditions.length && <Empty>尚无分流条件，点击下方按钮添加</Empty>}
       <div className="flex flex-col gap-2">
-        {rule.conditions.map((cond, i) => {
+        {activeRule.conditions.map((cond, i) => {
           const source = cond.kind === "scalar" ? cond.value : "formula";
           return (
             <Item
-              key={i}
+              key={`${activeRule.port_id}-${i}`}
               index={i}
               title={`条件 ${i + 1}`}
-              summary={condText(cond, formulas)}
+              summary={conditionSummary(cond, formulas)}
               open={open === i}
               onToggle={() => setOpen(open === i ? null : i)}
               removeLabel="删除条件"
               onRemove={() => {
                 setOpen(shiftOpen(open, i));
-                updateRule(0, {
-                  ...rule,
-                  conditions: rule.conditions.filter((_, j) => j !== i),
-                });
+                updateRule(
+                  activeIdx,
+                  {
+                    ...activeRule,
+                    conditions: activeRule.conditions.filter((_, j) => j !== i),
+                  },
+                  true,
+                );
               }}
             >
               <Field label="判断依据">
@@ -1165,39 +1449,75 @@ function RouteForm({
       </div>
       <AddButton
         onClick={() => {
-          setOpen(rule.conditions.length);
-          updateRule(0, {
-            ...rule,
-            conditions: [...rule.conditions, emptyCondition()],
+          setOpen(activeRule.conditions.length);
+          updateRule(activeIdx, {
+            ...activeRule,
+            conditions: [...activeRule.conditions, emptyCondition()],
           });
         }}
       >
         添加条件
       </AddButton>
-      <Section title="特殊出口" aside="其他 · 不可计算">
-        <p className="text-2xs text-muted-foreground">
-          明确不满足规则的成员进入「其他」出口；命中未连接出口仍停止匹配。
-        </p>
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/60 px-2.5 py-2">
-          <div className="min-w-0">
-            <span className="block text-xs font-medium text-foreground">展开「不可计算」出口</span>
-            <span className="block text-2xs text-muted-foreground">
-              {incomputableConnected
-                ? "已连接下游，断开连线后才可隐藏；须经独立非纯常量替代判断得出明确结果才可恢复交易资格。"
-                : "默认隐藏不改变判断，未连接也可在运行视图查看原因；展开后可接入替代判断。"}
-            </span>
-          </div>
-          <Switch
-            aria-label="展开不可计算出口"
-            checked={Boolean(c.show_incomputable || incomputableConnected)}
-            disabled={incomputableConnected}
-            onCheckedChange={(checked) => {
-              if (!checked && incomputableConnected) return;
-              onChange({ ...c, show_incomputable: checked });
-            }}
+      <div
+        ref={specialOtherRef}
+        data-panel-special-port={ROUTE_OTHER_PORT_ID}
+        className={cn(
+          "rounded-xl transition-shadow",
+          activePortId === ROUTE_OTHER_PORT_ID && "ring-1 ring-primary/40",
+        )}
+      >
+        <Section
+          title="固定兜底出口"
+          aside={otherCount > 0 ? `其他 · 已连 ${otherCount}` : "其他 · 不可删除"}
+        >
+          <p className="text-2xs text-muted-foreground">
+            全部普通规则明确不满足的成员进入「其他」出口；命中未连接出口仍停止匹配，缺值或不可计算成员单独记录原因，不进入交易路径。
+          </p>
+          <Check
+            label="在画布显示「其他」出口"
+            checked={c.show_other !== false}
+            disabled={otherCount > 0}
+            onChange={(checked) => onChange({ ...c, show_other: checked })}
           />
-        </div>
-      </Section>
+          <p className="text-2xs text-faint">
+            {otherCount > 0
+              ? "该出口已连接下游节点，不可隐藏"
+              : "隐藏仅简化画布展示，不改变分流归属"}
+          </p>
+        </Section>
+      </div>
+      <div
+        data-panel-special-port={ROUTE_INCOMPUTABLE_PORT_ID}
+        className={cn(
+          "rounded-xl transition-shadow",
+          activePortId === ROUTE_INCOMPUTABLE_PORT_ID && "ring-1 ring-primary/40",
+        )}
+      >
+        <Section
+          title="不可计算出口"
+          aside={incomputableConnected ? "不可计算 · 已连接" : "不可计算 · 可选展开"}
+        >
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/60 px-2.5 py-2">
+            <div className="min-w-0">
+              <span className="block text-xs font-medium text-foreground">展开「不可计算」出口</span>
+              <span className="block text-2xs text-muted-foreground">
+                {incomputableConnected
+                  ? "已连接下游，断开连线后才可隐藏；须经独立非纯常量替代判断得出明确结果才可恢复交易资格。"
+                  : "默认隐藏不改变判断，未连接也可在运行视图查看原因；展开后可接入替代判断。"}
+              </span>
+            </div>
+            <Switch
+              aria-label="展开不可计算出口"
+              checked={Boolean(c.show_incomputable || incomputableConnected)}
+              disabled={incomputableConnected}
+              onCheckedChange={(checked) => {
+                if (!checked && incomputableConnected) return;
+                onChange({ ...c, show_incomputable: checked });
+              }}
+            />
+          </div>
+        </Section>
+      </div>
     </>
   );
 }

@@ -49,6 +49,7 @@ const route = (
   show_incomputable = false,
 ): NodeConfig => ({
   kind: "route",
+  show_other: true,
   rules: [{ port_id, name, conditions, combine, custom_name: false }],
   show_incomputable,
 });
@@ -124,7 +125,7 @@ describe("图本地校验", () => {
       ["incomputable", "不可计算", "out"],
     ]);
     const g = chain();
-    g.nodes[2] = node("flt", { kind: "route", rules: [], show_incomputable: false });
+    g.nodes[2] = node("flt", { kind: "route", show_other: true, show_incomputable: false, rules: [] });
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
     g.nodes[2] = node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));

@@ -4202,6 +4202,12 @@ export interface components {
              */
             rules: components["schemas"]["RouteRule-Input"][];
             /**
+             * Show Other
+             * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
+             * @default true
+             */
+            show_other: boolean;
+            /**
              * Show Incomputable
              * @description 是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏
              * @default false
@@ -4224,6 +4230,12 @@ export interface components {
              * @description 按优先级从高到低排列的普通规则，至少一条
              */
             rules: components["schemas"]["RouteRule-Output"][];
+            /**
+             * Show Other
+             * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
+             * @default true
+             */
+            show_other: boolean;
             /**
              * Show Incomputable
              * @description 是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏
