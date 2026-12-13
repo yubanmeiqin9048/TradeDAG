@@ -330,11 +330,14 @@ def calculate_route(
     evidence: Evidence,
     ttl: int,
     check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
 ) -> RouteCalculation:
     """
     按规则优先级对每个成员执行互斥条件分流：首个明确满足即确定归属并停止后续匹配；
     规则发生不可计算时立即隔离该成员并保留原因，绝不落入后续规则或兜底「其他」；
-    全部规则明确为否才进入「其他」。缓存由单轮独占，公共失败立即抛出。
+    全部规则明确为否才进入「其他」。仅独立非纯常量条件得出明确结果时才解除受限成员的交易资格限制；
+    缓存由单轮独占，公共失败立即抛出。
 
     :param service: 工作流命令服务（提供时钟、行情、公式与账本只读访问）。
     :param node_id: 当前条件分流节点标识。
@@ -345,22 +348,44 @@ def calculate_route(
     :param evidence: 节点输入证据累加器。
     :param ttl: 实时输入的有效秒数。
     :param check: 中断与截止时间检查回调。
+    :param rank_data_backed: 上游携带的排序名次或评分是否基于非纯常量数据因子。
     :return: 按出口端口分组的确定归属成员及成员级不可计算清单。
     """
     evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
     routed: dict[str, list[Member]] = {rule.port_id: [] for rule in config.rules}
     routed[ROUTE_OTHER_PORT_ID] = []
     undecided = [m for m in rows if m.subject not in evaluator.skipped]
+    lifted_other: set[Subject] = set()
     for rule in config.rules:
         if not undecided:
             break
         needed = tuple(c.use for c in rule.conditions if isinstance(c, FormulaCondition))
         active = [snapshots[k] for k in dict.fromkeys(dump(u) for u in needed)]
         evaluated = evaluator.run_snapshots(undecided, active)
-        passed, not_passed = evaluate_rule(rule, tuple(evaluated), snapshots, evaluator.matched)
+        real_flags = []
+        for cond in rule.conditions:
+            if isinstance(cond, FormulaCondition):
+                snap = snapshots[dump(cond.use)]
+                dep = evaluator.dependencies.get(snap.snapshot_id)
+                if dep is None:
+                    dep = service.formulas.dependencies(snap.definition, snap.use)
+                    evaluator.dependencies[snap.snapshot_id] = dep
+                real_flags.append(not (isinstance(dep, Dependencies) and dep.constant_only))
+            else:
+                real_flags.append(rank_data_backed)
+        passed, not_passed = evaluate_rule(
+            rule,
+            tuple(evaluated),
+            snapshots,
+            evaluator.matched,
+            real_flags=real_flags,
+            lifted_other=lifted_other,
+        )
         routed[rule.port_id].extend(passed)
         undecided = list(not_passed)
-    routed[ROUTE_OTHER_PORT_ID].extend(undecided)
+    routed[ROUTE_OTHER_PORT_ID].extend(
+        replace(m, trade_restricted=m.trade_restricted and m.subject not in lifted_other) for m in undecided
+    )
     valid_subjects = [m.subject for members in routed.values() for m in members]
     evaluator.finalize_evidence(valid_subjects)
     skipped_ordered = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)

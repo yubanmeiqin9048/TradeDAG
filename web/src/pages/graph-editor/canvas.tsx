@@ -34,6 +34,7 @@ import {
   type PointerEvent,
 } from "react";
 
+import type { Definition } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
@@ -42,7 +43,7 @@ import {
   defaultInputPort,
   findPort,
   inputPorts,
-  outputPorts,
+  visibleOutputPorts,
   type DraftNode,
   type Graph,
   type NodeKind,
@@ -54,9 +55,12 @@ export const NODE_W = 172;
 export const NODE_H = 56;
 export const NODE_DRAG_MIME = "application/x-tradedag-node-kind";
 
-/** 计算节点卡片高度：单端口节点保持 56px，多输入/多输出节点按端口数量动态展开。 */
-export function nodeHeight(n: Pick<DraftNode, "config">): number {
-  const maxPorts = Math.max(inputPorts(n.config).length, outputPorts(n.config).length);
+/** 计算节点卡片高度：单端口节点保持 56px，多输入/多输出节点按可见端口数量动态展开。 */
+export function nodeHeight(
+  n: Pick<DraftNode, "config">,
+  connectedOutPorts?: ReadonlySet<string>,
+): number {
+  const maxPorts = Math.max(inputPorts(n.config).length, visibleOutputPorts(n.config, connectedOutPorts).length);
   return maxPorts > 1 ? Math.max(NODE_H, maxPorts * 26 + 20) : NODE_H;
 }
 
@@ -69,12 +73,13 @@ function portPoint(
   node: DraftNode,
   portId: string,
   fallbackDirection: "in" | "out",
+  connectedOutPorts?: ReadonlySet<string>,
 ): { x: number; y: number } {
   const port = findPort(node.config, portId);
   const direction = port?.direction ?? fallbackDirection;
-  const list = direction === "in" ? inputPorts(node.config) : outputPorts(node.config);
+  const list = direction === "in" ? inputPorts(node.config) : visibleOutputPorts(node.config, connectedOutPorts);
   const idx = port ? list.findIndex((p) => p.port_id === port.port_id) : -1;
-  const h = nodeHeight(node);
+  const h = nodeHeight(node, connectedOutPorts);
   const y = node.y + (idx >= 0 ? portOffsetY(idx, list.length, h) : h / 2);
   const x = direction === "in" ? node.x - 2 : node.x + NODE_W;
   return { x, y };
@@ -203,6 +208,8 @@ export interface CanvasProps {
   flagged?: Set<string>;
   /** 草稿可达性或指定轮次的结果标记。 */
   overlay?: Map<string, Overlay>;
+  /** 可选公式目录，供连线拖放时即时识别纯常量条件并校验交易资格。 */
+  formulas?: readonly Pick<Definition, "formula_id" | "outputs" | "text">[];
   onSelect?: (s: Selection) => void;
   onMove?: (id: string, x: number, y: number) => void;
   /** 多选节点整体移动回调；未提供时逐个回退到 onMove。 */
@@ -242,6 +249,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     selection,
     flagged,
     overlay,
+    formulas,
     onSelect,
     onMove,
     onMoveNodes,
@@ -565,6 +573,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     }
     return n;
   });
+  const connectedOutPortsByNode = new Map<string, Set<string>>();
+  for (const e of graph.edges) {
+    let set = connectedOutPortsByNode.get(e.source_node_id);
+    if (!set) {
+      set = new Set<string>();
+      connectedOutPortsByNode.set(e.source_node_id, set);
+    }
+    set.add(e.source_port_id);
+  }
+
   const byId = new Map(nodes.map((n) => [n.node_id, n]));
 
   const commitDrag = (d: NonNullable<typeof drag>) => {
@@ -852,8 +870,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               isNodeSelected(selection, e.target_node_id);
             const bad = flagged?.has(e.edge_id);
             const startEdge = e.kind === "start";
-            const p1 = portPoint(a, e.source_port_id, "out");
-            const p2 = portPoint(b, e.target_port_id, "in");
+            const p1 = portPoint(a, e.source_port_id, "out", connectedOutPortsByNode.get(a.node_id));
+            const p2 = portPoint(b, e.target_port_id, "in", connectedOutPortsByNode.get(b.node_id));
             const d = curve(p1.x, p1.y, p2.x, p2.y);
             const marker = bad
               ? "url(#edge-arrow-bad)"
@@ -906,7 +924,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             (() => {
               const a = byId.get(link.from);
               if (!a) return null;
-              const startPt = portPoint(a, link.fromPort, link.fromDir);
+              const startPt = portPoint(a, link.fromPort, link.fromDir, connectedOutPortsByNode.get(a.node_id));
               return (
                 <path
                   d={curve(startPt.x, startPt.y, link.x, link.y)}
@@ -935,8 +953,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         {nodes.map((n) => {
           const kind = n.config.kind;
           const ins = inputPorts(n.config);
-          const outs = outputPorts(n.config);
-          const h = nodeHeight(n);
+          const connectedOuts = connectedOutPortsByNode.get(n.node_id);
+          const outs = visibleOutputPorts(n.config, connectedOuts);
+          const h = nodeHeight(n, connectedOuts);
           const on = isNodeSelected(selection, n.node_id);
           const bad = flagged?.has(n.node_id);
           const res = overlay?.get(n.node_id);
@@ -944,7 +963,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           const linkTargetValid = Boolean(
             link &&
               link.fromDir === "out" &&
-              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id).ok),
+              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id, formulas).ok),
           );
           return (
             <div
@@ -1038,7 +1057,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               {ins.map((port, idx) => {
                 const topPx = portOffsetY(idx, ins.length, h);
                 const validDrop = Boolean(
-                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id).ok,
+                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas).ok,
                 );
                 return (
                   <span

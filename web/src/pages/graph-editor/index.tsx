@@ -49,6 +49,7 @@ import { usePoll } from "@/hooks/use-poll";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { shortId } from "@/lib/format";
 import {
+  ROUTE_INCOMPUTABLE_PORT_ID,
   autoLayoutGraph,
   blankGraph,
   canConnectPorts,
@@ -495,7 +496,14 @@ export function GraphEditor({
     targetPortId: string,
   ) => {
     const current = graphRef.current;
-    const verdict = canConnectPorts(current, sourceNodeId, sourcePortId, targetNodeId, targetPortId);
+    const verdict = canConnectPorts(
+      current,
+      sourceNodeId,
+      sourcePortId,
+      targetNodeId,
+      targetPortId,
+      catalog.formulas,
+    );
     if (!verdict.ok) {
       toast.error("无法建立连线", verdict.reason);
       return;
@@ -514,6 +522,19 @@ export function GraphEditor({
 
   const putNode = (id: string, patch: { config?: NodeConfig; enabled?: boolean }) => {
     const prev = graph.nodes.find((n) => n.node_id === id);
+    if (
+      patch.config?.kind === "route" &&
+      !patch.config.show_incomputable &&
+      graph.edges.some(
+        (e) =>
+          e.kind === "data" &&
+          e.source_node_id === id &&
+          e.source_port_id === ROUTE_INCOMPUTABLE_PORT_ID,
+      )
+    ) {
+      toast.error("无法隐藏出口", "已连接的「不可计算」出口不可隐藏");
+      return;
+    }
     let nextEdges = graph.edges;
     if (prev && prev.config.kind === "set" && patch.config?.kind === "set" && prev.config.operation !== patch.config.operation) {
       const toDiff = patch.config.operation === "difference";
@@ -924,6 +945,7 @@ export function GraphEditor({
             selection={sel}
             flagged={flagged}
             overlay={overlay}
+            formulas={catalog.formulas}
             onSelect={(next) => {
               setSel(next);
               setQuickAdd(null);
@@ -1116,6 +1138,13 @@ export function GraphEditor({
                           targetPortLabel: tgtPort?.label ?? e.target_port_id,
                         };
                       })}
+                    connectedOutputPorts={
+                      new Set(
+                        graph.edges
+                          .filter((e) => e.source_node_id === node.node_id)
+                          .map((e) => e.source_port_id),
+                      )
+                    }
                     onChange={(config) => putNode(node.node_id, { config })}
                   />
                 </div>

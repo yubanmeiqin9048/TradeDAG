@@ -2671,6 +2671,12 @@ export interface components {
              * @description 证券名称快照；未知时为空
              */
             name?: string | null;
+            /**
+             * Trade Restricted
+             * @description 成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制
+             * @default false
+             */
+            trade_restricted: boolean;
         };
         /**
          * MultipleCapabilitySelection
@@ -4195,6 +4201,12 @@ export interface components {
              * @description 按优先级从高到低排列的普通规则，至少一条
              */
             rules: components["schemas"]["RouteRule-Input"][];
+            /**
+             * Show Incomputable
+             * @description 是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏
+             * @default false
+             */
+            show_incomputable: boolean;
         };
         /**
          * RouteNode
@@ -4212,6 +4224,12 @@ export interface components {
              * @description 按优先级从高到低排列的普通规则，至少一条
              */
             rules: components["schemas"]["RouteRule-Output"][];
+            /**
+             * Show Incomputable
+             * @description 是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏
+             * @default false
+             */
+            show_incomputable: boolean;
         };
         /**
          * RouteRule

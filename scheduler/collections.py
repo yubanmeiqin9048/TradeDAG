@@ -53,6 +53,7 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
             else:
                 chosen = primary
                 merged = [primary]
+            restricted = primary.trade_restricted
         else:
             matches = [g[key] for _, g in groups if key in g]
             valid = [m for m in matches if m.problem is None]
@@ -60,11 +61,19 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
             if c.operation == "intersection":
                 if len(matches) != len(groups):
                     continue
+                chosen = unknown[0] if unknown else valid[0]
+                merged = unknown if unknown else valid
+                restricted = any(m.trade_restricted for m in matches)
             elif valid:
-                unknown = []
-            chosen = unknown[0] if unknown else valid[0]
-            # 未知分支的旧输出不得混入由其他分支确定的有效成员。
-            merged = unknown if unknown else valid
+                eligible = [m for m in valid if not m.trade_restricted]
+                # 并集存在独立正常路径时保留其交易资格，不让异常路径污染或混入正常依据。
+                chosen = eligible[0] if eligible else valid[0]
+                merged = eligible if eligible else valid
+                restricted = not eligible
+            else:
+                chosen = unknown[0]
+                merged = unknown
+                restricted = all(m.trade_restricted for m in unknown)
         rows.append(
             replace(
                 chosen,
@@ -75,6 +84,7 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
                 rank=None,
                 sort_node_id=None,
                 name=next((m.name for m in merged if m.name), chosen.name),
+                trade_restricted=restricted,
             )
         )
     return tuple(rows)
@@ -103,20 +113,28 @@ def evaluate_rule(
     rows: tuple[Member, ...],
     snapshots: dict[str, FormulaSnapshot],
     matched: dict[tuple[Subject, str], bool],
+    *,
+    real_flags: Sequence[bool] | None = None,
+    lifted_other: set[Subject] | None = None,
 ) -> tuple[tuple[Member, ...], tuple[Member, ...]]:
     """
     对当前尚未归属的有效成员逐项评估单条规则，按原顺序拆分为明确满足与明确不满足两组。
+    当传入 `real_flags`（各条件是否依赖真实数据而非纯常量）时，仅在独立真实条件实际决定命中或否决时
+    才允许解除受限成员的交易资格限制。
 
     :param rule: 当前评估的条件分流规则。
     :param rows: 尚未命中前序规则且非不可计算的有效成员元组。
     :param snapshots: 本轮公式引用规范键到公式快照的映射。
     :param matched: 仅筛选公式的 `(subject, snapshot_id) -> bool` 匹配结果映射。
+    :param real_flags: 与 `rule.conditions` 一一对应的非纯常量标记；省略时默认均视为有效条件。
+    :param lifted_other: 可选输出集合，记录本规则由真实条件明确否决从而允许在兜底「其他」解除受限的成员主体。
     :return: `(明确满足本规则的成员元组, 明确不满足本规则的成员元组)`。
     """
     bindings = [
         (item, snapshots[dump(item.use)].snapshot_id if isinstance(item, FormulaCondition) else None)
         for item in rule.conditions
     ]
+    flags = tuple(real_flags) if real_flags is not None else tuple(True for _ in rule.conditions)
     passes = all if rule.combine == "all" else any
     passed: list[Member] = []
     unmatched: list[Member] = []
@@ -136,11 +154,24 @@ def evaluate_rule(
                 # 图校验保证路径上已有可用的排名或评分。
                 assert value is not None
                 checks.append(_test(item.comparison, value))
-        evaluated = replace(m, conditions=tuple(checks))
         if passes(checks):
-            passed.append(evaluated)
+            lifted = (
+                any(flags)
+                if rule.combine == "all"
+                else any(flag and ok for flag, ok in zip(flags, checks, strict=True))
+            )
+            restricted = m.trade_restricted and not lifted
+            passed.append(replace(m, conditions=tuple(checks), trade_restricted=restricted))
         else:
-            unmatched.append(evaluated)
+            if lifted_other is not None:
+                false_is_real = (
+                    any(flags)
+                    if rule.combine == "any"
+                    else any(flag and not ok for flag, ok in zip(flags, checks, strict=True))
+                )
+                if false_is_real:
+                    lifted_other.add(m.subject)
+            unmatched.append(replace(m, conditions=tuple(checks)))
     return tuple(passed), tuple(unmatched)
 
 

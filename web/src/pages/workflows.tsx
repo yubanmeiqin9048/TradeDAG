@@ -100,7 +100,15 @@ import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
-import { extractRunBranches, nodePorts, reachableNodes, type Comparison, type FormulaUse, type RunBranch } from "@/lib/graph";
+import {
+  ROUTE_INCOMPUTABLE_PORT_ID,
+  extractRunBranches,
+  nodePorts,
+  reachableNodes,
+  type Comparison,
+  type FormulaUse,
+  type RunBranch,
+} from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
 import {
   pipelineStepLabel,
@@ -3075,9 +3083,12 @@ function Members({
     : [];
   const configDetails = nodeConfigDetails(node, nodes, edges, kindName, catalog, snaps.data);
 
+  const isIncomputablePort = resolvedPortId === ROUTE_INCOMPUTABLE_PORT_ID;
+  const hasProblem =
+    kind === "skipped-members" || isIncomputablePort || list.some((m) => m.problem != null);
   const tabs: ("members" | "skipped-members")[] = [
     "members",
-    ...(isRoute || isSort || (result.skipped_total ?? 0) > 0 || kind === "skipped-members"
+    ...(!isIncomputablePort && (isRoute || isSort || (result.skipped_total ?? 0) > 0 || kind === "skipped-members")
       ? (["skipped-members"] as const)
       : []),
   ];
@@ -3109,6 +3120,7 @@ function Members({
               value={resolvedPortId}
               onValueChange={(next) => {
                 setActivePortId(next);
+                if (next === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
                 setOffset(0);
                 setSearch("");
               }}
@@ -3277,7 +3289,7 @@ function Members({
                   );
                 })}
                 {hasShares && <th>股数</th>}
-                {kind === "skipped-members" && <th className="!text-left">原因</th>}
+                {hasProblem && <th className="!text-left">原因</th>}
               </tr>
             </thead>
             <tbody>
@@ -3400,7 +3412,7 @@ function Members({
                       {m.shares === null ? "—" : shares(m.shares)}
                     </td>
                   )}
-                  {kind === "skipped-members" && (
+                  {hasProblem && (
                     <td className="max-w-72 truncate !text-left text-2xs text-warn-fg">
                       <Tip content={m.problem?.message}>
                         <span>{m.problem?.message ?? "—"}</span>
