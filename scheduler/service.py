@@ -20,6 +20,7 @@ from contracts.workflows import (
     Entry,
     Graph,
     NodeResult,
+    PortResult,
     Run,
     SavedRevision,
     ScheduleSkip,
@@ -132,12 +133,29 @@ class WorkflowService(WorkflowCommands):
         for s in steps:
             keys: list[str] = []
             for u in uses(s.node.config):
+                try:
+                    self.formulas.validate_use(tx, u, s.context)
+                except Rejected as exc:
+                    raise Rejected(replace(exc.problem, workflow_id=workflow_id, node_id=s.node.node_id)) from exc
                 k = dump(u)
                 if k not in snapshots:
                     snapshots[k] = self.formulas.snapshot(tx, rid, u)
                 keys.append(snapshots[k].snapshot_id)
             n = s.node.node_id
-            state = NodeResult(identity(), rid, n, "waiting", 0, r.deadline, (), tuple(dict.fromkeys(keys)), None)
+            result_id = identity()
+            ports = tuple(PortResult(result_id, rid, n, ps.port.port_id, "waiting", 0, 0) for ps in s.output_ports)
+            state = NodeResult(
+                result_id,
+                rid,
+                n,
+                "waiting",
+                0,
+                r.deadline,
+                (),
+                tuple(dict.fromkeys(keys)),
+                None,
+                ports=ports,
+            )
             states[n] = state
             self.store.insert_result(tx, state)
         return Round(self, r, steps, snapshots, states, Event())

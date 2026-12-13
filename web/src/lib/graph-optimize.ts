@@ -8,6 +8,7 @@
  */
 import {
   autoLayoutGraph,
+  constantOperand,
   newId,
   type Comparison,
   type DraftNode,
@@ -16,11 +17,14 @@ import {
   type FormulaUse,
   type Graph,
   type NodeConfig,
+  type ScalarOperand,
 } from "./graph";
 
-type FilterConfig = Extract<NodeConfig, { kind: "filter" }>;
-type FilterCondition = FilterConfig["conditions"][number];
-type ScalarCondition = Exclude<FilterCondition, FormulaCondition>;
+type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
+type RouteRule = RouteConfig["rules"][number];
+type ConditionGroup = RouteRule["condition"];
+type ConditionNode = ConditionGroup["items"][number];
+type RouteCondition = Exclude<ConditionNode, { kind: "group" }>;
 
 export interface OptimizeWiringResult {
   graph: Graph;
@@ -55,6 +59,46 @@ function canonicalUseBase(use: FormulaUse): string {
   });
 }
 
+function canonicalConditionNode(c: ConditionNode): string {
+  if (c.kind === "group") {
+    return canonicalJson({
+      kind: "group",
+      combine: c.combine,
+      items: c.items.map(canonicalConditionNode),
+    });
+  }
+  if (c.kind === "compare") return canonicalJson(c);
+  return canonicalJson({
+    kind: "formula",
+    combine: c.combine,
+    use: {
+      formula_id: c.use.formula_id,
+      inputs: c.use.inputs,
+      outputs: c.use.outputs,
+      parameters: c.use.parameters,
+    },
+    comparisons: c.comparisons,
+  });
+}
+
+function evaluationOrder(path: RouteConfig[]): string {
+  const steps: Array<{ operand: string; domain: NumericDomain }> = [];
+  for (const config of path) {
+    for (const item of config.rules[0]!.condition.items) {
+      if (item.kind === "group" || (item.kind === "formula" && item.use.outputs.length > 1)) {
+        return canonicalJson(path);
+      }
+      const operand = canonicalJson(item.kind === "formula" ? item.use : item.left);
+      const comparison = item.kind === "formula" ? item.comparisons[item.use.outputs[0]!] : item.comparison;
+      const domain = comparison ? comparisonToDomain(comparison)! : fullDomain();
+      const previous = steps.at(-1);
+      if (previous?.operand === operand) previous.domain = intersectDomain(previous.domain, domain);
+      else steps.push({ operand, domain });
+    }
+  }
+  return canonicalJson(steps.map(({ operand, domain }) => [operand, domainKey(domain)]));
+}
+
 function canonicalConfig(config: NodeConfig): string {
   switch (config.kind) {
     case "source":
@@ -82,26 +126,13 @@ function canonicalConfig(config: NodeConfig): string {
       return canonicalJson({
         kind: "set",
         operation: config.operation,
-        primary_node_id: config.operation === "difference" ? config.primary_node_id : null,
       });
-    case "filter": {
-      const conds = config.conditions
-        .map((c) => {
-          if (c.kind === "scalar") return canonicalJson(c);
-          return canonicalJson({
-            kind: "formula",
-            combine: c.combine,
-            use: {
-              formula_id: c.use.formula_id,
-              inputs: c.use.inputs,
-              outputs: [...c.use.outputs].sort(),
-              parameters: c.use.parameters,
-            },
-            comparisons: c.comparisons,
-          });
-        })
-        .sort();
-      return canonicalJson({ kind: "filter", combine: config.combine, conditions: conds });
+    case "route": {
+      const rules = config.rules.map((rule) => ({
+        port_id: rule.port_id,
+        condition: canonicalConditionNode(rule.condition),
+      }));
+      return canonicalJson({ kind: "route", rules });
     }
     default:
       return canonicalJson(config);
@@ -180,7 +211,8 @@ function intersectDomain(a: NumericDomain, b: NumericDomain): NumericDomain {
 }
 
 function comparisonToDomain(c: Comparison): NumericDomain | null {
-  const t = c.threshold;
+  if (c.threshold.kind !== "constant") return null;
+  const t = c.threshold.value;
   if (!Number.isFinite(t)) return null;
   const normT = Object.is(t, -0) ? 0 : t;
   switch (c.operator) {
@@ -197,8 +229,10 @@ function comparisonToDomain(c: Comparison): NumericDomain | null {
     case "le":
       return normalizeExcluded({ lo: -Infinity, loInc: false, hi: normT, hiInc: true, excluded: [], empty: false });
     case "between": {
-      const u = c.upper ?? null;
-      if (u === null || !Number.isFinite(u) || u < normT) return null;
+      const upperOp = c.upper ?? null;
+      if (upperOp === null || upperOp.kind !== "constant") return null;
+      const u = upperOp.value;
+      if (!Number.isFinite(u) || u < normT) return null;
       const normU = Object.is(u, -0) ? 0 : u;
       return normalizeExcluded({ lo: normT, loInc: true, hi: normU, hiInc: true, excluded: [], empty: false });
     }
@@ -239,26 +273,26 @@ function domainDelta(parent: NumericDomain, child: NumericDomain): Comparison[] 
   if (domainsEqual(parent, child)) return [];
   const out: Comparison[] = [];
   if (child.lo === child.hi && child.loInc && child.hiInc) {
-    out.push({ operator: "eq", threshold: child.lo, upper: null });
+    out.push({ operator: "eq", threshold: constantOperand(child.lo), upper: null });
     return out;
   }
   const needLo = child.lo > parent.lo || (child.lo === parent.lo && !child.loInc && parent.loInc);
   const needHi = child.hi < parent.hi || (child.hi === parent.hi && !child.hiInc && parent.hiInc);
 
   if (needLo && needHi && child.loInc && child.hiInc) {
-    out.push({ operator: "between", threshold: child.lo, upper: child.hi });
+    out.push({ operator: "between", threshold: constantOperand(child.lo), upper: constantOperand(child.hi) });
   } else {
     if (needLo) {
-      out.push({ operator: child.loInc ? "ge" : "gt", threshold: child.lo, upper: null });
+      out.push({ operator: child.loInc ? "ge" : "gt", threshold: constantOperand(child.lo), upper: null });
     }
     if (needHi) {
-      out.push({ operator: child.hiInc ? "le" : "lt", threshold: child.hi, upper: null });
+      out.push({ operator: child.hiInc ? "le" : "lt", threshold: constantOperand(child.hi), upper: null });
     }
   }
   const parentEx = new Set(parent.excluded);
   for (const ex of child.excluded) {
     if (!parentEx.has(ex)) {
-      out.push({ operator: "ne", threshold: ex, upper: null });
+      out.push({ operator: "ne", threshold: constantOperand(ex), upper: null });
     }
   }
   return out;
@@ -270,7 +304,7 @@ function domainDelta(parent: NumericDomain, child: NumericDomain): Comparison[] 
 
 type NumericVarDescriptor =
   | { kind: "formula"; useBase: FormulaUse; output: string }
-  | { kind: "scalar"; value: ScalarCondition["value"] };
+  | { kind: "scalar"; value: ScalarOperand["value"] };
 
 interface FilterState {
   domains: Map<string, NumericDomain>;
@@ -279,7 +313,7 @@ interface FilterState {
 
 interface RegionCatalog {
   vars: Map<string, NumericVarDescriptor>;
-  atoms: Map<string, FilterCondition>;
+  atoms: Map<string, RouteCondition>;
 }
 
 function emptyState(): FilterState {
@@ -298,16 +332,19 @@ function stateKey(s: FilterState): string {
   return `${doms.join("&")}|${atoms.join("&")}`;
 }
 
-/** 检查节点是否为可安全拆解、重排和蕴含分析的合取筛选节点。 */
-function isOptimizableFilter(node: DraftNode, inDegree: number): boolean {
-  if (!node.enabled || node.config.kind !== "filter" || inDegree !== 1) return false;
-  const c = node.config;
-  if (c.combine !== "all" || c.conditions.length === 0) return false;
-  for (const cond of c.conditions) {
-    if (cond.kind === "scalar") {
-      if (!comparisonToDomain(cond.comparison)) return false;
+/** 仅对单规则、单输出合取条件尝试区间分析；改写后仍须逐路径核对短路顺序与阈值。 */
+function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readonly Edge[]): boolean {
+  if (!node.enabled || node.config.kind !== "route" || inDegree !== 1) return false;
+  if (node.config.rules.length !== 1) return false;
+  const rule = node.config.rules[0]!;
+  if (outEdges.some((e) => e.source_port_id !== rule.port_id)) return false;
+  if (rule.condition.combine !== "all" || rule.condition.items.length === 0) return false;
+  for (const cond of rule.condition.items) {
+    if (cond.kind === "group") return false;
+    if (cond.kind === "compare") {
+      if (cond.left.kind !== "scalar" || !comparisonToDomain(cond.comparison)) return false;
     } else {
-      if (!cond.use.formula_id.trim()) return false;
+      if (!cond.use.formula_id.trim() || cond.use.outputs.length > 1) return false;
       const names = Object.keys(cond.comparisons);
       if (names.length !== cond.use.outputs.length) return false;
       if (new Set(cond.use.outputs).size !== cond.use.outputs.length) return false;
@@ -320,36 +357,28 @@ function isOptimizableFilter(node: DraftNode, inDegree: number): boolean {
   return true;
 }
 
-/** 将单个筛选节点的所有条件合取到给定状态中；若出现数值矛盾则返回 null。 */
+/** 将单个规则的所有条件合取到给定状态中；若出现数值矛盾则返回 null。 */
 function applyFilterToState(
   base: FilterState,
-  config: FilterConfig,
+  config: RouteConfig,
   catalog: RegionCatalog,
 ): FilterState | null {
   const next = cloneState(base);
-  for (const cond of config.conditions) {
-    if (cond.kind === "scalar") {
-      const varKey = `scalar:${cond.value}`;
+  for (const cond of config.rules[0]!.condition.items) {
+    if (cond.kind === "group") return null;
+    if (cond.kind === "compare") {
+      if (cond.left.kind !== "scalar") return null;
+      const varKey = `scalar:${cond.left.value}`;
       if (!catalog.vars.has(varKey)) {
-        catalog.vars.set(varKey, { kind: "scalar", value: cond.value });
+        catalog.vars.set(varKey, { kind: "scalar", value: cond.left.value });
       }
       const dom = comparisonToDomain(cond.comparison);
       if (!dom) return null;
       const merged = intersectDomain(next.domains.get(varKey) ?? fullDomain(), dom);
       if (merged.empty) return null;
       next.domains.set(varKey, merged);
-    } else if (cond.use.outputs.length === 0 || (cond.use.outputs.length > 1 && cond.combine === "any")) {
-      const atomKey = `atom:${canonicalJson({
-        kind: "formula",
-        combine: cond.combine,
-        use: {
-          formula_id: cond.use.formula_id,
-          inputs: cond.use.inputs,
-          outputs: [...cond.use.outputs].sort(),
-          parameters: cond.use.parameters,
-        },
-        comparisons: cond.comparisons,
-      })}`;
+    } else if (cond.use.outputs.length === 0) {
+      const atomKey = `atom:${canonicalConditionNode(cond)}`;
       if (!catalog.atoms.has(atomKey)) {
         catalog.atoms.set(atomKey, structuredClone(cond));
       }
@@ -405,13 +434,14 @@ function stateDeltaCost(parent: FilterState, child: FilterState): number {
   return cost;
 }
 
-/** 将状态增量还原为规范的 FilterNode 配置；同公式多输出尽量合并在同一 FormulaCondition 内。 */
+/** 将状态增量还原为规范的单规则 RouteNode 配置；同公式多输出尽量合并在同一 FormulaCondition 内。 */
 function buildDeltaFilterConfig(
   parent: FilterState,
   child: FilterState,
   catalog: RegionCatalog,
-): FilterConfig {
-  const conditions: FilterCondition[] = [];
+  template?: RouteRule,
+): RouteConfig {
+  const conditions: RouteCondition[] = [];
 
   // 1. 聚合公式数值比较：同 (formula_id, inputs, parameters) 的首条比较并入同一 FormulaCondition
   const formulaGroups = new Map<
@@ -420,14 +450,14 @@ function buildDeltaFilterConfig(
   >();
   const extraFormulaConds: FormulaCondition[] = [];
 
-  for (const [varKey, cDom] of [...child.domains.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [varKey, cDom] of child.domains) {
     const pDom = parent.domains.get(varKey) ?? fullDomain();
     const cmps = domainDelta(pDom, cDom);
     if (cmps.length === 0) continue;
     const desc = catalog.vars.get(varKey)!;
     if (desc.kind === "scalar") {
       for (const cmp of cmps) {
-        conditions.push({ kind: "scalar", value: desc.value, comparison: cmp });
+        conditions.push({ kind: "compare", left: { kind: "scalar", value: desc.value }, comparison: cmp });
       }
     } else {
       const groupKey = canonicalUseBase(desc.useBase);
@@ -465,20 +495,37 @@ function buildDeltaFilterConfig(
   }
   conditions.push(...extraFormulaConds);
 
-  // 2. 不可拆分原子条件（如仅筛选公式、多输出 any 条件）
-  for (const atomKey of [...child.atoms].sort()) {
+  // 2. 不可拆分的仅筛选公式
+  for (const atomKey of child.atoms) {
     if (!parent.atoms.has(atomKey)) {
       conditions.push(structuredClone(catalog.atoms.get(atomKey)!));
     }
   }
 
-  return { kind: "filter", combine: "all", conditions };
+  return {
+    kind: "route",
+    show_other: true,
+    rules: [
+      {
+        port_id: template?.port_id ?? "rule-1",
+        name: template?.name ?? "满足",
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: conditions,
+        },
+        custom_name: template?.custom_name ?? false,
+      },
+    ],
+    show_incomputable: false,
+  };
 }
 
-function countFilterConditions(config: FilterConfig): number {
+function countRouteConditions(config: RouteConfig): number {
   let total = 0;
-  for (const c of config.conditions) {
-    if (c.kind === "scalar") total += 1;
+  for (const c of config.rules[0]!.condition.items) {
+    if (c.kind === "group") total += 1;
+    else if (c.kind === "compare") total += 1;
     else if (c.use.outputs.length === 0 || (c.use.outputs.length > 1 && c.combine === "any")) total += 1;
     else total += c.use.outputs.length;
   }
@@ -516,6 +563,7 @@ function hasCycle(g: Graph): boolean {
 /** 拓扑序合并同上游、同配置的冗余节点（绝不合并 trigger / buy / sell 或跨入口起点）。 */
 function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number } {
   const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
+  const dataInEdges = new Map<string, Edge[]>(g.nodes.map((n) => [n.node_id, []]));
   const dataParents = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
   const startParents = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
   const dataChildren = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
@@ -525,8 +573,11 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
     if (e.kind === "start") {
       startParents.get(e.target_node_id)!.push(e.source_node_id);
     } else {
-      dataParents.get(e.target_node_id)!.push(e.source_node_id);
-      dataChildren.get(e.source_node_id)!.push(e.target_node_id);
+      dataInEdges.get(e.target_node_id)!.push(e);
+      if (!dataParents.get(e.target_node_id)!.includes(e.source_node_id)) {
+        dataParents.get(e.target_node_id)!.push(e.source_node_id);
+        dataChildren.get(e.source_node_id)!.push(e.target_node_id);
+      }
     }
   }
 
@@ -560,18 +611,11 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
     if (kind === "source" || kind === "positions") {
       const triggers = [...new Set(startParents.get(id) ?? [])].sort();
       parentSig = `starts:${triggers.join(",")}`;
-    } else if (kind === "set") {
-      const ps = (dataParents.get(id) ?? []).map(resolve);
-      if (node.config.operation === "difference") {
-        const primary = node.config.primary_node_id ? resolve(node.config.primary_node_id) : "";
-        const others = ps.filter((p) => p !== primary).sort();
-        parentSig = `diff:${primary}|${others.join(",")}`;
-      } else {
-        parentSig = `set:${[...new Set(ps)].sort().join(",")}`;
-      }
     } else {
-      const ps = (dataParents.get(id) ?? []).map(resolve).sort();
-      parentSig = `in:${ps.join(",")}`;
+      const bindings = (dataInEdges.get(id) ?? [])
+        .map((e) => `${e.target_port_id}:${resolve(e.source_node_id)}:${e.source_port_id}`)
+        .sort();
+      parentSig = `in:${[...new Set(bindings)].join(",")}`;
     }
 
     const sig = `${node.enabled ? "1" : "0"}|${parentSig}|${canonicalConfig(node.config)}`;
@@ -587,18 +631,7 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
 
   if (mergedCount === 0) return { graph: g, mergedCount: 0 };
 
-  const keptNodes: DraftNode[] = [];
-  for (const n of g.nodes) {
-    if (resolve(n.node_id) !== n.node_id) continue;
-    if (n.config.kind === "set" && n.config.primary_node_id) {
-      keptNodes.push({
-        ...n,
-        config: { ...n.config, primary_node_id: resolve(n.config.primary_node_id) },
-      });
-    } else {
-      keptNodes.push(n);
-    }
-  }
+  const keptNodes: DraftNode[] = g.nodes.filter((n) => resolve(n.node_id) === n.node_id);
 
   const edgeKeys = new Set<string>();
   const keptEdges: Edge[] = [];
@@ -606,7 +639,7 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
     const src = resolve(e.source_node_id);
     const tgt = resolve(e.target_node_id);
     if (src === tgt) continue;
-    const key = `${e.kind}|${src}|${tgt}`;
+    const key = `${e.kind}|${src}|${e.source_port_id}|${tgt}|${e.target_port_id}`;
     if (edgeKeys.has(key)) continue;
     edgeKeys.add(key);
     keptEdges.push(
@@ -651,10 +684,15 @@ function buildPosetTree(
     let bestCost = stateDeltaCost(emptyState(), c.state);
     let bestDepth = 0;
     let bestIsOrig = originalParentStateKey.get(c.key) === rootKey ? 1 : 0;
+    const childKeys = [...c.state.domains.keys()];
 
     for (const p of all) {
       if (p.key === c.key) continue;
       if (!stateSubsumes(p.state, c.state)) continue;
+      const prefix = [...p.state.domains];
+      if (prefix.some(([key, domain], index) =>
+        key !== childKeys[index] || (index < prefix.length - 1 && !domainsEqual(domain, c.state.domains.get(key)!)),
+      )) continue;
       const cost = stateDeltaCost(p.state, c.state);
       const depth = stateDepth.get(p.key) ?? 0;
       const isOrig = originalParentStateKey.get(c.key) === p.key ? 1 : 0;
@@ -810,17 +848,19 @@ function optimizeFilterRegions(g: Graph): {
   const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
   const dataParents = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
   const dataChildren = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
+  const dataOutEdges = new Map<string, Edge[]>(g.nodes.map((n) => [n.node_id, []]));
 
   for (const e of g.edges) {
     if (e.kind !== "data") continue;
     if (!byId.has(e.source_node_id) || !byId.has(e.target_node_id)) continue;
     dataParents.get(e.target_node_id)!.push(e.source_node_id);
     dataChildren.get(e.source_node_id)!.push(e.target_node_id);
+    dataOutEdges.get(e.source_node_id)!.push(e);
   }
 
   const optimizable = new Set<string>();
   for (const n of g.nodes) {
-    if (isOptimizableFilter(n, dataParents.get(n.node_id)!.length)) {
+    if (isOptimizableFilter(n, dataParents.get(n.node_id)!.length, dataOutEdges.get(n.node_id)!)) {
       optimizable.add(n.node_id);
     }
   }
@@ -828,19 +868,26 @@ function optimizeFilterRegions(g: Graph): {
     return { graph: g, conditionsReduced: 0, sharedFiltersCreated: 0 };
   }
 
-  // 每个非可优化节点，如果存在可优化筛选子节点，即为一个筛选区域的根
+  // 每个非可优化节点的每个输出端口，若存在可优化条件分流子节点，即为一个独立优化区域的根
   let currentNodes = [...g.nodes];
   let currentEdges = [...g.edges];
   let totalConditionsReduced = 0;
   let totalSharedCreated = 0;
 
-  const regionRoots = g.nodes.filter(
-    (n) =>
-      !optimizable.has(n.node_id) &&
-      (dataChildren.get(n.node_id) ?? []).some((ch) => optimizable.has(ch)),
-  );
+  const regionRoots: Array<{ root: DraftNode; rootPortId: string }> = [];
+  for (const n of g.nodes) {
+    if (optimizable.has(n.node_id)) continue;
+    const ports = new Set(
+      (dataOutEdges.get(n.node_id) ?? [])
+        .filter((e) => optimizable.has(e.target_node_id))
+        .map((e) => e.source_port_id),
+    );
+    for (const rootPortId of ports) {
+      regionRoots.push({ root: n, rootPortId });
+    }
+  }
 
-  for (const root of regionRoots) {
+  for (const { root, rootPortId } of regionRoots) {
     const catalog: RegionCatalog = { vars: new Map(), atoms: new Map() };
     const regionIds = new Set<string>();
     const nodeState = new Map<string, FilterState>();
@@ -851,11 +898,11 @@ function optimizeFilterRegions(g: Graph): {
 
     let aborted = false;
     const bfs: string[] = [];
-    for (const ch of dataChildren.get(root.node_id) ?? []) {
-      if (optimizable.has(ch)) {
-        regionIds.add(ch);
-        nodeParentInRegion.set(ch, root.node_id);
-        bfs.push(ch);
+    for (const e of dataOutEdges.get(root.node_id) ?? []) {
+      if (e.source_port_id === rootPortId && optimizable.has(e.target_node_id)) {
+        regionIds.add(e.target_node_id);
+        nodeParentInRegion.set(e.target_node_id, root.node_id);
+        bfs.push(e.target_node_id);
       }
     }
 
@@ -865,7 +912,7 @@ function optimizeFilterRegions(g: Graph): {
       const parentId = nodeParentInRegion.get(id)!;
       const nextState = applyFilterToState(
         nodeState.get(parentId)!,
-        node.config as FilterConfig,
+        node.config as RouteConfig,
         catalog,
       );
       if (!nextState) {
@@ -888,7 +935,7 @@ function optimizeFilterRegions(g: Graph): {
     let beforeConditions = 0;
     let beforeReuse = 0;
     for (const id of regionIds) {
-      beforeConditions += countFilterConditions(byId.get(id)!.config as FilterConfig);
+      beforeConditions += countRouteConditions(byId.get(id)!.config as RouteConfig);
       if (nodeParentInRegion.get(id) !== root.node_id) beforeReuse += 1;
     }
     const beforeNodes = regionIds.size;
@@ -924,10 +971,10 @@ function optimizeFilterRegions(g: Graph): {
       }
 
       for (const targetId of extChildren) {
-        const edge = currentEdges.find(
+        const edgesToTarget = currentEdges.filter(
           (e) => e.kind === "data" && e.source_node_id === id && e.target_node_id === targetId,
         );
-        if (edge) {
+        for (const edge of edgesToTarget) {
           externalConsumers.push({ stateKey: sk, targetId, origSourceId: id, edge });
         }
       }
@@ -980,18 +1027,22 @@ function optimizeFilterRegions(g: Graph): {
       stateToNodeId.set(key, assigned);
     }
 
-    // 构造新筛选节点
+    // 构造新条件分流节点
     const newRegionNodes: DraftNode[] = [];
+    const regionPortByNodeId = new Map<string, string>();
     for (const key of activeKeys) {
       if (key === rootKey) continue;
       const pKey = parentOf.get(key)!;
       const nodeId = stateToNodeId.get(key)!;
       const orig = byId.get(nodeId);
+      const template = orig?.config.kind === "route" ? orig.config.rules[0] : undefined;
       const config = buildDeltaFilterConfig(
         candidates.get(pKey)!.state,
         candidates.get(key)!.state,
         catalog,
+        template,
       );
+      regionPortByNodeId.set(nodeId, config.rules[0]!.port_id);
       newRegionNodes.push({
         node_id: nodeId,
         x: orig?.x ?? root.x + 224,
@@ -1001,6 +1052,25 @@ function optimizeFilterRegions(g: Graph): {
       });
     }
 
+    const rewritten = new Map(newRegionNodes.map((node) => [node.node_id, node.config as RouteConfig]));
+    const changesOrder = [...candidates.values()].some((candidate) => {
+      if (!candidate.required || candidate.key === rootKey) return false;
+      const steps: RouteConfig[] = [];
+      for (let key = candidate.key; key !== rootKey; key = parentOf.get(key)!) {
+        const config = rewritten.get(stateToNodeId.get(key)!)!;
+        steps.unshift(config);
+      }
+      const order = evaluationOrder(steps);
+      return candidate.originalIds.some((id) => {
+        const original: RouteConfig[] = [];
+        for (let current = id; current !== root.node_id; current = nodeParentInRegion.get(current)!) {
+          original.unshift(byId.get(current)!.config as RouteConfig);
+        }
+        return evaluationOrder(original) !== order;
+      });
+    });
+    if (changesOrder) continue;
+
     // 构造区域内部新连线
     const newRegionEdges: Edge[] = [];
     for (const key of activeKeys) {
@@ -1008,22 +1078,27 @@ function optimizeFilterRegions(g: Graph): {
       const pKey = parentOf.get(key)!;
       const src = stateToNodeId.get(pKey)!;
       const tgt = stateToNodeId.get(key)!;
+      const srcPort = pKey === rootKey ? rootPortId : (regionPortByNodeId.get(src) ?? "rule-1");
       const origEdge = currentEdges.find(
-        (e) => e.kind === "data" && e.source_node_id === src && e.target_node_id === tgt,
+        (e) =>
+          e.kind === "data" &&
+          e.source_node_id === src &&
+          e.source_port_id === srcPort &&
+          e.target_node_id === tgt,
       );
       newRegionEdges.push(
-        origEdge ?? { kind: "data", edge_id: newId("e"), source_node_id: src, target_node_id: tgt },
+        origEdge ?? {
+          kind: "data",
+          edge_id: newId("e"),
+          source_node_id: src,
+          source_port_id: srcPort,
+          target_node_id: tgt,
+          target_port_id: "in",
+        },
       );
     }
 
-    // 重接区域外消费者连线，并同步更新差集节点 primary_node_id
-    const rewiredSourceByOld = new Map<string, string>();
-    for (const id of regionIds) {
-      const sk = stateKey(nodeState.get(id)!);
-      const mapped = stateToNodeId.get(sk);
-      if (mapped) rewiredSourceByOld.set(id, mapped);
-    }
-
+    // 重接区域外消费者连线（保留目标端口角色，例如差集的 minuend / subtrahend）
     const removedEdgeIds = new Set<string>();
     for (const e of currentEdges) {
       if (e.kind !== "data") continue;
@@ -1036,28 +1111,19 @@ function optimizeFilterRegions(g: Graph): {
     const newExternalEdges: Edge[] = [];
     for (const consumer of externalConsumers) {
       const newSrc = stateToNodeId.get(consumer.stateKey)!;
-      const key = `${newSrc}|${consumer.targetId}`;
+      const newSrcPort = regionPortByNodeId.get(newSrc) ?? consumer.edge.source_port_id;
+      const key = `${newSrc}|${newSrcPort}|${consumer.targetId}|${consumer.edge.target_port_id}`;
       if (extEdgeKeys.has(key)) continue;
       extEdgeKeys.add(key);
       newExternalEdges.push(
-        newSrc === consumer.origSourceId
+        newSrc === consumer.origSourceId && newSrcPort === consumer.edge.source_port_id
           ? consumer.edge
-          : { ...consumer.edge, source_node_id: newSrc },
+          : { ...consumer.edge, source_node_id: newSrc, source_port_id: newSrcPort },
       );
     }
 
     currentNodes = [
-      ...currentNodes
-        .filter((n) => !regionIds.has(n.node_id))
-        .map((n) => {
-          if (n.config.kind === "set" && n.config.primary_node_id && rewiredSourceByOld.has(n.config.primary_node_id)) {
-            return {
-              ...n,
-              config: { ...n.config, primary_node_id: rewiredSourceByOld.get(n.config.primary_node_id)! },
-            };
-          }
-          return n;
-        }),
+      ...currentNodes.filter((n) => !regionIds.has(n.node_id)),
       ...newRegionNodes,
     ];
 

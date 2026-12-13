@@ -41,6 +41,23 @@ export function unitLabel(id: string, catalog: SummaryCatalog): string {
   return catalog.units.find((u) => u.unit_id === id)?.config.name ?? shortId(id, "U-");
 }
 
+function countConditionLeaves(
+  group: Extract<NodeConfig | GraphNode["config"], { kind: "route" }>["rules"][number]["condition"],
+): { leaves: number; nested: boolean } {
+  let leaves = 0;
+  let nested = false;
+  for (const item of group.items) {
+    if (item.kind === "group") {
+      nested = true;
+      const sub = countConditionLeaves(item);
+      leaves += sub.leaves;
+    } else {
+      leaves += 1;
+    }
+  }
+  return { leaves, nested };
+}
+
 /**
  * 节点摘要，接受已保存修订的节点配置或编辑中的草稿配置。
  */
@@ -56,8 +73,14 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       return c.unit_ids.length <= 2
         ? `${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")} 持仓`
         : `${c.unit_ids.length} 个单元的持仓`;
-    case "filter":
-      return `${c.conditions.length} 个条件 · ${c.combine === "all" ? "全部满足" : "任一满足"}`;
+    case "route": {
+      if (c.rules.length === 1) {
+        const rule = c.rules[0]!;
+        const { leaves, nested } = countConditionLeaves(rule.condition);
+        return `${leaves} 个条件${nested ? "（含子组）" : ""} · ${rule.condition.combine === "all" ? "全部满足" : "任一满足"}`;
+      }
+      return `${c.rules.length} 条规则 + 其他`;
+    }
     case "set":
       return SET_LABEL[c.operation] ?? c.operation;
     case "sort":

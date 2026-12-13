@@ -1,7 +1,7 @@
 /**
  * 枚举到界面文案与状态色的映射。状态色：live 进行中、warn 需关注、fail 失败、ok 完成、mute 中性。
  */
-import type { NodeResult, Order, Plan, Pricing, Run, ServiceStatus } from "@/api/resources";
+import type { NodeResult, Order, Plan, Pricing, ResultStatus, RouteStopReason, Run, ServiceStatus } from "@/api/resources";
 import type { NodeKind, TradeRule } from "@/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
@@ -88,7 +88,7 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
   positions: "持仓",
-  filter: "通过",
+  route: "已分流",
   set: "结果",
   sort: "已排序",
   take: "保留",
@@ -97,28 +97,69 @@ const RESULT_NOUN: Record<NodeKind, string> = {
 };
 
 /**
- * 节点结果数量的一句话摘要，如「通过 12 −3 跳过 1」；按节点类型换用对应名词，
- * 剔除、跳过数非零才附加。仅 succeeded/partial 调用，未知总数由调用方另行处理。
+ * 节点结果数量的一句话摘要，如「已分流 12 跳过1」；按节点类型换用对应名词，
+ * 跳过数非零才附加。仅 succeeded/partial 调用，未知总数由调用方另行处理。
  */
 export function resultCountText(
   kind: NodeKind,
-  r: { total: number; rejected_total: number; skipped_total: number },
+  r: { total: number; skipped_total: number },
 ): string {
   const noun = RESULT_NOUN[kind];
-  const rejected = r.rejected_total ? ` −${r.rejected_total}` : "";
   const skipped = r.skipped_total ? ` 跳过${r.skipped_total}` : "";
-  return `${noun} ${r.total}${rejected}${skipped}`;
+  return `${noun} ${r.total}${skipped}`;
+}
+
+export const ROUTE_STOP_REASON: Record<RouteStopReason, string> = {
+  matched_rule: "命中规则后停止后续匹配",
+  fallback_other: "全部规则明确不满足，落入兜底「其他」",
+  incomputable: "当前规则不可计算，立即停止后续匹配",
+};
+
+const NODE_FAILURE_STATUSES: ReadonlySet<ResultStatus> = new Set([
+  "failed",
+  "read_failed",
+  "timed_out",
+  "expired",
+  "interrupted",
+  "not_computable",
+  "blocked",
+]);
+
+/** 判断节点结果是否属于节点失败/阻断类状态（区别于成功空集）。 */
+export function isNodeFailureStatus(status: ResultStatus): boolean {
+  return NODE_FAILURE_STATUSES.has(status);
+}
+
+/**
+ * 计算出口成员占节点有效输入数的整数百分比；空输入或节点未完成时返回 undefined，
+ * 避免出现 NaN% 或 Infinity%。
+ */
+export function calcPortRatioPercent(
+  total: number,
+  inputTotal: number | undefined,
+  known: boolean,
+): number | undefined {
+  if (!known || inputTotal == null || inputTotal <= 0 || !Number.isFinite(inputTotal) || !Number.isFinite(total)) {
+    return undefined;
+  }
+  return Math.round((total / inputTotal) * 100);
+}
+
+/** 格式化出口占比文本；空输入或未完成返回「—」。 */
+export function formatPortRatio(ratioPercent: number | undefined): string {
+  if (ratioPercent == null || !Number.isFinite(ratioPercent)) return "—";
+  return `${ratioPercent}%`;
 }
 
 /**
  * 管线步骤胶囊的计数口径：单标签独立展示时同时交代环节与计数含义，
- * 避免仅显示节点名加裸数字（如「买入 2」「筛选 8」）引起误读。
+ * 避免仅显示节点名加裸数字（如「买入 2」「条件分流 8」）引起误读。
  */
 const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
   positions: "持仓",
-  filter: "筛选通过",
+  route: "条件分流",
   set: "集合结果",
   sort: "已排序",
   take: "保留",

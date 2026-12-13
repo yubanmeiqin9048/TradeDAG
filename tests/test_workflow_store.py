@@ -13,6 +13,9 @@ import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.workflows import (
+    ConditionEvaluation,
+    ConditionGroup,
+    ConstantOperand,
     DailySchedule,
     Edge,
     Graph,
@@ -20,7 +23,9 @@ from contracts.workflows import (
     Member,
     Node,
     NodeResult,
+    PortResult,
     Revision,
+    RuleEvaluation,
     Run,
     ScheduleSkip,
     SourceNode,
@@ -29,7 +34,7 @@ from contracts.workflows import (
 )
 from storage.change_tracking import ChangeTopic
 from storage.registry import SCHEMA_COMPONENTS
-from storage.workflows import WORKFLOWS_SCHEMA, WorkflowStore
+from storage.workflows import WORKFLOWS_SCHEMA, PortMemberBatch, WorkflowStore
 from tests.memory_uow import MemoryUnitOfWork
 
 BEIJING = timezone(timedelta(hours=8))
@@ -42,7 +47,7 @@ def _sample_graph(entry_id: str = "entry-a") -> Graph:
             Node(entry_id, 0, 0, True, TriggerNode("trigger", "早盘入口", ManualSchedule("manual"))),
             Node("src", 10, 0, True, SourceNode("source", "niulai", "a")),
         ),
-        edges=(Edge("e1", entry_id, "src", "start"),),
+        edges=(Edge("e1", entry_id, "start", "src", "start", "start"),),
     )
 
 
@@ -110,16 +115,53 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             run_id="run-1",
             node_id="src",
             status="partial",
-            total=1,
+            total=2,
             deadline=NOW + timedelta(seconds=60),
             inputs=(),
             snapshot_ids=(),
             problem=None,
-            rejected_total=1,
             skipped_total=1,
+            ports=(
+                PortResult("res-1", "run-1", "src", "rule-1", "partial", total=1, skipped_total=1),
+                PortResult("res-1", "run-1", "src", "other", "partial", total=1, skipped_total=1),
+            ),
         )
-        m_ok = Member(Security("SH", "600000"), ("niulai/a",), {}, (True,), None, None, None, None, name="浦发银行")
-        m_rej = Member(Security("SZ", "000001"), ("niulai/a",), {}, (False,), None, None, None, None, name="平安银行")
+        m_ok = Member(
+            Security("SH", "600000"),
+            ("niulai/a",),
+            {},
+            (
+                RuleEvaluation(
+                    "rule-1",
+                    "matched",
+                    ConditionEvaluation("group", "matched", "all", (ConditionEvaluation("formula", "matched", "all"),)),
+                ),
+            ),
+            None,
+            None,
+            None,
+            None,
+            name="浦发银行",
+        )
+        m_other = Member(
+            Security("SZ", "000001"),
+            ("niulai/a",),
+            {},
+            (
+                RuleEvaluation(
+                    "rule-1",
+                    "not_matched",
+                    ConditionEvaluation(
+                        "group", "not_matched", "all", (ConditionEvaluation("formula", "not_matched", "all"),)
+                    ),
+                ),
+            ),
+            None,
+            None,
+            None,
+            None,
+            name="平安银行",
+        )
         m_skip = Member(
             Security("SZ", "000002"),
             ("niulai/a",),
@@ -137,7 +179,9 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         with uow.write() as tx:
             store.insert_run(tx, run, permitted=True)
             store.insert_result(tx, result)
-            store.insert_members(tx, "res-1", (m_ok, m_rej, m_skip))
+            store.insert_members(tx, "res-1", (m_ok,), port_id="rule-1", kind="delivered")
+            store.insert_members(tx, "res-1", (m_other,), port_id="other", kind="delivered")
+            store.insert_members(tx, "res-1", (m_skip,), port_id="rule-1", kind="skipped")
             store.record_schedule_skip(tx, "wf-1", "entry-a", skip.scheduled_at.isoformat(), skip)
 
         with uow.read() as tx:
@@ -153,12 +197,125 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             )
             skips, skip_total = store.list_skips_page(tx, "wf-1", "entry-a", offset=0, limit=10)
             assert skip_total == 1 and skips == (skip,)
-            ok_page, ok_total = store.list_members_page(tx, "res-1", start=0, count=1, offset=0, limit=10)
-            rej_page, rej_total = store.list_members_page(tx, "res-1", start=1, count=1, offset=0, limit=10)
-            skip_page, skipped_total = store.list_members_page(tx, "res-1", start=2, count=1, offset=0, limit=10)
+            assert store.get_result(tx, "res-1") == result
+            assert store.get_node_result(tx, "run-1", "src") == result
+            assert store.get_port_result(tx, "run-1", "src", "rule-1") == result.ports[0]
+            assert store.get_port_result(tx, "run-1", "src", "other") == result.ports[1]
+            assert store.get_port_result(tx, "run-1", "src", "missing") is None
+            ok_page, ok_total = store.list_members_page(
+                tx, "res-1", port_id="rule-1", kind="delivered", offset=0, limit=10
+            )
+            other_page, other_total = store.list_members_page(
+                tx, "res-1", port_id="other", kind="delivered", offset=0, limit=10
+            )
+            skip_page, skipped_total = store.list_members_page(
+                tx, "res-1", port_id="rule-1", kind="skipped", offset=0, limit=10
+            )
             assert (ok_total, ok_page) == (1, (m_ok,))
-            assert (rej_total, rej_page) == (1, (m_rej,))
+            assert (other_total, other_page) == (1, (m_other,))
             assert (skipped_total, skip_page) == (1, (m_skip,))
+    finally:
+        uow.close()
+
+
+def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    store = WorkflowStore()
+    try:
+        wf = Workflow("wf-p", "多出口存储测试", "rev-p", paused=True, authorized=False, archived=False)
+        rev = Revision("wf-p", "rev-p", _sample_graph())
+        run = Run(
+            run_id="run-p",
+            workflow_id="wf-p",
+            revision_id="rev-p",
+            entry_id="entry-a",
+            node_ids=("route",),
+            run_seconds=300,
+            result_seconds=60,
+            plan_seconds=60,
+            trigger_id="trig-p",
+            started_at=NOW,
+            deadline=NOW + timedelta(seconds=300),
+            ended_at=None,
+            status="running",
+            scheduled_at=None,
+        )
+        waiting = NodeResult(
+            result_id="res-p",
+            run_id="run-p",
+            node_id="route",
+            status="waiting",
+            total=0,
+            deadline=NOW + timedelta(seconds=60),
+            inputs=(),
+            snapshot_ids=(),
+            problem=None,
+            ports=(
+                PortResult("res-p", "run-p", "route", "high", "waiting", 0, 0),
+                PortResult("res-p", "run-p", "route", "low", "waiting", 0, 0),
+                PortResult("res-p", "run-p", "route", "unconnected", "waiting", 0, 0),
+            ),
+        )
+        m1 = Member(Security("SH", "600000"), ("niulai/a",), {}, (), None, None, None, None, name="浦发银行")
+        m2 = Member(Security("SZ", "000001"), ("niulai/a",), {}, (), None, None, None, None, name="平安银行")
+        with uow.write() as tx:
+            store.insert_workflow(tx, wf)
+            store.insert_revision(tx, rev)
+            store.insert_run(tx, run, permitted=True)
+            store.insert_result(tx, waiting)
+        published.clear()
+
+        # 事务内中途抛出异常时，所有出口结果与成员一起回滚，不留任何部分交付。
+        done = replace(
+            waiting,
+            status="succeeded",
+            total=2,
+            ports=(
+                PortResult("res-p", "run-p", "route", "high", "succeeded", 1, 0),
+                PortResult("res-p", "run-p", "route", "low", "succeeded", 0, 0),
+                PortResult("res-p", "run-p", "route", "unconnected", "succeeded", 1, 0),
+            ),
+        )
+        with pytest.raises(RuntimeError, match="写入中断"), uow.write() as tx:
+            store.publish_node_result(
+                tx,
+                done,
+                (
+                    PortMemberBatch("high", "delivered", (m1,)),
+                    PortMemberBatch("low", "delivered", ()),
+                    PortMemberBatch("unconnected", "delivered", (m2,)),
+                ),
+            )
+            raise RuntimeError("写入中断")
+
+        assert published == []
+        with uow.read() as tx:
+            assert store.get_result(tx, "res-p") == waiting
+            for port_id in ("high", "low", "unconnected"):
+                port_res = store.get_port_result(tx, "run-p", "route", port_id)
+                assert port_res is not None and port_res.status == "waiting" and port_res.total == 0
+                items, count = store.list_members_page(tx, "res-p", port_id=port_id, kind="delivered")
+                assert (count, items) == (0, ())
+
+        # 正常提交后，全部出口（含零命中与未连接出口）原子可见并仅发一次 runs 变更通知。
+        with uow.write() as tx:
+            store.publish_node_result(
+                tx,
+                done,
+                (
+                    PortMemberBatch("high", "delivered", (m1,)),
+                    PortMemberBatch("low", "delivered", ()),
+                    PortMemberBatch("unconnected", "delivered", (m2,)),
+                ),
+            )
+
+        assert published == [("runs",)]
+        with uow.read() as tx:
+            assert store.get_result(tx, "res-p") == done
+            assert store.list_members_page(tx, "res-p", port_id="high", kind="delivered") == ((m1,), 1)
+            assert store.list_members_page(tx, "res-p", port_id="low", kind="delivered") == ((), 0)
+            assert store.list_members_page(tx, "res-p", port_id="unconnected", kind="delivered") == ((m2,), 1)
     finally:
         uow.close()
 
@@ -205,7 +362,12 @@ def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_f
     e2 = Node("e2", 0, 0, True, TriggerNode("trigger", "入口乙", DailySchedule("daily", "10:00:00")))
     src = Node("src", 10, 0, True, SourceNode("source", "niulai", "a"))
     first = svc.save(
-        wid, w.revision_id, Graph((e1, e2, src), (Edge("s1", "e1", "src", "start"), Edge("s2", "e2", "src", "start")))
+        wid,
+        w.revision_id,
+        Graph(
+            (e1, e2, src),
+            (Edge("s1", "e1", "start", "src", "start", "start"), Edge("s2", "e2", "start", "src", "start", "start")),
+        ),
     )
     svc.control(wid, "resume")
     svc.control_entry(wid, "e1", "resume")
@@ -218,7 +380,7 @@ def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_f
 
     execution.invalidate_unsent.side_effect = fail_invalidate
     with pytest.raises(Rejected) as exc:
-        svc.save(wid, first.revision_id, Graph((e2, src), (Edge("s2", "e2", "src", "start"),)))
+        svc.save(wid, first.revision_id, Graph((e2, src), (Edge("s2", "e2", "start", "src", "start", "start"),)))
     assert exc.value.problem.code == "busy"
     assert svc.get_workflow(wid).revision_id == first.revision_id
     assert {e.entry_id for e in svc.list_entries(wid).items} == {"e1", "e2"}
@@ -237,7 +399,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     from contracts.execution import Execution
     from contracts.formulas import Definition, FormulaUse, Output
     from contracts.ledger import Ledger
-    from contracts.workflows import Comparison, FilterNode, FormulaCondition
+    from contracts.workflows import Comparison, FormulaCondition, RouteNode, RouteRule
     from factors.service import FormulaService
     from scheduler.service import WorkflowService
     from scheduler.store import WorkflowReferences
@@ -299,13 +461,21 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             20,
             0,
             True,
-            FilterNode(
-                "filter",
+            RouteNode(
+                "route",
                 (
-                    FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),
-                    FormulaCondition(use_bad, {"out": Comparison("ge", 0)}, "all"),
+                    RouteRule(
+                        "rule-1",
+                        "满足",
+                        ConditionGroup(
+                            "all",
+                            (
+                                FormulaCondition(use_ok, {"out": Comparison("ge", ConstantOperand(0))}, "all"),
+                                FormulaCondition(use_bad, {"out": Comparison("ge", ConstantOperand(0))}, "all"),
+                            ),
+                        ),
+                    ),
                 ),
-                "all",
             ),
         )
         flt_good = Node(
@@ -313,15 +483,26 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             20,
             10,
             True,
-            FilterNode("filter", (FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),), "all"),
+            RouteNode(
+                "route",
+                (
+                    RouteRule(
+                        "rule-1",
+                        "满足",
+                        ConditionGroup(
+                            "all", (FormulaCondition(use_ok, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)
+                        ),
+                    ),
+                ),
+            ),
         )
         graph = Graph(
             (bad_entry, good_entry, src_bad, src_good, flt_bad, flt_good),
             (
-                Edge("s1", "bad_entry", "src_bad", "start"),
-                Edge("s2", "good_entry", "src_good", "start"),
-                Edge("d1", "src_bad", "flt_bad", "data"),
-                Edge("d2", "src_good", "flt_good", "data"),
+                Edge("s1", "bad_entry", "start", "src_bad", "start", "start"),
+                Edge("s2", "good_entry", "start", "src_good", "start", "start"),
+                Edge("d1", "src_bad", "out", "flt_bad", "in", "data"),
+                Edge("d2", "src_good", "out", "flt_good", "in", "data"),
             ),
         )
         svc.save(wid, w.revision_id, graph)
@@ -360,7 +541,10 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             w2.revision_id,
             Graph(
                 (bad_only, src_bad, flt_bad),
-                (Edge("s1", "bad_only", "src_bad", "start"), Edge("d1", "src_bad", "flt_bad", "data")),
+                (
+                    Edge("s1", "bad_only", "start", "src_bad", "start", "start"),
+                    Edge("d1", "src_bad", "out", "flt_bad", "in", "data"),
+                ),
             ),
         )
         svc.control(w2.workflow_id, "resume")
@@ -395,7 +579,7 @@ def test_shared_read_tx_query_interfaces_do_not_nest_transactions(workflow_setup
             Node("entry", 0, 0, True, TriggerNode("trigger", "入口", ManualSchedule("manual"))),
             Node("pos", 10, 0, True, PositionsNode("positions", ("u-1",))),
         ),
-        (Edge("s1", "entry", "pos", "start"),),
+        (Edge("s1", "entry", "start", "pos", "start", "start"),),
     )
     rev = svc.save(wid, w.revision_id, graph).revision_id
     svc.control(wid, "resume")

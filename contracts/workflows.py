@@ -2,7 +2,8 @@
 P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关联不是 DAG 中的连线。
 """
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
@@ -15,6 +16,28 @@ from .formulas import FormulaUse
 from .runtime import ReadTx
 
 type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
+type PortDirection = Literal["in", "out"]
+type PortDataType = Literal["candidate", "position"]
+
+
+@dataclass(frozen=True)
+class PortDescriptor:
+    """
+    工作流节点输入或输出端口的统一身份契约；固定端口与动态端口共用此声明。
+    端口身份由 port_id 唯一确定，不依赖显示名、画布位置或优先级。
+    """
+
+    port_id: Annotated[str, Field(description="节点内稳定的端口身份，不随显示名、位置或优先级变化")]
+    direction: Annotated[PortDirection, Field(description="端口方向：输入或输出")]
+    edge_kind: Annotated[Literal["start", "data"], Field(description="端口承载启动连线或数据连线")]
+    label: Annotated[str, Field(description="面向用户的端口展示名称，不承担身份")]
+    data_types: Annotated[
+        tuple[PortDataType, ...],
+        Field(description="端口允许承载的集合类型；启动端口为空"),
+    ] = ()
+    min_edges: Annotated[int, Field(ge=0, description="合法保存所需的最小连线数")] = 0
+    max_edges: Annotated[int | None, Field(ge=1, description="允许连接的最大连线数；为空表示不限")] = None
+    dynamic: Annotated[bool, Field(description="是否为随节点配置动态增删的端口")] = False
 
 
 @dataclass(frozen=True)
@@ -97,17 +120,65 @@ class PositionsNode:
     unit_ids: tuple[str, ...]
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConstantOperand:
+    """
+    固定数值常量操作数。
+    """
+
+    value: Annotated[float, Field(description="有限常量数值")]
+    kind: Literal["constant"] = "constant"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class FormulaOperand:
+    """
+    单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+    """
+
+    use: Annotated[FormulaUse, Field(description="包含唯一所选输出、参数与输入的公式引用")]
+    output: Annotated[str, Field(description="所选命名输出名称，必须与 use.outputs 中唯一输出一致")]
+    kind: Literal["formula"] = "formula"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ScalarOperand:
+    """
+    本路径上游排序生成的原得分或原名次操作数。
+    """
+
+    value: Annotated[Literal["score", "rank"], Field(description="本路径可用的排序得分或名次")]
+    kind: Literal["scalar"] = "scalar"
+
+
+type NumericOperand = Annotated[
+    ConstantOperand | FormulaOperand | ScalarOperand,
+    Field(discriminator="kind"),
+]
+
+
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class Comparison:
     """
-    一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。
+    一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
     """
 
     operator: Annotated[Literal["eq", "ne", "gt", "ge", "lt", "le", "between"], Field(description="比较运算符")]
-    threshold: Annotated[float, Field(description="阈值，或闭区间下限；单位与对应输出一致")]
-    upper: Annotated[float | None, Field(description="闭区间上限；其他运算符必须为空")] = None
+    threshold: Annotated[
+        NumericOperand,
+        Field(description="右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"),
+    ]
+    upper: Annotated[
+        NumericOperand | None,
+        Field(description="闭区间上限操作数；仅 between 运算符允许非空"),
+    ] = None
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class FormulaCondition:
     """
@@ -120,40 +191,98 @@ class FormulaCondition:
     kind: Literal["formula"] = "formula"
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class ScalarCondition:
+class CompareCondition:
     """
-    对本路径最近一次排序的原分数或原名次作数值判断。
+    统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
     """
 
-    value: Annotated[Literal["score", "rank"], Field(description="本路径可用的排序得分或名次")]
-    comparison: Annotated[Comparison, Field(description="对得分或名次的比较规则")]
-    kind: Literal["scalar"] = "scalar"
+    left: Annotated[NumericOperand, Field(description="左侧数值操作数")]
+    comparison: Annotated[Comparison, Field(description="比较运算符与右侧（及闭区间上限）数值操作数")]
+    kind: Literal["compare"] = "compare"
 
 
-type Condition = Annotated[FormulaCondition | ScalarCondition, Field(discriminator="kind")]
+type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
+type ConditionNode = Annotated[FormulaCondition | CompareCondition | ConditionGroup, Field(discriminator="kind")]
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class FilterNode:
+class ConditionGroup:
     """
-    筛选保留输入顺序与原排序依据。
+    可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
     """
 
-    kind: Literal["filter"]
-    conditions: tuple[Condition, ...]
-    combine: Literal["all", "any"]
+    combine: Annotated[Literal["all", "any"], Field(description="组内各项全部满足（且）或任一满足（或）")] = "all"
+    items: Annotated[
+        tuple[ConditionNode, ...],
+        Field(description="按配置顺序排列的条件项或子条件组，至少一项"),
+    ] = ()
+    kind: Literal["group"] = "group"
 
 
+def iter_conditions(group: ConditionGroup) -> Iterator[FormulaCondition | CompareCondition]:
+    """
+    按配置深度优先顺序遍历条件组及其全部嵌套子组中的叶子条件。
+
+    :param group: 待遍历的条件组。
+    :return: 按配置顺序产出的公式条件或数值比较条件迭代器。
+    """
+    for item in group.items:
+        if isinstance(item, ConditionGroup):
+            yield from iter_conditions(item)
+        else:
+            yield item
+
+
+ROUTE_OTHER_PORT_ID = "other"
+ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
+ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class RouteRule:
+    """
+    条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。
+    """
+
+    port_id: Annotated[str, Field(description="本规则对应的稳定输出端口身份")]
+    name: Annotated[str, Field(description="面向用户的规则展示名称，不承担端口身份")]
+    condition: Annotated[ConditionGroup, Field(description="本规则的根条件组，支持嵌套全部或任一子条件组")]
+    custom_name: Annotated[bool, Field(description="是否为手动自定义名称；为 True 时不随条件变更自动重写")] = False
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class RouteNode:
+    """
+    逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+    保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
+    """
+
+    kind: Literal["route"]
+    rules: Annotated[tuple[RouteRule, ...], Field(description="按优先级从高到低排列的普通规则，至少一条")]
+    show_other: Annotated[
+        bool,
+        Field(description="是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏"),
+    ] = True
+    show_incomputable: Annotated[
+        bool,
+        Field(description="是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏"),
+    ] = False
+
+
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class SetNode:
     """
-    集合运算；差集明确主输入节点。
+    集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。
     """
 
     kind: Literal["set"]
-    operation: Literal["union", "intersection", "difference"]
-    primary_node_id: str | None
+    operation: Annotated[Literal["union", "intersection", "difference"], Field(description="并集、交集或差集")]
 
 
 @dataclass(frozen=True)
@@ -237,8 +366,88 @@ class SellNode:
 
 
 type NodeConfig = (
-    TriggerNode | SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+    TriggerNode | SourceNode | PositionsNode | RouteNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
 )
+
+_BOTH_DATA_TYPES: tuple[PortDataType, ...] = ("candidate", "position")
+
+
+def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
+    """
+    返回指定节点配置声明的全部输入与输出端口。
+    固定端口与后续动态端口共用同一 PortDescriptor 契约，端口在节点内以 port_id 唯一标识。
+
+    :param config: 节点配置对象。
+    :return: 按输入在前、输出在后的稳定声明顺序返回的端口元组。
+    """
+    if isinstance(config, TriggerNode):
+        return (PortDescriptor("start", "out", "start", "启动", (), min_edges=1, max_edges=None),)
+    if isinstance(config, SourceNode):
+        return (
+            PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
+            PortDescriptor("out", "out", "data", "候选输出", ("candidate",), min_edges=0, max_edges=None),
+        )
+    if isinstance(config, PositionsNode):
+        return (
+            PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
+            PortDescriptor("out", "out", "data", "持仓输出", ("position",), min_edges=0, max_edges=None),
+        )
+    if isinstance(config, SetNode):
+        if config.operation == "difference":
+            return (
+                PortDescriptor("minuend", "in", "data", "被减数", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
+                PortDescriptor("subtrahend", "in", "data", "减数", _BOTH_DATA_TYPES, min_edges=1, max_edges=None),
+                PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+            )
+        return (
+            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=2, max_edges=None),
+            PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+        )
+    if isinstance(config, RouteNode):
+        return (
+            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
+            *(
+                PortDescriptor(
+                    rule.port_id,
+                    "out",
+                    "data",
+                    rule.name.strip() or f"规则 {idx}",
+                    _BOTH_DATA_TYPES,
+                    min_edges=0,
+                    max_edges=None,
+                    dynamic=True,
+                )
+                for idx, rule in enumerate(config.rules, 1)
+            ),
+            PortDescriptor(
+                ROUTE_OTHER_PORT_ID,
+                "out",
+                "data",
+                "其他",
+                _BOTH_DATA_TYPES,
+                min_edges=0,
+                max_edges=None,
+                dynamic=False,
+            ),
+            PortDescriptor(
+                ROUTE_INCOMPUTABLE_PORT_ID,
+                "out",
+                "data",
+                "不可计算",
+                _BOTH_DATA_TYPES,
+                min_edges=0,
+                max_edges=None,
+                dynamic=False,
+            ),
+        )
+    if isinstance(config, (SortNode, TakeNode)):
+        return (
+            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
+            PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+        )
+    if isinstance(config, BuyNode):
+        return (PortDescriptor("in", "in", "data", "候选输入", ("candidate",), min_edges=1, max_edges=1),)
+    return (PortDescriptor("in", "in", "data", "持仓输入", ("position",), min_edges=1, max_edges=1),)
 
 
 @dataclass(frozen=True)
@@ -254,15 +463,18 @@ class Node:
     config: NodeConfig
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class Edge:
     """
-    有向依赖边，两端均为本图节点标识。
+    有向依赖边，两端均明确本图节点与稳定端口身份。
     """
 
-    edge_id: str
-    source_node_id: str
-    target_node_id: str
+    edge_id: Annotated[str, Field(description="连线稳定标识")]
+    source_node_id: Annotated[str, Field(description="起点节点标识")]
+    source_port_id: Annotated[str, Field(description="起点输出端口稳定身份")]
+    target_node_id: Annotated[str, Field(description="终点节点标识")]
+    target_port_id: Annotated[str, Field(description="终点输入端口稳定身份")]
     kind: Annotated[Literal["start", "data"], Field(description="启动连线或数据依赖")]
 
 
@@ -275,6 +487,29 @@ class Graph:
 
     nodes: tuple[Node, ...]
     edges: tuple[Edge, ...]
+
+
+type RouteDiagnosticKind = Literal["duplicate", "contradiction", "shadowed"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class GraphWarning:
+    """
+    工作流草稿的非阻断诊断警告；不阻止校验通过或保存，用于定位重复规则、简单区间矛盾与确定遮蔽。
+    """
+
+    kind: Annotated[
+        RouteDiagnosticKind,
+        Field(description="诊断类型：duplicate 重复规则、contradiction 简单区间矛盾、shadowed 确定遮蔽"),
+    ]
+    message: Annotated[str, Field(description="面向编排者的中文说明，明确指出受影响规则与原因")]
+    node_id: Annotated[str, Field(description="所属条件分流节点标识")]
+    port_id: Annotated[str, Field(description="受影响规则对应的稳定出口身份")]
+    related_port_id: Annotated[
+        str | None,
+        Field(description="引起重复或遮蔽的先前规则出口身份；区间矛盾时为空"),
+    ] = None
 
 
 @dataclass(frozen=True)
@@ -375,44 +610,148 @@ class Run:
     scheduled_at: Annotated[datetime | None, Field(description="自动触发的预定整秒，手动轮次为空")] = None
 
 
+type ResultStatus = Literal[
+    "waiting",
+    "running",
+    "succeeded",
+    "partial",
+    "disabled",
+    "read_failed",
+    "not_computable",
+    "blocked",
+    "timed_out",
+    "expired",
+    "interrupted",
+    "failed",
+]
+
+
+@dataclass(frozen=True)
+class PortResult:
+    """
+    单个节点输出端口在指定轮次中的原子交付结果；由 `(run_id, node_id, port_id)` 唯一确定。
+    未连接的输出端口同样保留结果记录；正常空输入或零命中交付成功空集，节点失败时不发布可消费结果。
+    """
+
+    result_id: Annotated[str, Field(description="所属节点结果标识")]
+    run_id: Annotated[str, Field(description="所属轮次标识")]
+    node_id: Annotated[str, Field(description="所属节点标识")]
+    port_id: Annotated[str, Field(description="输出端口稳定身份")]
+    status: Annotated[ResultStatus, Field(description="本输出端口的发布状态；节点失败时不发布可消费结果")]
+    total: Annotated[int, Field(ge=0, description="本出口交付的有效成员数；正常空输入或零命中为 0")]
+    skipped_total: Annotated[
+        int,
+        Field(ge=0, description="本出口随带保留的不可计算成员数，用于下游三态集合运算，不计入有效成员"),
+    ] = 0
+
+
 @dataclass(frozen=True)
 class NodeResult:
     """
+    节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
     succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
-    成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。
+    输出端口结果由 `(run_id, node_id, port_id)` 唯一定位，成员按出口分页；全部不可计算时不得作为合法空集消费。
     """
 
     result_id: str
     run_id: str
     node_id: str
-    status: Literal[
-        "waiting",
-        "running",
-        "succeeded",
-        "partial",
-        "disabled",
-        "read_failed",
-        "not_computable",
-        "blocked",
-        "timed_out",
-        "expired",
-        "interrupted",
-        "failed",
-    ]
+    status: ResultStatus
     total: int
     deadline: datetime
     inputs: tuple[Stamp, ...]
     snapshot_ids: tuple[str, ...]
     problem: Problem | None
-    rejected_total: Annotated[int, Field(description="未通过筛选的成员数，仅供分页核对，不属于输出集合")] = 0
-    skipped_total: Annotated[int, Field(description="不可计算的成员数，保留原因，不作为筛选不通过或交易意图")] = 0
+    skipped_total: Annotated[int, Field(description="不可计算的成员数，保留原因，不视为条件不满足或交易意图")] = 0
+    input_total: Annotated[
+        int,
+        Field(ge=0, description="进入本节点的有效成员总数；源节点或持仓节点等于其产出成员总数"),
+    ] = 0
     submission_problem: Annotated[Problem | None, Field(description="计算后交接批次受阻的原因")] = None
+    ports: Annotated[
+        tuple[PortResult, ...],
+        Field(description="本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列"),
+    ] = ()
+
+
+type ConditionStatus = Literal["matched", "not_matched", "not_computable", "not_evaluated"]
+type RouteStopReason = Literal["matched_rule", "fallback_other", "incomputable"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ComparisonMeasurement:
+    """
+    单次数值比较在轮次求值时观测到的两侧实测值快照，供历史复盘核对。
+    """
+
+    left_value: Annotated[float | None, Field(description="左侧操作数实测值；缺失或未求值时为空")] = None
+    right_value: Annotated[float | None, Field(description="右侧操作数（或闭区间下限）实测值；缺失或未求值时为空")] = (
+        None
+    )
+    upper_value: Annotated[float | None, Field(description="闭区间上限实测值；非 between 或未求值时为空")] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConditionEvaluation:
+    """
+    单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
+    """
+
+    kind: Annotated[Literal["group", "formula", "compare"], Field(description="对应条件节点类型")]
+    status: Annotated[
+        ConditionStatus,
+        Field(
+            description="求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值）"
+        ),
+    ]
+    combine: Annotated[Literal["all", "any"] | None, Field(description="条件组或多输出公式的组合方式")] = None
+    items: Annotated[
+        tuple["ConditionEvaluation", ...],
+        Field(description="条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated"),
+    ] = ()
+    outputs: Annotated[
+        dict[str, ConditionStatus],
+        Field(description="多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated"),
+    ] = field(default_factory=dict)
+    problem: Annotated[
+        Problem | None,
+        Field(description="本项不可计算的原始原因；仅状态为 not_computable 时记录"),
+    ] = None
+    measurement: Annotated[
+        ComparisonMeasurement | None,
+        Field(description="数值比较条件的两侧实测值快照；未求值或非 compare 节点为空"),
+    ] = None
+    output_measurements: Annotated[
+        dict[str, ComparisonMeasurement],
+        Field(description="多输出公式各已求值输出的两侧实测值快照；被短路输出不记录"),
+    ] = field(default_factory=dict)
+    output_problems: Annotated[
+        dict[str, Problem],
+        Field(description="按输出名保留各不可计算原因，即使其他输出已决定组合结果"),
+    ] = field(default_factory=dict)
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class RuleEvaluation:
+    """
+    成员在条件分流单条规则上的判断快照，用于结果查询与路径追溯。
+    """
+
+    port_id: Annotated[str, Field(description="对应规则的稳定输出端口身份")]
+    status: Annotated[
+        ConditionStatus,
+        Field(description="本规则整体求值状态：matched/not_matched/not_computable/not_evaluated"),
+    ]
+    condition: Annotated[ConditionEvaluation, Field(description="本规则根条件组的完整求值树")]
 
 
 @dataclass(frozen=True)
 class Member:
     """
-    节点历史成员；保存来源、选定快照输出、条件结果和原名次，不重新抓行情。
+    节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
     """
 
     subject: Subject
@@ -421,13 +760,107 @@ class Member:
         dict[str, dict[str, float]],
         Field(description="按公式快照身份及输出名称保存数值，不按当前公式重算"),
     ]
-    conditions: tuple[bool, ...]
+    evaluations: Annotated[
+        tuple[RuleEvaluation, ...],
+        Field(description="条件分流各规则按优先级的三值求值记录；非条件分流节点为空"),
+    ]
     score: float | None
     rank: int | None
     sort_node_id: str | None
     shares: int | None
     problem: Annotated[Problem | None, Field(description="成员不可计算的原始原因；为空表示有效计算成员")] = None
     name: Annotated[str | None, Field(description="证券名称快照；未知时为空")] = None
+    trade_restricted: Annotated[
+        bool,
+        Field(description="成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制"),
+    ] = False
+    matched_port_id: Annotated[
+        str | None,
+        Field(description="条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空"),
+    ] = None
+    stop_reason: Annotated[
+        RouteStopReason | None,
+        Field(
+            description="条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空"
+        ),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class MemberTraceHop:
+    """
+    单个成员在指定轮次中经过某一节点时的持久化轨迹与判断快照，不重新抓行情或重算。
+    """
+
+    node_id: Annotated[str, Field(description="节点标识")]
+    node_kind: Annotated[str, Field(description="原修订中的节点类型")]
+    result_id: Annotated[str, Field(description="对应节点结果标识")]
+    result_status: Annotated[ResultStatus, Field(description="对应节点结果的执行状态")]
+    port_id: Annotated[
+        str | None,
+        Field(description="成员实际离开的输出端口身份；终端节点为空"),
+    ] = None
+    member_kind: Annotated[
+        Literal["delivered", "skipped"],
+        Field(description="成员在该节点/出口的持久化类别：delivered（实际交付）或 skipped（本节点不可计算或交易拦截）"),
+    ] = "delivered"
+    matched_port_id: Annotated[
+        str | None,
+        Field(description="条件分流确定的实际去向输出端口身份；非条件分流节点为空"),
+    ] = None
+    stop_reason: Annotated[
+        RouteStopReason | None,
+        Field(description="条件分流停止匹配的原因；非条件分流节点为空"),
+    ] = None
+    evaluations: Annotated[
+        tuple[RuleEvaluation, ...],
+        Field(description="条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空"),
+    ] = ()
+    outputs: Annotated[
+        dict[str, dict[str, float]],
+        Field(description="该节点持久化的公式快照输出实测值"),
+    ] = field(default_factory=dict)
+    snapshot_ids: Annotated[
+        tuple[str, ...],
+        Field(description="该节点在该轮次冻结的公式快照标识列表"),
+    ] = ()
+    rank: Annotated[int | None, Field(description="成员在该节点携带的名次")] = None
+    score: Annotated[float | None, Field(description="成员在该节点携带的评分")] = None
+    shares: Annotated[int | None, Field(description="持仓成员在该节点携带的股数")] = None
+    trade_restricted: Annotated[
+        bool,
+        Field(description="成员在该节点离开时是否仍受交易资格限制"),
+    ] = False
+    problem: Annotated[
+        Problem | None,
+        Field(description="成员在该节点不可计算或交易拦截的原始原因"),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class MemberTrace:
+    """
+    单个成员在指定轮次中的完整实际路径与各节点判断依据，完全基于原修订与持久化结果回放，不触发行情读取。
+    """
+
+    run_id: Annotated[str, Field(description="轮次标识")]
+    revision_id: Annotated[str, Field(description="轮次执行时冻结的原工作流修订标识")]
+    subject: Annotated[Subject, Field(description="被追溯的证券或持仓主体")]
+    name: Annotated[str | None, Field(description="持久化证券名称快照")] = None
+    node_ids: Annotated[
+        tuple[str, ...],
+        Field(description="成员实际经过的节点标识（按轮次拓扑顺序）"),
+    ] = ()
+    edge_ids: Annotated[
+        tuple[str, ...],
+        Field(description="成员实际穿过的连线标识"),
+    ] = ()
+    hops: Annotated[
+        tuple[MemberTraceHop, ...],
+        Field(description="成员在各经过节点上的出口去向、实测值与判断树详情"),
+    ] = ()
 
 
 class WorkflowGate(Protocol):

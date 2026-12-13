@@ -828,15 +828,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workbench/results/{result_id}/rejected-members": {
+    "/api/workbench/runs/{run_id}/member-trace": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Rejected Members */
-        get: operations["rejected_members"];
+        /**
+         * Member Trace
+         * @description 按原修订与持久化出口结果反查单个成员在该轮次中的实际流转路径、经过连线与逐节点判断树，不触发行情读取或历史重算。
+         */
+        get: operations["member_trace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Port Result */
+        get: operations["port_result"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Port Members */
+        get: operations["port_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Port Skipped Members */
+        get: operations["port_skipped_members"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1996,29 +2050,210 @@ export interface components {
             synced_at: string;
         };
         /**
-         * Comparison
-         * @description 一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。
+         * CompareCondition
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
          */
-        Comparison: {
+        "CompareCondition-Input": {
+            /** @description 左侧数值操作数 */
+            left: components["schemas"]["NumericOperand-Input"];
+            /** @description 比较运算符与右侧（及闭区间上限）数值操作数 */
+            comparison: components["schemas"]["Comparison-Input"];
+            /**
+             * Kind
+             * @default compare
+             * @constant
+             */
+            kind: "compare";
+        };
+        /**
+         * CompareCondition
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
+         */
+        "CompareCondition-Output": {
+            /** @description 左侧数值操作数 */
+            left: components["schemas"]["NumericOperand-Output"];
+            /** @description 比较运算符与右侧（及闭区间上限）数值操作数 */
+            comparison: components["schemas"]["Comparison-Output"];
+            /**
+             * Kind
+             * @default compare
+             * @constant
+             */
+            kind: "compare";
+        };
+        /**
+         * Comparison
+         * @description 一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
+         */
+        "Comparison-Input": {
             /**
              * Operator
              * @description 比较运算符
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /**
-             * Threshold
-             * @description 阈值，或闭区间下限；单位与对应输出一致
-             */
-            threshold: number;
-            /**
-             * Upper
-             * @description 闭区间上限；其他运算符必须为空
-             */
-            upper?: number | null;
+            /** @description 右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分） */
+            threshold: components["schemas"]["NumericOperand-Input"];
+            /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
+            upper?: components["schemas"]["NumericOperand-Input"] | null;
         };
-        "Condition-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["ScalarCondition"];
-        "Condition-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["ScalarCondition"];
+        /**
+         * Comparison
+         * @description 一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
+         */
+        "Comparison-Output": {
+            /**
+             * Operator
+             * @description 比较运算符
+             * @enum {string}
+             */
+            operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
+            /** @description 右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分） */
+            threshold: components["schemas"]["NumericOperand-Output"];
+            /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
+            upper?: components["schemas"]["NumericOperand-Output"] | null;
+        };
+        /**
+         * ComparisonMeasurement
+         * @description 单次数值比较在轮次求值时观测到的两侧实测值快照，供历史复盘核对。
+         */
+        ComparisonMeasurement: {
+            /**
+             * Left Value
+             * @description 左侧操作数实测值；缺失或未求值时为空
+             */
+            left_value?: number | null;
+            /**
+             * Right Value
+             * @description 右侧操作数（或闭区间下限）实测值；缺失或未求值时为空
+             */
+            right_value?: number | null;
+            /**
+             * Upper Value
+             * @description 闭区间上限实测值；非 between 或未求值时为空
+             */
+            upper_value?: number | null;
+        };
+        /**
+         * ConditionEvaluation
+         * @description 单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
+         */
+        ConditionEvaluation: {
+            /**
+             * Kind
+             * @description 对应条件节点类型
+             * @enum {string}
+             */
+            kind: "group" | "formula" | "compare";
+            /** @description 求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值） */
+            status: components["schemas"]["ConditionStatus"];
+            /**
+             * Combine
+             * @description 条件组或多输出公式的组合方式
+             */
+            combine?: ("all" | "any") | null;
+            /**
+             * Items
+             * @description 条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated
+             * @default []
+             */
+            items: components["schemas"]["ConditionEvaluation"][];
+            /**
+             * Outputs
+             * @description 多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated
+             */
+            outputs?: {
+                [key: string]: components["schemas"]["ConditionStatus"];
+            };
+            /** @description 本项不可计算的原始原因；仅状态为 not_computable 时记录 */
+            problem?: components["schemas"]["Problem"] | null;
+            /** @description 数值比较条件的两侧实测值快照；未求值或非 compare 节点为空 */
+            measurement?: components["schemas"]["ComparisonMeasurement"] | null;
+            /**
+             * Output Measurements
+             * @description 多输出公式各已求值输出的两侧实测值快照；被短路输出不记录
+             */
+            output_measurements?: {
+                [key: string]: components["schemas"]["ComparisonMeasurement"];
+            };
+            /**
+             * Output Problems
+             * @description 按输出名保留各不可计算原因，即使其他输出已决定组合结果
+             */
+            output_problems?: {
+                [key: string]: components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * ConditionGroup
+         * @description 可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
+         */
+        "ConditionGroup-Input": {
+            /**
+             * Combine
+             * @description 组内各项全部满足（且）或任一满足（或）
+             * @default all
+             * @enum {string}
+             */
+            combine: "all" | "any";
+            /**
+             * Items
+             * @description 按配置顺序排列的条件项或子条件组，至少一项
+             * @default []
+             */
+            items: components["schemas"]["ConditionNode-Input"][];
+            /**
+             * Kind
+             * @default group
+             * @constant
+             */
+            kind: "group";
+        };
+        /**
+         * ConditionGroup
+         * @description 可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
+         */
+        "ConditionGroup-Output": {
+            /**
+             * Combine
+             * @description 组内各项全部满足（且）或任一满足（或）
+             * @default all
+             * @enum {string}
+             */
+            combine: "all" | "any";
+            /**
+             * Items
+             * @description 按配置顺序排列的条件项或子条件组，至少一项
+             * @default []
+             */
+            items: components["schemas"]["ConditionNode-Output"][];
+            /**
+             * Kind
+             * @default group
+             * @constant
+             */
+            kind: "group";
+        };
+        "ConditionNode-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["CompareCondition-Input"] | components["schemas"]["ConditionGroup-Input"];
+        "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["CompareCondition-Output"] | components["schemas"]["ConditionGroup-Output"];
+        /** @enum {string} */
+        ConditionStatus: "matched" | "not_matched" | "not_computable" | "not_evaluated";
+        /**
+         * ConstantOperand
+         * @description 固定数值常量操作数。
+         */
+        ConstantOperand: {
+            /**
+             * Value
+             * @description 有限常量数值
+             */
+            value: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "constant";
+        };
         /**
          * DailySchedule
          * @description 每个交易日在指定的北京时间整秒启动。
@@ -2060,15 +2295,34 @@ export interface components {
         DifferenceCode: "cash_unavailable" | "cash_deficit" | "holding_shortfall";
         /**
          * Edge
-         * @description 有向依赖边，两端均为本图节点标识。
+         * @description 有向依赖边，两端均明确本图节点与稳定端口身份。
          */
         Edge: {
-            /** Edge Id */
+            /**
+             * Edge Id
+             * @description 连线稳定标识
+             */
             edge_id: string;
-            /** Source Node Id */
+            /**
+             * Source Node Id
+             * @description 起点节点标识
+             */
             source_node_id: string;
-            /** Target Node Id */
+            /**
+             * Source Port Id
+             * @description 起点输出端口稳定身份
+             */
+            source_port_id: string;
+            /**
+             * Target Node Id
+             * @description 终点节点标识
+             */
             target_node_id: string;
+            /**
+             * Target Port Id
+             * @description 终点输入端口稳定身份
+             */
+            target_port_id: string;
             /**
              * Kind
              * @description 启动连线或数据依赖
@@ -2335,42 +2589,6 @@ export interface components {
             amount: string;
         };
         /**
-         * FilterNode
-         * @description 筛选保留输入顺序与原排序依据。
-         */
-        "FilterNode-Input": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "filter";
-            /** Conditions */
-            conditions: components["schemas"]["Condition-Input"][];
-            /**
-             * Combine
-             * @enum {string}
-             */
-            combine: "all" | "any";
-        };
-        /**
-         * FilterNode
-         * @description 筛选保留输入顺序与原排序依据。
-         */
-        "FilterNode-Output": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "filter";
-            /** Conditions */
-            conditions: components["schemas"]["Condition-Output"][];
-            /**
-             * Combine
-             * @enum {string}
-             */
-            combine: "all" | "any";
-        };
-        /**
          * FormulaCondition
          * @description 命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
          */
@@ -2382,7 +2600,7 @@ export interface components {
              * @description 输出名到比较规则；仅筛选公式为空
              */
             comparisons: {
-                [key: string]: components["schemas"]["Comparison"];
+                [key: string]: components["schemas"]["Comparison-Input"];
             };
             /**
              * Combine
@@ -2391,8 +2609,9 @@ export interface components {
              */
             combine: "all" | "any";
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Kind
+             * @default formula
+             * @constant
              */
             kind: "formula";
         };
@@ -2408,7 +2627,7 @@ export interface components {
              * @description 输出名到比较规则；仅筛选公式为空
              */
             comparisons: {
-                [key: string]: components["schemas"]["Comparison"];
+                [key: string]: components["schemas"]["Comparison-Output"];
             };
             /**
              * Combine
@@ -2416,6 +2635,43 @@ export interface components {
              * @enum {string}
              */
             combine: "all" | "any";
+            /**
+             * Kind
+             * @default formula
+             * @constant
+             */
+            kind: "formula";
+        };
+        /**
+         * FormulaOperand
+         * @description 单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+         */
+        "FormulaOperand-Input": {
+            /** @description 包含唯一所选输出、参数与输入的公式引用 */
+            use: components["schemas"]["FormulaUse-Input"];
+            /**
+             * Output
+             * @description 所选命名输出名称，必须与 use.outputs 中唯一输出一致
+             */
+            output: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "formula";
+        };
+        /**
+         * FormulaOperand
+         * @description 单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+         */
+        "FormulaOperand-Output": {
+            /** @description 包含唯一所选输出、参数与输入的公式引用 */
+            use: components["schemas"]["FormulaUse-Output"];
+            /**
+             * Output
+             * @description 所选命名输出名称，必须与 use.outputs 中唯一输出一致
+             */
+            output: string;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -2503,6 +2759,34 @@ export interface components {
             nodes: components["schemas"]["Node-Output"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
+        };
+        /**
+         * GraphWarning
+         * @description 工作流草稿的非阻断诊断警告；不阻止校验通过或保存，用于定位重复规则、简单区间矛盾与确定遮蔽。
+         */
+        GraphWarning: {
+            /** @description 诊断类型：duplicate 重复规则、contradiction 简单区间矛盾、shadowed 确定遮蔽 */
+            kind: components["schemas"]["RouteDiagnosticKind"];
+            /**
+             * Message
+             * @description 面向编排者的中文说明，明确指出受影响规则与原因
+             */
+            message: string;
+            /**
+             * Node Id
+             * @description 所属条件分流节点标识
+             */
+            node_id: string;
+            /**
+             * Port Id
+             * @description 受影响规则对应的稳定出口身份
+             */
+            port_id: string;
+            /**
+             * Related Port Id
+             * @description 引起重复或遮蔽的先前规则出口身份；区间矛盾时为空
+             */
+            related_port_id?: string | null;
         };
         /**
          * InputSpec
@@ -2622,7 +2906,7 @@ export interface components {
         };
         /**
          * Member
-         * @description 节点历史成员；保存来源、选定快照输出、条件结果和原名次，不重新抓行情。
+         * @description 节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
          */
         Member: {
             subject: components["schemas"]["Subject-Output"];
@@ -2637,8 +2921,11 @@ export interface components {
                     [key: string]: number;
                 };
             };
-            /** Conditions */
-            conditions: boolean[];
+            /**
+             * Evaluations
+             * @description 条件分流各规则按优先级的三值求值记录；非条件分流节点为空
+             */
+            evaluations: components["schemas"]["RuleEvaluation"][];
             /** Score */
             score: number | null;
             /** Rank */
@@ -2654,6 +2941,146 @@ export interface components {
              * @description 证券名称快照；未知时为空
              */
             name?: string | null;
+            /**
+             * Trade Restricted
+             * @description 成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制
+             * @default false
+             */
+            trade_restricted: boolean;
+            /**
+             * Matched Port Id
+             * @description 条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空
+             */
+            matched_port_id?: string | null;
+            /** @description 条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空 */
+            stop_reason?: components["schemas"]["RouteStopReason"] | null;
+        };
+        /**
+         * MemberTrace
+         * @description 单个成员在指定轮次中的完整实际路径与各节点判断依据，完全基于原修订与持久化结果回放，不触发行情读取。
+         */
+        MemberTrace: {
+            /**
+             * Run Id
+             * @description 轮次标识
+             */
+            run_id: string;
+            /**
+             * Revision Id
+             * @description 轮次执行时冻结的原工作流修订标识
+             */
+            revision_id: string;
+            /** @description 被追溯的证券或持仓主体 */
+            subject: components["schemas"]["Subject-Output"];
+            /**
+             * Name
+             * @description 持久化证券名称快照
+             */
+            name?: string | null;
+            /**
+             * Node Ids
+             * @description 成员实际经过的节点标识（按轮次拓扑顺序）
+             * @default []
+             */
+            node_ids: string[];
+            /**
+             * Edge Ids
+             * @description 成员实际穿过的连线标识
+             * @default []
+             */
+            edge_ids: string[];
+            /**
+             * Hops
+             * @description 成员在各经过节点上的出口去向、实测值与判断树详情
+             * @default []
+             */
+            hops: components["schemas"]["MemberTraceHop"][];
+        };
+        /**
+         * MemberTraceHop
+         * @description 单个成员在指定轮次中经过某一节点时的持久化轨迹与判断快照，不重新抓行情或重算。
+         */
+        MemberTraceHop: {
+            /**
+             * Node Id
+             * @description 节点标识
+             */
+            node_id: string;
+            /**
+             * Node Kind
+             * @description 原修订中的节点类型
+             */
+            node_kind: string;
+            /**
+             * Result Id
+             * @description 对应节点结果标识
+             */
+            result_id: string;
+            /** @description 对应节点结果的执行状态 */
+            result_status: components["schemas"]["ResultStatus"];
+            /**
+             * Port Id
+             * @description 成员实际离开的输出端口身份；终端节点为空
+             */
+            port_id?: string | null;
+            /**
+             * Member Kind
+             * @description 成员在该节点/出口的持久化类别：delivered（实际交付）或 skipped（本节点不可计算或交易拦截）
+             * @default delivered
+             * @enum {string}
+             */
+            member_kind: "delivered" | "skipped";
+            /**
+             * Matched Port Id
+             * @description 条件分流确定的实际去向输出端口身份；非条件分流节点为空
+             */
+            matched_port_id?: string | null;
+            /** @description 条件分流停止匹配的原因；非条件分流节点为空 */
+            stop_reason?: components["schemas"]["RouteStopReason"] | null;
+            /**
+             * Evaluations
+             * @description 条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空
+             * @default []
+             */
+            evaluations: components["schemas"]["RuleEvaluation"][];
+            /**
+             * Outputs
+             * @description 该节点持久化的公式快照输出实测值
+             */
+            outputs?: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /**
+             * Snapshot Ids
+             * @description 该节点在该轮次冻结的公式快照标识列表
+             * @default []
+             */
+            snapshot_ids: string[];
+            /**
+             * Rank
+             * @description 成员在该节点携带的名次
+             */
+            rank?: number | null;
+            /**
+             * Score
+             * @description 成员在该节点携带的评分
+             */
+            score?: number | null;
+            /**
+             * Shares
+             * @description 持仓成员在该节点携带的股数
+             */
+            shares?: number | null;
+            /**
+             * Trade Restricted
+             * @description 成员在该节点离开时是否仍受交易资格限制
+             * @default false
+             */
+            trade_restricted: boolean;
+            /** @description 成员在该节点不可计算或交易拦截的原始原因 */
+            problem?: components["schemas"]["Problem"] | null;
         };
         /**
          * MultipleCapabilitySelection
@@ -2707,12 +3134,13 @@ export interface components {
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Output"];
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
-         * @description succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
-         *     成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。
+         * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
+         *     succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
+         *     输出端口结果由 `(run_id, node_id, port_id)` 唯一定位，成员按出口分页；全部不可计算时不得作为合法空集消费。
          */
         NodeResult: {
             /** Result Id */
@@ -2721,11 +3149,7 @@ export interface components {
             run_id: string;
             /** Node Id */
             node_id: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
+            status: components["schemas"]["ResultStatus"];
             /** Total */
             total: number;
             /**
@@ -2739,23 +3163,29 @@ export interface components {
             snapshot_ids: string[];
             problem: components["schemas"]["Problem"] | null;
             /**
-             * Rejected Total
-             * @description 未通过筛选的成员数，仅供分页核对，不属于输出集合
-             * @default 0
-             */
-            rejected_total: number;
-            /**
              * Skipped Total
-             * @description 不可计算的成员数，保留原因，不作为筛选不通过或交易意图
+             * @description 不可计算的成员数，保留原因，不视为条件不满足或交易意图
              * @default 0
              */
             skipped_total: number;
+            /**
+             * Input Total
+             * @description 进入本节点的有效成员总数；源节点或持仓节点等于其产出成员总数
+             * @default 0
+             */
+            input_total: number;
             /** @description 计算后交接批次受阻的原因 */
             submission_problem?: components["schemas"]["Problem"] | null;
+            /**
+             * Ports
+             * @description 本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列
+             * @default []
+             */
+            ports: components["schemas"]["PortResult"][];
         };
         /**
          * NodeType
-         * @description 节点目录；具体字段和取值见 Graph 中同 kind 的配置模式。
+         * @description 节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
          */
         NodeType: {
             /**
@@ -2773,7 +3203,14 @@ export interface components {
              * @description 允许的集合类型
              */
             input_types: string[];
+            /**
+             * Ports
+             * @description 节点默认声明的输入与输出端口契约
+             */
+            ports: components["schemas"]["PortDescriptor"][];
         };
+        "NumericOperand-Input": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Input"] | components["schemas"]["ScalarOperand"];
+        "NumericOperand-Output": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Output"] | components["schemas"]["ScalarOperand"];
         /**
          * Order
          * @description 本地原单身份在发送前固定；发送认知、受理、终结和撤单分别表达。
@@ -3462,6 +3899,11 @@ export interface components {
              * @description 读取失败或不存在的工作流修订身份
              */
             revision_id?: string | null;
+            /**
+             * Port Id
+             * @description 发生问题的端口身份
+             */
+            port_id?: string | null;
             /** @description 已经取得发送资格的原单及当前核对进度 */
             order?: components["schemas"]["Order"] | null;
         };
@@ -3739,6 +4181,98 @@ export interface components {
              */
             directory_error?: string | null;
         };
+        /** @enum {string} */
+        PortDataType: "candidate" | "position";
+        /**
+         * PortDescriptor
+         * @description 工作流节点输入或输出端口的统一身份契约；固定端口与动态端口共用此声明。
+         *     端口身份由 port_id 唯一确定，不依赖显示名、画布位置或优先级。
+         */
+        PortDescriptor: {
+            /**
+             * Port Id
+             * @description 节点内稳定的端口身份，不随显示名、位置或优先级变化
+             */
+            port_id: string;
+            /** @description 端口方向：输入或输出 */
+            direction: components["schemas"]["PortDirection"];
+            /**
+             * Edge Kind
+             * @description 端口承载启动连线或数据连线
+             * @enum {string}
+             */
+            edge_kind: "start" | "data";
+            /**
+             * Label
+             * @description 面向用户的端口展示名称，不承担身份
+             */
+            label: string;
+            /**
+             * Data Types
+             * @description 端口允许承载的集合类型；启动端口为空
+             * @default []
+             */
+            data_types: components["schemas"]["PortDataType"][];
+            /**
+             * Min Edges
+             * @description 合法保存所需的最小连线数
+             * @default 0
+             */
+            min_edges: number;
+            /**
+             * Max Edges
+             * @description 允许连接的最大连线数；为空表示不限
+             */
+            max_edges?: number | null;
+            /**
+             * Dynamic
+             * @description 是否为随节点配置动态增删的端口
+             * @default false
+             */
+            dynamic: boolean;
+        };
+        /** @enum {string} */
+        PortDirection: "in" | "out";
+        /**
+         * PortResult
+         * @description 单个节点输出端口在指定轮次中的原子交付结果；由 `(run_id, node_id, port_id)` 唯一确定。
+         *     未连接的输出端口同样保留结果记录；正常空输入或零命中交付成功空集，节点失败时不发布可消费结果。
+         */
+        PortResult: {
+            /**
+             * Result Id
+             * @description 所属节点结果标识
+             */
+            result_id: string;
+            /**
+             * Run Id
+             * @description 所属轮次标识
+             */
+            run_id: string;
+            /**
+             * Node Id
+             * @description 所属节点标识
+             */
+            node_id: string;
+            /**
+             * Port Id
+             * @description 输出端口稳定身份
+             */
+            port_id: string;
+            /** @description 本输出端口的发布状态；节点失败时不发布可消费结果 */
+            status: components["schemas"]["ResultStatus"];
+            /**
+             * Total
+             * @description 本出口交付的有效成员数；正常空输入或零命中为 0
+             */
+            total: number;
+            /**
+             * Skipped Total
+             * @description 本出口随带保留的不可计算成员数，用于下游三态集合运算，不计入有效成员
+             * @default 0
+             */
+            skipped_total: number;
+        };
         /**
          * Position
          * @description 一个单元一只证券的汇总份额；可卖量已扣数量预占。
@@ -3907,6 +4441,11 @@ export interface components {
              * @description 读取失败或不存在的工作流修订身份
              */
             revision_id?: string | null;
+            /**
+             * Port Id
+             * @description 发生问题的端口身份
+             */
+            port_id?: string | null;
         };
         /**
          * ProjectedAccountHolding
@@ -4035,6 +4574,8 @@ export interface components {
              */
             store_id: string;
         };
+        /** @enum {string} */
+        ResultStatus: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
         /**
          * ReturnCash
          * @description 将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
@@ -4056,6 +4597,131 @@ export interface components {
             /** Revision Id */
             revision_id: string;
             graph: components["schemas"]["Graph-Output"];
+        };
+        /** @enum {string} */
+        RouteDiagnosticKind: "duplicate" | "contradiction" | "shadowed";
+        /**
+         * RouteNode
+         * @description 逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+         *     保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
+         */
+        "RouteNode-Input": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "route";
+            /**
+             * Rules
+             * @description 按优先级从高到低排列的普通规则，至少一条
+             */
+            rules: components["schemas"]["RouteRule-Input"][];
+            /**
+             * Show Other
+             * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
+             * @default true
+             */
+            show_other: boolean;
+            /**
+             * Show Incomputable
+             * @description 是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏
+             * @default false
+             */
+            show_incomputable: boolean;
+        };
+        /**
+         * RouteNode
+         * @description 逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+         *     保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
+         */
+        "RouteNode-Output": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "route";
+            /**
+             * Rules
+             * @description 按优先级从高到低排列的普通规则，至少一条
+             */
+            rules: components["schemas"]["RouteRule-Output"][];
+            /**
+             * Show Other
+             * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
+             * @default true
+             */
+            show_other: boolean;
+            /**
+             * Show Incomputable
+             * @description 是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏
+             * @default false
+             */
+            show_incomputable: boolean;
+        };
+        /**
+         * RouteRule
+         * @description 条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。
+         */
+        "RouteRule-Input": {
+            /**
+             * Port Id
+             * @description 本规则对应的稳定输出端口身份
+             */
+            port_id: string;
+            /**
+             * Name
+             * @description 面向用户的规则展示名称，不承担端口身份
+             */
+            name: string;
+            /** @description 本规则的根条件组，支持嵌套全部或任一子条件组 */
+            condition: components["schemas"]["ConditionGroup-Input"];
+            /**
+             * Custom Name
+             * @description 是否为手动自定义名称；为 True 时不随条件变更自动重写
+             * @default false
+             */
+            custom_name: boolean;
+        };
+        /**
+         * RouteRule
+         * @description 条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。
+         */
+        "RouteRule-Output": {
+            /**
+             * Port Id
+             * @description 本规则对应的稳定输出端口身份
+             */
+            port_id: string;
+            /**
+             * Name
+             * @description 面向用户的规则展示名称，不承担端口身份
+             */
+            name: string;
+            /** @description 本规则的根条件组，支持嵌套全部或任一子条件组 */
+            condition: components["schemas"]["ConditionGroup-Output"];
+            /**
+             * Custom Name
+             * @description 是否为手动自定义名称；为 True 时不随条件变更自动重写
+             * @default false
+             */
+            custom_name: boolean;
+        };
+        /** @enum {string} */
+        RouteStopReason: "matched_rule" | "fallback_other" | "incomputable";
+        /**
+         * RuleEvaluation
+         * @description 成员在条件分流单条规则上的判断快照，用于结果查询与路径追溯。
+         */
+        RuleEvaluation: {
+            /**
+             * Port Id
+             * @description 对应规则的稳定输出端口身份
+             */
+            port_id: string;
+            /** @description 本规则整体求值状态：matched/not_matched/not_computable/not_evaluated */
+            status: components["schemas"]["ConditionStatus"];
+            /** @description 本规则根条件组的完整求值树 */
+            condition: components["schemas"]["ConditionEvaluation"];
         };
         /**
          * Run
@@ -4161,18 +4827,16 @@ export interface components {
             affected_entries: components["schemas"]["EntryImpact"][];
         };
         /**
-         * ScalarCondition
-         * @description 对本路径最近一次排序的原分数或原名次作数值判断。
+         * ScalarOperand
+         * @description 本路径上游排序生成的原得分或原名次操作数。
          */
-        ScalarCondition: {
+        ScalarOperand: {
             /**
              * Value
              * @description 本路径可用的排序得分或名次
              * @enum {string}
              */
             value: "score" | "rank";
-            /** @description 对得分或名次的比较规则 */
-            comparison: components["schemas"]["Comparison"];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -4308,7 +4972,7 @@ export interface components {
         };
         /**
          * SetNode
-         * @description 集合运算；差集明确主输入节点。
+         * @description 集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。
          */
         SetNode: {
             /**
@@ -4318,11 +4982,10 @@ export interface components {
             kind: "set";
             /**
              * Operation
+             * @description 并集、交集或差集
              * @enum {string}
              */
             operation: "union" | "intersection" | "difference";
-            /** Primary Node Id */
-            primary_node_id: string | null;
         };
         /** @enum {string} */
         Side: "buy" | "sell";
@@ -4801,6 +5464,12 @@ export interface components {
              * @constant
              */
             valid: true;
+            /**
+             * Warnings
+             * @description 非阻断的规则诊断警告（重复规则、简单区间矛盾、同参数同因子确定遮蔽）；不阻止保存
+             * @default []
+             */
+            warnings: components["schemas"]["GraphWarning"][];
         };
         /**
          * Workflow
@@ -9326,7 +9995,183 @@ export interface operations {
             };
         };
     };
-    rejected_members: {
+    member_trace: {
+        parameters: {
+            query: {
+                market: "SH" | "SZ";
+                code: string;
+                unit_id?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberTrace"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    port_result: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+                port_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    port_members: {
         parameters: {
             query?: {
                 offset?: number;
@@ -9334,7 +10179,99 @@ export interface operations {
             };
             header?: never;
             path: {
-                result_id: string;
+                run_id: string;
+                node_id: string;
+                port_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Member_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    port_skipped_members: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+                port_id: string;
             };
             cookie?: never;
         };
@@ -9419,6 +10356,7 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
+                port_id?: string | null;
             };
             header?: never;
             path: {
@@ -9507,6 +10445,7 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
+                port_id?: string | null;
             };
             header?: never;
             path: {

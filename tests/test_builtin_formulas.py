@@ -15,13 +15,21 @@ from contracts.common import PositionKey, Rejected
 from contracts.data import InputSpec, MarketData, Quote, SecurityFacts
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workbench import Preset
-from contracts.workflows import Comparison, Condition, FilterNode, FormulaCondition, Member
+from contracts.workflows import (
+    Comparison,
+    Condition,
+    ConditionGroup,
+    ConstantOperand,
+    FormulaCondition,
+    Member,
+    RouteNode,
+    RouteRule,
+)
 from factors.builtin_formulas import BUILTIN_FORMULAS
 from factors.engine import evaluate, matches
 from factors.service import FormulaService
 from factors.validation import dependencies, select, validate_definition
-from scheduler.calculation import Evidence, calculate
-from scheduler.collections import evaluate_conditions
+from scheduler.calculation import Evidence, RoundCache, calculate_route
 from scheduler.commands import WorkflowCommands
 from scheduler.store import dump
 from storage.database import WorkbenchDatabase
@@ -104,9 +112,36 @@ def test_cross_signal_looks_back_within_selected_bars(key, output, close):
 def _conditions(
     snapshot: FormulaSnapshot, inputs: FormulaInputs, conditions: tuple[Condition, ...]
 ) -> tuple[bool, ...]:
-    member = Member(inputs.subject, (), {snapshot.snapshot_id: evaluate(snapshot, inputs)}, (), None, None, None, None)
-    config = FilterNode("filter", conditions, "all")
-    return evaluate_conditions(config, (member,), {dump(snapshot.use): snapshot}, {})[0].conditions
+    service = Mock(spec=WorkflowCommands, clock=Mock(), formulas=Mock(), market=Mock(), ledger=Mock(), uow=Mock())
+    service.clock.now.return_value = NOW
+    service.formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
+    service.formulas.evaluate.side_effect = evaluate
+    service.formulas.matches.side_effect = matches
+    service.market.cached_name.return_value = None
+    service.market.history.side_effect = lambda sec, spec, as_of, dl: inputs.history
+    service.market.quote_many.side_effect = lambda secs, dl, *, fields: {sec: inputs.current for sec in secs}
+    service.market.facts_many.side_effect = lambda secs, dl, *, fields: {sec: inputs.facts for sec in secs}
+    service.uow.read.return_value.__enter__ = Mock(return_value=None)
+    service.uow.read.return_value.__exit__ = Mock(return_value=False)
+    service.ledger.context.side_effect = lambda tx, sub, day, last, *, need_held_days: inputs.position
+
+    member = Member(inputs.subject, (), {}, (), None, None, None, None)
+    results: list[bool] = []
+    for cond in conditions:
+        config = RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", (cond,))),))
+        routed = calculate_route(
+            service,
+            "route",
+            config,
+            (member,),
+            {dump(snapshot.use): snapshot},
+            RoundCache(),
+            Evidence(NOW + timedelta(minutes=1)),
+            60,
+            lambda: None,
+        )
+        results.append(bool(routed.by_port["rule-1"]))
+    return tuple(results)
 
 
 @pytest.mark.parametrize(
@@ -122,10 +157,14 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
             inputs,
             (
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("le", -3, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("le", ConstantOperand(-3), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("ge", 5, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("ge", ConstantOperand(5), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
             ),
         )
@@ -172,10 +211,14 @@ def test_vwap_deviation_workflow_can_select_both_sides(price, expected):
             inputs,
             (
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("ge", -25, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("ge", ConstantOperand(-25), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("lt", -25, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("lt", ConstantOperand(-25), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
             ),
         )
@@ -193,10 +236,14 @@ def test_intraday_drawdown_workflow_can_limit_or_trigger_at_threshold(price, exp
             inputs,
             (
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("le", 12.5, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("le", ConstantOperand(12.5), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
                 FormulaCondition(
-                    snapshot.use, {name: Comparison("ge", 12.5, None) for name in snapshot.use.outputs}, "all"
+                    snapshot.use,
+                    {name: Comparison("ge", ConstantOperand(12.5), None) for name in snapshot.use.outputs},
+                    "all",
                 ),
             ),
         )
@@ -269,7 +316,13 @@ def test_volume_surge_is_turnover_surge_with_workflow_threshold(volume, expected
     assert _conditions(
         snapshot,
         inputs,
-        (FormulaCondition(snapshot.use, {name: Comparison("ge", 2, None) for name in snapshot.use.outputs}, "all"),),
+        (
+            FormulaCondition(
+                snapshot.use,
+                {name: Comparison("ge", ConstantOperand(2), None) for name in snapshot.use.outputs},
+                "all",
+            ),
+        ),
     ) == (expected,)
 
 
@@ -282,7 +335,13 @@ def test_60_day_high_is_zero_drawdown_including_current_high(high, expected):
     assert _conditions(
         snapshot,
         inputs,
-        (FormulaCondition(snapshot.use, {name: Comparison("le", 0, None) for name in snapshot.use.outputs}, "all"),),
+        (
+            FormulaCondition(
+                snapshot.use,
+                {name: Comparison("le", ConstantOperand(0), None) for name in snapshot.use.outputs},
+                "all",
+            ),
+        ),
     ) == (expected,)
 
 
@@ -393,15 +452,21 @@ def test_board_workflow_filter_returns_checks_without_storing_outputs():
         Member(security, (), {}, (), None, None, None, None)
         for security in (SECURITY, replace(SECURITY, market="SH", code="688001"))
     )
-    config = FilterNode("filter", (FormulaCondition(snapshot.use, {}, "all"),), "all")
-    cache = {}
+    config = RouteNode(
+        "route",
+        (RouteRule("rule-1", "满足", ConditionGroup("all", (FormulaCondition(snapshot.use, {}, "all"),))),),
+    )
+    cache = RoundCache()
     for _ in range(2):
         evidence = Evidence(NOW + timedelta(minutes=1))
-        kept, excluded = calculate(
+        routed = calculate_route(
             service, "node", config, rows, {dump(snapshot.use): snapshot}, cache, evidence, 5, lambda: None
         )
+        assert routed.skipped == ()
+        (kept,) = routed.by_port["rule-1"]
+        (excluded,) = routed.by_port["other"]
         assert kept.problem is excluded.problem is None
-        assert (kept.conditions, excluded.conditions) == ((True,), (False,))
+        assert (kept.evaluations[0].status, excluded.evaluations[0].status) == ("matched", "not_matched")
         assert kept.outputs == excluded.outputs == {}
         assert evidence.stamps == {}
     assert service.formulas.matches.call_count == 2
@@ -458,23 +523,39 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
     service.market.history.return_value = inputs.history
     service.market.facts.return_value = inputs.facts
     member = Member(SECURITY, (), {}, (), None, None, None, None)
-    config = FilterNode(
-        "filter",
-        (FormulaCondition(snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"),),
-        "all",
+    config = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "满足",
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(
+                            snapshot.use,
+                            {name: Comparison("ge", ConstantOperand(0), None) for name in snapshot.use.outputs},
+                            "all",
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )
     evidence = Evidence(NOW + timedelta(minutes=1))
-    result = calculate(
-        service, "node", config, (member,), {dump(snapshot.use): snapshot}, {}, evidence, 5, lambda: None
+    routed = calculate_route(
+        service, "node", config, (member,), {dump(snapshot.use): snapshot}, RoundCache(), evidence, 5, lambda: None
     )
-    assert result[0].problem is None and result[0].conditions == (True,)
+    assert routed.skipped == () and routed.by_port["other"] == ()
+    (result_member,) = routed.by_port["rule-1"]
+    assert result_member.problem is None and result_member.evaluations[0].status == "matched"
     service.market.quote.assert_not_called()
     if financial:
-        assert result[0].outputs[snapshot.snapshot_id] == pytest.approx({output: 0.1})
+        assert result_member.outputs[snapshot.snapshot_id] == pytest.approx({output: 0.1})
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline, financial=True)
         service.market.history.assert_called_once_with(SECURITY, snapshot.use.inputs, NOW, evidence.deadline)
     else:
-        assert result[0].outputs == {}
+        assert result_member.outputs == {}
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline)
         service.market.history.assert_not_called()
 

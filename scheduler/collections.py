@@ -2,12 +2,22 @@
 同轮集合、筛选与排序；这些操作不读取外部服务，也不改变原输入成员。
 """
 
+from collections.abc import Sequence
 from dataclasses import replace
 from math import fsum
+from typing import Literal
 
 from contracts.common import PositionKey, Subject
 from contracts.formulas import FormulaSnapshot
-from contracts.workflows import Comparison, FilterNode, FormulaCondition, Member, SetNode, SortNode
+from contracts.workflows import (
+    ConditionEvaluation,
+    ConditionGroup,
+    ConditionNode,
+    FormulaCondition,
+    Member,
+    SetNode,
+    SortNode,
+)
 from scheduler.store import dump
 
 
@@ -20,96 +30,131 @@ def order_key(subject: Subject) -> tuple[str, str, str]:
     return subject.market, subject.code, ""
 
 
-def combine(c: SetNode, inputs: dict[str, tuple[Member, ...]]) -> tuple[Member, ...]:
+def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tuple[Member, ...]:
     """
     按确定存在、确定不存在、不可计算三种状态合并，不沿用分支评分。
-    并集有确定成员即可保留；交集缺任一输入即排除；差集的减数未知不能当不存在。
+    并集有确定成员即可保留；交集缺任一输入即排除；差集按 minuend（被减数）与 subtrahend（减数）端口区分角色，
+    减数未知不能当不存在，连接次序不改变语义。
+
+    :param c: 集合运算节点配置。
+    :param inputs: 每条输入连线对应的 `(target_port_id, members)` 序列。
+    :return: 按默认证券/持仓键有序返回的合并成员元组。
     """
-    groups = {key: {m.subject: m for m in rows} for key, rows in inputs.items()}
-    keys = set.union(*(set(g) for g in groups.values()))
+    if not inputs:
+        return ()
+    groups = [(port_id, {m.subject: m for m in rows}) for port_id, rows in inputs]
+    keys = set.union(*(set(g) for _, g in groups))
     rows = []
     for key in sorted(keys, key=order_key):
-        matches = [g[key] for g in groups.values() if key in g]
-        valid = [m for m in matches if m.problem is None]
-        unknown = [m for m in matches if m.problem is not None]
         if c.operation == "difference":
-            primary = groups[c.primary_node_id or ""].get(key)
-            others = [g[key] for k, g in groups.items() if k != c.primary_node_id and key in g]
-            if primary is None or any(m.problem is None for m in others):
+            minuends = [g[key] for port_id, g in groups if port_id == "minuend" and key in g]
+            subtrahends = [g[key] for port_id, g in groups if port_id == "subtrahend" and key in g]
+            if not minuends or any(m.problem is None for m in subtrahends):
                 continue
-        elif c.operation == "intersection":
-            if len(matches) != len(groups):
-                continue
-        elif valid:
-            unknown = []
-        chosen = unknown[0] if unknown else valid[0]
-        # 未知分支的旧输出不得混入由其他分支确定的有效成员。
-        merged = unknown if unknown else valid
+            primary = minuends[0]
+            unknown_subs = [m for m in subtrahends if m.problem is not None]
+            if primary.problem is not None:
+                chosen = primary
+                merged = [primary, *unknown_subs]
+            elif unknown_subs:
+                chosen = replace(primary, problem=unknown_subs[0].problem)
+                merged = [primary, *unknown_subs]
+            else:
+                chosen = primary
+                merged = [primary]
+            restricted = primary.trade_restricted
+        else:
+            matches = [g[key] for _, g in groups if key in g]
+            valid = [m for m in matches if m.problem is None]
+            unknown = [m for m in matches if m.problem is not None]
+            if c.operation == "intersection":
+                if len(matches) != len(groups):
+                    continue
+                chosen = unknown[0] if unknown else valid[0]
+                merged = unknown if unknown else valid
+                restricted = any(m.trade_restricted for m in matches)
+            elif valid:
+                eligible = [m for m in valid if not m.trade_restricted]
+                # 并集存在独立正常路径时保留其交易资格，不让异常路径污染或混入正常依据。
+                chosen = eligible[0] if eligible else valid[0]
+                merged = eligible if eligible else valid
+                restricted = not eligible
+            else:
+                chosen = unknown[0]
+                merged = unknown
+                restricted = all(m.trade_restricted for m in unknown)
         rows.append(
             replace(
                 chosen,
                 source_ids=tuple(sorted({s for m in merged for s in m.source_ids})),
                 outputs={k: v for m in merged for k, v in m.outputs.items()},
-                conditions=(),
+                evaluations=(),
+                matched_port_id=None,
+                stop_reason=None,
                 score=None,
                 rank=None,
                 sort_node_id=None,
                 name=next((m.name for m in merged if m.name), chosen.name),
+                trade_restricted=restricted,
             )
         )
     return tuple(rows)
 
 
-def _test(c: Comparison, value: float) -> bool:
-    match c.operator:
+def compare_value(
+    operator: Literal["eq", "ne", "gt", "ge", "lt", "le", "between"],
+    left: float,
+    right: float,
+    upper: float | None = None,
+) -> bool:
+    """
+    按单个数值比较运算符判断左侧实测值是否满足右侧（或闭区间 [right, upper]）要求。
+
+    :param operator: 比较运算符。
+    :param left: 左侧有限数值。
+    :param right: 右侧有限数值，或闭区间下限。
+    :param upper: 闭区间上限；仅 between 使用，当 right > upper 时返回 False。
+    :return: 满足返回 True，否则返回 False。
+    """
+    match operator:
         case "eq":
-            return value == c.threshold
+            return left == right
         case "ne":
-            return value != c.threshold
+            return left != right
         case "gt":
-            return value > c.threshold
+            return left > right
         case "ge":
-            return value >= c.threshold
+            return left >= right
         case "lt":
-            return value < c.threshold
+            return left < right
         case "le":
-            return value <= c.threshold
+            return left <= right
         case "between":
-            return c.upper is not None and c.threshold <= value <= c.upper
+            return upper is not None and right <= left <= upper
 
 
-def evaluate_conditions(
-    c: FilterNode,
-    rows: tuple[Member, ...],
-    snapshots: dict[str, FormulaSnapshot],
-    matched: dict[tuple[Subject, str], bool],
-) -> tuple[Member, ...]:
+def not_evaluated_tree(node: ConditionNode) -> ConditionEvaluation:
     """
-    判断全部条件再合取或析取；不可计算不是条件为假。
+    构造与条件节点结构同构、全部标记为未求值（not_evaluated）的求值树快照。
+
+    :param node: 条件组或叶子条件配置。
+    :return: 全部状态为 not_evaluated 的求值节点。
     """
-    bindings = [
-        (item, snapshots[dump(item.use)].snapshot_id if isinstance(item, FormulaCondition) else None)
-        for item in c.conditions
-    ]
-    result = []
-    for m in rows:
-        checks = []
-        for item, snapshot_id in bindings:
-            if isinstance(item, FormulaCondition):
-                assert snapshot_id is not None
-                if item.use.outputs:
-                    values = m.outputs[snapshot_id]
-                    matches = [_test(item.comparisons[name], values[name]) for name in item.use.outputs]
-                    checks.append(all(matches) if item.combine == "all" else any(matches))
-                else:
-                    checks.append(matched[m.subject, snapshot_id])
-            else:
-                value = m.rank if item.value == "rank" else m.score
-                # 图校验保证路径上已有可用的排名或评分。
-                assert value is not None
-                checks.append(_test(item.comparison, value))
-        result.append(replace(m, conditions=tuple(checks)))
-    return tuple(result)
+    if isinstance(node, ConditionGroup):
+        return ConditionEvaluation(
+            kind="group",
+            status="not_evaluated",
+            combine=node.combine,
+            items=tuple(not_evaluated_tree(item) for item in node.items),
+        )
+    if isinstance(node, FormulaCondition):
+        return ConditionEvaluation(
+            kind="formula",
+            status="not_evaluated",
+            combine=node.combine,
+            outputs={name: "not_evaluated" for name in node.use.outputs},
+        )
+    return ConditionEvaluation(kind="compare", status="not_evaluated")
 
 
 def _fraction(x: float, lo: float, hi: float) -> float:

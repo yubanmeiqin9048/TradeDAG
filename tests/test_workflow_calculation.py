@@ -6,20 +6,28 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.common import PositionKey, Problem, Rejected, Security
-from contracts.data import History, InputSpec, Quote, SourceResult, Stamp
+from contracts.common import PositionKey, Problem, Rejected, Security, Subject
+from contracts.data import Bar, History, InputSpec, Quote, SecurityFacts, SourceResult, Stamp
 from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
+    BuyNode,
+    CompareCondition,
     Comparison,
+    ComparisonMeasurement,
+    ConditionGroup,
+    ConstantOperand,
     Edge,
-    FilterNode,
     FormulaCondition,
+    FormulaOperand,
     Graph,
     Member,
     Node,
     PositionsNode,
     Pricing,
+    RouteNode,
+    RouteRule,
+    ScalarOperand,
     SellNode,
     SetNode,
     SortNode,
@@ -28,7 +36,7 @@ from contracts.workflows import (
     TakeNode,
     TradeRule,
 )
-from scheduler.calculation import Evidence, calculate
+from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
 from scheduler.store import WorkflowReferences, dump
 from storage.account_state import resource_revision
 from tests.test_execution import Clock
@@ -93,24 +101,24 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         (
             _n("both", PositionsNode("positions", ("u1", "u2"))),
             _n("one", PositionsNode("positions", ("u1",))),
-            _n("join", SetNode("set", "union", None)),
+            _n("join", SetNode("set", "union")),
             _n("sort", c),
             _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
-            _n("intersection", SetNode("set", "intersection", None)),
-            _n("difference", SetNode("set", "difference", "both")),
+            _n("intersection", SetNode("set", "intersection")),
+            _n("difference", SetNode("set", "difference")),
         ),
         tuple(
-            Edge(str(i), a, b, "data")
-            for i, (a, b) in enumerate(
+            Edge(str(i), a, "out", b, tp, "data")
+            for i, (a, b, tp) in enumerate(
                 [
-                    ("both", "join"),
-                    ("one", "join"),
-                    ("join", "sort"),
-                    ("sort", "sell"),
-                    ("both", "intersection"),
-                    ("one", "intersection"),
-                    ("both", "difference"),
-                    ("one", "difference"),
+                    ("both", "join", "in"),
+                    ("one", "join", "in"),
+                    ("join", "sort", "in"),
+                    ("sort", "sell", "in"),
+                    ("both", "intersection", "in"),
+                    ("one", "intersection", "in"),
+                    ("both", "difference", "minuend"),
+                    ("one", "difference", "subtrahend"),
                 ]
             )
         ),
@@ -140,13 +148,17 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         assert view.unit_references(tx, "u1") == () and view.references(tx, "factor")[0].revision_id == rev
 
 
+def _route_config(*conditions, combine: Literal["all", "any"] = "all") -> RouteNode:
+    return RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup(combine, conditions)),))
+
+
 def _filters():
-    config = FilterNode(
-        "filter", (FormulaCondition(USE, {name: Comparison("ge", 0, None) for name in USE.outputs}, "all"),), "all"
+    config = _route_config(
+        FormulaCondition(USE, {name: Comparison("ge", ConstantOperand(0), None) for name in USE.outputs}, "all")
     )
     return Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
-        (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
+        (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "rule-1", "again", "in", "data")),
     )
 
 
@@ -190,9 +202,9 @@ def test_member_failure_continues_and_records_evidence(workflow_setup, code):
     _, partial, downstream = svc.results(r.run_id).items
     assert partial.status == downstream.status == "partial"
     assert partial.total == downstream.total == partial.skipped_total == downstream.skipped_total == 1
-    assert [m.subject for m in svc.members(downstream.result_id).items] == [SEC]
-    assert svc.members(partial.result_id, rejected=True).total == 0
-    skipped = svc.members(partial.result_id, skipped=True)
+    assert [m.subject for m in svc.members(downstream.result_id, port_id="rule-1").items] == [SEC]
+    assert svc.members(partial.result_id, port_id="other").total == 0
+    skipped = svc.members(partial.result_id, port_id="rule-1", skipped=True)
     problem = skipped.items[0].problem
     assert (problem.code, problem.line, problem.subject, problem.node_id) == (
         code,
@@ -200,12 +212,12 @@ def test_member_failure_continues_and_records_evidence(workflow_setup, code):
         bad,
         "first",
     )
-    assert svc.members(downstream.result_id, skipped=True).items[0].problem == problem
-    assert svc.members(partial.result_id, 1, 1, skipped=True).items == ()
+    assert svc.members(downstream.result_id, port_id="rule-1", skipped=True).items[0].problem == problem
+    assert svc.members(partial.result_id, 1, 1, port_id="rule-1", skipped=True).items == ()
 
 
-def test_all_members_incomputable_blocks_downstream(workflow_setup):
-    svc, _, sources, _, formulas, *_, clock = workflow_setup
+def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trade(workflow_setup):
+    svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
         "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
@@ -213,13 +225,41 @@ def test_all_members_incomputable_blocks_downstream(workflow_setup):
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.side_effect = Rejected(Problem("missing_input", "缺少现价"))
-    wid, rev = _ready(svc, _filters())
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))),
+            _n("sort", SortNode("sort", "single", (SortTerm(USE, "descending", 1),))),
+            _n("after_sort", TakeNode("take", 1)),
+            _n("buy", BuyNode("buy", "u1", TradeRule(0, Pricing("ask", rank=1)))),
+        ),
+        (
+            Edge("e0", "src", "out", "route", "in", "data"),
+            Edge("e1", "route", "rule-1", "buy", "in", "data"),
+            Edge("e2", "src", "out", "sort", "in", "data"),
+            Edge("e3", "sort", "out", "after_sort", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
     run = svc.trigger(wid, "entry", rev, "all-missing")
     _finished(svc, run.run_id)
-    _, failed, blocked = svc.results(run.run_id).items
-    assert failed.status == "not_computable" and failed.skipped_total == 1 and failed.total == 0
-    assert blocked.status == "blocked"
-    assert svc.members(failed.result_id, skipped=True).items[0].problem.subject == SEC
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+    # 条件分流即使全员不可计算也发布全部出口（含原因），但下游买入不得生成任何交易意图。
+    assert states["route"].status == "partial" and states["route"].skipped_total == 1 and states["route"].total == 0
+    assert [(p.port_id, p.status, p.total, p.skipped_total) for p in states["route"].ports] == [
+        ("rule-1", "partial", 0, 1),
+        ("other", "partial", 0, 1),
+        ("incomputable", "succeeded", 1, 0),
+    ]
+    assert svc.port_members(run.run_id, "route", "rule-1", skipped=True).items[0].problem.subject == SEC
+    assert states["buy"].status == "not_computable"
+    execution.plan_batch.assert_not_called()
+    # 排序节点非空输入全部不可计算仍阻断下游。
+    assert states["sort"].status == "not_computable" and states["sort"].skipped_total == 1
+    assert states["after_sort"].status == "blocked"
 
 
 @pytest.mark.parametrize("code", ["read_failed"])
@@ -238,7 +278,7 @@ def test_common_failure_does_not_deliver_computed_prefix(
         "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
     )
     rows = tuple(Member(s, (), {}, (), None, None, None, None) for s in (SEC, bad))
-    config = FilterNode("filter", (FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"),), "all")
+    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))
     evidence = Evidence(service.clock.now() + timedelta(seconds=60))
 
     def evaluate(snap, inputs):
@@ -248,10 +288,10 @@ def test_common_failure_does_not_deliver_computed_prefix(
 
     service.formulas.evaluate.side_effect = evaluate
     with pytest.raises(Rejected) as rejected:
-        calculate(service, "filter", config, rows, {dump(USE): snapshot}, {}, evidence, 60, lambda: None)
+        calculate_route(service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 60, lambda: None)
     assert rejected.value.problem.code == code
     assert service.formulas.evaluate.call_count == 2
-    assert all(not row.outputs and row.conditions == () for row in rows)
+    assert all(not row.outputs and row.evaluations == () for row in rows)
 
 
 @pytest.mark.parametrize("public_failure", [False, True])
@@ -265,7 +305,7 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
     )
     securities = (SEC, Security("SZ", "000001"))
     rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in securities)
-    config = FilterNode("filter", (FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"),), "all")
+    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))
     evidence = Evidence(service.clock.now() + timedelta(seconds=60))
     collected = []
 
@@ -307,12 +347,16 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
     service.market.quote_many.side_effect = quote_many
     if public_failure:
         with pytest.raises(Rejected) as caught:
-            calculate(service, "filter", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
-        assert (caught.value.problem.node_id, caught.value.problem.formula_id) == ("filter", USE.formula_id)
+            calculate_route(
+                service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 5, lambda: None
+            )
+        assert (caught.value.problem.node_id, caught.value.problem.formula_id) == ("route", USE.formula_id)
         service.formulas.evaluate.assert_not_called()
     else:
-        result = calculate(service, "filter", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
-        assert len(result) == 2 and all(m.problem is None for m in result)
+        result = calculate_route(
+            service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 5, lambda: None
+        )
+        assert len(result.by_port["rule-1"]) == 2 and result.by_port["other"] == () and result.skipped == ()
         assert evidence.deadline == service.clock.now() + timedelta(seconds=5)
     service.market.quote_many.assert_called_once()
     service.market.quote.assert_not_called()
@@ -337,7 +381,11 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
             _n("take", TakeNode("take", 1)),
             _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
         ),
-        (Edge("a", "positions", "sort", "data"), Edge("b", "sort", "take", "data"), Edge("c", "take", "sell", "data")),
+        (
+            Edge("a", "positions", "out", "sort", "in", "data"),
+            Edge("b", "sort", "out", "take", "in", "data"),
+            Edge("c", "take", "out", "sell", "in", "data"),
+        ),
     )
     wid, rev = _ready(svc, graph)
     run = svc.trigger(wid, "entry", rev, "partial-sale")
@@ -381,37 +429,60 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
         Definition("multi", "多输出", "甲:1;乙:-1;", (), (Output("甲", "number"), Output("乙", "number")))
     )
     selection = FormulaUse("multi", ("甲", "乙"), {}, USE.inputs)
-    config = FilterNode(
-        "filter",
-        (
-            FormulaCondition(selection, {"甲": Comparison("ge", 1), "乙": Comparison("between", -0.5, 0.5)}, inner),
-            FormulaCondition(
-                FormulaUse("multi", ("甲",), {}, USE.inputs),
-                {"甲": Comparison("gt", 2)},
-                "all",
-            ),
+    config = _route_config(
+        FormulaCondition(
+            selection,
+            {
+                "甲": Comparison("ge", ConstantOperand(1)),
+                "乙": Comparison("between", ConstantOperand(-0.5), ConstantOperand(0.5)),
+            },
+            inner,
         ),
-        outer,
+        FormulaCondition(
+            FormulaUse("multi", ("甲",), {}, USE.inputs),
+            {"甲": Comparison("gt", ConstantOperand(2))},
+            "all",
+        ),
+        combine=outer,
     )
     graph = Graph(
-        (_n("src", SourceNode("source", "niulai", "s")), _n("filter", config)), (Edge("e", "src", "filter", "data"),)
+        (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+        (Edge("e", "src", "out", "route", "in", "data"),),
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     wid, revision = _ready(svc, graph)
-    saved = next(n.config for n in svc.get_revision(wid, revision).graph.nodes if n.node_id == "filter")
-    assert saved == config and len(saved.conditions) == 2
+    saved = next(n.config for n in svc.get_revision(wid, revision).graph.nodes if n.node_id == "route")
+    assert saved == config and len(saved.rules[0].condition.items) == 2
     run = svc.trigger(wid, "entry", revision, "run")
     assert _finished(svc, run.run_id).status == "succeeded"
-    state = next(s for s in svc.results(run.run_id).items if s.node_id == "filter")
-    assert (state.total, state.rejected_total) == (int(expected), int(not expected))
-    (member,) = svc.members(state.result_id, rejected=not expected).items
-    assert member.conditions == (inner == "any", False)
+    state = next(s for s in svc.results(run.run_id).items if s.node_id == "route")
+    assert [(p.port_id, p.total) for p in state.ports] == [
+        ("rule-1", int(expected)),
+        ("other", int(not expected)),
+        ("incomputable", 0),
+    ]
+    target_port = "rule-1" if expected else "other"
+    (member,) = svc.members(state.result_id, port_id=target_port).items
+    expected_first = "matched" if inner == "any" else "not_matched"
+    expected_second = (
+        "not_evaluated" if (outer == "all" and inner == "all") or (outer == "any" and inner == "any") else "not_matched"
+    )
+    assert len(member.evaluations) == 1
+    assert member.evaluations[0].port_id == "rule-1"
+    assert member.evaluations[0].status == ("matched" if expected else "not_matched")
+    assert [item.status for item in member.evaluations[0].condition.items] == [expected_first, expected_second]
     snapshots = [formulas.get_snapshot(sid) for sid in state.snapshot_ids]
     multi_snapshot = next(s for s in snapshots if len(s.use.outputs) == 2)
     assert multi_snapshot.use == selection
-    assert member.outputs[multi_snapshot.snapshot_id] == {"甲": 1, "乙": -1}
+    if inner == "any":
+        # combine="any" 时第一个输出「甲」已满足，第二个输出「乙」被短路未求值
+        assert member.outputs[multi_snapshot.snapshot_id] == {"甲": 1}
+        assert member.evaluations[0].condition.items[0].outputs == {"甲": "matched", "乙": "not_evaluated"}
+    else:
+        assert member.outputs[multi_snapshot.snapshot_id] == {"甲": 1, "乙": -1}
+        assert member.evaluations[0].condition.items[0].outputs == {"甲": "matched", "乙": "not_matched"}
     market.history.assert_not_called()
     market.quote.assert_not_called()
 
@@ -436,18 +507,19 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         ),
     )
     selection = FormulaUse("multi", ("甲", "乙"), {}, USE.inputs)
-    config = FilterNode(
-        "filter",
-        (
-            FormulaCondition(
-                selection, {"甲": Comparison("eq", 1), "乙": Comparison("between", -1, 0)}, "any" if fail else "all"
-            ),
+    config = _route_config(
+        FormulaCondition(
+            selection,
+            {
+                "甲": Comparison("eq", ConstantOperand(1)),
+                "乙": Comparison("between", ConstantOperand(-1), ConstantOperand(0)),
+            },
+            "all",
         ),
-        "all",
     )
     graph = Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
-        (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
+        (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "rule-1", "again", "in", "data")),
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot", names={SEC: "浦发银行"}
@@ -456,17 +528,20 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     run = svc.trigger(wid, "entry", revision, "run")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
-    svc.formulas.evaluate.assert_called_once()
+    # 两个输出在首节点各求值一次，下游同轮复用缓存不再调用 evaluate；整条多输出引用仅创建一份快照
+    assert svc.formulas.evaluate.call_count == 2
     svc.formulas.snapshot.assert_called_once()
     if fail:
-        assert states["first"].status == "not_computable"
-        assert states["again"].status == "blocked"
-        (member,) = svc.members(states["first"].result_id, skipped=True).items
-        assert member.problem.output == "乙" and member.conditions == () and member.name == "浦发银行"
+        assert states["first"].status == "partial" and states["first"].total == 0 and states["first"].skipped_total == 1
+        assert states["again"].status == "partial" and states["again"].total == 0 and states["again"].skipped_total == 1
+        (member,) = svc.members(states["first"].result_id, port_id="rule-1", skipped=True).items
+        assert member.problem.output == "乙" and member.name == "浦发银行"
+        assert member.evaluations[0].status == "not_computable"
+        assert member.evaluations[0].condition.items[0].outputs == {"甲": "matched", "乙": "not_computable"}
     else:
         assert states["again"].status == "succeeded"
-        (member,) = svc.members(states["again"].result_id).items
-        assert member.conditions == (True,) and member.name == "浦发银行"
+        (member,) = svc.members(states["again"].result_id, port_id="rule-1").items
+        assert member.evaluations[0].status == "matched" and member.name == "浦发银行"
         assert list(member.outputs.values()) == [{"甲": 1, "乙": -1}]
 
 
@@ -514,12 +589,2627 @@ def test_skipped_member_with_older_quote_does_not_expire_retained_member() -> No
 
     service.formulas.evaluate.side_effect = evaluate
     rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in (older, SEC))
-    config = FilterNode("filter", (FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"),), "all")
+    config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))
     evidence = Evidence(now + timedelta(seconds=60))
 
-    result = calculate(service, "filter", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
-    retained = [m for m in result if m.problem is None]
-    skipped = [m for m in result if m.problem is not None]
-    assert [m.subject for m in retained] == [SEC]
-    assert [m.subject for m in skipped] == [older]
+    result = calculate_route(
+        service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 5, lambda: None
+    )
+    assert [m.subject for m in result.by_port["rule-1"]] == [SEC]
+    assert result.by_port["other"] == ()
+    assert [m.subject for m in result.skipped] == [older]
     assert evidence.deadline == now + timedelta(seconds=5)
+
+
+def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(workflow_setup):
+    """
+    验证双出口条件分流：满足入规则口、明确不满足入其他口、缺值单独记录原因且不进入任何交易路径。
+    """
+    svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
+    s_hit = Security("SH", "600001")
+    s_miss = Security("SH", "600002")
+    s_bad = Security("SZ", "000001")
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (s_hit, s_miss, s_bad), clock.now(), snapshot_id="source-snapshot"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+
+    def evaluate(snap, inputs):
+        if inputs.subject == s_bad:
+            raise Rejected(Problem("missing_input", "缺少现价"))
+        return {"out": 20.0 if inputs.subject == s_hit else 5.0}
+
+    formulas.evaluate.side_effect = evaluate
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    route_cfg = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("route", route_cfg),
+            _n("buy_hit", BuyNode("buy", "u1", TradeRule(1, Pricing("ask", rank=1)))),
+            _n("buy_other", BuyNode("buy", "u2", TradeRule(2, Pricing("ask", rank=1)))),
+        ),
+        (
+            Edge("e0", "src", "out", "route", "in", "data"),
+            Edge("e1", "route", "rule-1", "buy_hit", "in", "data"),
+            Edge("e2", "route", "other", "buy_other", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    svc.authorize_entry(wid, "entry", True)
+    run = svc.trigger(wid, "entry", rev, "two-port-route")
+    assert _finished(svc, run.run_id).status == "partial"
+
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+    route_state = states["route"]
+    assert route_state.status == "partial" and route_state.total == 2 and route_state.skipped_total == 1
+    assert [(p.port_id, p.total, p.skipped_total) for p in route_state.ports] == [
+        ("rule-1", 1, 1),
+        ("other", 1, 1),
+        ("incomputable", 1, 0),
+    ]
+    assert [m.subject for m in svc.port_members(run.run_id, "route", "rule-1").items] == [s_hit]
+    assert [m.subject for m in svc.port_members(run.run_id, "route", "other").items] == [s_miss]
+    skipped = svc.port_members(run.run_id, "route", "rule-1", skipped=True).items
+    assert len(skipped) == 1 and skipped[0].subject == s_bad and skipped[0].problem.code == "missing_input"
+
+    execution.plan_batch.assert_called_once()
+    batch = execution.plan_batch.call_args.args[0]
+    assert [(intent.node_id, intent.position) for intent in batch.intents] == [
+        ("buy_hit", PositionKey("u1", s_hit)),
+        ("buy_other", PositionKey("u2", s_miss)),
+    ]
+
+
+def test_route_unconnected_match_port_stops_fallthrough_and_keeps_members(workflow_setup):
+    """
+    验证命中未连接的规则出口后仍停止匹配，不会落入「其他」出口，且未连接出口结果仍可追溯。
+    """
+    svc, _, sources, _, formulas, *_, clock = workflow_setup
+    s_hit = Security("SH", "600001")
+    s_miss = Security("SH", "600002")
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (s_hit, s_miss), clock.now(), snapshot_id="source-snapshot"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    formulas.evaluate.side_effect = lambda snap, i: {"out": 20.0 if i.subject == s_hit else 5.0}
+
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))),
+            _n("other_take", TakeNode("take", 5)),
+        ),
+        (
+            Edge("e0", "src", "out", "route", "in", "data"),
+            Edge("e1", "route", "other", "other_take", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "unconnected-hit")
+    assert _finished(svc, run.run_id).status == "succeeded"
+
+    assert [m.subject for m in svc.port_members(run.run_id, "route", "rule-1").items] == [s_hit]
+    assert [m.subject for m in svc.port_members(run.run_id, "route", "other").items] == [s_miss]
+    assert [m.subject for m in svc.port_members(run.run_id, "other_take", "out").items] == [s_miss]
+
+
+def test_route_empty_input_delivers_succeeded_empty_ports(workflow_setup):
+    """
+    验证全空输入在所有出口交付成功空集，下游按空集正常完成。
+    """
+    svc, _, sources, _, formulas, *_, clock = workflow_setup
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (), clock.now(), snapshot_id="source-snapshot"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))),
+            _n("hit_take", TakeNode("take", 5)),
+            _n("other_take", TakeNode("take", 5)),
+        ),
+        (
+            Edge("e0", "src", "out", "route", "in", "data"),
+            Edge("e1", "route", "rule-1", "hit_take", "in", "data"),
+            Edge("e2", "route", "other", "other_take", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "empty-input")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+    assert states["route"].status == states["hit_take"].status == states["other_take"].status == "succeeded"
+    assert [(p.port_id, p.status, p.total) for p in states["route"].ports] == [
+        ("rule-1", "succeeded", 0),
+        ("other", "succeeded", 0),
+        ("incomputable", "succeeded", 0),
+    ]
+    formulas.evaluate.assert_not_called()
+
+
+def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_setup):
+    """
+    验证两个交易单元持有同一证券时，按各自持仓成本与收益上下文独立分流并保留原持仓归属。
+    """
+    svc, _, _, market, formulas, ledger, _, clock = workflow_setup
+    now = clock.now()
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: tuple(
+        Position(PositionKey(i, SEC), 100 if i == "u1" else 300, 10, 0, Decimal(8 if i == "u1" else 12)) for i in ids
+    )
+
+    def context(tx, pos: PositionKey, day, last, *, need_held_days):
+        cost = Decimal(8) if pos.unit_id == "u1" else Decimal(12)
+        return_pct = (last - cost) / cost * Decimal(100)
+        return PositionContext(pos, cost, day, 3 if need_held_days else None, return_pct)
+
+    ledger.context.side_effect = context
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), ("last",), ("return_pct",), 0)
+    formulas.evaluate.side_effect = lambda snap, i: {"out": float(i.position.return_pct)}
+    market.quote.return_value = Quote(
+        SEC,
+        Stamp("q-same-stock", now, None, now.date(), "行情"),
+        Decimal(10),
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
+        (),
+        None,
+        high=None,
+        volume_shares=None,
+        amount=None,
+        low=None,
+        problems=(),
+    )
+
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1", "u2"))),
+            _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))),
+            _n("sell_profit", SellNode("sell", TradeRule(1, Pricing("bid", rank=1)))),
+            _n("sell_hold", SellNode("sell", TradeRule(2, Pricing("bid", rank=1)))),
+        ),
+        (
+            Edge("e0", "pos", "out", "route", "in", "data"),
+            Edge("e1", "route", "rule-1", "sell_profit", "in", "data"),
+            Edge("e2", "route", "other", "sell_hold", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "two-units-same-stock")
+    assert _finished(svc, run.run_id).status == "succeeded"
+
+    (hit,) = svc.port_members(run.run_id, "route", "rule-1").items
+    (other,) = svc.port_members(run.run_id, "route", "other").items
+    assert (hit.subject, hit.shares) == (PositionKey("u1", SEC), 100)
+    assert (other.subject, other.shares) == (PositionKey("u2", SEC), 300)
+    assert market.quote.call_count == 1
+    assert formulas.evaluate.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("combine", "left", "right", "expected_bucket", "expected_status", "expected_items"),
+    [
+        ("all", "unknown", "false", "other", "not_matched", ["not_computable", "not_matched"]),
+        ("any", "unknown", "true", "rule-1", "matched", ["not_computable", "matched"]),
+        ("all", "true", "unknown", "skipped", "not_computable", ["matched", "not_computable"]),
+        ("any", "false", "unknown", "skipped", "not_computable", ["not_matched", "not_computable"]),
+        ("all", "unknown", "true", "skipped", "not_computable", ["not_computable", "matched"]),
+        ("any", "unknown", "false", "skipped", "not_computable", ["not_computable", "not_matched"]),
+        ("all", "unknown", "unknown", "skipped", "not_computable", ["not_computable", "not_computable"]),
+        ("any", "unknown", "unknown", "skipped", "not_computable", ["not_computable", "not_computable"]),
+    ],
+)
+@pytest.mark.parametrize("mode", ["group", "multi_output"])
+def test_kleene_three_valued_logic_for_groups_and_multi_output(
+    workflow_setup, mode, combine, left, right, expected_bucket, expected_status, expected_items
+):
+    """
+    验证 Kleene 严格三值逻辑在条件组和多输出公式中保持一致：未知本身不短路。
+    """
+    from factors import FormulaService
+
+    svc, db, sources, _, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+
+    def expr_for(state: str) -> str:
+        if state == "true":
+            return "10"
+        if state == "false":
+            return "1"
+        return "1/0"
+
+    if mode == "group":
+        formulas.save_formula(Definition("f_left", "左项", f"out:{expr_for(left)};", (), (Output("out", "number"),)))
+        formulas.save_formula(Definition("f_right", "右项", f"out:{expr_for(right)};", (), (Output("out", "number"),)))
+        use_l = FormulaUse("f_left", ("out",), {}, USE.inputs)
+        use_r = FormulaUse("f_right", ("out",), {}, USE.inputs)
+        config = RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "rule-1",
+                    "规则一",
+                    ConditionGroup(
+                        combine,
+                        (
+                            FormulaCondition(use_l, {"out": Comparison("gt", ConstantOperand(5))}, "all"),
+                            FormulaCondition(use_r, {"out": Comparison("gt", ConstantOperand(5))}, "all"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    else:
+        formulas.save_formula(
+            Definition(
+                "f_multi",
+                "多输出",
+                f"甲:{expr_for(left)};乙:{expr_for(right)};",
+                (),
+                (Output("甲", "number"), Output("乙", "number")),
+            )
+        )
+        use_m = FormulaUse("f_multi", ("甲", "乙"), {}, USE.inputs)
+        # 外层组使用相反的组合方式，确认多输出组合独立于条件组组合
+        outer_combine: Literal["all", "any"] = "any" if combine == "all" else "all"
+        config = RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "rule-1",
+                    "规则一",
+                    ConditionGroup(
+                        outer_combine,
+                        (
+                            FormulaCondition(
+                                use_m,
+                                {
+                                    "甲": Comparison("gt", ConstantOperand(5)),
+                                    "乙": Comparison("gt", ConstantOperand(5)),
+                                },
+                                combine,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+    )
+    graph = Graph(
+        (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, f"kleene-{mode}-{combine}-{left}-{right}")
+    _finished(svc, run.run_id)
+
+    hit = svc.port_members(run.run_id, "route", "rule-1").items
+    other = svc.port_members(run.run_id, "route", "other").items
+    skipped = svc.port_members(run.run_id, "route", "rule-1", skipped=True).items
+    if expected_bucket == "rule-1":
+        assert len(hit) == 1 and not other and not skipped
+        member = hit[0]
+    elif expected_bucket == "other":
+        assert not hit and len(other) == 1 and not skipped
+        member = other[0]
+    else:
+        assert not hit and not other and len(skipped) == 1
+        member = skipped[0]
+        assert member.problem is not None and member.problem.code == "division_by_zero"
+
+    assert len(member.evaluations) == 1
+    rule_eval = member.evaluations[0]
+    assert rule_eval.status == expected_status
+    if mode == "group":
+        assert [item.status for item in rule_eval.condition.items] == expected_items
+    else:
+        formula_eval = rule_eval.condition.items[0]
+        assert formula_eval.status == expected_status
+        assert [formula_eval.outputs["甲"], formula_eval.outputs["乙"]] == expected_items
+        assert {name: problem.code for name, problem in formula_eval.output_problems.items()} == {
+            name: "division_by_zero"
+            for name, status in zip(("甲", "乙"), expected_items, strict=True)
+            if status == "not_computable"
+        }
+
+
+def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_setup):
+    """
+    验证多层嵌套条件组与独立的多输出组合方式保存重开一致，且递归遵循同一三值逻辑。
+    """
+    from factors import FormulaService
+
+    svc, db, sources, _, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    formulas.save_formula(
+        Definition(
+            "f_multi",
+            "双指标",
+            "甲:1/0;乙:2;",
+            (),
+            (Output("甲", "number"), Output("乙", "number")),
+        )
+    )
+    formulas.save_formula(Definition("f_backup", "备选", "out:10;", (), (Output("out", "number"),)))
+    formulas.save_formula(Definition("f_gate", "门控", "out:8;", (), (Output("out", "number"),)))
+
+    # 顶层 all: [子组 any: [多输出 all(甲=UNKNOWN, 乙=FALSE -> FALSE), 备选(TRUE)] -> TRUE, 门控(TRUE)] -> TRUE
+    nested = ConditionGroup(
+        "all",
+        (
+            ConditionGroup(
+                "any",
+                (
+                    FormulaCondition(
+                        FormulaUse("f_multi", ("甲", "乙"), {}, USE.inputs),
+                        {"甲": Comparison("gt", ConstantOperand(5)), "乙": Comparison("gt", ConstantOperand(5))},
+                        "all",
+                    ),
+                    FormulaCondition(
+                        FormulaUse("f_backup", ("out",), {}, USE.inputs),
+                        {"out": Comparison("ge", ConstantOperand(10))},
+                        "all",
+                    ),
+                ),
+            ),
+            FormulaCondition(
+                FormulaUse("f_gate", ("out",), {}, USE.inputs),
+                {"out": Comparison("ge", ConstantOperand(8))},
+                "all",
+            ),
+        ),
+    )
+    config = RouteNode("route", (RouteRule("rule-1", "嵌套命中", nested),))
+    graph = Graph(
+        (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+    )
+    wid, rev = _ready(svc, graph)
+    saved_cfg = next(n.config for n in svc.get_revision(wid, rev).graph.nodes if n.node_id == "route")
+    assert saved_cfg == config
+
+    run = svc.trigger(wid, "entry", rev, "nested-roundtrip")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    (member,) = svc.port_members(run.run_id, "route", "rule-1").items
+    assert member.evaluations[0].status == "matched"
+    root_eval = member.evaluations[0].condition
+    assert root_eval.combine == "all" and root_eval.status == "matched"
+    inner_eval = root_eval.items[0]
+    assert inner_eval.kind == "group" and inner_eval.combine == "any" and inner_eval.status == "matched"
+    assert inner_eval.items[0].status == "not_matched"
+    assert inner_eval.items[0].outputs == {"甲": "not_computable", "乙": "not_matched"}
+    assert inner_eval.items[1].status == "matched"
+    assert root_eval.items[1].status == "matched"
+
+
+def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluated(workflow_setup):
+    """
+    验证短路求值按配置顺序延迟采集：FALSE AND 昂贵公式 / TRUE OR 昂贵公式 绝不为已短路成员请求后项行情或事实数据，
+    并在成员求值记录中明确标为 not_evaluated。
+    """
+    from contracts.data import Bar
+
+    svc, _, sources, market, formulas, _, _, clock = workflow_setup
+    now = clock.now()
+    s_short = Security("SH", "600001")
+    s_need = Security("SH", "600002")
+
+    use_cheap = FormulaUse("cheap", ("out",), {}, InputSpec("day", "none", False, 1))
+    use_expensive = FormulaUse("expensive", ("out",), {}, InputSpec("day", "none", False, 60))
+
+    formulas.snapshot.side_effect = _snap
+
+    def deps(definition, use):
+        if use.formula_id == "cheap":
+            return Dependencies((), (), (), 0)
+        return Dependencies(("close",), ("last",), (), 60, ("circulating_shares",))
+
+    formulas.dependencies.side_effect = deps
+
+    def evaluate(snap, inputs):
+        if snap.use.formula_id == "cheap":
+            return {"out": 1.0 if inputs.subject == s_short else 20.0}
+        return {"out": 30.0}
+
+    formulas.evaluate.side_effect = evaluate
+
+    market.history.side_effect = lambda sec, spec, at, deadline: History(
+        sec,
+        spec,
+        Stamp(f"h-{sec.code}", now, None, now.date(), "历史"),
+        (
+            Bar(
+                now - timedelta(days=1),
+                now,
+                True,
+                Decimal(10),
+                Decimal(11),
+                Decimal(9),
+                Decimal(10),
+                Decimal(1000),
+                Decimal(10000),
+            ),
+        ),
+    )
+    market.quote_many.side_effect = lambda secs, deadline, *, fields=(): {
+        sec: Quote(
+            sec,
+            Stamp(f"q-{sec.code}", now, None, now.date(), "现价"),
+            Decimal(10),
+            None,
+            None,
+            None,
+            None,
+            None,
+            (),
+            (),
+            None,
+            high=None,
+            volume_shares=None,
+            amount=None,
+            low=None,
+            problems=(),
+        )
+        for sec in secs
+    }
+    from contracts.data import SecurityFacts
+
+    market.facts_many.side_effect = lambda secs, deadline, *, fields=(): {
+        sec: SecurityFacts(
+            sec,
+            Stamp(f"f-{sec.code}", now, None, now.date(), "事实"),
+            f"股{sec.code}",
+            True,
+            False,
+            False,
+            circulating_shares=Decimal(1000000),
+        )
+        for sec in secs
+    }
+
+    # 1) 全员短路场景：仅 s_short（cheap=1 < 10 -> FALSE），expensive 零外部请求
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_short,), now, snapshot_id="snap-only-short"
+    )
+    config_all = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "合取短路",
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(use_cheap, {"out": Comparison("ge", ConstantOperand(10))}, "all"),
+                        FormulaCondition(use_expensive, {"out": Comparison("ge", ConstantOperand(10))}, "all"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    wid, rev = _ready(
+        svc,
+        Graph(
+            (_n("src", SourceNode("source", "niulai", "s")), _n("route", config_all)),
+            (Edge("e0", "src", "out", "route", "in", "data"),),
+        ),
+    )
+    run1 = svc.trigger(wid, "entry", rev, "all-short")
+    assert _finished(svc, run1.run_id).status == "succeeded"
+    market.history.assert_not_called()
+    market.quote_many.assert_not_called()
+    market.facts_many.assert_not_called()
+    (m_short,) = svc.port_members(run1.run_id, "route", "other").items
+    assert m_short.evaluations[0].status == "not_matched"
+    assert [it.status for it in m_short.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
+    assert len(m_short.outputs) == 1  # 仅含 cheap 的输出，不含 expensive
+
+    # 2) 部分短路场景：s_short 短路，s_need 进入 expensive；expensive 仅请求 s_need 的数据，绝不请求 s_short
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_short, s_need), now, snapshot_id="snap-mixed"
+    )
+    run2 = svc.trigger(wid, "entry", rev, "mixed-short")
+    assert _finished(svc, run2.run_id).status == "succeeded"
+    assert [call.args[0] for call in market.history.call_args_list] == [s_need]
+    assert [call.args[0] for call in market.quote_many.call_args_list] == [(s_need,)]
+    assert [call.args[0] for call in market.facts_many.call_args_list] == [(s_need,)]
+    (m_hit,) = svc.port_members(run2.run_id, "route", "rule-1").items
+    (m_other,) = svc.port_members(run2.run_id, "route", "other").items
+    assert m_hit.subject == s_need
+    assert [it.status for it in m_hit.evaluations[0].condition.items] == ["matched", "matched"]
+    assert m_other.subject == s_short
+    assert [it.status for it in m_other.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
+    assert len(m_other.outputs) == 1
+
+    # 3) TRUE OR expensive 短路：s_need（cheap=20 >= 10 -> TRUE）不请求 expensive 数据
+    market.history.reset_mock()
+    market.quote_many.reset_mock()
+    market.facts_many.reset_mock()
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_need,), now, snapshot_id="snap-any-short"
+    )
+    config_any = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "析取短路",
+                ConditionGroup(
+                    "any",
+                    (
+                        FormulaCondition(use_cheap, {"out": Comparison("ge", ConstantOperand(10))}, "all"),
+                        FormulaCondition(use_expensive, {"out": Comparison("ge", ConstantOperand(10))}, "all"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    wid_any, rev_any = _ready(
+        svc,
+        Graph(
+            (_n("src", SourceNode("source", "niulai", "s")), _n("route", config_any)),
+            (Edge("e0", "src", "out", "route", "in", "data"),),
+        ),
+    )
+    run3 = svc.trigger(wid_any, "entry", rev_any, "any-short")
+    assert _finished(svc, run3.run_id).status == "succeeded"
+    market.history.assert_not_called()
+    market.quote_many.assert_not_called()
+    market.facts_many.assert_not_called()
+    (m_any,) = svc.port_members(run3.run_id, "route", "rule-1").items
+    assert [it.status for it in m_any.evaluations[0].condition.items] == ["matched", "not_evaluated"]
+
+
+def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(workflow_setup):
+    """
+    验证高优先级规则整体未知时立即隔离该成员并停止匹配低优先级规则（低优先级规则标记为 not_evaluated 且不拉取数据），
+    其余成员不受影响正常继续匹配；结果查询明确区分 not_evaluated、not_computable、not_matched 与 matched。
+    """
+    svc, _, sources, market, formulas, _, _, clock = workflow_setup
+    now = clock.now()
+    s_unknown = Security("SH", "600001")
+    s_rule2 = Security("SH", "600002")
+    s_other = Security("SZ", "000001")
+
+    use_r1 = FormulaUse("r1", ("out",), {}, USE.inputs)
+    use_r2 = FormulaUse("r2", ("out",), {}, USE.inputs)
+
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.side_effect = lambda d, u: (
+        Dependencies((), (), (), 0) if u.formula_id == "r1" else Dependencies((), ("last",), (), 0)
+    )
+
+    def evaluate(snap, inputs):
+        if snap.use.formula_id == "r1":
+            if inputs.subject == s_unknown:
+                raise Rejected(Problem("warmup_short", "历史窗口不足"))
+            return {"out": 5.0}
+        # r2 若对 s_unknown 求值也会返回 100 满足，但因 r1 未知必须停止评价
+        return {"out": 100.0 if inputs.subject in (s_unknown, s_rule2) else 1.0}
+
+    formulas.evaluate.side_effect = evaluate
+    market.quote_many.side_effect = lambda secs, deadline, *, fields=(): {
+        sec: Quote(
+            sec,
+            Stamp(f"q-{sec.code}", now, None, now.date(), "现价"),
+            Decimal(10),
+            None,
+            None,
+            None,
+            None,
+            None,
+            (),
+            (),
+            None,
+            high=None,
+            volume_shares=None,
+            amount=None,
+            low=None,
+            problems=(),
+        )
+        for sec in secs
+    }
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_unknown, s_rule2, s_other), now, snapshot_id="snap-multi-rule"
+    )
+    config = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "一档",
+                ConditionGroup(
+                    "all", (FormulaCondition(use_r1, {"out": Comparison("ge", ConstantOperand(20))}, "all"),)
+                ),
+            ),
+            RouteRule(
+                "rule-2",
+                "二档",
+                ConditionGroup(
+                    "all", (FormulaCondition(use_r2, {"out": Comparison("ge", ConstantOperand(10))}, "all"),)
+                ),
+            ),
+        ),
+    )
+    wid, rev = _ready(
+        svc,
+        Graph(
+            (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+            (Edge("e0", "src", "out", "route", "in", "data"),),
+        ),
+    )
+    run = svc.trigger(wid, "entry", rev, "high-priority-unknown")
+    assert _finished(svc, run.run_id).status == "partial"
+
+    # rule-2 的行情请求绝不包含已在 rule-1 未知停止的 s_unknown
+    assert [call.args[0] for call in market.quote_many.call_args_list] == [(s_rule2, s_other)]
+
+    assert svc.port_members(run.run_id, "route", "rule-1").items == ()
+    (m_r2,) = svc.port_members(run.run_id, "route", "rule-2").items
+    (m_other,) = svc.port_members(run.run_id, "route", "other").items
+    (m_unk,) = svc.port_members(run.run_id, "route", "rule-1", skipped=True).items
+
+    assert m_unk.subject == s_unknown and m_unk.problem.code == "warmup_short"
+    assert [(ev.port_id, ev.status) for ev in m_unk.evaluations] == [
+        ("rule-1", "not_computable"),
+        ("rule-2", "not_evaluated"),
+    ]
+    assert m_unk.evaluations[1].condition.items[0].status == "not_evaluated"
+
+    assert m_r2.subject == s_rule2
+    assert [(ev.port_id, ev.status) for ev in m_r2.evaluations] == [
+        ("rule-1", "not_matched"),
+        ("rule-2", "matched"),
+    ]
+
+    assert m_other.subject == s_other
+    assert [(ev.port_id, ev.status) for ev in m_other.evaluations] == [
+        ("rule-1", "not_matched"),
+        ("rule-2", "not_matched"),
+    ]
+
+
+def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow_setup):
+    """
+    验证多输出公式内部同样按输出顺序短路延迟拉取：甲明确为假且组合为 all 时，乙所需的历史与实时行情绝不被请求。
+    """
+    from factors import FormulaService
+
+    svc, db, sources, market, _, _, _, clock = workflow_setup
+    now = clock.now()
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    formulas.save_formula(
+        Definition(
+            "multi_lazy",
+            "延迟多输出",
+            "甲:1;乙:CONST(MA(C,60))+DYNAINFO(7);",
+            (),
+            (Output("甲", "number"), Output("乙", "number")),
+        )
+    )
+    use_m = FormulaUse("multi_lazy", ("甲", "乙"), {}, InputSpec("day", "none", False, 60))
+    config = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "多输出短路",
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(
+                            use_m,
+                            {"甲": Comparison("ge", ConstantOperand(10)), "乙": Comparison("ge", ConstantOperand(0))},
+                            "all",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (SEC,), now, snapshot_id="snap-multi-lazy"
+    )
+    wid, rev = _ready(
+        svc,
+        Graph(
+            (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
+            (Edge("e0", "src", "out", "route", "in", "data"),),
+        ),
+    )
+    run = svc.trigger(wid, "entry", rev, "multi-lazy-short")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    market.history.assert_not_called()
+    market.quote_many.assert_not_called()
+    market.quote.assert_not_called()
+    (member,) = svc.port_members(run.run_id, "route", "other").items
+    formula_eval = member.evaluations[0].condition.items[0]
+    assert formula_eval.status == "not_matched"
+    assert formula_eval.outputs == {"甲": "not_matched", "乙": "not_evaluated"}
+    assert list(member.outputs.values()) == [{"甲": 1.0}]
+
+
+def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fallthrough(disk_workflow_setup):
+    """
+    验收 #246：依次判断收益率至少 20%、至少 10%，25%/15%/5% 分别归入第一、第二、其他；
+    调序后按新优先级命中且原连线随 port_id 保持；首路断线时不回落到第二路；
+    隐藏未连接「其他」出口不改变分流归属，且保存重开完整保留规则顺序、自定义名称与显隐设置。
+    """
+    svc, _, _, market, formulas, ledger, _, clock = disk_workflow_setup
+    now = clock.now()
+    s25 = Security("SH", "600025")
+    s15 = Security("SH", "600015")
+    s05 = Security("SH", "600005")
+    p25 = PositionKey("u1", s25)
+    p15 = PositionKey("u1", s15)
+    p05 = PositionKey("u1", s05)
+
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(p25, 100, 100, 0, Decimal("10.00")),
+        Position(p15, 200, 200, 0, Decimal("10.00")),
+        Position(p05, 300, 300, 0, Decimal("10.00")),
+    )
+    # 现价分别为 12.5 (+25%)、11.5 (+15%)、10.5 (+5%)
+    prices = {s25: Decimal("12.50"), s15: Decimal("11.50"), s05: Decimal("10.50")}
+    ledger.context.side_effect = lambda tx, p, d, last, *, need_held_days: PositionContext(
+        p,
+        Decimal("10.00"),
+        d,
+        None,
+        (last - Decimal("10.00")) / Decimal("10.00") * Decimal(100),
+    )
+    market.quote.side_effect = lambda sec, deadline: Quote(
+        sec,
+        Stamp(f"q-{sec.code}", now, None, now.date(), "行情"),
+        prices[sec],
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
+        (),
+        None,
+        high=None,
+        volume_shares=None,
+        amount=None,
+        low=None,
+        problems=(),
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), ("last",), ("return_pct",), 0)
+    formulas.evaluate.side_effect = lambda snap, i: {"out": float(i.position.return_pct)}
+
+    rule_20 = RouteRule(
+        "tier-20",
+        "高收益止盈",
+        ConditionGroup("all", (FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(20.0))}, "all"),)),
+        custom_name=True,
+    )
+    rule_10 = RouteRule(
+        "tier-10",
+        "收益率 ≥ 10",
+        ConditionGroup("all", (FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10.0))}, "all"),)),
+        custom_name=False,
+    )
+
+    # 1. 顺序 [>=20%, >=10%]，隐藏未连接的「其他」出口
+    g1 = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("route", RouteNode("route", (rule_20, rule_10), show_other=False)),
+            _n("take_20", TakeNode("take", 5)),
+            _n("take_10", TakeNode("take", 5)),
+        ),
+        (
+            Edge("e0", "pos", "out", "route", "in", "data"),
+            Edge("e1", "route", "tier-20", "take_20", "in", "data"),
+            Edge("e2", "route", "tier-10", "take_10", "in", "data"),
+        ),
+    )
+    wid, rev1 = _ready(svc, g1)
+    # 重开核对持久化内容：规则顺序、自定义名称、show_other 与连线端口身份完整保留
+    reopened = svc.get_revision(wid, rev1)
+    reopened_route = next(n.config for n in reopened.graph.nodes if n.node_id == "route")
+    assert isinstance(reopened_route, RouteNode)
+    assert reopened_route.show_other is False
+    assert [(r.port_id, r.name, r.custom_name) for r in reopened_route.rules] == [
+        ("tier-20", "高收益止盈", True),
+        ("tier-10", "收益率 ≥ 10", False),
+    ]
+
+    run1 = svc.trigger(wid, "entry", rev1, "multi-tier-order-1")
+    assert _finished(svc, run1.run_id).status == "succeeded"
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-20").items] == [p25]
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-10").items] == [p15]
+    # 即使隐藏「其他」出口，5% 持仓仍归入 other 且可查询
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "other").items] == [p05]
+    assert [m.subject for m in svc.port_members(run1.run_id, "take_20", "out").items] == [p25]
+    assert [m.subject for m in svc.port_members(run1.run_id, "take_10", "out").items] == [p15]
+
+    # 2. 拖动调序为 [>=10%, >=20%]，保持原有连线（take_20 仍连 tier-20，take_10 仍连 tier-10）
+    g2 = Graph(
+        (
+            reopened.graph.nodes[0],
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("route", RouteNode("route", (rule_10, rule_20), show_other=False)),
+            _n("take_20", TakeNode("take", 5)),
+            _n("take_10", TakeNode("take", 5)),
+        ),
+        reopened.graph.edges,
+    )
+    rev2 = svc.save(wid, rev1, g2).revision_id
+    run2 = svc.trigger(wid, "entry", rev2, "multi-tier-reordered")
+    assert _finished(svc, run2.run_id).status == "succeeded"
+    # 按新优先级：25% 与 15% 均先命中 tier-10（保留默认代码顺序），tier-20 为空，5% 仍入 other
+    assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-10").items] == [p15, p25]
+    assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-20").items] == []
+    assert [m.subject for m in svc.port_members(run2.run_id, "route", "other").items] == [p05]
+    assert [m.subject for m in svc.port_members(run2.run_id, "take_10", "out").items] == [p15, p25]
+    assert [m.subject for m in svc.port_members(run2.run_id, "take_20", "out").items] == []
+
+    # 3. 恢复顺序 [>=20%, >=10%] 并断开第一路 tier-20 的连线：25% 仍被 tier-20 截留，不回落到 tier-10
+    g3 = Graph(
+        (
+            reopened.graph.nodes[0],
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("route", RouteNode("route", (rule_20, rule_10), show_other=True)),
+            _n("take_10", TakeNode("take", 5)),
+        ),
+        tuple(e for e in reopened.graph.edges if e.source_port_id != "tier-20"),
+    )
+    rev3 = svc.save(wid, rev2, g3).revision_id
+    run3 = svc.trigger(wid, "entry", rev3, "multi-tier-disconnected-first")
+    assert _finished(svc, run3.run_id).status == "succeeded"
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-20").items] == [p25]
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-10").items] == [p15]
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "other").items] == [p05]
+    assert [m.subject for m in svc.port_members(run3.run_id, "take_10", "out").items] == [p15]
+
+
+def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_snapshot(workflow_setup):
+    """
+    验证同公式不同参数直接比较（如 MA(2) > MA(4)）、动态区间边界（收盘价 ∈ [MA(2), MA(4)]）、
+    右操作数预热不足按三值逻辑隔离为不可计算、保存重开不丢参数，以及后续修改公式不改变历史实测依据。
+    """
+    from contracts.data import Bar
+    from contracts.formulas import Parameter
+    from factors import FormulaService
+
+    svc, db, sources, market, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    now = clock.now()
+
+    ma_def = Definition(
+        "ma_custom",
+        "均线",
+        "均线:MA(C,N);",
+        (Parameter("N", "integer", 5, 1, 120),),
+        (Output("均线", "number"),),
+    )
+    close_def = Definition(
+        "close_custom",
+        "收盘价",
+        "收盘:C;",
+        (),
+        (Output("收盘", "number"),),
+    )
+    formulas.save_formula(ma_def)
+    formulas.save_formula(close_def)
+
+    spec = InputSpec("day", "none", False, 10)
+    ma2 = FormulaUse("ma_custom", ("均线",), {"N": 2}, spec)
+    ma4 = FormulaUse("ma_custom", ("均线",), {"N": 4}, spec)
+    close_use = FormulaUse("close_custom", ("收盘",), {}, spec)
+
+    route_cfg = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "golden",
+                "短均大于长均",
+                ConditionGroup(
+                    "all",
+                    (CompareCondition(FormulaOperand(ma2, "均线"), Comparison("gt", FormulaOperand(ma4, "均线"))),),
+                ),
+            ),
+            RouteRule(
+                "band",
+                "收盘落入均线区间",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(
+                            FormulaOperand(close_use, "收盘"),
+                            Comparison("between", FormulaOperand(ma2, "均线"), FormulaOperand(ma4, "均线")),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    graph = Graph(
+        (_n("src", SourceNode("source", "niulai", "s")), _n("route", route_cfg)),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid, rev = _ready(svc, graph)
+
+    # 保存重开后两侧不同参数均完整保留
+    reopened = svc.get_revision(wid, rev)
+    reopened_route = next(n.config for n in reopened.graph.nodes if n.node_id == "route")
+    assert isinstance(reopened_route, RouteNode)
+    rule1_cond = reopened_route.rules[0].condition.items[0]
+    assert isinstance(rule1_cond, CompareCondition)
+    assert isinstance(rule1_cond.left, FormulaOperand) and rule1_cond.left.use.parameters == {"N": 2}
+    assert isinstance(rule1_cond.comparison.threshold, FormulaOperand)
+    assert rule1_cond.comparison.threshold.use.parameters == {"N": 4}
+
+    s_a = Security("SH", "600001")
+    s_b = Security("SH", "600002")
+    s_c = Security("SH", "600003")
+    s_d = Security("SH", "600004")
+    bars_by_code = {
+        "600001": [10, 11, 12, 14],  # MA2=13.0 > MA4=11.75 -> golden
+        "600002": [16, 14, 12, 12],  # MA2=12.0 <= MA4=13.5, close=12.0 in [12.0, 13.5] -> band
+        "600003": [20, 18, 16, 10],  # MA2=13.0 <= MA4=16.0, close=10.0 not in [13.0, 16.0] -> other
+        "600004": [10, 11, 12],  # MA2=11.5 ok, MA4 warmup_short -> incomputable
+    }
+
+    def fake_history(sec, in_spec, as_of, deadline):
+        closes = bars_by_code[sec.code]
+        bars = tuple(
+            Bar(
+                now - timedelta(days=len(closes) - idx),
+                now - timedelta(days=len(closes) - idx) + timedelta(hours=4),
+                True,
+                Decimal(c),
+                Decimal(c),
+                Decimal(c),
+                Decimal(c),
+                Decimal(1000),
+                Decimal(10000),
+            )
+            for idx, c in enumerate(closes)
+        )
+        return History(sec, in_spec, Stamp(f"h-{sec.code}", now, None, now.date(), "行情"), bars)
+
+    market.history.side_effect = fake_history
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_a, s_b, s_c, s_d), now, snapshot_id="src-snap"
+    )
+
+    run = svc.trigger(wid, "entry", rev, "cross-factor-run")
+    assert _finished(svc, run.run_id).status == "partial"
+
+    golden = svc.port_members(run.run_id, "route", "golden").items
+    band = svc.port_members(run.run_id, "route", "band").items
+    other = svc.port_members(run.run_id, "route", "other").items
+    incomp = svc.port_members(run.run_id, "route", "incomputable").items
+
+    assert [m.subject for m in golden] == [s_a]
+    assert [m.subject for m in band] == [s_b]
+    assert [m.subject for m in other] == [s_c]
+    assert [m.subject for m in incomp] == [s_d]
+
+    # 校验双侧实测值被完整记录，且同公式不同参数不冲突
+    assert golden[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(13.0, 11.75, None)
+    assert len(golden[0].outputs) == 2
+    assert band[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 13.5, None)
+    assert band[0].evaluations[1].condition.items[0].measurement == ComparisonMeasurement(12.0, 12.0, 13.5)
+    assert other[0].evaluations[1].condition.items[0].measurement == ComparisonMeasurement(10.0, 13.0, 16.0)
+    assert incomp[0].problem is not None and incomp[0].problem.code == "history_short"
+    assert incomp[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(11.5, None, None)
+
+    # 后续修改公式定义，不改变历史轮次快照及实测依据
+    formulas.save_formula(replace(ma_def, text="均线:MA(C,N)+100;"))
+    result_state = next(r for r in svc.results(run.run_id).items if r.node_id == "route")
+    assert len(result_state.snapshot_ids) == 3
+    for sid in result_state.snapshot_ids:
+        snap = formulas.get_snapshot(sid)
+        if snap.use.formula_id == "ma_custom":
+            assert snap.definition.text == "均线:MA(C,N);"
+    golden_after = svc.port_members(run.run_id, "route", "golden").items
+    assert golden_after[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(13.0, 11.75, None)
+
+
+def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup):
+    """
+    验证动态区间在运行期出现下限大于上限时按数学区间返回明确不满足（False），
+    而上限操作数缺值/计算失败时按三值逻辑返回不可计算（不冒充明确不满足）。
+    """
+    from factors import FormulaService
+
+    svc, db, sources, _, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+
+    formulas.save_formula(Definition("f_val", "值", "值:12;", (), (Output("值", "number"),)))
+    formulas.save_formula(Definition("f_lo", "下限", "值:15;", (), (Output("值", "number"),)))
+    formulas.save_formula(Definition("f_hi", "上限", "值:10;", (), (Output("值", "number"),)))
+    formulas.save_formula(Definition("f_bad", "缺上限", "值:1/0;", (), (Output("值", "number"),)))
+
+    spec = InputSpec("day", "none", False, 1)
+    inv_cond = CompareCondition(
+        FormulaOperand(FormulaUse("f_val", ("值",), {}, spec), "值"),
+        Comparison(
+            "between",
+            FormulaOperand(FormulaUse("f_lo", ("值",), {}, spec), "值"),
+            FormulaOperand(FormulaUse("f_hi", ("值",), {}, spec), "值"),
+        ),
+    )
+    bad_upper_cond = CompareCondition(
+        FormulaOperand(FormulaUse("f_val", ("值",), {}, spec), "值"),
+        Comparison(
+            "between",
+            ConstantOperand(10),
+            FormulaOperand(FormulaUse("f_bad", ("值",), {}, spec), "值"),
+        ),
+    )
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="s-snap"
+    )
+
+    # 1. 下限 15 > 上限 10，值 12 明确不满足 -> 进入 other
+    g1 = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("route", RouteNode("route", (RouteRule("r1", "倒挂区间", ConditionGroup("all", (inv_cond,))),))),
+        ),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid1, rev1 = _ready(svc, g1)
+    run1 = svc.trigger(wid1, "entry", rev1, "inv-bounds")
+    assert _finished(svc, run1.run_id).status == "succeeded"
+    other1 = svc.port_members(run1.run_id, "route", "other").items
+    assert len(other1) == 1
+    assert other1[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 15.0, 10.0)
+
+    # 2. 上限除零 -> 不可计算，不冒充明确不满足
+    g2 = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n(
+                "route",
+                RouteNode(
+                    "route",
+                    (RouteRule("r1", "坏上限", ConditionGroup("all", (bad_upper_cond,))),),
+                    show_incomputable=True,
+                ),
+            ),
+        ),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid2, rev2 = _ready(svc, g2)
+    run2 = svc.trigger(wid2, "entry", rev2, "bad-upper")
+    assert _finished(svc, run2.run_id).status == "partial"
+    assert svc.port_members(run2.run_id, "route", "r1").items == ()
+    assert svc.port_members(run2.run_id, "route", "other").items == ()
+    incomp2 = svc.port_members(run2.run_id, "route", "incomputable").items
+    assert len(incomp2) == 1
+    assert incomp2[0].problem is not None and incomp2[0].problem.code == "division_by_zero"
+    assert incomp2[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 10.0, None)
+
+
+def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workflow_setup):
+    """
+    右操作数公式失效引用在保存时被阻止；保存后公式定义损坏导致编译失败时在轮次启动时被阻止。
+    """
+    from factors import FormulaService
+    from storage.formulas import FormulaStore
+
+    svc, db, _, _, _, _, _, _ = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    spec = InputSpec("day", "none", False, 1)
+
+    formulas.save_formula(Definition("f_left", "左", "值:10;", (), (Output("值", "number"),)))
+    formulas.save_formula(Definition("f_right", "右", "值:5;", (), (Output("值", "number"),)))
+
+    # 1. 右侧引用不存在的公式在保存时被拒绝
+    bad_graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n(
+                "route",
+                RouteNode(
+                    "route",
+                    (
+                        RouteRule(
+                            "r1",
+                            "坏引用",
+                            ConditionGroup(
+                                "all",
+                                (
+                                    CompareCondition(
+                                        FormulaOperand(FormulaUse("f_left", ("值",), {}, spec), "值"),
+                                        Comparison(
+                                            "gt",
+                                            FormulaOperand(FormulaUse("missing_formula", ("值",), {}, spec), "值"),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    w = svc.create("校验坏引用")
+    with pytest.raises(Rejected) as caught_save:
+        svc.save(w.workflow_id, w.revision_id, bad_graph)
+    assert caught_save.value.problem.code == "not_found"
+
+    # 2. 合法保存后若右侧公式在库中损坏（编译失败），启动轮次时立即拒绝
+    good_graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n(
+                "route",
+                RouteNode(
+                    "route",
+                    (
+                        RouteRule(
+                            "r1",
+                            "有效引用",
+                            ConditionGroup(
+                                "all",
+                                (
+                                    CompareCondition(
+                                        FormulaOperand(FormulaUse("f_left", ("值",), {}, spec), "值"),
+                                        Comparison(
+                                            "gt",
+                                            FormulaOperand(FormulaUse("f_right", ("值",), {}, spec), "值"),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        (Edge("e0", "src", "out", "route", "in", "data"),),
+    )
+    wid, rev = _ready(svc, good_graph)
+    broken_def = Definition("f_right", "右", "值:1 + * 2;", (), (Output("值", "number"),))
+    with db.write() as tx:
+        FormulaStore().save_definition(tx, broken_def)
+
+    with pytest.raises(Rejected) as caught_start:
+        svc.trigger(wid, "entry", rev, "broken-compile-start")
+    assert caught_start.value.problem.node_id == "route"
+
+
+def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_setup):
+    """
+    验证运行时常量与常量比较（ConstantOperand vs ConstantOperand）不具备数据依据，
+    不能解除不可计算成员的交易限制；混合并集中同股另一条真实条件路径则保持交易资格。
+    """
+    from factors import FormulaService
+
+    svc, db, _, market, _, ledger, execution, _ = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+
+    s0 = Security("SH", "600001")
+    s1 = Security("SH", "600002")
+    p0 = PositionKey("u1", s0)
+    p1 = PositionKey("u1", s1)
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(p0, 100, 10, 0, Decimal(5)),
+        Position(p1, 100, 10, 0, Decimal(5)),
+    )
+    ledger.context.side_effect = lambda tx, p, d, last, *, need_held_days: PositionContext(
+        p, Decimal(5), d, 10 if p == p0 else 2, last
+    )
+    market.history.side_effect = lambda sec, spec, as_of, deadline: (_ for _ in ()).throw(
+        Rejected(Problem("history_short", "短历史", subject=sec))
+    )
+
+    formulas.save_formula(Definition("f_ma", "均线", "均线:MA(C,20);", (), (Output("均线", "number"),)))
+    formulas.save_formula(Definition("f_held", "持有天数", "天数:持有交易日数;", (), (Output("天数", "number"),)))
+
+    spec = InputSpec("day", "none", False, 20)
+    ma_use = FormulaUse("f_ma", ("均线",), {}, spec)
+    held_use = FormulaUse("f_held", ("天数",), {}, InputSpec("day", "none", False, 1))
+
+    # 主路径全部缺少 MA20 -> incomputable 走纯常量 (10 > 5) 与 正常持有天数路径 并集 -> 卖出
+    route_main = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "均线过滤",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma_use, "均线"), Comparison("gt", ConstantOperand(0))),)
+                ),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    route_const = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "纯常量",
+                ConditionGroup("all", (CompareCondition(ConstantOperand(10), Comparison("gt", ConstantOperand(5))),)),
+            ),
+        ),
+    )
+    route_held = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "持有满5天",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(held_use, "天数"), Comparison("ge", ConstantOperand(5))),)
+                ),
+            ),
+        ),
+    )
+    sell_rule = TradeRule(1, Pricing("previous_close"))
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("r_main", route_main),
+            _n("r_const", route_const),
+            _n("r_held", route_held),
+            _n("u", SetNode("set", "union")),
+            _n("sell", SellNode("sell", sell_rule)),
+        ),
+        (
+            Edge("e0", "pos", "out", "r_main", "in", "data"),
+            Edge("e1", "r_main", "incomputable", "r_const", "in", "data"),
+            Edge("e2", "pos", "out", "r_held", "in", "data"),
+            Edge("e3", "r_const", "r1", "u", "in", "data"),
+            Edge("e4", "r_held", "r1", "u", "in", "data"),
+            Edge("e5", "u", "out", "sell", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "const-vs-const-runtime")
+    _finished(svc, run.run_id)
+
+    # r_const 输出的两个成员仍全部 trade_restricted=True
+    const_members = svc.port_members(run.run_id, "r_const", "r1").items
+    assert len(const_members) == 2
+    assert all(m.trade_restricted for m in const_members)
+    assert const_members[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(10.0, 5.0, None)
+
+    # 卖出意图仅包含走正常持有天数路径的 p0；仅靠纯常量通过的 p1 被拦下
+    execution.plan_batch.assert_called_once()
+    intents = execution.plan_batch.call_args.args[0].intents
+    assert [it.position for it in intents] == [p0]
+
+
+def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_setup):
+    """
+    验证条件分流节点持久化准确的 input_total（含空输入与嵌套分流排除上游未知随带成员）、
+    每成员的 matched_port_id 与 stop_reason，且首个命中或不可计算后的后续规则绝不记录虚构实测值。
+    """
+    from contracts.data import Bar
+    from factors import FormulaService
+
+    svc, db, sources, market, _, _, _, clock = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    now = clock.now()
+
+    formulas.save_formula(Definition("f_close", "收盘价", "价:C;", (), (Output("价", "number"),)))
+    formulas.save_formula(Definition("f_ma4", "四日均线", "均:MA(C,4);", (), (Output("均", "number"),)))
+    spec = InputSpec("day", "none", False, 10)
+    close_op = FormulaOperand(FormulaUse("f_close", ("价",), {}, spec), "价")
+    ma4_op = FormulaOperand(FormulaUse("f_ma4", ("均",), {}, spec), "均")
+
+    # 4 只股票：
+    # s_hit1: C=25 >= 20 -> 命中 r1 (stop_reason=matched_rule)，r2/r3 未求值
+    # s_hit2: C=15 < 20, C=15 >= 10 -> 命中 r2 (stop_reason=matched_rule)，r3 未求值
+    # s_other: C=5 < 20, C=5 < 10, MA4=5 < 100 -> 落入 other (stop_reason=fallback_other)
+    # s_inc: 仅 2 根K线 -> C=8 < 20, C=8 < 10, MA4 历史不足 -> 命中 r3 不可计算 (stop_reason=incomputable), r4 未求值
+    s_hit1 = Security("SH", "600001")
+    s_hit2 = Security("SH", "600002")
+    s_other = Security("SH", "600003")
+    s_inc = Security("SH", "600004")
+    bars_by_code = {
+        "600001": [20, 22, 24, 25],
+        "600002": [12, 13, 14, 15],
+        "600003": [5, 5, 5, 5],
+        "600004": [8, 8],
+    }
+
+    def fake_history(sec, in_spec, as_of, deadline):
+        closes = bars_by_code[sec.code]
+        bars = tuple(
+            Bar(
+                now - timedelta(days=len(closes) - idx),
+                now - timedelta(days=len(closes) - idx) + timedelta(hours=4),
+                True,
+                Decimal(c),
+                Decimal(c),
+                Decimal(c),
+                Decimal(c),
+                Decimal(1000),
+                Decimal(10000),
+            )
+            for idx, c in enumerate(closes)
+        )
+        return History(sec, in_spec, Stamp(f"h-{sec.code}", now, None, now.date(), "行情"), bars)
+
+    market.history.side_effect = fake_history
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s_hit1, s_hit2, s_other, s_inc), now, snapshot_id="src-snap"
+    )
+
+    r_main = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "高档",
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(20))),)),
+            ),
+            RouteRule(
+                "r2",
+                "中档",
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(10))),)),
+            ),
+            RouteRule(
+                "r3",
+                "均线高档",
+                ConditionGroup("all", (CompareCondition(ma4_op, Comparison("ge", ConstantOperand(100))),)),
+            ),
+            RouteRule(
+                "r4", "末档", ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(9))),))
+            ),
+        ),
+        show_incomputable=True,
+    )
+    # 嵌套分流：接入 r1（1 个有效命中 + 1 个上游未知随带成员）与零命中出口 r3（0 个有效命中 -> 空输入）
+    r_nested = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "n1",
+                "高价确认",
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(25))),)),
+            ),
+        ),
+    )
+    r_empty = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "e1",
+                "空输入规则",
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(1))),)),
+            ),
+        ),
+    )
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("r_main", r_main),
+            _n("r_nested", r_nested),
+            _n("r_empty", r_empty),
+        ),
+        (
+            Edge("e0", "src", "out", "r_main", "in", "data"),
+            Edge("e1", "r_main", "r1", "r_nested", "in", "data"),
+            Edge("e2", "r_main", "r3", "r_empty", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "stats-trace-basic")
+    _finished(svc, run.run_id)
+
+    results = {r.node_id: r for r in svc.results(run.run_id).items}
+    assert results["src"].input_total == 4
+    assert results["r_main"].input_total == 4
+    assert sum(p.total for p in results["r_main"].ports) == 4
+    # 嵌套分流只收到了 1 个有效成员（r1 的 s_hit1），不把上游随带未知 s_inc 计入 input_total
+    assert results["r_nested"].input_total == 1
+    assert sum(p.total for p in results["r_nested"].ports) == 1
+    # 空输入分流节点 input_total == 0，各出口成功空集（0 有效成员）
+    assert results["r_empty"].input_total == 0
+    assert all(p.total == 0 for p in results["r_empty"].ports)
+
+    m_hit1 = svc.port_members(run.run_id, "r_main", "r1").items[0]
+    assert m_hit1.matched_port_id == "r1"
+    assert m_hit1.stop_reason == "matched_rule"
+    assert [ev.status for ev in m_hit1.evaluations] == ["matched", "not_evaluated", "not_evaluated", "not_evaluated"]
+    for later in m_hit1.evaluations[1:]:
+        assert later.condition.items[0].measurement is None
+        assert later.condition.items[0].output_measurements == {}
+
+    m_hit2 = svc.port_members(run.run_id, "r_main", "r2").items[0]
+    assert m_hit2.matched_port_id == "r2"
+    assert m_hit2.stop_reason == "matched_rule"
+    assert [ev.status for ev in m_hit2.evaluations] == ["not_matched", "matched", "not_evaluated", "not_evaluated"]
+    assert m_hit2.evaluations[0].condition.items[0].measurement == ComparisonMeasurement(15.0, 20.0, None)
+    assert m_hit2.evaluations[1].condition.items[0].measurement == ComparisonMeasurement(15.0, 10.0, None)
+    assert m_hit2.evaluations[2].condition.items[0].measurement is None
+    assert m_hit2.evaluations[3].condition.items[0].measurement is None
+
+    m_other = svc.port_members(run.run_id, "r_main", "other").items[0]
+    assert m_other.matched_port_id == "other"
+    assert m_other.stop_reason == "fallback_other"
+    assert [ev.status for ev in m_other.evaluations] == ["not_matched", "not_matched", "not_matched", "not_matched"]
+
+    m_inc = svc.port_members(run.run_id, "r_main", "incomputable").items[0]
+    assert m_inc.matched_port_id == "incomputable"
+    assert m_inc.stop_reason == "incomputable"
+    assert [ev.status for ev in m_inc.evaluations] == ["not_matched", "not_matched", "not_computable", "not_evaluated"]
+    assert m_inc.evaluations[3].condition.items[0].measurement is None
+
+
+def test_member_trace_distinguishes_position_units_and_records_union_and_blocked_hops(workflow_setup):
+    """
+    验证持仓成员按 (market, code, unit_id) 独立反查实际路径，准确追踪并集多路汇合与终端受限拦截节点，
+    且不把无关未经过的分流下游误计入路径。
+    """
+    from factors import FormulaService
+
+    svc, db, _, _, _, ledger, _, _ = workflow_setup
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+
+    formulas.save_formula(Definition("f_held", "持有天数", "天数:持有交易日数;", (), (Output("天数", "number"),)))
+    formulas.save_formula(Definition("f_bad", "除零异常", "值:1/0;", (), (Output("值", "number"),)))
+    spec = InputSpec("day", "none", False, 1)
+    held_op = FormulaOperand(FormulaUse("f_held", ("天数",), {}, spec), "天数")
+    bad_op = FormulaOperand(FormulaUse("f_bad", ("值",), {}, spec), "值")
+
+    sec = Security("SH", "600000")
+    p_u1 = PositionKey("u1", sec)
+    p_u2 = PositionKey("u2", sec)
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(p_u1, 100, 10, 0, Decimal(10)),
+        Position(p_u2, 200, 2, 0, Decimal(10)),
+    )
+    ledger.context.side_effect = lambda tx, p, d, last, *, need_held_days: PositionContext(
+        p,
+        Decimal(10),
+        d,
+        10 if p.unit_id == "u1" else 2,
+        last,
+    )
+
+    r_days = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "long",
+                "持有满5天",
+                ConditionGroup("all", (CompareCondition(held_op, Comparison("ge", ConstantOperand(5))),)),
+            ),
+        ),
+    )
+    r_bad = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "bad",
+                "必然不可计算",
+                ConditionGroup("all", (CompareCondition(bad_op, Comparison("gt", ConstantOperand(0))),)),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    r_const = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "c1",
+                "纯常量",
+                ConditionGroup("all", (CompareCondition(ConstantOperand(2), Comparison("gt", ConstantOperand(1))),)),
+            ),
+        ),
+    )
+    sell_rule = TradeRule(1, Pricing("previous_close"))
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1", "u2"))),
+            _n("r_days", r_days),
+            _n("r_bad", r_bad),
+            _n("r_const", r_const),
+            _n("u", SetNode("set", "union")),
+            _n("sell", SellNode("sell", sell_rule)),
+        ),
+        (
+            Edge("e_p1", "pos", "out", "r_days", "in", "data"),
+            Edge("e_p2", "pos", "out", "r_bad", "in", "data"),
+            Edge("e_b_inc", "r_bad", "incomputable", "r_const", "in", "data"),
+            Edge("e_d_u", "r_days", "long", "u", "in", "data"),
+            Edge("e_c_u", "r_const", "c1", "u", "in", "data"),
+            Edge("e_u_s", "u", "out", "sell", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "pos-trace-run")
+    _finished(svc, run.run_id)
+
+    # p_u1 走 r_days(long) + r_bad(incomputable)->r_const(c1) 汇合 u -> sell 成功交付
+    tr1 = svc.member_trace(run.run_id, p_u1)
+    assert tr1.subject == p_u1
+    assert set(tr1.node_ids) == {"pos", "r_days", "r_bad", "r_const", "u", "sell"}
+    assert set(tr1.edge_ids) == {"e_p1", "e_p2", "e_b_inc", "e_d_u", "e_c_u", "e_u_s"}
+    sell_hop1 = next(h for h in tr1.hops if h.node_id == "sell")
+    assert sell_hop1.member_kind == "delivered"
+    assert sell_hop1.trade_restricted is False
+
+    # p_u2 在 r_days 落入未连接 other，仅经 r_bad(incomputable)->r_const(c1)->u->sell，在 sell 被受限拦截为 skipped
+    tr2 = svc.member_trace(run.run_id, p_u2)
+    assert tr2.subject == p_u2
+    assert set(tr2.node_ids) == {"pos", "r_days", "r_bad", "r_const", "u", "sell"}
+    # e_d_u 不在 tr2.edge_ids 中，因为 p_u2 在 r_days 走的是 other 而非 long
+    assert "e_d_u" not in tr2.edge_ids
+    assert set(tr2.edge_ids) == {"e_p1", "e_p2", "e_b_inc", "e_c_u", "e_u_s"}
+    days_hop2 = next(h for h in tr2.hops if h.node_id == "r_days")
+    assert days_hop2.port_id == "other"
+    assert days_hop2.stop_reason == "fallback_other"
+    sell_hop2 = next(h for h in tr2.hops if h.node_id == "sell")
+    assert sell_hop2.member_kind == "skipped"
+    assert sell_hop2.problem is not None and sell_hop2.problem.code == "blocked"
+
+
+def test_route_preserves_original_rank_and_score_take_uses_current_position_and_resort_renumbers(
+    workflow_setup,
+) -> None:
+    """
+    验证分流保留相对顺序、原名次与评分：
+    原名次 1、3、5 的集合经 Take(2) 按当前位置截取得到原名次 1、3（不重排）；
+    按原名次 <= 2 分流只得到 1；按评分 >= 30 分流得到 1、3；
+    仅在显式重新排序后才重排名次 1、2、3 并更新 sort_node_id；逐条件排序仅保留名次（score 为 None）。
+    """
+    svc, _, sources, _, formulas, _ledger, _execution, clock = workflow_setup
+    stocks = tuple(Security("SZ", f"{i:06}") for i in range(1, 6))
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", stocks, clock.now(), snapshot_id="src-135"
+    )
+    score_use = FormulaUse("f_score", ("分",), {}, USE.inputs)
+    odd_use = FormulaUse("f_odd", ("奇",), {}, USE.inputs)
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+
+    def eval_fn(snap, inp):
+        code_num = int(inp.subject.code)
+        if snap.use.formula_id == "f_score":
+            return {"分": float(code_num * 10)}
+        return {"奇": float(code_num % 2)}
+
+    formulas.evaluate.side_effect = eval_fn
+
+    route_odd = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "odd",
+                "奇数档",
+                ConditionGroup(
+                    "all",
+                    (CompareCondition(FormulaOperand(odd_use, "奇"), Comparison("eq", ConstantOperand(1))),),
+                ),
+            ),
+        ),
+    )
+    route_rank2 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "top2",
+                "原名次前二",
+                ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
+            ),
+        ),
+    )
+    route_score30 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "high_score",
+                "高评分",
+                ConditionGroup(
+                    "all", (CompareCondition(ScalarOperand("score"), Comparison("ge", ConstantOperand(30))),)
+                ),
+            ),
+        ),
+    )
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("sort1", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
+            _n("route_odd", route_odd),
+            _n("take2", TakeNode("take", 2)),
+            _n("route_rank2", route_rank2),
+            _n("route_score30", route_score30),
+            _n("sort2", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
+            _n("route_resorted_rank2", route_rank2),
+            _n("sort_lex", SortNode("sort", "lexicographic", (SortTerm(score_use, "descending", 1),))),
+            _n("route_lex_odd", route_odd),
+            _n("take_lex2", TakeNode("take", 2)),
+        ),
+        (
+            Edge("e0", "src", "out", "sort1", "in", "data"),
+            Edge("e1", "sort1", "out", "route_odd", "in", "data"),
+            Edge("e2", "route_odd", "odd", "take2", "in", "data"),
+            Edge("e3", "route_odd", "odd", "route_rank2", "in", "data"),
+            Edge("e4", "route_odd", "odd", "route_score30", "in", "data"),
+            Edge("e5", "route_odd", "odd", "sort2", "in", "data"),
+            Edge("e6", "sort2", "out", "route_resorted_rank2", "in", "data"),
+            Edge("e7", "src", "out", "sort_lex", "in", "data"),
+            Edge("e8", "sort_lex", "out", "route_lex_odd", "in", "data"),
+            Edge("e9", "route_lex_odd", "odd", "take_lex2", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "rank-score-take-135")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+
+    # sort1 产出：000005(r=1,s=50), 000004(r=2,s=40), 000003(r=3,s=30), 000002(r=4,s=20), 000001(r=5,s=10)
+    odd_members = svc.port_members(run.run_id, "route_odd", "odd").items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in odd_members] == [
+        ("000005", 1, 50.0, "sort1"),
+        ("000003", 3, 30.0, "sort1"),
+        ("000001", 5, 10.0, "sort1"),
+    ]
+
+    # Take(2) 按当前位置截取得到原名次 1、3，保留原名次、评分与 sort_node_id
+    taken = svc.members(states["take2"].result_id).items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in taken] == [
+        ("000005", 1, 50.0, "sort1"),
+        ("000003", 3, 30.0, "sort1"),
+    ]
+
+    # 按原名次 <= 2 分流只得到原名次 1；3 与 5 进入「其他」并保持原名次和顺序
+    rank_hit = svc.port_members(run.run_id, "route_rank2", "top2").items
+    rank_other = svc.port_members(run.run_id, "route_rank2", "other").items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in rank_hit] == [("000005", 1, 50.0, "sort1")]
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in rank_other] == [
+        ("000003", 3, 30.0, "sort1"),
+        ("000001", 5, 10.0, "sort1"),
+    ]
+
+    # 按原评分 >= 30 分流得到原名次 1、3
+    score_hit = svc.port_members(run.run_id, "route_score30", "high_score").items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in score_hit] == [
+        ("000005", 1, 50.0, "sort1"),
+        ("000003", 3, 30.0, "sort1"),
+    ]
+
+    # 显式重新排序才重排名次 1、2、3 并切换 sort_node_id="sort2"，重排后再按 rank <= 2 得到 2 只
+    resorted = svc.members(states["sort2"].result_id).items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in resorted] == [
+        ("000005", 1, 50.0, "sort2"),
+        ("000003", 2, 30.0, "sort2"),
+        ("000001", 3, 10.0, "sort2"),
+    ]
+    resorted_hit = svc.port_members(run.run_id, "route_resorted_rank2", "top2").items
+    assert [(m.subject.code, m.rank, m.sort_node_id) for m in resorted_hit] == [
+        ("000005", 1, "sort2"),
+        ("000003", 2, "sort2"),
+    ]
+
+    # 逐条件排序仅保留名次、不产出评分（score is None），分流与截取同样保留原名次 1、3
+    lex_taken = svc.members(states["take_lex2"].result_id).items
+    assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in lex_taken] == [
+        ("000005", 1, None, "sort_lex"),
+        ("000003", 3, None, "sort_lex"),
+    ]
+
+
+def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_order_or_completion_time(
+    workflow_setup,
+) -> None:
+    """
+    集合运算后清零名次与评分并按默认键输出，不得按接线顺序、分流规则优先级或上游完成时间恢复交易优先级；
+    显式重新排序后才按新排名次序生成买入意图顺序。
+    """
+    svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
+    s_high = Security("SZ", "000005")
+    s_low = Security("SZ", "000001")
+    score_use = FormulaUse("f_score", ("分",), {}, USE.inputs)
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    formulas.evaluate.side_effect = lambda snap, inp: {"分": float(int(inp.subject.code) * 10)}
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
+    )
+    buy_rule = TradeRule(0, Pricing("ask", rank=1))
+
+    high_rule = RouteRule(
+        "r_high",
+        "高分档",
+        ConditionGroup(
+            "all", (CompareCondition(FormulaOperand(score_use, "分"), Comparison("ge", ConstantOperand(50))),)
+        ),
+    )
+    low_rule = RouteRule(
+        "r_low",
+        "低分档",
+        ConditionGroup(
+            "all", (CompareCondition(FormulaOperand(score_use, "分"), Comparison("le", ConstantOperand(10))),)
+        ),
+    )
+
+    def run_variant(rules: tuple[RouteRule, ...], edges_into_set: tuple[Edge, ...], *, resort: bool) -> list[str]:
+        execution.plan_batch.reset_mock()
+        sources.candidates.side_effect = None
+        sources.candidates.return_value = SourceResult(
+            "niulai", "s", clock.now().date(), "ready", (s_high, s_low), clock.now(), snapshot_id="src-prio"
+        )
+        nodes = [
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("sort1", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
+            _n("route", RouteNode("route", rules)),
+            _n("union", SetNode("set", "union")),
+            _n("buy", BuyNode("buy", "u1", buy_rule)),
+        ]
+        edges = [
+            Edge("e0", "src", "out", "sort1", "in", "data"),
+            Edge("e1", "sort1", "out", "route", "in", "data"),
+            *edges_into_set,
+        ]
+        if resort:
+            nodes.append(_n("sort2", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))))
+            edges.extend(
+                [
+                    Edge("e_u_s2", "union", "out", "sort2", "in", "data"),
+                    Edge("e_s2_b", "sort2", "out", "buy", "in", "data"),
+                ]
+            )
+        else:
+            edges.append(Edge("e_u_b", "union", "out", "buy", "in", "data"))
+        wid, rev = _ready(svc, Graph(tuple(nodes), tuple(edges)), authorized=True)
+        run = svc.trigger(wid, "entry", rev, f"prio-{len(rules)}-{resort}")
+        assert _finished(svc, run.run_id).status == "succeeded"
+        states = {s.node_id: s for s in svc.results(run.run_id).items}
+        union_members = svc.members(states["union"].result_id).items
+        assert all(m.rank is None and m.score is None and m.sort_node_id is None for m in union_members)
+        assert [m.subject.code for m in union_members] == ["000001", "000005"]
+        trace = svc.member_trace(run.run_id, s_high)
+        assert [(hop.rank, hop.score) for hop in trace.hops if hop.node_id in ("sort1", "route", "union")] == [
+            (1, 50),
+            (1, 50),
+            (None, None),
+        ]
+        execution.plan_batch.assert_called_once()
+        intents = execution.plan_batch.call_args.args[0].intents
+        return [it.position.security.code for it in sorted(intents, key=lambda it: it.sequence)]
+
+    e_high = Edge("e_h", "route", "r_high", "union", "in", "data")
+    e_low = Edge("e_l", "route", "r_low", "union", "in", "data")
+
+    # 1. 交换连线次序、交换分流规则优先级，均按默认键输出，绝不把高优先级规则或首条连线暗定为买入顺序
+    assert run_variant((high_rule, low_rule), (e_high, e_low), resort=False) == ["000001", "000005"]
+    assert run_variant((high_rule, low_rule), (e_low, e_high), resort=False) == ["000001", "000005"]
+    assert run_variant((low_rule, high_rule), (e_low, e_high), resort=False) == ["000001", "000005"]
+
+    # 2. 两条上游分支不同完成时间（src_h 首次 pending、src_l 先完成、src_h 后完成）汇合后仍按默认键输出
+    execution.plan_batch.reset_mock()
+    calls = {"high": 0}
+    completed: list[str] = []
+
+    def delayed_sources(plugin_id, strategy_id, trading_date, deadline):
+        now = clock.now()
+        if strategy_id == "a":
+            calls["high"] += 1
+            if calls["high"] == 1:
+                return SourceResult(plugin_id, strategy_id, trading_date, "pending", (), now, next_check_at=now)
+            completed.append("high")
+            return SourceResult(plugin_id, strategy_id, trading_date, "ready", (s_high,), now, snapshot_id="snap-high")
+        completed.append("low")
+        return SourceResult(plugin_id, strategy_id, trading_date, "ready", (s_low,), now, snapshot_id="snap-low")
+
+    sources.candidates.side_effect = delayed_sources
+    g_async = Graph(
+        (
+            _n("src_h", SourceNode("source", "niulai", "a")),
+            _n("src_l", SourceNode("source", "niulai", "b")),
+            _n("union", SetNode("set", "union")),
+            _n("buy", BuyNode("buy", "u1", buy_rule)),
+        ),
+        (
+            Edge("e0", "src_h", "out", "union", "in", "data"),
+            Edge("e1", "src_l", "out", "union", "in", "data"),
+            Edge("e2", "union", "out", "buy", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, g_async, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "async-completion-order")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    assert completed == ["low", "high"]
+    execution.plan_batch.assert_called_once()
+    async_intents = execution.plan_batch.call_args.args[0].intents
+    assert [it.position.security.code for it in sorted(async_intents, key=lambda it: it.sequence)] == [
+        "000001",
+        "000005",
+    ]
+
+    # 3. 集合运算后显式重新排序 -> 买入意图按新排序顺序（000005 优先于 000001）生成
+    assert run_variant((high_rule, low_rule), (e_high, e_low), resort=True) == ["000005", "000001"]
+
+
+def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(workflow_setup) -> None:
+    """
+    ADR-0005：排序节点在非空输入全员不可计算时置为 not_computable，持续阻断下游条件分流、截取与买入节点。
+    """
+    svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
+    stocks = tuple(Security("SZ", f"{i:06}") for i in range(1, 4))
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", clock.now().date(), "ready", stocks, clock.now(), snapshot_id="src-all-bad"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    formulas.evaluate.side_effect = lambda snap, inp: (_ for _ in ()).throw(
+        Rejected(Problem("history_short", "历史 K 线不足", subject=inp.subject))
+    )
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
+    )
+    rank_route = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "top2",
+                "前二",
+                ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
+            ),
+        ),
+    )
+    graph = Graph(
+        (
+            _n("src", SourceNode("source", "niulai", "s")),
+            _n("sort", SortNode("sort", "weighted", (SortTerm(USE, "descending", 1),))),
+            _n("route", rank_route),
+            _n("take", TakeNode("take", 2)),
+            _n("buy", BuyNode("buy", "u1", TradeRule(0, Pricing("ask", rank=1)))),
+        ),
+        (
+            Edge("e0", "src", "out", "sort", "in", "data"),
+            Edge("e1", "sort", "out", "route", "in", "data"),
+            Edge("e2", "route", "top2", "take", "in", "data"),
+            Edge("e3", "take", "out", "buy", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "sort-all-unknown")
+    _finished(svc, run.run_id)
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+
+    assert states["sort"].status == "not_computable"
+    assert states["sort"].total == 0 and states["sort"].skipped_total == 3
+    assert states["sort"].problem is not None and states["sort"].problem.code == "history_short"
+    assert states["route"].status == "blocked"
+    assert states["take"].status == "blocked"
+    assert states["buy"].status == "blocked"
+    execution.plan_batch.assert_not_called()
+
+
+def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_unit_and_short_circuit_isolation(
+    workflow_setup,
+):
+    """
+    验证同轮复用与严格隔离：
+    1. 同轮跨规则、跨分流节点与排序节点（含多输出与单输出交集）复用历史、报价、事实、持仓上下文与因子输出；
+    2. 同股不同交易单元（u1 与 u2）各自隔离持仓上下文与公式求值，不串用成本/收益，但共享同证券行情；
+    3. 已缓存因子在短路分支（False AND cached_factor）中仍记为 not_evaluated，不回填实测值；
+    4. 下游节点复用输入时仍保留完整输入依据 Stamp；
+    5. 不同轮次不跨轮复用任何输入或因子结果。
+    """
+    svc, _, _, market, formulas, ledger, _, clock = workflow_setup
+    now = clock.now()
+    sec_a = Security("SH", "600000")
+    p_u1 = PositionKey("u1", sec_a)
+    p_u2 = PositionKey("u2", sec_a)
+
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 10, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(p_u1, 100, 100, 0, Decimal("10.0")),
+        Position(p_u2, 100, 100, 0, Decimal("12.0")),
+    )
+
+    context_calls: list[tuple[PositionKey, Decimal | None, bool]] = []
+
+    def fake_context(tx, p, d, last, *, need_held_days):
+        context_calls.append((p, last, need_held_days))
+        cost = Decimal("10.0") if p == p_u1 else Decimal("12.0")
+        return PositionContext(p, cost, d, 10 if p == p_u1 else 2, last)
+
+    ledger.context.side_effect = fake_context
+
+    history_calls: list[tuple[Security, InputSpec]] = []
+
+    def fake_history(sec, spec, as_of, deadline):
+        history_calls.append((sec, spec))
+        return History(
+            sec,
+            spec,
+            Stamp(f"h-{len(history_calls)}-{sec.code}", now, None, now.date(), "测试历史"),
+            (
+                Bar(
+                    now, now, True, Decimal(10), Decimal(11), Decimal(9), Decimal("10.5"), Decimal(1000), Decimal(10500)
+                ),
+            ),
+        )
+
+    market.history.side_effect = fake_history
+
+    quote_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+
+    def fake_quote_many(secs, deadline, *, fields):
+        quote_calls.append((tuple(secs), tuple(fields)))
+        call_no = len(quote_calls)
+        return {
+            sec: Quote(
+                sec,
+                Stamp(f"q-{call_no}-{sec.code}", now, None, now.date(), "测试报价"),
+                Decimal("12.5"),
+                Decimal("12.0"),
+                None,
+                None,
+                None,
+                None,
+                (),
+                (),
+                None,
+                high=Decimal("12.8"),
+                low=Decimal("11.9"),
+                volume_shares=Decimal(1000),
+                amount=Decimal(12500),
+                problems=(),
+            )
+            for sec in secs
+        }
+
+    market.quote_many.side_effect = fake_quote_many
+
+    facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+
+    def fake_facts_many(secs, deadline, *, fields):
+        facts_calls.append((tuple(secs), tuple(fields)))
+        call_no = len(facts_calls)
+        return {
+            sec: SecurityFacts(
+                sec,
+                Stamp(f"f-{call_no}-{sec.code}", now, None, now.date(), "测试事实"),
+                name="测试股",
+                ordinary_a_share=True,
+                st=False,
+                suspended=False,
+            )
+            for sec in secs
+        }
+
+    market.facts_many.side_effect = fake_facts_many
+
+    snap_counter = 0
+
+    def unique_snap(tx, r, u):
+        nonlocal snap_counter
+        snap_counter += 1
+        return FormulaSnapshot(
+            f"{r}-{snap_counter}", r, Definition(u.formula_id, "值", "out:1;", (), (Output("out", "number"),)), u
+        )
+
+    formulas.snapshot.side_effect = unique_snap
+
+    def fake_deps(definition, use):
+        if use.formula_id == "f_combo":
+            return Dependencies(("close",), ("last",), (), 1, ("is_st",))
+        if use.formula_id == "f_pos":
+            return Dependencies((), ("last",), ("return_pct", "held_days"), 0, ())
+        return Dependencies((), (), (), 0, ())
+
+    formulas.dependencies.side_effect = fake_deps
+
+    eval_calls: list[tuple[str, tuple[str, ...], Subject, float | None]] = []
+
+    def fake_evaluate(snap, inputs):
+        n_param = snap.use.parameters.get("N")
+        eval_calls.append((snap.use.formula_id, snap.use.outputs, inputs.subject, n_param))
+        if snap.use.formula_id == "f_combo":
+            base = 20.0 if n_param == 5.0 else 50.0
+            all_vals = {"ma": base, "sig": 1.0}
+            return {k: all_vals[k] for k in snap.use.outputs}
+        if snap.use.formula_id == "f_pos":
+            assert inputs.position is not None and inputs.current is not None and inputs.current.last is not None
+            ret = float((inputs.current.last - inputs.position.cost_price) / inputs.position.cost_price * 100)
+            return {"ret": ret}
+        raise AssertionError(f"unexpected formula {snap.use.formula_id}")
+
+    formulas.evaluate.side_effect = fake_evaluate
+
+    spec10 = InputSpec("day", "none", False, 10)
+    combo_multi = FormulaUse("f_combo", ("ma", "sig"), {"N": 5.0}, spec10)
+    combo_single = FormulaUse("f_combo", ("ma",), {"N": 5.0}, spec10)
+    pos_use = FormulaUse("f_pos", ("ret",), {}, InputSpec("day", "none", False, 1))
+
+    # r1：
+    # - 规则1 要求 ma >= 100（实测 20 -> 明确不满足，但已把 ma 写入同轮缓存）
+    # - 规则2 要求 ma >= 10 AND ret >= 15%（u1 收益 25% 命中；u2 收益 4.17% 不命中）
+    # - 规则3 要求 1 > 2 AND ma >= 0（常量首项为否立即短路；u2 的第二项虽已缓存，但必须记为 not_evaluated 且无 measurement）
+    r1 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1_high",
+                "高阈值",
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(
+                            combo_multi,
+                            {
+                                "ma": Comparison("ge", ConstantOperand(100.0)),
+                                "sig": Comparison("eq", ConstantOperand(1.0)),
+                            },
+                            "all",
+                        ),
+                    ),
+                ),
+            ),
+            RouteRule(
+                "r1_mid",
+                "中档收益",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(10.0))),
+                        CompareCondition(FormulaOperand(pos_use, "ret"), Comparison("ge", ConstantOperand(15.0))),
+                    ),
+                ),
+            ),
+            RouteRule(
+                "r1_short",
+                "短路验证",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(ConstantOperand(1.0), Comparison("gt", ConstantOperand(2.0))),
+                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(0.0))),
+                    ),
+                ),
+            ),
+        ),
+    )
+    # r2：复核同一因子 ma 与同一持仓因子 ret
+    r2 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r2_ok",
+                "二阶段复核",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(15.0))),
+                        CompareCondition(FormulaOperand(pos_use, "ret"), Comparison("ge", ConstantOperand(20.0))),
+                    ),
+                ),
+            ),
+        ),
+    )
+    # sort：按同一因子 combo_single.ma 排序
+    sort_node = SortNode("sort", "single", (SortTerm(combo_single, "descending", 1.0),))
+
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1", "u2"))),
+            _n("r1", r1),
+            _n("r2", r2),
+            _n("sort", sort_node),
+        ),
+        (
+            Edge("e1", "pos", "out", "r1", "in", "data"),
+            Edge("e2", "r1", "r1_mid", "r2", "in", "data"),
+            Edge("e3", "r2", "r2_ok", "sort", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+
+    # 第一轮：验证跨规则、跨分流节点与排序节点完全复用输入与因子值
+    run1 = svc.trigger(wid, "entry", rev, "reuse-run-1")
+    assert _finished(svc, run1.run_id).status == "succeeded"
+
+    # 1. 行情、历史、事实各仅请求 1 次（跨 u1/u2、跨规则、跨 r1/r2/sort）
+    assert len(history_calls) == 1
+    assert len(quote_calls) == 1
+    assert len(facts_calls) == 1
+    # 2. 持仓上下文按交易单元严格隔离：u1 与 u2 各读 1 次，r2 复用 u1 的上下文不再重读
+    assert [p for p, _, _ in context_calls] == [p_u1, p_u2]
+    # 3. 因子求值：f_combo(ma) 对 p_u1 与 p_u2 各算 1 次，r1_mid / r2 / sort 全部命中缓存；
+    #    f_pos(ret) 对 p_u1 与 p_u2 各算 1 次，r2 复用 p_u1 不再重算；
+    #    r1_high 中 ma>=100 已短路，sig 不会被多余计算。
+    assert eval_calls == [
+        ("f_combo", ("ma",), p_u1, 5.0),
+        ("f_combo", ("ma",), p_u2, 5.0),
+        ("f_pos", ("ret",), p_u1, None),
+        ("f_pos", ("ret",), p_u2, None),
+    ]
+
+    # 4. 归属与短路记录正确：u1 命中 r1_mid -> r2_ok -> sort；u2 落入 r1.other，且 r1_short 的第二项记为 not_evaluated 不回填缓存值
+    assert [m.subject for m in svc.port_members(run1.run_id, "r1", "r1_mid").items] == [p_u1]
+    assert [m.subject for m in svc.port_members(run1.run_id, "r2", "r2_ok").items] == [p_u1]
+    assert [m.subject for m in svc.port_members(run1.run_id, "sort", "out").items] == [p_u1]
+    other_members = svc.port_members(run1.run_id, "r1", "other").items
+    assert [m.subject for m in other_members] == [p_u2]
+    short_rule_eval = other_members[0].evaluations[2]
+    assert short_rule_eval.port_id == "r1_short"
+    assert short_rule_eval.status == "not_matched"
+    assert short_rule_eval.condition.items[0].status == "not_matched"
+    assert short_rule_eval.condition.items[1].status == "not_evaluated"
+    assert short_rule_eval.condition.items[1].measurement is None
+
+    # 5. 下游 r2 与 sort 复用缓存输入时，仍保留对应采集依据 Stamp
+    results_by_node = {r.node_id: r for r in svc.results(run1.run_id).items}
+    r1_stamps = {s.input_id for s in results_by_node["r1"].inputs}
+    r2_stamps = {s.input_id for s in results_by_node["r2"].inputs}
+    sort_stamps = {s.input_id for s in results_by_node["sort"].inputs}
+    assert "h-1-600000" in r1_stamps and "h-1-600000" in r2_stamps and "h-1-600000" in sort_stamps
+    assert "q-1-600000" in r1_stamps and "q-1-600000" in r2_stamps and "q-1-600000" in sort_stamps
+    assert "f-1-600000" in r1_stamps and "f-1-600000" in r2_stamps and "f-1-600000" in sort_stamps
+
+    # 第二轮：绝不跨轮复用（历史、报价、事实、持仓上下文、公式求值均重新执行）
+    run2 = svc.trigger(wid, "entry", rev, "reuse-run-2")
+    assert _finished(svc, run2.run_id).status == "succeeded"
+    assert len(history_calls) == 2
+    assert len(quote_calls) == 2
+    assert len(facts_calls) == 2
+    assert len(context_calls) == 4
+    assert len(eval_calls) == 8
+
+
+def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identical_results(workflow_setup):
+    """
+    验证同轮缓存对不同参数、不同输入规范与不同数据证据严格隔离，且开启复用与不复用时归属和输出完全一致。
+    """
+    svc, _, sources, market, formulas, _, _, clock = workflow_setup
+    now = clock.now()
+    s1 = Security("SH", "600000")
+    s2 = Security("SZ", "000001")
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "niulai", "s", now.date(), "ready", (s1, s2), now, snapshot_id="src-snap"
+    )
+
+    history_calls: list[tuple[Security, InputSpec]] = []
+
+    def fake_history(sec, spec, as_of, deadline):
+        history_calls.append((sec, spec))
+        return History(
+            sec,
+            spec,
+            Stamp(f"h-{spec.window}-{sec.code}-{len(history_calls)}", now, None, now.date(), "测试历史"),
+            (Bar(now, now, True, Decimal(10), Decimal(11), Decimal(9), Decimal(10), Decimal(100), Decimal(1000)),),
+        )
+
+    market.history.side_effect = fake_history
+    snap_counter = 0
+
+    def unique_snap(tx, r, u):
+        nonlocal snap_counter
+        snap_counter += 1
+        return FormulaSnapshot(
+            f"{r}-{snap_counter}", r, Definition(u.formula_id, "值", "out:1;", (), (Output("out", "number"),)), u
+        )
+
+    formulas.snapshot.side_effect = unique_snap
+    formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
+
+    eval_calls: list[tuple[float, int, Subject]] = []
+
+    def fake_evaluate(snap, inputs):
+        n_param = float(snap.use.parameters["N"])
+        window = snap.use.inputs.window
+        eval_calls.append((n_param, window, inputs.subject))
+        # s1: N=5 w=10 -> 15, N=20 w=10 -> 25, N=5 w=20 -> 35
+        # s2: 对应均减 10
+        offset = 0.0 if inputs.subject == s1 else -10.0
+        return {"ma": n_param + window + offset}
+
+    formulas.evaluate.side_effect = fake_evaluate
+
+    spec10 = InputSpec("day", "none", False, 10)
+    spec20 = InputSpec("day", "none", False, 20)
+    use_n5_w10 = FormulaUse("ma", ("ma",), {"N": 5.0}, spec10)
+    use_n20_w10 = FormulaUse("ma", ("ma",), {"N": 20.0}, spec10)
+    use_n5_w20 = FormulaUse("ma", ("ma",), {"N": 5.0}, spec20)
+
+    r1 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r_hit",
+                "组合阈值",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(FormulaOperand(use_n5_w10, "ma"), Comparison("ge", ConstantOperand(10.0))),
+                        CompareCondition(FormulaOperand(use_n20_w10, "ma"), Comparison("ge", ConstantOperand(25.0))),
+                        CompareCondition(FormulaOperand(use_n5_w20, "ma"), Comparison("ge", ConstantOperand(20.0))),
+                    ),
+                ),
+            ),
+        ),
+    )
+    graph = Graph(
+        (_n("src", SourceNode("source", "niulai", "s")), _n("r1", r1)),
+        (Edge("e1", "src", "out", "r1", "in", "data"),),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, "isolation-params-specs")
+    assert _finished(svc, run.run_id).status == "succeeded"
+
+    # s1 全部满足入 r_hit；s2 第一项 5+10-10=5 < 10 短路入 other
+    assert [m.subject for m in svc.port_members(run.run_id, "r1", "r_hit").items] == [s1]
+    assert [m.subject for m in svc.port_members(run.run_id, "r1", "other").items] == [s2]
+    # 历史按 (sec, spec) 隔离：spec10 对 s1/s2 各 1 次，spec20 仅对未短路的 s1 请求 1 次（共 3 次）
+    assert history_calls == [(s1, spec10), (s2, spec10), (s1, spec20)]
+    # 因子按 (params, spec) 隔离：use_n5_w10 与 use_n20_w10 共享 spec10 历史但各自求值，use_n5_w20 独立求值
+    assert eval_calls == [
+        (5.0, 10, s1),
+        (5.0, 10, s2),
+        (20.0, 10, s1),
+        (5.0, 20, s1),
+    ]
+
+    # 额外直接验证：不同数据依据（不同 history input_id）即使传入同一缓存也绝不串用
+    snap = FormulaSnapshot(
+        "snap-1", "run-x", Definition("ma", "均线", "ma:1;", (), (Output("ma", "number"),)), use_n5_w10
+    )
+    rows = (Member(s1, (), {}, (), None, None, None, None),)
+    cfg = _route_config(CompareCondition(FormulaOperand(use_n5_w10, "ma"), Comparison("ge", ConstantOperand(15.0))))
+    calls_direct = 0
+
+    def direct_eval(sn, inp):
+        nonlocal calls_direct
+        calls_direct += 1
+        assert inp.history is not None
+        return {"ma": 20.0 if inp.history.stamp.input_id == "h-v1" else 5.0}
+
+    svc_mock = Mock()
+    svc_mock.clock = clock
+    svc_mock.formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
+    svc_mock.formulas.evaluate.side_effect = direct_eval
+    svc_mock.market.cached_name.return_value = None
+    svc_mock.market.history.side_effect = [
+        History(s1, spec10, Stamp("h-v1", now, None, now.date(), "v1"), ()),
+        History(s1, spec10, Stamp("h-v2", now, None, now.date(), "v2"), ()),
+    ]
+    shared_values: dict[tuple, float | bool] = {}
+    out1 = calculate_route(
+        svc_mock,
+        "r1",
+        cfg,
+        rows,
+        {dump(use_n5_w10): snap},
+        RoundCache(values=shared_values),
+        Evidence(now + timedelta(seconds=60)),
+        60,
+        lambda: None,
+    )
+    out2 = calculate_route(
+        svc_mock,
+        "r2",
+        cfg,
+        rows,
+        {dump(use_n5_w10): snap},
+        RoundCache(values=shared_values),
+        Evidence(now + timedelta(seconds=60)),
+        60,
+        lambda: None,
+    )
+    assert calls_direct == 2
+    assert [m.subject for m in out1.by_port["rule-1"]] == [s1]
+    assert [m.subject for m in out2.by_port["other"]] == [s1]
+
+    # 验证同一数据依据下，开启同轮 RoundCache 复用与完全不复用时的分流归属、实测记录与排序结果 100% 一致
+    def run_pipeline(shared: bool):
+        m_svc = Mock()
+        m_svc.clock = clock
+        m_svc.formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
+        m_svc.formulas.evaluate.side_effect = lambda sn, inp: {"ma": 22.0 if inp.subject == s1 else 8.0}
+        m_svc.market.cached_name.return_value = None
+        m_svc.market.history.side_effect = lambda sec, sp, as_of, dl: History(
+            sec, sp, Stamp(f"same-h-{sec.code}", now, None, now.date(), "v"), ()
+        )
+        init_rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in (s1, s2))
+        snaps = {dump(use_n5_w10): snap}
+        rc = RoundCache() if shared else None
+        ev1 = Evidence(now + timedelta(seconds=60))
+        res_r1 = calculate_route(
+            m_svc, "r1", cfg, init_rows, snaps, rc if rc is not None else RoundCache(), ev1, 60, lambda: None
+        )
+        ev2 = Evidence(now + timedelta(seconds=60))
+        sort_cfg = SortNode("sort", "single", (SortTerm(use_n5_w10, "descending", 1.0),))
+        res_sort = calculate(
+            m_svc,
+            "sort",
+            sort_cfg,
+            res_r1.by_port["rule-1"],
+            snaps,
+            rc if rc is not None else RoundCache(),
+            ev2,
+            60,
+            lambda: None,
+        )
+        return res_r1, res_sort, m_svc.market.history.call_count, m_svc.formulas.evaluate.call_count
+
+    r1_cached, sort_cached, h_cached, e_cached = run_pipeline(shared=True)
+    r1_fresh, sort_fresh, h_fresh, e_fresh = run_pipeline(shared=False)
+    assert r1_cached == r1_fresh
+    assert sort_cached == sort_fresh
+    assert (h_cached, e_cached) == (2, 2)
+    assert (h_fresh, e_fresh) == (3, 3)
+
+
+def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_lookup() -> None:
+    """
+    同轮内宽字段集合的报价或事实缺失错误不得污染后续窄字段集合的查询，且结果须与无缓存一致；
+    更宽（超集）字段集合则可安全复用既有缺失错误避免重复采集。
+    """
+    clock = Clock()
+    now = clock.now()
+    s1 = Security("SH", "600001")
+    spec = InputSpec("day", "none", False, 1)
+
+    # 1. 报价缓存：r1 请求 {last, amount} 失败 -> r2(替代判断) 仅请求 {last} 应成功 -> r3 请求 {last, amount, volume_shares} 应复用失败
+    use_q_wide = FormulaUse("q_wide", ("v",), {}, spec)
+    use_q_narrow = FormulaUse("q_narrow", ("v",), {}, spec)
+    use_q_super = FormulaUse("q_super", ("v",), {}, spec)
+    snaps_q = {
+        dump(u): FormulaSnapshot(
+            f"snap-{u.formula_id}",
+            "run-q",
+            Definition(u.formula_id, u.formula_id, "v:1;", (), (Output("v", "number"),)),
+            u,
+        )
+        for u in (use_q_wide, use_q_narrow, use_q_super)
+    }
+    deps_q = {
+        "q_wide": Dependencies((), ("amount", "last"), (), 0, ()),
+        "q_narrow": Dependencies((), ("last",), (), 0, ()),
+        "q_super": Dependencies((), ("amount", "last", "volume_shares"), (), 0, ()),
+    }
+
+    def run_quote_pipeline(shared: bool):
+        quote_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+        m_svc = Mock()
+        m_svc.clock = clock
+        m_svc.market.cached_name.return_value = None
+        m_svc.formulas.dependencies.side_effect = lambda dfn, use: deps_q[dfn.formula_id]
+        m_svc.formulas.evaluate.side_effect = lambda sn, inp: {"v": float(inp.current.last)}
+
+        def quote_many(secs, dl, *, fields):
+            quote_calls.append((tuple(secs), tuple(fields)))
+            out = {}
+            for sec in secs:
+                if "amount" in fields:
+                    out[sec] = Problem("missing_input", "缺少成交额", subject=sec, field="amount")
+                else:
+                    out[sec] = Quote(
+                        sec,
+                        Stamp("q-last", now, None, now.date(), "q"),
+                        Decimal("12.5"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        (),
+                        (),
+                        None,
+                        high=None,
+                        low=None,
+                        volume_shares=None,
+                        amount=None,
+                        problems=(),
+                    )
+            return out
+
+        m_svc.market.quote_many.side_effect = quote_many
+        init_rows = (Member(s1, (), {}, (), None, None, None, None),)
+        rc = RoundCache() if shared else None
+        r1 = calculate_route(
+            m_svc,
+            "r1",
+            _route_config(CompareCondition(FormulaOperand(use_q_wide, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            init_rows,
+            snaps_q,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        r2_input = tuple(
+            replace(m, problem=None, evaluations=(), matched_port_id=None, stop_reason=None, trade_restricted=True)
+            for m in r1.incomputable
+        )
+        r2 = calculate_route(
+            m_svc,
+            "r2",
+            _route_config(CompareCondition(FormulaOperand(use_q_narrow, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            r2_input,
+            snaps_q,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        r3 = calculate_route(
+            m_svc,
+            "r3",
+            _route_config(CompareCondition(FormulaOperand(use_q_super, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            init_rows,
+            snaps_q,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        return r1, r2, r3, quote_calls
+
+    q_r1_c, q_r2_c, q_r3_c, q_calls_c = run_quote_pipeline(shared=True)
+    q_r1_f, q_r2_f, q_r3_f, q_calls_f = run_quote_pipeline(shared=False)
+    assert [m.subject for m in q_r1_c.incomputable] == [s1]
+    assert [m.subject for m in q_r2_c.by_port["rule-1"]] == [s1]
+    assert [m.subject for m in q_r3_c.incomputable] == [s1]
+    assert (q_r1_c, q_r2_c, q_r3_c) == (q_r1_f, q_r2_f, q_r3_f)
+    # 共享缓存时 r3(超集) 复用 r1 缺失错误，只发生 2 次 quote_many；无缓存时发生 3 次
+    assert len(q_calls_c) == 2
+    assert len(q_calls_f) == 3
+
+    # 2. 辅助事实缓存：r1 请求 {circulating_shares, total_shares} 失败 -> r2 仅请求 {circulating_shares} 应成功 -> r3 请求超集复用失败
+    use_f_wide = FormulaUse("f_wide", ("v",), {}, spec)
+    use_f_narrow = FormulaUse("f_narrow", ("v",), {}, spec)
+    use_f_super = FormulaUse("f_super", ("v",), {}, spec)
+    snaps_f = {
+        dump(u): FormulaSnapshot(
+            f"snap-{u.formula_id}",
+            "run-f",
+            Definition(u.formula_id, u.formula_id, "v:1;", (), (Output("v", "number"),)),
+            u,
+        )
+        for u in (use_f_wide, use_f_narrow, use_f_super)
+    }
+    deps_f = {
+        "f_wide": Dependencies((), (), (), 0, ("circulating_shares", "total_shares")),
+        "f_narrow": Dependencies((), (), (), 0, ("circulating_shares",)),
+        "f_super": Dependencies((), (), (), 0, ("circulating_shares", "name", "total_shares")),
+    }
+
+    def run_facts_pipeline(shared: bool):
+        facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+        known_names: dict[Security, str] = {}
+        m_svc = Mock()
+        m_svc.clock = clock
+        m_svc.market.cached_name.side_effect = known_names.get
+        m_svc.formulas.dependencies.side_effect = lambda dfn, use: deps_f[dfn.formula_id]
+        m_svc.formulas.evaluate.side_effect = lambda sn, inp: {"v": float(inp.facts.circulating_shares)}
+
+        def facts_many(secs, dl, *, fields):
+            facts_calls.append((tuple(secs), tuple(fields)))
+            out = {}
+            for sec in secs:
+                if "total_shares" in fields:
+                    out[sec] = Problem("missing_input", "缺少总股本", subject=sec, field="total_shares")
+                else:
+                    known_names[sec] = "测试股"
+                    out[sec] = SecurityFacts(
+                        sec,
+                        Stamp("f-float", now, None, now.date(), "f"),
+                        name="测试股",
+                        ordinary_a_share=True,
+                        st=False,
+                        suspended=False,
+                        circulating_shares=Decimal(1000),
+                    )
+            return out
+
+        m_svc.market.facts_many.side_effect = facts_many
+        init_rows = (Member(s1, (), {}, (), None, None, None, None),)
+        rc = RoundCache() if shared else None
+        r1 = calculate_route(
+            m_svc,
+            "r1",
+            _route_config(CompareCondition(FormulaOperand(use_f_wide, "v"), Comparison("ge", ConstantOperand(500.0)))),
+            init_rows,
+            snaps_f,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        r2_input = tuple(
+            replace(m, problem=None, evaluations=(), matched_port_id=None, stop_reason=None, trade_restricted=True)
+            for m in r1.incomputable
+        )
+        r2 = calculate_route(
+            m_svc,
+            "r2",
+            _route_config(
+                CompareCondition(FormulaOperand(use_f_narrow, "v"), Comparison("ge", ConstantOperand(500.0)))
+            ),
+            r2_input,
+            snaps_f,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        r3 = calculate_route(
+            m_svc,
+            "r3",
+            _route_config(CompareCondition(FormulaOperand(use_f_super, "v"), Comparison("ge", ConstantOperand(500.0)))),
+            init_rows,
+            snaps_f,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        return r1, r2, r3, facts_calls
+
+    f_r1_c, f_r2_c, f_r3_c, f_calls_c = run_facts_pipeline(shared=True)
+    f_r1_f, f_r2_f, f_r3_f, f_calls_f = run_facts_pipeline(shared=False)
+    assert [m.subject for m in f_r1_c.incomputable] == [s1]
+    assert [m.subject for m in f_r2_c.by_port["rule-1"]] == [s1]
+    assert [m.subject for m in f_r3_c.incomputable] == [s1]
+    assert (f_r1_c, f_r2_c, f_r3_c) == (f_r1_f, f_r2_f, f_r3_f)
+    assert len(f_calls_c) == 2
+    assert len(f_calls_f) == 3

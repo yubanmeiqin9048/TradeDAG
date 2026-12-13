@@ -4,21 +4,48 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from sqlite3 import Connection
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from contracts.common import Problem, Rejected
+from contracts.common import PositionKey, Problem, Rejected, Subject
 from contracts.runtime import ReadTx, WriteTx
-from contracts.workflows import Member, NodeResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
+from contracts.workflows import Member, NodeResult, PortResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
 
 from ._codec import canonical_json as _dump
 from ._codec import load_json as _load
 from .change_tracking import ChangeRule
 from .schema import SchemaComponent
 from .tx import _read_conn, _write_conn
+
+type MemberKind = Literal["delivered", "skipped"]
+
+
+@dataclass(frozen=True)
+class PortMemberBatch:
+    """
+    单次节点发布中某个输出端口及类别对应的一批待持久化成员。
+    """
+
+    port_id: str
+    kind: MemberKind
+    members: tuple[Member, ...]
+
+
+@dataclass(frozen=True)
+class RunMemberEntry:
+    """
+    轮次内单个成员在指定节点与出口上的持久化记录，用于无重算路径追溯回放。
+    """
+
+    node_id: str
+    result_id: str
+    port_id: str
+    kind: MemberKind
+    member: Member
+
 
 _WORKFLOW_SUMMARY_DATA = (
     "json_set(w.data, '$.authorized', json(CASE WHEN "
@@ -66,7 +93,7 @@ class SubmissionGateState:
 
 def install_workflows_tables(conn: Connection) -> None:
     """
-    在新工作台初始化事务内创建工作流、修订、入口、调度记录、轮次、节点结果与成员表及索引。
+    在新工作台初始化事务内创建工作流、修订、入口、调度记录、轮次、节点结果、出口结果与成员表及索引。
 
     :param conn: 初始化事务内的底层 SQLite 连接；本函数不提交事务。
     """
@@ -80,7 +107,8 @@ def install_workflows_tables(conn: Connection) -> None:
         "CREATE UNIQUE INDEX wf_trigger_once ON wf_runs(workflow,entry,trigger)",
         "CREATE UNIQUE INDEX wf_one_active ON wf_runs(workflow,entry) WHERE active=1",
         "CREATE TABLE wf_results (id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run,node))",
-        "CREATE TABLE wf_members (result TEXT NOT NULL REFERENCES wf_results(id), ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,ordinal))",
+        "CREATE TABLE wf_port_results (result TEXT NOT NULL REFERENCES wf_results(id), run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, port TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,port), UNIQUE(run,node,port))",
+        "CREATE TABLE wf_members (result TEXT NOT NULL REFERENCES wf_results(id), port TEXT NOT NULL, kind TEXT NOT NULL, ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,port,kind,ordinal))",
     ):
         conn.execute(sql)
 
@@ -94,6 +122,7 @@ WORKFLOWS_SCHEMA = SchemaComponent(
         "wf_schedule_checks",
         "wf_runs",
         "wf_results",
+        "wf_port_results",
         "wf_members",
     ),
     indexes=("wf_skips", "wf_trigger_once", "wf_one_active"),
@@ -104,6 +133,7 @@ WORKFLOWS_SCHEMA = SchemaComponent(
         ChangeRule("wf_entries", ("name", "paused", "authorized", "config"), ("workflows",)),
         ChangeRule("wf_runs", ("data",), ("runs",)),
         ChangeRule("wf_results", ("data",), ("runs",)),
+        ChangeRule("wf_port_results", ("data",), ("runs",)),
         ChangeRule("wf_schedule_checks", ("data",), ("runs",)),
     ),
 )
@@ -734,57 +764,129 @@ class WorkflowStore:
             total,
         )
 
+    @staticmethod
+    def _load_ports_for_results(conn: Connection, result_ids: tuple[str, ...]) -> dict[str, tuple[PortResult, ...]]:
+        if not result_ids:
+            return {}
+        placeholders = ",".join("?" for _ in result_ids)
+        rows = conn.execute(
+            f"SELECT result, data FROM wf_port_results WHERE result IN ({placeholders}) ORDER BY rowid",
+            result_ids,
+        ).fetchall()
+        grouped: dict[str, list[PortResult]] = {rid: [] for rid in result_ids}
+        for rid, data in rows:
+            grouped[str(rid)].append(_load(PortResult, data))
+        return {rid: tuple(items) for rid, items in grouped.items()}
+
+    def _hydrate_results(self, conn: Connection, raw_results: tuple[NodeResult, ...]) -> tuple[NodeResult, ...]:
+        if not raw_results:
+            return ()
+        ports_by_result = self._load_ports_for_results(conn, tuple(item.result_id for item in raw_results))
+        return tuple(replace(item, ports=ports_by_result.get(item.result_id, ())) for item in raw_results)
+
     def get_result(self, tx: ReadTx, result_id: str) -> NodeResult | None:
         """
-        按节点结果标识读取节点状态，区分未找到与成功空集。
+        按节点结果标识读取节点状态及全部输出端口结果，区分未找到与成功空集。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param result_id: 节点结果标识。
         :return: 找到时返回节点结果对象，不存在时返回 None。
         """
-        row = _read_conn(tx).execute("SELECT data FROM wf_results WHERE id=?", (result_id,)).fetchone()
-        return _load(NodeResult, row[0]) if row is not None else None
+        conn = _read_conn(tx)
+        row = conn.execute("SELECT data FROM wf_results WHERE id=?", (result_id,)).fetchone()
+        if row is None:
+            return None
+        return self._hydrate_results(conn, (_load(NodeResult, row[0]),))[0]
+
+    def get_node_result(self, tx: ReadTx, run_id: str, node_id: str) -> NodeResult | None:
+        """
+        按 `(run_id, node_id)` 读取单轮单个节点的计算结果及全部输出端口结果。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :param node_id: 节点标识。
+        :return: 找到时返回节点结果对象，不存在时返回 None。
+        """
+        conn = _read_conn(tx)
+        row = conn.execute("SELECT data FROM wf_results WHERE run=? AND node=?", (run_id, node_id)).fetchone()
+        if row is None:
+            return None
+        return self._hydrate_results(conn, (_load(NodeResult, row[0]),))[0]
+
+    def get_port_result(self, tx: ReadTx, run_id: str, node_id: str, port_id: str) -> PortResult | None:
+        """
+        按 `(run_id, node_id, port_id)` 唯一定位单个输出端口的持久化结果。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :param node_id: 节点标识。
+        :param port_id: 输出端口稳定身份。
+        :return: 找到时返回出口结果对象，不存在时返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT data FROM wf_port_results WHERE run=? AND node=? AND port=?",
+                (run_id, node_id, port_id),
+            )
+            .fetchone()
+        )
+        return _load(PortResult, row[0]) if row is not None else None
 
     def insert_result(self, tx: WriteTx, result: NodeResult) -> None:
         """
-        写入轮次初始化的节点结果占位记录。
+        写入轮次初始化的节点结果占位记录及其全部声明输出端口的占位记录。
 
         :param tx: 调用方提供的活动可写短事务句柄。
-        :param result: 节点结果对象。
+        :param result: 节点结果对象（包含声明的输出端口初始状态）。
         """
-        _write_conn(tx).execute(
+        conn = _write_conn(tx)
+        conn.execute(
             "INSERT INTO wf_results VALUES (?,?,?,?)",
-            (result.result_id, result.run_id, result.node_id, _dump(result)),
+            (result.result_id, result.run_id, result.node_id, _dump(replace(result, ports=()))),
         )
+        if result.ports:
+            conn.executemany(
+                "INSERT INTO wf_port_results VALUES (?,?,?,?,?)",
+                ((port.result_id, port.run_id, port.node_id, port.port_id, _dump(port)) for port in result.ports),
+            )
 
     def update_result(self, tx: WriteTx, result: NodeResult) -> None:
         """
-        更新节点结果状态、期限、输入依据或交接阻断原因。
+        更新节点结果状态、期限、输入依据或交接阻断原因，并同步更新该节点全部输出端口结果。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param result: 更新后的节点结果对象。
         """
-        _write_conn(tx).execute(
+        conn = _write_conn(tx)
+        conn.execute(
             "UPDATE wf_results SET data=? WHERE id=?",
-            (_dump(result), result.result_id),
+            (_dump(replace(result, ports=())), result.result_id),
         )
+        if result.ports:
+            conn.executemany(
+                "INSERT INTO wf_port_results VALUES (?,?,?,?,?) "
+                "ON CONFLICT(result,port) DO UPDATE SET data=excluded.data",
+                ((port.result_id, port.run_id, port.node_id, port.port_id, _dump(port)) for port in result.ports),
+            )
 
     def list_run_results(self, tx: ReadTx, run_id: str) -> tuple[NodeResult, ...]:
         """
-        读取指定轮次的全部节点结果，用于轮次结束时统一收口等待与运行中节点。
+        读取指定轮次的全部节点结果及输出端口结果，用于轮次结束时统一收口等待与运行中节点。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param run_id: 轮次标识。
         :return: 节点结果元组。
         """
-        rows = _read_conn(tx).execute("SELECT data FROM wf_results WHERE run=? ORDER BY rowid", (run_id,)).fetchall()
-        return tuple(_load(NodeResult, row[0]) for row in rows)
+        conn = _read_conn(tx)
+        rows = conn.execute("SELECT data FROM wf_results WHERE run=? ORDER BY rowid", (run_id,)).fetchall()
+        return self._hydrate_results(conn, tuple(_load(NodeResult, row[0]) for row in rows))
 
     def list_results_page(
         self, tx: ReadTx, run_id: str, *, offset: int = 0, limit: int = 50
     ) -> tuple[tuple[NodeResult, ...], int]:
         """
-        按节点拓扑登记顺序分页读取指定轮次的节点结果及总数。
+        按节点拓扑登记顺序分页读取指定轮次的节点结果（含全部输出端口结果）及总数。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param run_id: 轮次标识。
@@ -797,48 +899,125 @@ class WorkflowStore:
         rows = conn.execute(
             "SELECT data FROM wf_results WHERE run=? ORDER BY rowid LIMIT ? OFFSET ?",
             (run_id, limit, offset),
-        )
-        return tuple(_load(NodeResult, row[0]) for row in rows), total
+        ).fetchall()
+        return self._hydrate_results(conn, tuple(_load(NodeResult, row[0]) for row in rows)), total
 
-    def insert_members(self, tx: WriteTx, result_id: str, members: tuple[Member, ...]) -> None:
+    def insert_members(
+        self,
+        tx: WriteTx,
+        result_id: str,
+        members: tuple[Member, ...],
+        *,
+        port_id: str = "",
+        kind: MemberKind = "delivered",
+    ) -> None:
         """
-        按顺序持久化节点的输出、未通过与不可计算成员切片。
+        按顺序持久化指定结果与出口的成员切片。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param result_id: 所属节点结果标识。
         :param members: 待按序写入的成员元组。
+        :param port_id: 所属输出端口标识；终端节点交付为空字符串。
+        :param kind: 成员类别（`delivered` 或 `skipped`）。
         """
         if not members:
             return
         _write_conn(tx).executemany(
-            "INSERT INTO wf_members VALUES (?,?,?)",
-            ((result_id, i, _dump(member)) for i, member in enumerate(members)),
+            "INSERT INTO wf_members VALUES (?,?,?,?,?)",
+            ((result_id, port_id, kind, i, _dump(member)) for i, member in enumerate(members)),
         )
 
+    def publish_node_result(
+        self,
+        tx: WriteTx,
+        result: NodeResult,
+        member_batches: tuple[PortMemberBatch, ...] = (),
+    ) -> None:
+        """
+        在单次写事务内原子写入节点的全部出口成员、全部出口结果及节点结果；任一步骤异常均随事务整体回滚。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param result: 节点最新状态与全部输出端口结果。
+        :param member_batches: 按输出端口与类别分组的待持久化成员批次元组。
+        """
+        for batch in member_batches:
+            self.insert_members(tx, result.result_id, batch.members, port_id=batch.port_id, kind=batch.kind)
+        self.update_result(tx, result)
+
     def list_members_page(
-        self, tx: ReadTx, result_id: str, *, start: int, count: int, offset: int = 0, limit: int = 50
+        self,
+        tx: ReadTx,
+        result_id: str,
+        *,
+        port_id: str = "",
+        kind: MemberKind = "delivered",
+        offset: int = 0,
+        limit: int = 50,
     ) -> tuple[tuple[Member, ...], int]:
         """
-        按持久化序号读取指定区间（有效、未通过或不可计算）的成员分页及区间总数。
+        按持久化序号读取指定节点结果、出口与类别的成员分页及总数。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param result_id: 节点结果标识。
-        :param start: 区间起始序号（含）。
-        :param count: 区间成员总数。
+        :param port_id: 输出端口标识；终端节点为空字符串。
+        :param kind: 成员类别（`delivered` 或 `skipped`）。
         :param offset: 页内偏移条数。
         :param limit: 返回条数上限。
-        :return: `(当前页成员元组, 区间内实际成员总数)`。
+        :return: `(当前页成员元组, 该出口与类别的成员总数)`。
         """
         conn = _read_conn(tx)
-        end = start + count
         total = int(
             conn.execute(
-                "SELECT count(*) FROM wf_members WHERE result=? AND ordinal>=? AND ordinal<?",
-                (result_id, start, end),
+                "SELECT count(*) FROM wf_members WHERE result=? AND port=? AND kind=?",
+                (result_id, port_id, kind),
             ).fetchone()[0]
         )
         rows = conn.execute(
-            "SELECT data FROM wf_members WHERE result=? AND ordinal>=? AND ordinal<? ORDER BY ordinal LIMIT ? OFFSET ?",
-            (result_id, start, end, limit, offset),
+            "SELECT data FROM wf_members WHERE result=? AND port=? AND kind=? ORDER BY ordinal LIMIT ? OFFSET ?",
+            (result_id, port_id, kind, limit, offset),
         )
         return tuple(_load(Member, row[0]) for row in rows), total
+
+    def list_run_member_entries(
+        self,
+        tx: ReadTx,
+        run_id: str,
+        subject: Subject,
+    ) -> tuple[RunMemberEntry, ...]:
+        """
+        按轮次与成员主体直接读取该成员在全部节点/出口上的持久化记录，不触发外部数据读取。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :param subject: 证券或持仓主体身份。
+        :return: 成员持久化记录元组。
+        """
+        conn = _read_conn(tx)
+        if isinstance(subject, PositionKey):
+            rows = conn.execute(
+                "SELECT r.node, m.result, m.port, m.kind, m.data "
+                "FROM wf_members m JOIN wf_results r ON r.id = m.result "
+                "WHERE r.run=? "
+                "AND json_extract(m.data, '$.subject.security.market')=? "
+                "AND json_extract(m.data, '$.subject.security.code')=? "
+                "AND json_extract(m.data, '$.subject.unit_id')=? "
+                "ORDER BY r.rowid, m.rowid",
+                (run_id, subject.security.market, subject.security.code, subject.unit_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT r.node, m.result, m.port, m.kind, m.data "
+                "FROM wf_members m JOIN wf_results r ON r.id = m.result "
+                "WHERE r.run=? "
+                "AND json_extract(m.data, '$.subject.market')=? "
+                "AND json_extract(m.data, '$.subject.code')=? "
+                "ORDER BY r.rowid, m.rowid",
+                (run_id, subject.market, subject.code),
+            ).fetchall()
+        found: list[RunMemberEntry] = []
+        for node_id, result_id, port_id, kind, raw in rows:
+            member = _load(Member, raw)
+            if member.subject == subject:
+                member_kind: MemberKind = "skipped" if kind == "skipped" else "delivered"
+                found.append(RunMemberEntry(str(node_id), str(result_id), str(port_id), member_kind, member))
+        return tuple(found)

@@ -7,18 +7,23 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Literal
 
-from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
+from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected, Subject
 from contracts.data import MarketData, Sources
 from contracts.execution import Execution
-from contracts.formulas import Formulas
+from contracts.formulas import Dependencies, Formulas
 from contracts.ledger import Ledger
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import (
     Entry,
     EntryOverview,
     Graph,
+    GraphWarning,
     Member,
+    MemberTrace,
+    MemberTraceHop,
     NodeResult,
+    PortResult,
+    PositionsNode,
     Revision,
     Run,
     SavedRevision,
@@ -27,10 +32,11 @@ from contracts.workflows import (
     TriggerNode,
     Workflow,
 )
+from scheduler.diagnostics import diagnose_graph
 from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
 from scheduler.schedules import next_slot
-from scheduler.store import identity
-from storage.workflows import WorkflowStore
+from scheduler.store import dump, identity
+from storage.workflows import RunMemberEntry, WorkflowStore
 
 
 def _expected(w: Workflow, rid: str) -> None:
@@ -102,6 +108,8 @@ class WorkflowCommands:
 
     def _validate(self, tx: ReadTx, wid: str, g: Graph) -> tuple[Step, ...]:
         steps = analyze(g)
+        constant_uses: set[str] = set()
+        constant_outputs: dict[str, frozenset[str]] = {}
         for step in steps:
             n = step.node
             ids = unit_ids(n.config)
@@ -109,9 +117,20 @@ class WorkflowCommands:
                 raise Rejected(Problem("invalid", "交易单元不存在或已归档", wid, node_id=n.node_id, field="unit_ids"))
             for u in uses(n.config):
                 try:
-                    self.formulas.validate_use(tx, u, step.context)
+                    deps = self.formulas.validate_use(tx, u, step.context)
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, workflow_id=wid, node_id=n.node_id)) from exc
+                if isinstance(deps, Dependencies):
+                    key = dump(u)
+                    if deps.constant_only:
+                        constant_uses.add(key)
+                    if deps.constant_outputs:
+                        constant_outputs[key] = frozenset(deps.constant_outputs)
+        if constant_uses or constant_outputs:
+            try:
+                steps = analyze(g, constant_uses=constant_uses, constant_outputs=constant_outputs)
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, workflow_id=wid)) from exc
         return steps
 
     def _validate_sources(self, wid: str, graph: Graph) -> None:
@@ -126,14 +145,19 @@ class WorkflowCommands:
                 if (plugin_id, strategy) not in catalog:
                     raise Rejected(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))
 
-    def validate(self, wid: str, graph: Graph) -> None:
+    def validate(self, wid: str, graph: Graph) -> tuple[GraphWarning, ...]:
         """
-        仅验证草稿，不改变当前修订。
+        仅验证草稿，不改变当前修订；校验通过后返回非阻断的规则诊断警告。
+
+        :param wid: 工作流标识。
+        :param graph: 待校验的完整工作流草稿。
+        :return: 非阻断诊断警告元组（不阻止保存）。
         """
         self._validate_sources(wid, graph)
         with self.uow.read() as tx:
             self._require_workflow(tx, wid)
             self._validate(tx, wid, graph)
+        return diagnose_graph(graph)
 
     def _new(self, tx: WriteTx, name: str, graph: Graph) -> Workflow:
         w = Workflow(identity(), _named(name), identity(), True, False, False)
@@ -353,7 +377,8 @@ class WorkflowCommands:
                 problem = result.problem
                 if status == "timed_out":
                     problem = Problem("timeout", "已到本轮最长运行期限", r.workflow_id, node_id=result.node_id)
-                self.store.update_result(tx, replace(result, status=status, problem=problem))
+                updated_ports = tuple(replace(port, status=status, total=0, skipped_total=0) for port in result.ports)
+                self.store.update_result(tx, replace(result, status=status, problem=problem, ports=updated_ports))
         self.store.finish_run(tx, replace(r, status=status, ended_at=self.clock.now()))
 
     def get_workflow_in_tx(self, tx: ReadTx, wid: str) -> Workflow:
@@ -452,28 +477,31 @@ class WorkflowCommands:
 
     def results(self, rid: str, offset: int = 0, limit: int = 50) -> Page[NodeResult]:
         """
-        返回轮次节点结果，包括等待与失败节点。
+        返回轮次节点结果（含全部输出端口结果），包括等待与失败节点。
         """
         with self.uow.read() as tx:
             self._require_run(tx, rid)
             items, total = self.store.list_results_page(tx, rid, offset=offset, limit=limit)
             return Page(items, total, self.clock.now())
 
-    def members(
-        self, result_id: str, offset: int = 0, limit: int = 50, *, rejected: bool = False, skipped: bool = False
-    ) -> Page[Member]:
+    def port_result(self, run_id: str, node_id: str, port_id: str) -> PortResult:
         """
-        分别读取有效、未通过或不可计算成员的持久化分页，不重新抓取或计算。
+        按 `(run_id, node_id, port_id)` 唯一定位单个输出端口的持久化结果。
+
+        :param run_id: 轮次标识。
+        :param node_id: 节点标识。
+        :param port_id: 输出端口稳定身份。
+        :return: 出口结果对象。
+        :raises Rejected: 轮次或指定出口结果不存在时抛出 `not_found`。
         """
         with self.uow.read() as tx:
-            state = self._require_result(tx, result_id)
-            # 同次发布依次存输出、未通过、不可计算，各自保持原顺序。
-            start = state.total + state.rejected_total if skipped else state.total if rejected else 0
-            count = state.skipped_total if skipped else state.rejected_total if rejected else state.total
-            items, total = self.store.list_members_page(
-                tx, result_id, start=start, count=count, offset=offset, limit=limit
-            )
-            page = Page(items, total, self.clock.now())
+            self._require_run(tx, run_id)
+            port_res = self.store.get_port_result(tx, run_id, node_id, port_id)
+            if port_res is None:
+                raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=node_id, port_id=port_id))
+            return port_res
+
+    def _enrich_member_names(self, page: Page[Member]) -> Page[Member]:
         if all(m.name for m in page.items):
             return page
         enriched = []
@@ -481,3 +509,180 @@ class WorkflowCommands:
             sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
             enriched.append(m if m.name else replace(m, name=self.market.cached_name(sec)))
         return replace(page, items=tuple(enriched))
+
+    def port_members(
+        self,
+        run_id: str,
+        node_id: str,
+        port_id: str,
+        offset: int = 0,
+        limit: int = 50,
+        *,
+        skipped: bool = False,
+    ) -> Page[Member]:
+        """
+        按 `(run_id, node_id, port_id)` 读取指定输出端口的持久化成员分页，不重新抓取或计算。
+
+        :param run_id: 轮次标识。
+        :param node_id: 节点标识。
+        :param port_id: 输出端口稳定身份。
+        :param offset: 页内偏移条数。
+        :param limit: 返回条数上限。
+        :param skipped: 为 True 时读取该出口随带保留的不可计算成员。
+        :return: 成员分页。
+        :raises Rejected: 轮次或指定出口结果不存在时抛出 `not_found`。
+        """
+        with self.uow.read() as tx:
+            self._require_run(tx, run_id)
+            port_res = self.store.get_port_result(tx, run_id, node_id, port_id)
+            if port_res is None:
+                raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=node_id, port_id=port_id))
+            items, total = self.store.list_members_page(
+                tx,
+                port_res.result_id,
+                port_id=port_id,
+                kind="skipped" if skipped else "delivered",
+                offset=offset,
+                limit=limit,
+            )
+            page = Page(items, total, self.clock.now())
+        return self._enrich_member_names(page)
+
+    def members(
+        self,
+        result_id: str,
+        offset: int = 0,
+        limit: int = 50,
+        *,
+        port_id: str | None = None,
+        skipped: bool = False,
+    ) -> Page[Member]:
+        """
+        分别读取指定节点结果（及可选出口）的有效或不可计算成员持久化分页，不重新抓取或计算。
+
+        :param result_id: 节点结果标识。
+        :param offset: 页内偏移条数。
+        :param limit: 返回条数上限。
+        :param port_id: 可选输出端口标识；多出口节点查询成员时必须提供。
+        :param skipped: 为 True 时读取不可计算成员。
+        :return: 成员分页。
+        :raises Rejected: 结果或端口不存在时抛出 `not_found`；多出口节点未指定 `port_id` 时抛出 `invalid`。
+        """
+        with self.uow.read() as tx:
+            state = self._require_result(tx, result_id)
+            kind: Literal["delivered", "skipped"] = "skipped" if skipped else "delivered"
+            declared_ids = {port.port_id for port in state.ports}
+            if port_id is not None:
+                if port_id not in declared_ids:
+                    raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=state.node_id, port_id=port_id))
+                target_port = port_id
+            elif not state.ports:
+                target_port = ""
+            elif len(state.ports) == 1:
+                target_port = state.ports[0].port_id
+            else:
+                raise Rejected(
+                    Problem("invalid", "多出口节点查询成员须指定 port_id", node_id=state.node_id, field="port_id")
+                )
+            items, total = self.store.list_members_page(
+                tx, result_id, port_id=target_port, kind=kind, offset=offset, limit=limit
+            )
+            page = Page(items, total, self.clock.now())
+        return self._enrich_member_names(page)
+
+    def member_trace(self, run_id: str, subject: Subject) -> MemberTrace:
+        """
+        基于指定轮次的原修订与持久化出口成员记录，反向重构单个成员的实际流转路径、经过连线与逐节点判断树，
+        不触发任何行情、来源或公式重算。
+
+        :param run_id: 轮次标识。
+        :param subject: 待追溯的证券或持仓主体。
+        :return: 成员实际路径与逐节点判断轨迹。
+        :raises Rejected: 轮次或对应原修订不存在时抛出 `not_found`。
+        """
+        with self.uow.read() as tx:
+            run = self._require_run(tx, run_id)
+            rev = self._require_revision(tx, run.workflow_id, run.revision_id)
+            results_by_node = {r.node_id: r for r in self.store.list_run_results(tx, run_id)}
+            entries = self.store.list_run_member_entries(tx, run_id, subject)
+
+        nodes_by_id = {n.node_id: n for n in rev.graph.nodes}
+        incoming_data: dict[str, list[tuple[str, str]]] = {}
+        for edge in rev.graph.edges:
+            if edge.kind == "data":
+                incoming_data.setdefault(edge.target_node_id, []).append((edge.source_node_id, edge.source_port_id))
+
+        entries_by_node: dict[str, list[RunMemberEntry]] = {}
+        for entry in entries:
+            entries_by_node.setdefault(entry.node_id, []).append(entry)
+
+        delivered_ports: set[tuple[str, str]] = set()
+        visited_nodes: list[str] = []
+        visited_set: set[str] = set()
+        hops: list[MemberTraceHop] = []
+        persisted_name: str | None = None
+
+        for node_id in run.node_ids:
+            node = nodes_by_id.get(node_id)
+            res = results_by_node.get(node_id)
+            node_entries = entries_by_node.get(node_id)
+            if node is None or res is None or not node_entries:
+                continue
+            delivered_rows = [item for item in node_entries if item.kind == "delivered"]
+            skipped_rows = [item for item in node_entries if item.kind == "skipped"]
+
+            if delivered_rows:
+                chosen_rows = delivered_rows
+            elif skipped_rows and (
+                isinstance(node.config, (SourceNode, PositionsNode))
+                or any(src in delivered_ports for src in incoming_data.get(node_id, ()))
+            ):
+                chosen_rows = [skipped_rows[0]]
+            else:
+                continue
+
+            visited_nodes.append(node_id)
+            visited_set.add(node_id)
+            for item in chosen_rows:
+                member = item.member
+                if persisted_name is None and member.name:
+                    persisted_name = member.name
+                if item.kind == "delivered" and item.port_id:
+                    delivered_ports.add((node_id, item.port_id))
+                hops.append(
+                    MemberTraceHop(
+                        node_id=node_id,
+                        node_kind=node.config.kind,
+                        result_id=item.result_id,
+                        result_status=res.status,
+                        port_id=item.port_id or None,
+                        member_kind=item.kind,
+                        matched_port_id=member.matched_port_id,
+                        stop_reason=member.stop_reason,
+                        evaluations=member.evaluations,
+                        outputs=member.outputs,
+                        snapshot_ids=res.snapshot_ids,
+                        rank=member.rank,
+                        score=member.score,
+                        shares=member.shares,
+                        trade_restricted=member.trade_restricted,
+                        problem=member.problem,
+                    )
+                )
+
+        edge_ids = tuple(
+            edge.edge_id
+            for edge in rev.graph.edges
+            if edge.kind == "data"
+            and (edge.source_node_id, edge.source_port_id) in delivered_ports
+            and edge.target_node_id in visited_set
+        )
+        return MemberTrace(
+            run_id=run_id,
+            revision_id=run.revision_id,
+            subject=subject,
+            name=persisted_name,
+            node_ids=tuple(visited_nodes),
+            edge_ids=edge_ids,
+            hops=tuple(hops),
+        )

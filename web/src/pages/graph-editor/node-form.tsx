@@ -13,14 +13,17 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
+  GripVertical,
   Layers,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Definition, StrategyGroup, Unit } from "@/api/resources";
+import { api, type Definition, type Preset, type StrategyGroup, type Unit } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -40,20 +43,45 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tip } from "@/components/ui/tooltip";
 import { yuan } from "@/lib/format";
 import {
   ENTRY_DURATIONS,
+  ROUTE_INCOMPUTABLE_PORT_ID,
+  ROUTE_OTHER_PORT_ID,
+  constantOperand,
   defaultComparison,
+  emptyCompareCondition,
   emptyCondition,
+  emptyConditionGroup,
   emptyUse,
+  formulaOperand,
+  scalarOperand,
   type Comparison,
   type FormulaUse,
   type InputSpec,
   type NodeConfig,
+  type NumericOperand,
   type TradeRule,
 } from "@/lib/graph";
 import { TRADING_SESSIONS, sessionsText } from "@/lib/labels";
+import {
+  addRouteRule,
+  comparisonText,
+  conditionSummary,
+  diagnoseRouteRules,
+  duplicateRouteRule,
+  formulaText,
+  renameRouteRule,
+  reorderRouteRules,
+  ruleSummary,
+  syncRuleAutoName,
+  unavailableScalarsInCondition,
+  unavailableScalarsLabel,
+  validateRuleName,
+  type RouteRuleDiagnostic,
+} from "@/lib/route-rules";
 import {
   encodeSourceRef,
   formatSourceRefLabel,
@@ -70,7 +98,9 @@ export interface Catalog {
 }
 
 type Of<K extends NodeConfig["kind"]> = Extract<NodeConfig, { kind: K }>;
-type Cond = Of<"filter">["conditions"][number];
+type RouteRuleCfg = Of<"route">["rules"][number];
+type GroupCfg = RouteRuleCfg["condition"];
+type CondNode = GroupCfg["items"][number];
 type Pricing = TradeRule["pricing"];
 type Mode = Pricing["mode"];
 
@@ -112,54 +142,9 @@ const ADJUST: [InputSpec["adjustment"], string][] = [
 const nameOf = <T extends string>(list: [T, string][], v: T) =>
   list.find(([k]) => k === v)?.[1] ?? v;
 
-const OP_SIGN: Record<Comparison["operator"], string> = {
-  gt: ">",
-  ge: "≥",
-  lt: "<",
-  le: "≤",
-  eq: "=",
-  ne: "≠",
-  between: "∈",
-};
-
 function uniqueSignalOutput(def: Definition | undefined) {
   const signals = def?.outputs.filter((output) => output.kind === "signal");
   return signals?.length === 1 ? signals[0] : undefined;
-}
-
-/** 公式引用的一行摘要，如「N 周期涨幅(10)」；多输出时附 `.输出名`。 */
-function formulaText(use: FormulaUse, formulas: Definition[]): string {
-  const def = formulas.find((f) => f.formula_id === use.formula_id);
-  if (!def) return use.formula_id || "未选公式";
-  const name = def.name.split(" · ").pop() || def.name;
-  const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
-  const output = use.outputs.join("、");
-  const out = def.outputs.length > 1 && output ? `.${output}` : "";
-  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
-}
-
-function comparisonText(comparison: Comparison): string {
-  const rhs =
-    comparison.operator === "between"
-      ? `[${comparison.threshold}, ${comparison.upper ?? comparison.threshold}]`
-      : String(comparison.threshold);
-  return `${OP_SIGN[comparison.operator]} ${rhs}`;
-}
-
-function condText(cond: Cond, formulas: Definition[]): string {
-  if (cond.kind === "scalar") {
-    return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonText(cond.comparison)}`;
-  }
-  const formula = formulaText(cond.use, formulas);
-  if (!cond.use.formula_id) return formula;
-  if (cond.use.outputs.length === 0) {
-    const def = formulas.find((f) => f.formula_id === cond.use.formula_id);
-    return `${formula} · ${def?.outputs.length ? "未选输出" : "条件为真时通过"}`;
-  }
-  const rules = cond.use.outputs.map(
-    (name) => `${name} ${comparisonText(cond.comparisons[name])}`,
-  );
-  return `${formula} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
 
 /** 删除第 i 项后，展开项下标的去向。 */
@@ -345,6 +330,7 @@ function Item({
   index,
   title,
   summary,
+  warning,
   open,
   onToggle,
   removeLabel,
@@ -356,6 +342,7 @@ function Item({
   index: number;
   title: string;
   summary: string;
+  warning?: string;
   open: boolean;
   onToggle: () => void;
   removeLabel: string;
@@ -370,9 +357,11 @@ function Item({
       onOpenChange={onToggle}
       className={cn(
         "overflow-hidden rounded-xl border transition-colors",
-        open
-          ? "border-primary/35 bg-card shadow-xs ring-1 ring-primary/10"
-          : "border-border-soft bg-card/70 hover:border-input hover:bg-card",
+        warning
+          ? "border-destructive/55 bg-card"
+          : open
+            ? "border-primary/35 bg-card shadow-xs ring-1 ring-primary/10"
+            : "border-border-soft bg-card/70 hover:border-input hover:bg-card",
       )}
     >
       <div className={cn("flex min-h-9 items-center gap-1 pr-1.5", open && "bg-inset/40")}>
@@ -396,6 +385,11 @@ function Item({
               {index + 1}
             </span>
             <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
+            {warning && (
+              <span className="shrink-0 rounded bg-destructive/12 px-1.5 py-0.5 text-2xs font-medium text-fail-fg">
+                {warning}
+              </span>
+            )}
             {!open && (
               <Tip content={summary}>
                 <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
@@ -648,17 +642,47 @@ function ScheduleForm({
 
 /* ---------- 节点表单 ---------- */
 
+export interface NodeInputBinding {
+  edgeId?: string;
+  sourceNodeId?: string;
+  sourcePortId?: string;
+  targetPortId: string;
+  label: string;
+  targetPortLabel?: string;
+}
+
+export interface RouteEditorContext {
+  /** 画布点选或外部定位到的条件分流出口端口身份。 */
+  focusedPortId?: string;
+  /** 面板切换焦点出口时回传给画布高亮。 */
+  onFocusPort?: (portId: string) => void;
+  /** 各出口端口当前连出的连线数量。 */
+  outgoingCountByPort?: ReadonlyMap<string, number>;
+  /** 请求删除普通规则（已连接时由编辑器弹确认框；未连接时直接删除并入撤销栈）。 */
+  onDeleteRule?: (portId: string) => void;
+  /** 本路径上游是否提供可用排序名次。 */
+  ranked?: boolean;
+  /** 本路径上游是否提供可用排序得分。 */
+  scored?: boolean;
+}
+
 export function NodeForm({
   config,
   onChange,
   catalog,
   inputs,
+  connectedOutputPorts,
+  routeContext,
 }: {
   config: NodeConfig;
   onChange: (c: NodeConfig) => void;
   catalog: Catalog;
-  /** 当前连入本节点的上游，供差集选择主输入。 */
-  inputs: { id: string; label: string }[];
+  /** 当前连入本节点的端口接线信息，供差集展示被减数与减数。 */
+  inputs: NodeInputBinding[];
+  /** 当前节点已有出边连接的输出端口身份集合，用于保护已连接的特殊出口不可隐藏。 */
+  connectedOutputPorts?: ReadonlySet<string>;
+  /** 条件分流节点的画布同步与安全删除上下文。 */
+  routeContext?: RouteEditorContext;
 }) {
   const c = config;
   switch (c.kind) {
@@ -846,11 +870,22 @@ export function NodeForm({
         </Section>
       );
     }
-    case "filter":
+    case "route":
       return (
-        <FilterForm c={c} onChange={onChange} formulas={catalog.formulas} />
+        <RouteForm
+          c={c}
+          onChange={onChange}
+          formulas={catalog.formulas}
+          incomputableConnected={
+            (routeContext?.outgoingCountByPort?.get(ROUTE_INCOMPUTABLE_PORT_ID) ?? 0) > 0 ||
+            (connectedOutputPorts?.has(ROUTE_INCOMPUTABLE_PORT_ID) ?? false)
+          }
+          routeContext={routeContext}
+        />
       );
-    case "set":
+    case "set": {
+      const minuends = inputs.filter((i) => i.targetPortId === "minuend");
+      const subtrahends = inputs.filter((i) => i.targetPortId === "subtrahend");
       return (
         <Section title="集合运算">
           <Field
@@ -860,7 +895,7 @@ export function NodeForm({
                 ? "出现在任一上游中的成员"
                 : c.operation === "intersection"
                   ? "同时出现在所有上游中的成员"
-                  : "主输入中、且不在其余上游中的成员"
+                  : "保留「被减数」端口中、且不在任一「减数」端口中的成员"
             }
           >
             <Segmented
@@ -871,41 +906,50 @@ export function NodeForm({
                 ["intersection", "交集"],
                 ["difference", "差集"],
               ]}
-              onChange={(v) =>
-                onChange({
-                  ...c,
-                  operation: v,
-                  primary_node_id:
-                    v === "difference"
-                      ? (c.primary_node_id ?? inputs[0]?.id ?? null)
-                      : null,
-                })
-              }
+              onChange={(v) => onChange({ ...c, operation: v })}
             />
           </Field>
           {c.operation === "difference" && (
-            <Field
-              label="主输入"
-              hint={inputs.length ? undefined : "先把上游节点连到本节点"}
-            >
-              <Select
-                ariaLabel="主输入"
-                value={c.primary_node_id ?? ""}
-                placeholder={inputs.length ? "选择主输入" : "无上游"}
-                disabled={!inputs.length}
-                options={inputs.map((i) => [i.id, i.label])}
-                onChange={(v) => onChange({ ...c, primary_node_id: v || null })}
-              />
-            </Field>
+            <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/60 p-2.5 text-2xs">
+              <div className="flex flex-col gap-1">
+                <span className="font-medium text-foreground">被减数</span>
+                {minuends.length > 0 ? (
+                  minuends.map((item, idx) => (
+                    <span key={item.edgeId ?? `m-${idx}`} className="truncate text-muted-foreground">
+                      {item.label}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-faint">未连接（拖线到画布左侧「被减数」端口）</span>
+                )}
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="font-medium text-foreground">减数</span>
+                {subtrahends.length > 0 ? (
+                  subtrahends.map((item, idx) => (
+                    <span key={item.edgeId ?? `s-${idx}`} className="truncate text-muted-foreground">
+                      {item.label}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-faint">未连接（拖线到画布左侧「减数」端口）</span>
+                )}
+              </div>
+              <p className="text-faint">通过显式端口区分角色，连接次序不改变差集语义。</p>
+            </div>
           )}
+          <p className="text-2xs leading-relaxed text-muted-foreground">
+            集合运算会清除上游名次与得分，按证券/持仓默认键输出；如需建立买入优先级，请在下游显式接入排序节点。
+          </p>
         </Section>
       );
+    }
     case "sort":
       return <SortForm c={c} onChange={onChange} formulas={catalog.formulas} />;
     case "take":
       return (
         <Section title="截取规则" aside={`前 ${c.count} 项`}>
-          <Field label="保留前几项" hint="按上游的当前顺序截取；填 0 输出空集">
+          <Field label="保留前几项" hint="按上游当前位置截取前几项，保留原名次与得分；填 0 输出空集">
             <div className="w-32">
               <NumberInput
                 aria-label="保留数量"
@@ -966,138 +1010,210 @@ export function NodeForm({
   }
 }
 
-function FilterForm({
-  c,
+function ConditionGroupEditor({
+  group,
   onChange,
   formulas,
+  ranked = true,
+  scored = true,
+  depth = 0,
+  pathLabel = "",
+  onRemove,
 }: {
-  c: Of<"filter">;
-  onChange: (c: NodeConfig) => void;
+  group: GroupCfg;
+  onChange: (next: GroupCfg) => void;
   formulas: Definition[];
+  ranked?: boolean;
+  scored?: boolean;
+  depth?: number;
+  pathLabel?: string;
+  onRemove?: () => void;
 }) {
-  const put = (i: number, cond: Cond) =>
-    onChange({
-      ...c,
-      conditions: c.conditions.map((x, j) => (j === i ? cond : x)),
-    });
   const [open, setOpen] = useState<number | null>(null);
-  return (
+  const putItem = (idx: number, nextItem: CondNode) =>
+    onChange({
+      ...group,
+      items: group.items.map((x, j) => (j === idx ? nextItem : x)),
+    });
+  const removeItem = (idx: number) => {
+    setOpen(shiftOpen(open, idx));
+    onChange({
+      ...group,
+      items: group.items.filter((_, j) => j !== idx),
+    });
+  };
+  const addCondition = () => {
+    setOpen(group.items.length);
+    onChange({
+      ...group,
+      items: [...group.items, emptyCondition()],
+    });
+  };
+  const addSubGroup = () => {
+    const childCombine: "all" | "any" = group.combine === "all" ? "any" : "all";
+    onChange({
+      ...group,
+      items: [...group.items, emptyConditionGroup(childCombine, true)],
+    });
+  };
+
+  const combineLabel = depth === 0 ? "条件组合" : `条件组 ${pathLabel} 组合`;
+  const combineControl = (
+    <Segmented
+      label={combineLabel}
+      value={group.combine}
+      options={[
+        ["all", "全部满足（且）"],
+        ["any", "任一满足（或）"],
+      ]}
+      onChange={(combine) => onChange({ ...group, combine })}
+    />
+  );
+
+  const body = (
     <>
-      {c.conditions.length > 1 && (
-        <Section title="组合逻辑" aside={`${c.conditions.length} 个条件`}>
-          <Field label="条件之间">
-            <Segmented
-              label="条件组合"
-              value={c.combine}
-              options={[
-                ["all", "全部满足（且）"],
-                ["any", "任一满足（或）"],
-              ]}
-              onChange={(v) => onChange({ ...c, combine: v })}
-            />
+      {depth === 0 && (
+        <Section title="组合逻辑" aside={`${group.items.length} 项`}>
+          <Field
+            label="条件之间"
+            hint="按配置顺序三值求值：全部满足遇否即否，任一满足遇是即是；未知不短路"
+          >
+            {combineControl}
           </Field>
         </Section>
       )}
-      {!c.conditions.length && <Empty>尚无筛选条件，点击下方按钮添加</Empty>}
+      {!group.items.length && <Empty>尚无分流条件，点击下方按钮添加</Empty>}
       <div className="flex flex-col gap-2">
-        {c.conditions.map((cond, i) => {
-          const source = cond.kind === "scalar" ? cond.value : "formula";
+        {group.items.map((item, i) => {
+          const itemPath = pathLabel ? `${pathLabel}.${i + 1}` : `${i + 1}`;
+          if (item.kind === "group") {
+            return (
+              <ConditionGroupEditor
+                key={`group-${i}`}
+                group={item}
+                onChange={(nextChild) => putItem(i, nextChild)}
+                formulas={formulas}
+                ranked={ranked}
+                scored={scored}
+                depth={depth + 1}
+                pathLabel={itemPath}
+                onRemove={() => removeItem(i)}
+              />
+            );
+          }
+          const mode: "formula" | "compare" = item.kind === "compare" ? "compare" : "formula";
+          const missingScalars = unavailableScalarsInCondition(item, ranked, scored);
+          const itemWarning = missingScalars.length
+            ? `缺少${unavailableScalarsLabel(missingScalars)}`
+            : undefined;
           return (
             <Item
-              key={i}
+              key={`cond-${i}`}
               index={i}
-              title={`条件 ${i + 1}`}
-              summary={condText(cond, formulas)}
+              title={`条件 ${itemPath}`}
+              summary={conditionSummary(item, formulas)}
+              warning={itemWarning}
               open={open === i}
               onToggle={() => setOpen(open === i ? null : i)}
               removeLabel="删除条件"
-              onRemove={() => {
-                setOpen(shiftOpen(open, i));
-                onChange({
-                  ...c,
-                  conditions: c.conditions.filter((_, j) => j !== i),
-                });
-              }}
+              onRemove={() => removeItem(i)}
             >
-              <Field label="判断依据">
+              <Field label="条件形式">
                 <Segmented
-                  label="判断依据"
-                  value={source}
+                  label="条件形式"
+                  value={mode}
                   options={[
-                    ["formula", "公式"],
-                    ["score", "排序得分"],
-                    ["rank", "排序名次"],
+                    ["formula", "公式条件"],
+                    ["compare", "数值比较"],
                   ]}
-                  onChange={(v) =>
-                    v !== source &&
-                    put(
-                      i,
-                      v === "formula"
-                        ? emptyCondition()
-                        : { kind: "scalar", value: v, comparison: defaultComparison() },
-                    )
-                  }
+                  onChange={(v) => {
+                    if (v === mode) return;
+                    if (v === "formula") {
+                      if (item.kind === "compare" && item.left.kind === "formula" && item.left.output) {
+                        putItem(i, {
+                          kind: "formula",
+                          use: { ...item.left.use, outputs: [item.left.output] },
+                          comparisons: { [item.left.output]: item.comparison },
+                          combine: "all",
+                        });
+                      } else {
+                        putItem(i, emptyCondition());
+                      }
+                    } else if (item.kind === "formula" && item.use.outputs.length > 0) {
+                      const outName = item.use.outputs[0]!;
+                      putItem(i, {
+                        kind: "compare",
+                        left: formulaOperand({ ...item.use, outputs: [outName] }, outName),
+                        comparison: item.comparisons[outName] ?? defaultComparison(),
+                      });
+                    } else {
+                      putItem(i, emptyCompareCondition());
+                    }
+                  }}
                 />
               </Field>
-              {cond.kind === "formula" ? (
+              {item.kind === "formula" ? (
                 <>
                   <FormulaPicker
-                    use={cond.use}
+                    use={item.use}
                     forFilter
                     formulas={formulas}
                     onChange={(use) => {
                       const def = formulas.find((f) => f.formula_id === use.formula_id);
-                      const sameFormula = use.formula_id === cond.use.formula_id;
+                      const sameFormula = use.formula_id === item.use.formula_id;
                       const signal = sameFormula ? undefined : uniqueSignalOutput(def);
-                      put(i, {
-                        ...cond,
+                      putItem(i, {
+                        ...item,
                         use,
-                        combine: def?.outputs.length === 0 ? "all" : cond.combine,
+                        combine: def?.outputs.length === 0 ? "all" : item.combine,
                         comparisons: Object.fromEntries(
                           use.outputs.map((name): [string, Comparison] => [
                             name,
                             name === signal?.name
-                              ? { operator: "eq", threshold: 1, upper: null }
-                              : (sameFormula ? cond.comparisons[name] : undefined) ?? defaultComparison(),
+                              ? { operator: "eq", threshold: constantOperand(1), upper: null }
+                              : (sameFormula ? item.comparisons[name] : undefined) ?? defaultComparison(),
                           ]),
                         ),
                       });
                     }}
                   />
-                  {cond.use.outputs.length > 1 && (
+                  {item.use.outputs.length > 1 && (
                     <Field
                       label="所选输出之间"
-                      hint="各输出分别设置比较规则；任一输出不可计算时，当前条件不可计算。"
+                      hint="各输出按配置顺序三值求值；全部满足遇否即否，任一满足遇是即是，独立于所属条件组组合。"
                     >
                       <Segmented
                         label="输出组合"
-                        value={cond.combine}
+                        value={item.combine}
                         options={[
                           ["all", "全部满足"],
                           ["any", "任一满足"],
                         ]}
-                        onChange={(combine) => put(i, { ...cond, combine })}
+                        onChange={(combine) => putItem(i, { ...item, combine })}
                       />
                     </Field>
                   )}
-                  {cond.use.outputs.map((name) => (
+                  {item.use.outputs.map((name) => (
                     <div
-                      key={`${cond.use.formula_id}:${name}`}
+                      key={`${item.use.formula_id}:${name}`}
                       className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
                         <span className="rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                          {comparisonText(cond.comparisons[name])}
+                          {comparisonText(item.comparisons[name]!, formulas)}
                         </span>
                       </div>
                       <ComparisonForm
                         label={name}
-                        comparison={cond.comparisons[name]}
+                        comparison={item.comparisons[name]!}
+                        formulas={formulas}
+                        ranked={ranked}
+                        scored={scored}
                         onChange={(comparison) =>
-                          put(i, {
-                            ...cond,
-                            comparisons: { ...cond.comparisons, [name]: comparison },
+                          putItem(i, {
+                            ...item,
+                            comparisons: { ...item.comparisons, [name]: comparison },
                           })
                         }
                       />
@@ -1105,48 +1221,629 @@ function FilterForm({
                   ))}
                 </>
               ) : (
-                <ComparisonForm
-                  label={cond.value === "score" ? "排序得分" : "排序名次"}
-                  comparison={cond.comparison}
-                  onChange={(comparison) => put(i, { ...cond, comparison })}
-                />
+                <div className="flex flex-col gap-2.5">
+                  <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                    <OperandEditor
+                      label="左侧"
+                      valueLabel="左侧数值"
+                      operand={item.left}
+                      formulas={formulas}
+                      ranked={ranked}
+                      scored={scored}
+                      onChange={(left) => putItem(i, { ...item, left })}
+                    />
+                  </div>
+                  <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                    <ComparisonForm
+                      label="比较"
+                      comparison={item.comparison}
+                      formulas={formulas}
+                      ranked={ranked}
+                      scored={scored}
+                      onChange={(comparison) => putItem(i, { ...item, comparison })}
+                    />
+                  </div>
+                </div>
               )}
             </Item>
           );
         })}
       </div>
-      <AddButton
-        onClick={() => {
-          setOpen(c.conditions.length);
-          onChange({
-            ...c,
-            conditions: [...c.conditions, emptyCondition()],
-          });
-        }}
-      >
-        添加条件
-      </AddButton>
+      <div className="grid grid-cols-2 gap-2">
+        <AddButton onClick={addCondition}>添加条件</AddButton>
+        <AddButton onClick={addSubGroup}>添加条件组</AddButton>
+      </div>
     </>
+  );
+
+  if (depth === 0) {
+    return body;
+  }
+
+  return (
+    <section
+      aria-label={`条件组 ${pathLabel}`}
+      className="flex flex-col gap-2 rounded-lg border border-border border-l-2 border-l-primary/50 bg-inset/40 p-2.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-semibold text-foreground">条件组 {pathLabel}</span>
+          <Badge className="font-mono text-2xs">
+            {group.items.length} 项
+          </Badge>
+        </div>
+        {onRemove && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 text-faint hover:text-destructive"
+            aria-label="删除条件组"
+            onClick={onRemove}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        )}
+      </div>
+      <Field label="组内逻辑">{combineControl}</Field>
+      {body}
+    </section>
+  );
+}
+
+function RouteForm({
+  c,
+  onChange,
+  formulas,
+  incomputableConnected = false,
+  routeContext,
+}: {
+  c: Of<"route">;
+  onChange: (c: NodeConfig) => void;
+  formulas: Definition[];
+  incomputableConnected?: boolean;
+  routeContext?: RouteEditorContext;
+}) {
+  const [activePortId, setActivePortId] = useState<string>(
+    () => routeContext?.focusedPortId ?? c.rules[0]?.port_id ?? "",
+  );
+  const [inlineRename, setInlineRename] = useState<{ portId: string; draft: string; error?: string } | null>(null);
+  const draggingIdxRef = useRef<number | null>(null);
+  const [dropIdx, setDropIdx] = useState<number | null>(null);
+  const ruleRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const specialOtherRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!routeContext?.focusedPortId) return;
+    setActivePortId(routeContext.focusedPortId);
+    if (routeContext.focusedPortId === ROUTE_OTHER_PORT_ID) {
+      specialOtherRef.current?.scrollIntoView?.({ block: "nearest" });
+    } else {
+      ruleRefs.current.get(routeContext.focusedPortId)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [routeContext?.focusedPortId]);
+
+  const resolvedIdx = c.rules.findIndex((r) => r.port_id === activePortId);
+  const activeIdx = resolvedIdx >= 0 ? resolvedIdx : 0;
+  const activeRule = c.rules[activeIdx];
+  const outgoingCounts = routeContext?.outgoingCountByPort;
+  const otherCount = outgoingCounts?.get(ROUTE_OTHER_PORT_ID) ?? 0;
+  const diagnosticsByPort = useMemo(() => {
+    const map = new Map<string, RouteRuleDiagnostic[]>();
+    for (const d of diagnoseRouteRules(c.rules)) {
+      const list = map.get(d.port_id);
+      if (list) list.push(d);
+      else map.set(d.port_id, [d]);
+    }
+    return map;
+  }, [c.rules]);
+  const diagnosticBadgeLabel = (kind: RouteRuleDiagnostic["kind"]) =>
+    kind === "duplicate" ? "重复" : kind === "contradiction" ? "区间矛盾" : "被遮蔽";
+
+  const focusPort = (portId: string) => {
+    setActivePortId(portId);
+    routeContext?.onFocusPort?.(portId);
+  };
+
+  const updateRule = (idx: number, next: RouteRuleCfg, autoRefreshName = false) => {
+    let nextRules = c.rules.map((r, i) => (i === idx ? next : r));
+    if (autoRefreshName) {
+      nextRules = syncRuleAutoName(nextRules, idx, formulas);
+    }
+    onChange({
+      ...c,
+      rules: nextRules,
+    });
+  };
+
+  const handleAddRule = () => {
+    const { config: next, portId } = addRouteRule(c, formulas);
+    onChange(next);
+    focusPort(portId);
+  };
+
+  const handleDuplicateRule = (idx: number) => {
+    const { config: next, portId } = duplicateRouteRule(c, idx);
+    onChange(next);
+    focusPort(portId);
+  };
+
+  const handleReorder = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    onChange(reorderRouteRules(c, fromIndex, toIndex));
+  };
+
+  const handleDeleteRule = (portId: string) => {
+    if (c.rules.length <= 1) return;
+    if (routeContext?.onDeleteRule) {
+      routeContext.onDeleteRule(portId);
+      return;
+    }
+    const nextRules = c.rules.filter((r) => r.port_id !== portId);
+    onChange({ ...c, rules: nextRules });
+    if (activePortId === portId && nextRules[0]) {
+      focusPort(nextRules[0].port_id);
+    }
+  };
+
+  const commitInlineRename = (portId: string, draft: string) => {
+    const res = renameRouteRule(c, portId, draft);
+    if (!res.ok) {
+      setInlineRename({ portId, draft, error: res.error });
+      return;
+    }
+    setInlineRename(null);
+    onChange(res.config);
+  };
+
+  if (!activeRule) {
+    return <Empty>尚无分流规则</Empty>;
+  }
+
+  const ranked = routeContext?.ranked ?? true;
+  const scored = routeContext?.scored ?? true;
+  const missingByRule = new Map(
+    c.rules.map((r) => [r.port_id, unavailableScalarsInCondition(r.condition, ranked, scored)] as const),
+  );
+  const affectedRules = c.rules
+    .map((r) => ({ rule: r, missing: missingByRule.get(r.port_id) ?? [] }))
+    .filter((entry) => entry.missing.length > 0);
+  const activeNameError = validateRuleName(activeRule.name, c.rules, activeRule.port_id);
+  return (
+    <>
+      {affectedRules.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/[.07] px-3 py-2 text-2xs text-fail-fg"
+        >
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          <div className="min-w-0 leading-relaxed">
+            上游路径未提供所需排序依据，请改选操作数或先接入对应排序节点：
+            {affectedRules
+              .map(({ rule, missing }) => `「${rule.name}」（缺少${unavailableScalarsLabel(missing)}）`)
+              .join("；")}
+          </div>
+        </div>
+      )}
+      <Section
+        title="分流规则"
+        aside={`${c.rules.length} 路 · 首命中`}
+      >
+        <p className="text-2xs leading-relaxed text-muted-foreground">
+          按从上到下优先级逐项判断，首个满足即确定归属；拖动或上下键调整顺序，原连线随出口保留。
+        </p>
+        <div className="flex flex-col gap-1.5">
+          {c.rules.map((rule, idx) => {
+            const isFocused =
+              activePortId === rule.port_id || (resolvedIdx < 0 && idx === 0 && activePortId !== ROUTE_OTHER_PORT_ID);
+            const connCount = outgoingCounts?.get(rule.port_id) ?? 0;
+            const summaryText = ruleSummary(rule, formulas);
+            const isRenaming = inlineRename?.portId === rule.port_id;
+            const ruleWarnings = diagnosticsByPort.get(rule.port_id) ?? [];
+            const missingScalars = missingByRule.get(rule.port_id) ?? [];
+            return (
+              <div
+                key={rule.port_id}
+                ref={(el) => {
+                  if (el) ruleRefs.current.set(rule.port_id, el);
+                  else ruleRefs.current.delete(rule.port_id);
+                }}
+                data-panel-rule={rule.port_id}
+                data-rule-focused={isFocused ? "true" : "false"}
+                onDragOver={(e) => {
+                  if (draggingIdxRef.current === null) return;
+                  e.preventDefault();
+                  if (dropIdx !== idx) setDropIdx(idx);
+                }}
+                onDrop={(e) => {
+                  if (draggingIdxRef.current === null) return;
+                  e.preventDefault();
+                  const from = draggingIdxRef.current;
+                  draggingIdxRef.current = null;
+                  setDropIdx(null);
+                  handleReorder(from, idx);
+                }}
+                className={cn(
+                  "rounded-lg border bg-card transition-colors",
+                  missingScalars.length > 0
+                    ? "border-destructive/60 ring-1 ring-destructive/15"
+                    : isFocused
+                      ? "border-primary/65 ring-1 ring-primary/20"
+                      : "border-border-soft hover:border-border",
+                  dropIdx === idx && "border-t-2 border-t-primary",
+                )}
+              >
+                <div className="flex items-center gap-1.5 px-2 py-1.5">
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    draggable
+                    aria-label={`拖动调整规则「${rule.name}」顺序`}
+                    title="拖动调整优先级"
+                    onDragStart={(e) => {
+                      draggingIdxRef.current = idx;
+                      e.dataTransfer?.setData("text/plain", rule.port_id);
+                    }}
+                    onDragEnd={() => {
+                      draggingIdxRef.current = null;
+                      setDropIdx(null);
+                    }}
+                    className="grid size-5 flex-none cursor-grab place-items-center rounded text-faint hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                  >
+                    <GripVertical className="size-3.5" />
+                  </span>
+                  <span className="inline-flex size-4 flex-none items-center justify-center rounded bg-muted font-mono text-[10px] font-semibold text-muted-foreground tabular-nums">
+                    {idx + 1}
+                  </span>
+                  {isRenaming ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      aria-label={`重命名规则 ${rule.name}`}
+                      value={inlineRename.draft}
+                      onChange={(e) =>
+                        setInlineRename({ portId: rule.port_id, draft: e.target.value })
+                      }
+                      onBlur={() => commitInlineRename(rule.port_id, inlineRename.draft)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitInlineRename(rule.port_id, inlineRename.draft);
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setInlineRename(null);
+                        }
+                      }}
+                      className="h-6 min-w-0 flex-1 rounded border border-primary bg-background px-1.5 text-xs font-medium text-foreground outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => focusPort(rule.port_id)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setInlineRename({ portId: rule.port_id, draft: rule.name });
+                      }}
+                      title={`${rule.name}（双击自定义名称）`}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <span className="block truncate text-xs font-medium text-foreground">
+                        {rule.name}
+                      </span>
+                      <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
+                        {summaryText}
+                      </span>
+                    </button>
+                  )}
+                  {missingScalars.length > 0 && (
+                    <Badge tone="fail" className="h-4 flex-none px-1 text-[10px]">
+                      缺少{unavailableScalarsLabel(missingScalars)}
+                    </Badge>
+                  )}
+                  {ruleWarnings.length > 0 && (
+                    <Badge tone="warn" className="h-4 flex-none px-1 text-[10px]">
+                      {diagnosticBadgeLabel(ruleWarnings[0]!.kind)}
+                    </Badge>
+                  )}
+                  {connCount > 0 && (
+                    <Badge className="h-4 flex-none px-1 text-[10px]">已连 {connCount}</Badge>
+                  )}
+                  <div className="flex flex-none items-center gap-0.5">
+                    {c.rules.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`上移规则 ${rule.name}`}
+                          disabled={idx === 0}
+                          onClick={() => handleReorder(idx, idx - 1)}
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                        >
+                          <ArrowUp className="size-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`下移规则 ${rule.name}`}
+                          disabled={idx === c.rules.length - 1}
+                          onClick={() => handleReorder(idx, idx + 1)}
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                        >
+                          <ArrowDown className="size-3" />
+                        </button>
+                      </>
+                    )}
+                    <Tip content="复制规则与参数到下一行（不复制连线）">
+                      <button
+                        type="button"
+                        aria-label={`复制规则 ${rule.name}`}
+                        onClick={() => handleDuplicateRule(idx)}
+                        className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+                      >
+                        <Copy className="size-3" />
+                      </button>
+                    </Tip>
+                    <Tip content={c.rules.length <= 1 ? "至少保留一条普通规则" : "删除规则"}>
+                      <button
+                        type="button"
+                        aria-label={`删除规则 ${rule.name}`}
+                        disabled={c.rules.length <= 1}
+                        onClick={() => handleDeleteRule(rule.port_id)}
+                        className="grid size-6 place-items-center rounded text-faint hover:bg-destructive/10 hover:text-fail-fg disabled:pointer-events-none disabled:opacity-30"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    </Tip>
+                  </div>
+                </div>
+                {isRenaming && inlineRename.error && (
+                  <p className="border-t border-destructive/20 bg-destructive/[.05] px-2.5 py-1 text-2xs text-fail-fg">
+                    {inlineRename.error}
+                  </p>
+                )}
+                {ruleWarnings.length > 0 && (
+                  <div className="space-y-1 border-t border-warn/25 bg-warn/8 px-2.5 py-1.5">
+                    {ruleWarnings.map((d, wi) => (
+                      <p
+                        key={`${d.kind}-${wi}`}
+                        role="status"
+                        data-rule-warning={d.kind}
+                        className="flex items-start gap-1.5 text-2xs leading-snug text-warn-fg"
+                      >
+                        <AlertTriangle aria-hidden className="mt-0.5 size-3 flex-none" />
+                        <span>{d.message}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={handleAddRule}
+          className="h-7 w-full rounded-lg border border-dashed border-input bg-card text-2xs hover:border-foreground/35"
+        >
+          <Plus className="size-3.5" />
+          添加分流规则
+        </Button>
+      </Section>
+
+      <Section title={`规则 ${activeIdx + 1} 配置`} aside={activeRule.port_id}>
+        <Field
+          label="出口名称"
+          aside={
+            activeRule.custom_name ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextRules = syncRuleAutoName(
+                    c.rules.map((r, i) => (i === activeIdx ? { ...r, custom_name: false } : r)),
+                    activeIdx,
+                    formulas,
+                  );
+                  onChange({ ...c, rules: nextRules });
+                }}
+                className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
+              >
+                <RotateCcw className="size-3" />
+                恢复自动命名
+              </button>
+            ) : (
+              <span className="text-2xs text-faint">随条件自动更新</span>
+            )
+          }
+          hint="自定义名称后不随条件修改重写；同一节点内名称须唯一"
+        >
+          <Input
+            aria-label="规则名称"
+            value={activeRule.name}
+            onChange={(e) =>
+              updateRule(activeIdx, { ...activeRule, name: e.target.value, custom_name: true })
+            }
+          />
+          {activeNameError && (
+            <p className="text-2xs text-fail-fg">{activeNameError}</p>
+          )}
+        </Field>
+      </Section>
+      <ConditionGroupEditor
+        key={activeRule.port_id}
+        group={activeRule.condition}
+        onChange={(condition) => updateRule(activeIdx, { ...activeRule, condition }, true)}
+        formulas={formulas}
+        ranked={routeContext?.ranked ?? true}
+        scored={routeContext?.scored ?? true}
+      />
+      <div
+        ref={specialOtherRef}
+        data-panel-special-port={ROUTE_OTHER_PORT_ID}
+        className={cn(
+          "rounded-xl transition-shadow",
+          activePortId === ROUTE_OTHER_PORT_ID && "ring-1 ring-primary/40",
+        )}
+      >
+        <Section
+          title="固定兜底出口"
+          aside={otherCount > 0 ? `其他 · 已连 ${otherCount}` : "其他 · 不可删除"}
+        >
+          <p className="text-2xs text-muted-foreground">
+            全部普通规则明确不满足的成员进入「其他」出口；命中未连接出口仍停止匹配，缺值或不可计算成员单独记录原因，不进入交易路径。
+          </p>
+          <Check
+            label="在画布显示「其他」出口"
+            checked={c.show_other !== false}
+            disabled={otherCount > 0}
+            onChange={(checked) => onChange({ ...c, show_other: checked })}
+          />
+          <p className="text-2xs text-faint">
+            {otherCount > 0
+              ? "该出口已连接下游节点，不可隐藏"
+              : "隐藏仅简化画布展示，不改变分流归属"}
+          </p>
+        </Section>
+      </div>
+      <div
+        data-panel-special-port={ROUTE_INCOMPUTABLE_PORT_ID}
+        className={cn(
+          "rounded-xl transition-shadow",
+          activePortId === ROUTE_INCOMPUTABLE_PORT_ID && "ring-1 ring-primary/40",
+        )}
+      >
+        <Section
+          title="不可计算出口"
+          aside={incomputableConnected ? "不可计算 · 已连接" : "不可计算 · 可选展开"}
+        >
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/60 px-2.5 py-2">
+            <div className="min-w-0">
+              <span className="block text-xs font-medium text-foreground">展开「不可计算」出口</span>
+              <span className="block text-2xs text-muted-foreground">
+                {incomputableConnected
+                  ? "已连接下游，断开连线后才可隐藏；须经独立非纯常量替代判断得出明确结果才可恢复交易资格。"
+                  : "默认隐藏不改变判断，未连接也可在运行视图查看原因；展开后可接入替代判断。"}
+              </span>
+            </div>
+            <Switch
+              aria-label="展开不可计算出口"
+              checked={Boolean(c.show_incomputable || incomputableConnected)}
+              disabled={incomputableConnected}
+              onCheckedChange={(checked) => {
+                if (!checked && incomputableConnected) return;
+                onChange({ ...c, show_incomputable: checked });
+              }}
+            />
+          </div>
+        </Section>
+      </div>
+    </>
+  );
+}
+
+type OperandChoice = "constant" | "formula" | "rank" | "score";
+
+function operandChoiceOf(op: NumericOperand): OperandChoice {
+  if (op.kind === "scalar") return op.value;
+  return op.kind;
+}
+
+function OperandEditor({
+  label,
+  valueLabel,
+  operand,
+  formulas,
+  ranked,
+  scored,
+  onChange,
+}: {
+  label: string;
+  valueLabel: string;
+  operand: NumericOperand;
+  formulas: Definition[];
+  ranked: boolean;
+  scored: boolean;
+  onChange: (next: NumericOperand) => void;
+}) {
+  const choice = operandChoiceOf(operand);
+  const options: [OperandChoice, string][] = [
+    ["constant", "常量"],
+    ["formula", "公式输出"],
+    ...(ranked || choice === "rank" ? ([["rank", "排序名次"]] as [OperandChoice, string][]) : []),
+    ...(scored || choice === "score" ? ([["score", "排序得分"]] as [OperandChoice, string][]) : []),
+  ];
+  const scalarUnavailable =
+    (choice === "rank" && !ranked) || (choice === "score" && !scored);
+
+  const switchKind = (nextKind: OperandChoice) => {
+    if (nextKind === choice) return;
+    if (nextKind === "constant") {
+      onChange(constantOperand(0));
+    } else if (nextKind === "formula") {
+      onChange(formulaOperand());
+    } else {
+      onChange(scalarOperand(nextKind));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Field label={`${label}类型`}>
+        <Select
+          ariaLabel={`${label}类型`}
+          value={choice}
+          options={options}
+          onChange={switchKind}
+        />
+      </Field>
+      {operand.kind === "constant" && (
+        <Field label={valueLabel}>
+          <NumberInput
+            aria-label={valueLabel}
+            value={operand.value}
+            onChange={(value) => onChange(constantOperand(value))}
+          />
+        </Field>
+      )}
+      {operand.kind === "formula" && (
+        <FormulaPicker
+          ariaPrefix={label}
+          use={operand.use}
+          formulas={formulas}
+          onChange={(use) =>
+            onChange(formulaOperand(use, use.outputs[0] ?? ""))
+          }
+        />
+      )}
+      {scalarUnavailable && (
+        <p className="text-2xs text-fail-fg">
+          上游未提供可用{choice === "rank" ? "排序名次" : "排序得分"}，请改选其他操作数或先接入排序节点。
+        </p>
+      )}
+    </div>
   );
 }
 
 function ComparisonForm({
   comparison,
   label,
+  formulas,
+  ranked,
+  scored,
   onChange,
 }: {
   comparison: Comparison;
   label: string;
+  formulas: Definition[];
+  ranked: boolean;
+  scored: boolean;
   onChange: (value: Comparison) => void;
 }) {
   const between = comparison.operator === "between";
+  const rightLabel = between ? `${label} 下限` : `${label} 右侧`;
+  const rightValueLabel = `${label} ${between ? "下限" : "阈值"}`;
+  const upperOp = comparison.upper ?? comparison.threshold;
   return (
-    <div
-      className={cn(
-        "grid gap-2",
-        between ? "grid-cols-[1.35fr_1fr_1fr]" : "grid-cols-[1.35fr_1fr]",
-      )}
-    >
+    <div className="flex flex-col gap-2.5">
       <Field label="比较符">
         <Select
           ariaLabel={`${label} 比较符`}
@@ -1158,27 +1855,33 @@ function ComparisonForm({
               operator,
               upper:
                 operator === "between"
-                  ? comparison.upper ?? comparison.threshold
+                  ? comparison.upper ?? structuredClone(comparison.threshold)
                   : null,
             })
           }
         />
       </Field>
-      <Field label={between ? "下限" : "阈值"}>
-        <NumberInput
-          aria-label={`${label} ${between ? "下限" : "阈值"}`}
-          value={comparison.threshold}
-          onChange={(threshold) => onChange({ ...comparison, threshold })}
-        />
-      </Field>
+      <OperandEditor
+        label={rightLabel}
+        valueLabel={rightValueLabel}
+        operand={comparison.threshold}
+        formulas={formulas}
+        ranked={ranked}
+        scored={scored}
+        onChange={(threshold) => onChange({ ...comparison, threshold })}
+      />
       {between && (
-        <Field label="上限">
-          <NumberInput
-            aria-label={`${label} 上限`}
-            value={comparison.upper ?? comparison.threshold}
+        <div className="border-t border-border-soft pt-2">
+          <OperandEditor
+            label={`${label} 上限`}
+            valueLabel={`${label} 上限`}
+            operand={upperOp}
+            formulas={formulas}
+            ranked={ranked}
+            scored={scored}
             onChange={(upper) => onChange({ ...comparison, upper })}
           />
-        </Field>
+        </div>
       )}
     </div>
   );
@@ -1546,6 +2249,7 @@ function FormulaPicker({
   onAddOutputs,
   addLabel,
   forFilter = false,
+  ariaPrefix = "",
 }: {
   use: FormulaUse;
   onChange: (u: FormulaUse) => void;
@@ -1553,6 +2257,7 @@ function FormulaPicker({
   forFilter?: boolean;
   onAddOutputs?: (outputs: string[]) => void;
   addLabel?: string;
+  ariaPrefix?: string;
 }) {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
   const filterOnly = def?.outputs.length === 0;
@@ -1560,6 +2265,26 @@ function FormulaPicker({
     (forFilter || f.outputs.length > 0) && (!f.archived || f.formula_id === use.formula_id),
   );
   const [picked, setPicked] = useState<string[]>([]);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const labelWith = (name: string) => (ariaPrefix ? `${ariaPrefix} ${name}` : name);
+
+  useEffect(() => {
+    if (!def || def.parameters.length === 0) {
+      setPresets([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    Promise.resolve(api.presets(def.formula_id, { offset: 0, limit: 100 }, ctrl.signal))
+      .then((res) => {
+        if (!ctrl.signal.aborted && res && Array.isArray(res.items)) {
+          setPresets(res.items);
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setPresets([]);
+      });
+    return () => ctrl.abort();
+  }, [def?.formula_id, def?.parameters.length]);
   const pick = (id: string) => {
     const d = selectable.find((f) => f.formula_id === id);
     if (!d) return;
@@ -1603,7 +2328,7 @@ function FormulaPicker({
           }
         >
           <FormulaCombobox
-            ariaLabel="公式"
+            ariaLabel={labelWith("公式")}
             value={!forFilter && filterOnly ? "" : use.formula_id}
             placeholder="选择公式"
             formulas={selectable}
@@ -1613,7 +2338,7 @@ function FormulaPicker({
         {multiOut && !forFilter && (
           <Field label="输出">
             <Select
-              ariaLabel="输出"
+              ariaLabel={labelWith("输出")}
               value={use.outputs[0] ?? ""}
               placeholder="输出"
               options={(def?.outputs ?? []).map((o) => [
@@ -1693,9 +2418,34 @@ function FormulaPicker({
 
       {def && def.parameters.length > 0 && (
         <div className="rounded-lg border border-border-soft bg-inset/50 p-2.5">
-          <span className="mb-2 block text-2xs font-medium text-muted-foreground">
-            公式参数
-          </span>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-2xs font-medium text-muted-foreground">
+              公式参数
+            </span>
+          </div>
+          {presets.length > 0 && (
+            <div className="mb-2">
+              <Field label="参数预设">
+                <Select
+                  ariaLabel={labelWith("参数预设")}
+                  value=""
+                  placeholder="套用参数预设"
+                  options={presets.map((p) => [p.preset_id, p.name])}
+                  onChange={(presetId) => {
+                    const preset = presets.find((p) => p.preset_id === presetId);
+                    if (!preset) return;
+                    onChange({
+                      ...use,
+                      parameters: {
+                        ...Object.fromEntries(def.parameters.map((p) => [p.name, p.default])),
+                        ...preset.parameters,
+                      },
+                    });
+                  }}
+                />
+              </Field>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             {def.parameters.map((p) => (
               <Field
@@ -1704,7 +2454,7 @@ function FormulaPicker({
                 aside={`${p.minimum}–${p.maximum}`}
               >
                 <NumberInput
-                  aria-label={p.name}
+                  aria-label={labelWith(p.name)}
                   integer={p.kind === "integer"}
                   value={use.parameters[p.name] ?? p.default}
                   onChange={(v) =>

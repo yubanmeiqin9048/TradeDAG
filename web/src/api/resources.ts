@@ -63,7 +63,12 @@ export type GraphNode = S["Node-Output"];
 export type GraphInput = S["Graph-Input"];
 export type SaveGraph = S["SaveGraph"];
 export type NodeResult = S["NodeResult"];
+export type PortResult = S["PortResult"];
+export type ResultStatus = S["ResultStatus"];
 export type Member = S["Member"];
+export type MemberTrace = S["MemberTrace"];
+export type MemberTraceHop = S["MemberTraceHop"];
+export type RouteStopReason = NonNullable<Member["stop_reason"]>;
 export type FormulaSnapshot = S["FormulaSnapshot"];
 export type Evidence = S["OrderEvidence-Output"];
 export type EvidenceInput = S["OrderEvidence-Input"];
@@ -163,7 +168,7 @@ export const api = {
   revision: (wid: string, rid: string, signal?: AbortSignal) =>
     get<Revision>(`/workflows/${seg(wid)}/revisions/${seg(rid)}`, undefined, signal),
   validateGraph: (id: string, graph: GraphInput) =>
-    write<{ valid: boolean }>("POST", `/workflows/${seg(id)}/validate`, graph),
+    write<S["Validation"]>("POST", `/workflows/${seg(id)}/validate`, graph),
   saveRevision: (id: string, body: SaveGraph) =>
     write<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, body),
   revisionImpact: (id: string, body: SaveGraph) =>
@@ -181,7 +186,34 @@ export const api = {
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
-  members: (id: string, kind: "members" | "rejected-members" | "skipped-members", q: Paging, signal?: AbortSignal) =>
+  memberTrace: (runId: string, subject: Member["subject"], signal?: AbortSignal) => {
+    const query =
+      "security" in subject
+        ? { market: subject.security.market, code: subject.security.code, unit_id: subject.unit_id }
+        : { market: subject.market, code: subject.code };
+    return get<MemberTrace>(`/runs/${seg(runId)}/member-trace`, query, signal);
+  },
+  portResult: (runId: string, nodeId: string, portId: string, signal?: AbortSignal) =>
+    get<PortResult>(`/runs/${seg(runId)}/nodes/${seg(nodeId)}/ports/${seg(portId)}`, undefined, signal),
+  portMembers: (
+    runId: string,
+    nodeId: string,
+    portId: string,
+    kind: "members" | "skipped-members",
+    q: Paging,
+    signal?: AbortSignal,
+  ) =>
+    get<Page<Member>>(
+      `/runs/${seg(runId)}/nodes/${seg(nodeId)}/ports/${seg(portId)}/${kind}`,
+      q,
+      signal,
+    ),
+  members: (
+    id: string,
+    kind: "members" | "skipped-members",
+    q: Paging & { port_id?: string },
+    signal?: AbortSignal,
+  ) =>
     get<Page<Member>>(`/results/${seg(id)}/${kind}`, q, signal),
   snapshot: (id: string, signal?: AbortSignal) =>
     get<FormulaSnapshot>(`/snapshots/${seg(id)}`, undefined, signal),

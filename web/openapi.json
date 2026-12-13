@@ -5666,21 +5666,442 @@
         }
       }
     },
-    "/api/workbench/results/{result_id}/rejected-members": {
+    "/api/workbench/runs/{run_id}/member-trace": {
       "get": {
         "tags": [
           "P04"
         ],
-        "summary": "Rejected Members",
-        "operationId": "rejected_members",
+        "summary": "Member Trace",
+        "description": "按原修订与持久化出口结果反查单个成员在该轮次中的实际流转路径、经过连线与逐节点判断树，不触发行情读取或历史重算。",
+        "operationId": "member_trace",
         "parameters": [
           {
-            "name": "result_id",
+            "name": "run_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
-              "title": "Result Id"
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "market",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "SH",
+                "SZ"
+              ],
+              "type": "string",
+              "title": "Market"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberTrace"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Port Result",
+        "operationId": "port_result",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "port_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Port Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Port Members",
+        "operationId": "port_members",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "port_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Port Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Member_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Port Skipped Members",
+        "operationId": "port_skipped_members",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "port_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Port Id"
             }
           },
           {
@@ -5828,6 +6249,22 @@
               "default": 50,
               "title": "Limit"
             }
+          },
+          {
+            "name": "port_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Port Id"
+            }
           }
         ],
         "responses": {
@@ -5951,6 +6388,22 @@
               "minimum": 1,
               "default": 50,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "port_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Port Id"
             }
           }
         ],
@@ -11019,7 +11472,59 @@
         "title": "CashSync",
         "description": "以终端实测总现金同步未分配现金的核对记录；差额不直接认定为手续费、结息或其他单一原因。"
       },
-      "Comparison": {
+      "CompareCondition-Input": {
+        "properties": {
+          "left": {
+            "$ref": "#/components/schemas/NumericOperand-Input",
+            "description": "左侧数值操作数"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/Comparison-Input",
+            "description": "比较运算符与右侧（及闭区间上限）数值操作数"
+          },
+          "kind": {
+            "type": "string",
+            "const": "compare",
+            "title": "Kind",
+            "default": "compare"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left",
+          "comparison"
+        ],
+        "title": "CompareCondition",
+        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。"
+      },
+      "CompareCondition-Output": {
+        "properties": {
+          "left": {
+            "$ref": "#/components/schemas/NumericOperand-Output",
+            "description": "左侧数值操作数"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/Comparison-Output",
+            "description": "比较运算符与右侧（及闭区间上限）数值操作数"
+          },
+          "kind": {
+            "type": "string",
+            "const": "compare",
+            "title": "Kind",
+            "default": "compare"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left",
+          "comparison"
+        ],
+        "title": "CompareCondition",
+        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。"
+      },
+      "Comparison-Input": {
         "properties": {
           "operator": {
             "type": "string",
@@ -11036,21 +11541,19 @@
             "description": "比较运算符"
           },
           "threshold": {
-            "type": "number",
-            "title": "Threshold",
-            "description": "阈值，或闭区间下限；单位与对应输出一致"
+            "$ref": "#/components/schemas/NumericOperand-Input",
+            "description": "右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"
           },
           "upper": {
             "anyOf": [
               {
-                "type": "number"
+                "$ref": "#/components/schemas/NumericOperand-Input"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Upper",
-            "description": "闭区间上限；其他运算符必须为空"
+            "description": "闭区间上限操作数；仅 between 运算符允许非空"
           }
         },
         "additionalProperties": false,
@@ -11060,41 +11563,312 @@
           "threshold"
         ],
         "title": "Comparison",
-        "description": "一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。"
+        "description": "一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。"
       },
-      "Condition-Input": {
-        "oneOf": [
+      "Comparison-Output": {
+        "properties": {
+          "operator": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "gt",
+              "ge",
+              "lt",
+              "le",
+              "between"
+            ],
+            "title": "Operator",
+            "description": "比较运算符"
+          },
+          "threshold": {
+            "$ref": "#/components/schemas/NumericOperand-Output",
+            "description": "右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"
+          },
+          "upper": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumericOperand-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "闭区间上限操作数；仅 between 运算符允许非空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operator",
+          "threshold"
+        ],
+        "title": "Comparison",
+        "description": "一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。"
+      },
+      "ComparisonMeasurement": {
+        "properties": {
+          "left_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Value",
+            "description": "左侧操作数实测值；缺失或未求值时为空"
+          },
+          "right_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right Value",
+            "description": "右侧操作数（或闭区间下限）实测值；缺失或未求值时为空"
+          },
+          "upper_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper Value",
+            "description": "闭区间上限实测值；非 between 或未求值时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ComparisonMeasurement",
+        "description": "单次数值比较在轮次求值时观测到的两侧实测值快照，供历史复盘核对。"
+      },
+      "ConditionEvaluation": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "group",
+              "formula",
+              "compare"
+            ],
+            "title": "Kind",
+            "description": "对应条件节点类型"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConditionStatus",
+            "description": "求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值）"
+          },
+          "combine": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "any"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combine",
+            "description": "条件组或多输出公式的组合方式"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionEvaluation"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated",
+            "default": []
+          },
+          "outputs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ConditionStatus"
+            },
+            "type": "object",
+            "title": "Outputs",
+            "description": "多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本项不可计算的原始原因；仅状态为 not_computable 时记录"
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonMeasurement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "数值比较条件的两侧实测值快照；未求值或非 compare 节点为空"
+          },
+          "output_measurements": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ComparisonMeasurement"
+            },
+            "type": "object",
+            "title": "Output Measurements",
+            "description": "多输出公式各已求值输出的两侧实测值快照；被短路输出不记录"
+          },
+          "output_problems": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "type": "object",
+            "title": "Output Problems",
+            "description": "按输出名保留各不可计算原因，即使其他输出已决定组合结果"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "status"
+        ],
+        "title": "ConditionEvaluation",
+        "description": "单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。"
+      },
+      "ConditionGroup-Input": {
+        "properties": {
+          "combine": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Combine",
+            "description": "组内各项全部满足（且）或任一满足（或）",
+            "default": "all"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionNode-Input"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "按配置顺序排列的条件项或子条件组，至少一项",
+            "default": []
+          },
+          "kind": {
+            "type": "string",
+            "const": "group",
+            "title": "Kind",
+            "default": "group"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ConditionGroup",
+        "description": "可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。"
+      },
+      "ConditionGroup-Output": {
+        "properties": {
+          "combine": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Combine",
+            "description": "组内各项全部满足（且）或任一满足（或）",
+            "default": "all"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionNode-Output"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "按配置顺序排列的条件项或子条件组，至少一项",
+            "default": []
+          },
+          "kind": {
+            "type": "string",
+            "const": "group",
+            "title": "Kind",
+            "default": "group"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ConditionGroup",
+        "description": "可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。"
+      },
+      "ConditionNode-Input": {
+        "anyOf": [
           {
             "$ref": "#/components/schemas/FormulaCondition-Input"
           },
           {
-            "$ref": "#/components/schemas/ScalarCondition"
+            "$ref": "#/components/schemas/CompareCondition-Input"
+          },
+          {
+            "$ref": "#/components/schemas/ConditionGroup-Input"
           }
-        ],
-        "discriminator": {
-          "propertyName": "kind",
-          "mapping": {
-            "formula": "#/components/schemas/FormulaCondition-Input",
-            "scalar": "#/components/schemas/ScalarCondition"
-          }
-        }
+        ]
       },
-      "Condition-Output": {
-        "oneOf": [
+      "ConditionNode-Output": {
+        "anyOf": [
           {
             "$ref": "#/components/schemas/FormulaCondition-Output"
           },
           {
-            "$ref": "#/components/schemas/ScalarCondition"
+            "$ref": "#/components/schemas/CompareCondition-Output"
+          },
+          {
+            "$ref": "#/components/schemas/ConditionGroup-Output"
           }
+        ]
+      },
+      "ConditionStatus": {
+        "type": "string",
+        "enum": [
+          "matched",
+          "not_matched",
+          "not_computable",
+          "not_evaluated"
+        ]
+      },
+      "ConstantOperand": {
+        "properties": {
+          "value": {
+            "type": "number",
+            "title": "Value",
+            "description": "有限常量数值"
+          },
+          "kind": {
+            "type": "string",
+            "const": "constant",
+            "title": "Kind",
+            "default": "constant"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value"
         ],
-        "discriminator": {
-          "propertyName": "kind",
-          "mapping": {
-            "formula": "#/components/schemas/FormulaCondition-Output",
-            "scalar": "#/components/schemas/ScalarCondition"
-          }
-        }
+        "title": "ConstantOperand",
+        "description": "固定数值常量操作数。"
       },
       "DailySchedule": {
         "properties": {
@@ -11177,15 +11951,28 @@
         "properties": {
           "edge_id": {
             "type": "string",
-            "title": "Edge Id"
+            "title": "Edge Id",
+            "description": "连线稳定标识"
           },
           "source_node_id": {
             "type": "string",
-            "title": "Source Node Id"
+            "title": "Source Node Id",
+            "description": "起点节点标识"
+          },
+          "source_port_id": {
+            "type": "string",
+            "title": "Source Port Id",
+            "description": "起点输出端口稳定身份"
           },
           "target_node_id": {
             "type": "string",
-            "title": "Target Node Id"
+            "title": "Target Node Id",
+            "description": "终点节点标识"
+          },
+          "target_port_id": {
+            "type": "string",
+            "title": "Target Port Id",
+            "description": "终点输入端口稳定身份"
           },
           "kind": {
             "type": "string",
@@ -11202,11 +11989,13 @@
         "required": [
           "edge_id",
           "source_node_id",
+          "source_port_id",
           "target_node_id",
+          "target_port_id",
           "kind"
         ],
         "title": "Edge",
-        "description": "有向依赖边，两端均为本图节点标识。"
+        "description": "有向依赖边，两端均明确本图节点与稳定端口身份。"
       },
       "Entry": {
         "properties": {
@@ -11685,72 +12474,6 @@
         "title": "Fill",
         "description": "成交证据的 fill_id 是凭证上的券商成交编号原文，保留前导零。"
       },
-      "FilterNode-Input": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "filter",
-            "title": "Kind"
-          },
-          "conditions": {
-            "items": {
-              "$ref": "#/components/schemas/Condition-Input"
-            },
-            "type": "array",
-            "title": "Conditions"
-          },
-          "combine": {
-            "type": "string",
-            "enum": [
-              "all",
-              "any"
-            ],
-            "title": "Combine"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "conditions",
-          "combine"
-        ],
-        "title": "FilterNode",
-        "description": "筛选保留输入顺序与原排序依据。"
-      },
-      "FilterNode-Output": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "filter",
-            "title": "Kind"
-          },
-          "conditions": {
-            "items": {
-              "$ref": "#/components/schemas/Condition-Output"
-            },
-            "type": "array",
-            "title": "Conditions"
-          },
-          "combine": {
-            "type": "string",
-            "enum": [
-              "all",
-              "any"
-            ],
-            "title": "Combine"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "conditions",
-          "combine"
-        ],
-        "title": "FilterNode",
-        "description": "筛选保留输入顺序与原排序依据。"
-      },
       "FormulaCondition-Input": {
         "properties": {
           "use": {
@@ -11759,7 +12482,7 @@
           },
           "comparisons": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/Comparison"
+              "$ref": "#/components/schemas/Comparison-Input"
             },
             "type": "object",
             "title": "Comparisons",
@@ -11799,7 +12522,7 @@
           },
           "comparisons": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/Comparison"
+              "$ref": "#/components/schemas/Comparison-Output"
             },
             "type": "object",
             "title": "Comparisons",
@@ -11830,6 +12553,60 @@
         ],
         "title": "FormulaCondition",
         "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
+      },
+      "FormulaOperand-Input": {
+        "properties": {
+          "use": {
+            "$ref": "#/components/schemas/FormulaUse-Input",
+            "description": "包含唯一所选输出、参数与输入的公式引用"
+          },
+          "output": {
+            "type": "string",
+            "title": "Output",
+            "description": "所选命名输出名称，必须与 use.outputs 中唯一输出一致"
+          },
+          "kind": {
+            "type": "string",
+            "const": "formula",
+            "title": "Kind",
+            "default": "formula"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "use",
+          "output"
+        ],
+        "title": "FormulaOperand",
+        "description": "单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。"
+      },
+      "FormulaOperand-Output": {
+        "properties": {
+          "use": {
+            "$ref": "#/components/schemas/FormulaUse-Output",
+            "description": "包含唯一所选输出、参数与输入的公式引用"
+          },
+          "output": {
+            "type": "string",
+            "title": "Output",
+            "description": "所选命名输出名称，必须与 use.outputs 中唯一输出一致"
+          },
+          "kind": {
+            "type": "string",
+            "const": "formula",
+            "title": "Kind",
+            "default": "formula"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "use",
+          "output"
+        ],
+        "title": "FormulaOperand",
+        "description": "单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。"
       },
       "FormulaSnapshot": {
         "properties": {
@@ -11986,6 +12763,51 @@
         ],
         "title": "Graph",
         "description": "整图保存的节点与连接。启动和数据连接有各自的目标约束。"
+      },
+      "GraphWarning": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/RouteDiagnosticKind",
+            "description": "诊断类型：duplicate 重复规则、contradiction 简单区间矛盾、shadowed 确定遮蔽"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "面向编排者的中文说明，明确指出受影响规则与原因"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "所属条件分流节点标识"
+          },
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "受影响规则对应的稳定出口身份"
+          },
+          "related_port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Port Id",
+            "description": "引起重复或遮蔽的先前规则出口身份；区间矛盾时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "message",
+          "node_id",
+          "port_id"
+        ],
+        "title": "GraphWarning",
+        "description": "工作流草稿的非阻断诊断警告；不阻止校验通过或保存，用于定位重复规则、简单区间矛盾与确定遮蔽。"
       },
       "InputSpec-Input": {
         "properties": {
@@ -12244,12 +13066,13 @@
             "title": "Outputs",
             "description": "按公式快照身份及输出名称保存数值，不按当前公式重算"
           },
-          "conditions": {
+          "evaluations": {
             "items": {
-              "type": "boolean"
+              "$ref": "#/components/schemas/RuleEvaluation"
             },
             "type": "array",
-            "title": "Conditions"
+            "title": "Evaluations",
+            "description": "条件分流各规则按优先级的三值求值记录；非条件分流节点为空"
           },
           "score": {
             "anyOf": [
@@ -12317,6 +13140,35 @@
             ],
             "title": "Name",
             "description": "证券名称快照；未知时为空"
+          },
+          "trade_restricted": {
+            "type": "boolean",
+            "title": "Trade Restricted",
+            "description": "成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制",
+            "default": false
+          },
+          "matched_port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Port Id",
+            "description": "条件分流为该成员确定的实际去向输出端口身份；非条件分流节点为空"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteStopReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "条件分流停止匹配的原因：matched_rule（命中规则后停止）、fallback_other（全部明确不满足落入其他）、incomputable（某规则不可计算立即停止）；非条件分流节点为空"
           }
         },
         "type": "object",
@@ -12324,14 +13176,240 @@
           "subject",
           "source_ids",
           "outputs",
-          "conditions",
+          "evaluations",
           "score",
           "rank",
           "sort_node_id",
           "shares"
         ],
         "title": "Member",
-        "description": "节点历史成员；保存来源、选定快照输出、条件结果和原名次，不重新抓行情。"
+        "description": "节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。"
+      },
+      "MemberTrace": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "轮次标识"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id",
+            "description": "轮次执行时冻结的原工作流修订标识"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject-Output",
+            "description": "被追溯的证券或持仓主体"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "持久化证券名称快照"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Node Ids",
+            "description": "成员实际经过的节点标识（按轮次拓扑顺序）",
+            "default": []
+          },
+          "edge_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Edge Ids",
+            "description": "成员实际穿过的连线标识",
+            "default": []
+          },
+          "hops": {
+            "items": {
+              "$ref": "#/components/schemas/MemberTraceHop"
+            },
+            "type": "array",
+            "title": "Hops",
+            "description": "成员在各经过节点上的出口去向、实测值与判断树详情",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "revision_id",
+          "subject"
+        ],
+        "title": "MemberTrace",
+        "description": "单个成员在指定轮次中的完整实际路径与各节点判断依据，完全基于原修订与持久化结果回放，不触发行情读取。"
+      },
+      "MemberTraceHop": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "节点标识"
+          },
+          "node_kind": {
+            "type": "string",
+            "title": "Node Kind",
+            "description": "原修订中的节点类型"
+          },
+          "result_id": {
+            "type": "string",
+            "title": "Result Id",
+            "description": "对应节点结果标识"
+          },
+          "result_status": {
+            "$ref": "#/components/schemas/ResultStatus",
+            "description": "对应节点结果的执行状态"
+          },
+          "port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Id",
+            "description": "成员实际离开的输出端口身份；终端节点为空"
+          },
+          "member_kind": {
+            "type": "string",
+            "enum": [
+              "delivered",
+              "skipped"
+            ],
+            "title": "Member Kind",
+            "description": "成员在该节点/出口的持久化类别：delivered（实际交付）或 skipped（本节点不可计算或交易拦截）",
+            "default": "delivered"
+          },
+          "matched_port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Port Id",
+            "description": "条件分流确定的实际去向输出端口身份；非条件分流节点为空"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteStopReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "条件分流停止匹配的原因；非条件分流节点为空"
+          },
+          "evaluations": {
+            "items": {
+              "$ref": "#/components/schemas/RuleEvaluation"
+            },
+            "type": "array",
+            "title": "Evaluations",
+            "description": "条件分流按原修订规则优先级的三值求值记录；非条件分流节点为空",
+            "default": []
+          },
+          "outputs": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Outputs",
+            "description": "该节点持久化的公式快照输出实测值"
+          },
+          "snapshot_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Snapshot Ids",
+            "description": "该节点在该轮次冻结的公式快照标识列表",
+            "default": []
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank",
+            "description": "成员在该节点携带的名次"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score",
+            "description": "成员在该节点携带的评分"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares",
+            "description": "持仓成员在该节点携带的股数"
+          },
+          "trade_restricted": {
+            "type": "boolean",
+            "title": "Trade Restricted",
+            "description": "成员在该节点离开时是否仍受交易资格限制",
+            "default": false
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "成员在该节点不可计算或交易拦截的原始原因"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "node_kind",
+          "result_id",
+          "result_status"
+        ],
+        "title": "MemberTraceHop",
+        "description": "单个成员在指定轮次中经过某一节点时的持久化轨迹与判断快照，不重新抓行情或重算。"
       },
       "MultipleCapabilitySelection": {
         "properties": {
@@ -12449,7 +13527,7 @@
             "$ref": "#/components/schemas/PositionsNode"
           },
           {
-            "$ref": "#/components/schemas/FilterNode-Input"
+            "$ref": "#/components/schemas/RouteNode-Input"
           },
           {
             "$ref": "#/components/schemas/SetNode"
@@ -12480,7 +13558,7 @@
             "$ref": "#/components/schemas/PositionsNode"
           },
           {
-            "$ref": "#/components/schemas/FilterNode-Output"
+            "$ref": "#/components/schemas/RouteNode-Output"
           },
           {
             "$ref": "#/components/schemas/SetNode"
@@ -12514,22 +13592,7 @@
             "title": "Node Id"
           },
           "status": {
-            "type": "string",
-            "enum": [
-              "waiting",
-              "running",
-              "succeeded",
-              "partial",
-              "disabled",
-              "read_failed",
-              "not_computable",
-              "blocked",
-              "timed_out",
-              "expired",
-              "interrupted",
-              "failed"
-            ],
-            "title": "Status"
+            "$ref": "#/components/schemas/ResultStatus"
           },
           "total": {
             "type": "integer",
@@ -12564,16 +13627,17 @@
               }
             ]
           },
-          "rejected_total": {
-            "type": "integer",
-            "title": "Rejected Total",
-            "description": "未通过筛选的成员数，仅供分页核对，不属于输出集合",
-            "default": 0
-          },
           "skipped_total": {
             "type": "integer",
             "title": "Skipped Total",
-            "description": "不可计算的成员数，保留原因，不作为筛选不通过或交易意图",
+            "description": "不可计算的成员数，保留原因，不视为条件不满足或交易意图",
+            "default": 0
+          },
+          "input_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Input Total",
+            "description": "进入本节点的有效成员总数；源节点或持仓节点等于其产出成员总数",
             "default": 0
           },
           "submission_problem": {
@@ -12586,6 +13650,15 @@
               }
             ],
             "description": "计算后交接批次受阻的原因"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/PortResult"
+            },
+            "type": "array",
+            "title": "Ports",
+            "description": "本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列",
+            "default": []
           }
         },
         "type": "object",
@@ -12601,7 +13674,7 @@
           "problem"
         ],
         "title": "NodeResult",
-        "description": "succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。\n成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。"
+        "description": "节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。\nsucceeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。\n输出端口结果由 `(run_id, node_id, port_id)` 唯一定位，成员按出口分页；全部不可计算时不得作为合法空集消费。"
       },
       "NodeType": {
         "properties": {
@@ -12622,6 +13695,14 @@
             "type": "array",
             "title": "Input Types",
             "description": "允许的集合类型"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/PortDescriptor"
+            },
+            "type": "array",
+            "title": "Ports",
+            "description": "节点默认声明的输入与输出端口契约"
           }
         },
         "additionalProperties": false,
@@ -12629,10 +13710,53 @@
         "required": [
           "kind",
           "name",
-          "input_types"
+          "input_types",
+          "ports"
         ],
         "title": "NodeType",
-        "description": "节点目录；具体字段和取值见 Graph 中同 kind 的配置模式。"
+        "description": "节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
+      },
+      "NumericOperand-Input": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ConstantOperand"
+          },
+          {
+            "$ref": "#/components/schemas/FormulaOperand-Input"
+          },
+          {
+            "$ref": "#/components/schemas/ScalarOperand"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "constant": "#/components/schemas/ConstantOperand",
+            "formula": "#/components/schemas/FormulaOperand-Input",
+            "scalar": "#/components/schemas/ScalarOperand"
+          }
+        }
+      },
+      "NumericOperand-Output": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ConstantOperand"
+          },
+          {
+            "$ref": "#/components/schemas/FormulaOperand-Output"
+          },
+          {
+            "$ref": "#/components/schemas/ScalarOperand"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "constant": "#/components/schemas/ConstantOperand",
+            "formula": "#/components/schemas/FormulaOperand-Output",
+            "scalar": "#/components/schemas/ScalarOperand"
+          }
+        }
       },
       "Order": {
         "properties": {
@@ -14104,6 +15228,18 @@
             "title": "Revision Id",
             "description": "读取失败或不存在的工作流修订身份"
           },
+          "port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Id",
+            "description": "发生问题的端口身份"
+          },
           "order": {
             "anyOf": [
               {
@@ -14629,6 +15765,144 @@
         "title": "PluginsOverview",
         "description": "通用插件管理页的完整快照，包含全部插件、能力汇总与全局重启提示。"
       },
+      "PortDataType": {
+        "type": "string",
+        "enum": [
+          "candidate",
+          "position"
+        ]
+      },
+      "PortDescriptor": {
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "节点内稳定的端口身份，不随显示名、位置或优先级变化"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/PortDirection",
+            "description": "端口方向：输入或输出"
+          },
+          "edge_kind": {
+            "type": "string",
+            "enum": [
+              "start",
+              "data"
+            ],
+            "title": "Edge Kind",
+            "description": "端口承载启动连线或数据连线"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "面向用户的端口展示名称，不承担身份"
+          },
+          "data_types": {
+            "items": {
+              "$ref": "#/components/schemas/PortDataType"
+            },
+            "type": "array",
+            "title": "Data Types",
+            "description": "端口允许承载的集合类型；启动端口为空",
+            "default": []
+          },
+          "min_edges": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Min Edges",
+            "description": "合法保存所需的最小连线数",
+            "default": 0
+          },
+          "max_edges": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Edges",
+            "description": "允许连接的最大连线数；为空表示不限"
+          },
+          "dynamic": {
+            "type": "boolean",
+            "title": "Dynamic",
+            "description": "是否为随节点配置动态增删的端口",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "port_id",
+          "direction",
+          "edge_kind",
+          "label"
+        ],
+        "title": "PortDescriptor",
+        "description": "工作流节点输入或输出端口的统一身份契约；固定端口与动态端口共用此声明。\n端口身份由 port_id 唯一确定，不依赖显示名、画布位置或优先级。"
+      },
+      "PortDirection": {
+        "type": "string",
+        "enum": [
+          "in",
+          "out"
+        ]
+      },
+      "PortResult": {
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "title": "Result Id",
+            "description": "所属节点结果标识"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "所属轮次标识"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "所属节点标识"
+          },
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "输出端口稳定身份"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ResultStatus",
+            "description": "本输出端口的发布状态；节点失败时不发布可消费结果"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "本出口交付的有效成员数；正常空输入或零命中为 0"
+          },
+          "skipped_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Skipped Total",
+            "description": "本出口随带保留的不可计算成员数，用于下游三态集合运算，不计入有效成员",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "result_id",
+          "run_id",
+          "node_id",
+          "port_id",
+          "status",
+          "total"
+        ],
+        "title": "PortResult",
+        "description": "单个节点输出端口在指定轮次中的原子交付结果；由 `(run_id, node_id, port_id)` 唯一确定。\n未连接的输出端口同样保留结果记录；正常空输入或零命中交付成功空集，节点失败时不发布可消费结果。"
+      },
       "Position": {
         "properties": {
           "position": {
@@ -15082,6 +16356,18 @@
             ],
             "title": "Revision Id",
             "description": "读取失败或不存在的工作流修订身份"
+          },
+          "port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Id",
+            "description": "发生问题的端口身份"
           }
         },
         "type": "object",
@@ -15332,6 +16618,23 @@
         "title": "Restored",
         "description": "已验证并恢复的隔离副本，不表示已切换运行现场。"
       },
+      "ResultStatus": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "running",
+          "succeeded",
+          "partial",
+          "disabled",
+          "read_failed",
+          "not_computable",
+          "blocked",
+          "timed_out",
+          "expired",
+          "interrupted",
+          "failed"
+        ]
+      },
       "ReturnCash": {
         "properties": {
           "amount": {
@@ -15378,6 +16681,188 @@
         ],
         "title": "Revision",
         "description": "保存后的整图依据；轮次固定此身份。"
+      },
+      "RouteDiagnosticKind": {
+        "type": "string",
+        "enum": [
+          "duplicate",
+          "contradiction",
+          "shadowed"
+        ]
+      },
+      "RouteNode-Input": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "route",
+            "title": "Kind"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RouteRule-Input"
+            },
+            "type": "array",
+            "title": "Rules",
+            "description": "按优先级从高到低排列的普通规则，至少一条"
+          },
+          "show_other": {
+            "type": "boolean",
+            "title": "Show Other",
+            "description": "是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏",
+            "default": true
+          },
+          "show_incomputable": {
+            "type": "boolean",
+            "title": "Show Incomputable",
+            "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "rules"
+        ],
+        "title": "RouteNode",
+        "description": "逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
+      },
+      "RouteNode-Output": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "route",
+            "title": "Kind"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RouteRule-Output"
+            },
+            "type": "array",
+            "title": "Rules",
+            "description": "按优先级从高到低排列的普通规则，至少一条"
+          },
+          "show_other": {
+            "type": "boolean",
+            "title": "Show Other",
+            "description": "是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏",
+            "default": true
+          },
+          "show_incomputable": {
+            "type": "boolean",
+            "title": "Show Incomputable",
+            "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "rules"
+        ],
+        "title": "RouteNode",
+        "description": "逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
+      },
+      "RouteRule-Input": {
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "本规则对应的稳定输出端口身份"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "面向用户的规则展示名称，不承担端口身份"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/ConditionGroup-Input",
+            "description": "本规则的根条件组，支持嵌套全部或任一子条件组"
+          },
+          "custom_name": {
+            "type": "boolean",
+            "title": "Custom Name",
+            "description": "是否为手动自定义名称；为 True 时不随条件变更自动重写",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "port_id",
+          "name",
+          "condition"
+        ],
+        "title": "RouteRule",
+        "description": "条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。"
+      },
+      "RouteRule-Output": {
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "本规则对应的稳定输出端口身份"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "面向用户的规则展示名称，不承担端口身份"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/ConditionGroup-Output",
+            "description": "本规则的根条件组，支持嵌套全部或任一子条件组"
+          },
+          "custom_name": {
+            "type": "boolean",
+            "title": "Custom Name",
+            "description": "是否为手动自定义名称；为 True 时不随条件变更自动重写",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "port_id",
+          "name",
+          "condition"
+        ],
+        "title": "RouteRule",
+        "description": "条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。"
+      },
+      "RouteStopReason": {
+        "type": "string",
+        "enum": [
+          "matched_rule",
+          "fallback_other",
+          "incomputable"
+        ]
+      },
+      "RuleEvaluation": {
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "对应规则的稳定输出端口身份"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConditionStatus",
+            "description": "本规则整体求值状态：matched/not_matched/not_computable/not_evaluated"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/ConditionEvaluation",
+            "description": "本规则根条件组的完整求值树"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "port_id",
+          "status",
+          "condition"
+        ],
+        "title": "RuleEvaluation",
+        "description": "成员在条件分流单条规则上的判断快照，用于结果查询与路径追溯。"
       },
       "Run": {
         "properties": {
@@ -15569,7 +17054,7 @@
         "title": "SavedRevision",
         "description": "保存命令的回执，记录相对预期修订发生变化的入口。"
       },
-      "ScalarCondition": {
+      "ScalarOperand": {
         "properties": {
           "value": {
             "type": "string",
@@ -15579,10 +17064,6 @@
             ],
             "title": "Value",
             "description": "本路径可用的排序得分或名次"
-          },
-          "comparison": {
-            "$ref": "#/components/schemas/Comparison",
-            "description": "对得分或名次的比较规则"
           },
           "kind": {
             "type": "string",
@@ -15594,11 +17075,10 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "value",
-          "comparison"
+          "value"
         ],
-        "title": "ScalarCondition",
-        "description": "对本路径最近一次排序的原分数或原名次作数值判断。"
+        "title": "ScalarOperand",
+        "description": "本路径上游排序生成的原得分或原名次操作数。"
       },
       "ScheduleSkip": {
         "properties": {
@@ -15858,29 +17338,18 @@
               "intersection",
               "difference"
             ],
-            "title": "Operation"
-          },
-          "primary_node_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primary Node Id"
+            "title": "Operation",
+            "description": "并集、交集或差集"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "kind",
-          "operation",
-          "primary_node_id"
+          "operation"
         ],
         "title": "SetNode",
-        "description": "集合运算；差集明确主输入节点。"
+        "description": "集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。"
       },
       "Side": {
         "type": "string",
@@ -16717,6 +18186,15 @@
             "const": true,
             "title": "Valid",
             "description": "整份输入合法，尚未保存或提交"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/GraphWarning"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "非阻断的规则诊断警告（重复规则、简单区间矛盾、同参数同因子确定遮蔽）；不阻止保存",
+            "default": []
           }
         },
         "additionalProperties": false,

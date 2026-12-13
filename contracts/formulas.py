@@ -137,6 +137,14 @@ class Dependencies:
     position_fields: tuple[str, ...]
     minimum_bars: int
     fact_fields: tuple[str, ...] = ()
+    constant_only: Annotated[
+        bool,
+        Field(description="所选输出是否仅依赖常量或参数、不引用任何证券行情、事实、代码或持仓数据"),
+    ] = False
+    constant_outputs: Annotated[
+        tuple[str, ...],
+        Field(description="在所选命名输出中，仅依赖常量或参数的输出名称"),
+    ] = ()
 
 
 class References(Protocol):
@@ -152,7 +160,9 @@ class Formulas(Protocol):
     P03 供整图保存、轮次启动和公式节点调用；不可计算抛定位后的 Rejected。
     """
 
-    def validate_use(self, tx: ReadTx, use: FormulaUse, context: Literal["candidate", "position"]) -> None: ...
+    def validate_use(
+        self, tx: ReadTx, use: FormulaUse, context: Literal["candidate", "position"]
+    ) -> Dependencies | None: ...
     def snapshot(self, tx: WriteTx, run_id: str, use: FormulaUse) -> FormulaSnapshot: ...
     def dependencies(self, definition: Definition, use: FormulaUse) -> Dependencies: ...
     def evaluate(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float]: ...

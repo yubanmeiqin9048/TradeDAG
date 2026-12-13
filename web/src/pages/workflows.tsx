@@ -45,10 +45,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { ApiError } from "@/api/client";
 import {
   api,
+  type Definition,
   type EntryOverview,
   type FormulaSnapshot,
   type GraphNode,
   type Member,
+  type MemberTrace,
+  type MemberTraceHop,
   type NodeResult,
   type NodeType,
   type Page,
@@ -100,12 +103,27 @@ import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
-import { extractRunBranches, reachableNodes, type Comparison, type FormulaUse, type RunBranch } from "@/lib/graph";
+import {
+  ROUTE_INCOMPUTABLE_PORT_ID,
+  extractRunBranches,
+  nodePorts,
+  reachableNodes,
+  type Comparison,
+  type ComparisonMeasurement,
+  type ConditionEvaluation,
+  type FormulaUse,
+  type NumericOperand,
+  type RunBranch,
+} from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
 import {
+  calcPortRatioPercent,
+  formatPortRatio,
+  isNodeFailureStatus,
   pipelineStepLabel,
   pricingText,
   RESULT_STATUS,
+  ROUTE_STOP_REASON,
   RUN_STATUS,
   resultCountText,
   sessionsText,
@@ -114,7 +132,13 @@ import {
 import { cn } from "@/lib/utils";
 
 import { GraphEditor, type LeaveGuard } from "./graph-editor";
-import { Canvas, KindIcon, type Overlay } from "./graph-editor/canvas";
+import {
+  Canvas,
+  KindIcon,
+  type Overlay,
+  type PathHighlight,
+  type PortStatOverlay,
+} from "./graph-editor/canvas";
 
 function scheduleText(schedule: EntryOverview["schedule"]) {
   switch (schedule.mode) {
@@ -1694,19 +1718,47 @@ function formulaLabel(use: FormulaUse, snaps?: FormulaSnapshot[]): string {
   return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
 }
 
-function comparisonLabel(c: Comparison): string {
+function operandLabel(op: NumericOperand, snaps?: FormulaSnapshot[]): string {
+  if (op.kind === "constant") return String(op.value);
+  if (op.kind === "scalar") return op.value === "score" ? "排序得分" : "排序名次";
+  return formulaLabel(op.use, snaps);
+}
+
+function comparisonLabel(c: Comparison, snaps?: FormulaSnapshot[]): string {
   const rhs = c.operator === "between"
-    ? `[${c.threshold}, ${c.upper ?? c.threshold}]`
-    : String(c.threshold);
+    ? `[${operandLabel(c.threshold, snaps)}, ${operandLabel(c.upper ?? c.threshold, snaps)}]`
+    : operandLabel(c.threshold, snaps);
   return `${OP_SIGN[c.operator]} ${rhs}`;
 }
 
+type RouteConditionGroup = Extract<GraphNode["config"], { kind: "route" }>["rules"][number]["condition"];
+type RouteConditionNode = RouteConditionGroup["items"][number];
+type RouteLeafCondition = Exclude<RouteConditionNode, { kind: "group" }>;
+
+function collectLeafConditions(group: RouteConditionGroup): RouteLeafCondition[] {
+  const leaves: RouteLeafCondition[] = [];
+  for (const item of group.items) {
+    if (item.kind === "group") {
+      leaves.push(...collectLeafConditions(item));
+    } else {
+      leaves.push(item);
+    }
+  }
+  return leaves;
+}
+
 function conditionLabel(
-  cond: Extract<GraphNode["config"], { kind: "filter" }>["conditions"][number],
+  cond: RouteConditionNode,
   snaps?: FormulaSnapshot[],
 ): string {
-  if (cond.kind === "scalar") {
-    return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonLabel(cond.comparison)}`;
+  if (cond.kind === "group") {
+    const parts = cond.items.map((item) =>
+      item.kind === "group" ? `(${conditionLabel(item, snaps)})` : conditionLabel(item, snaps),
+    );
+    return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
+  }
+  if (cond.kind === "compare") {
+    return `${operandLabel(cond.left, snaps)} ${comparisonLabel(cond.comparison, snaps)}`;
   }
   const def = snaps?.find(sn => sn.use.formula_id === cond.use.formula_id)?.definition;
   const baseName = def ? (def.name.split(" · ").pop() || def.name) : shortId(cond.use.formula_id, "F-");
@@ -1715,9 +1767,354 @@ function conditionLabel(
   if (cond.use.outputs.length === 0) return `${head} · 条件为真时通过`;
   const multi = (def ? def.outputs.length > 1 : cond.use.outputs.length > 1) || cond.use.outputs.length > 1;
   const rules = cond.use.outputs.map((out) =>
-    `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out])}`,
+    `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out]!, snaps)}`,
   );
   return `${head} ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
+}
+
+function formatMeasurement(m?: ComparisonMeasurement | null): string | null {
+  if (!m) return null;
+  const fmt = (v: number | null | undefined) => (v == null ? "缺失" : num(v));
+  if (m.left_value == null && m.right_value == null && m.upper_value == null) return null;
+  if (m.upper_value != null) {
+    return `${fmt(m.left_value)} vs [${fmt(m.right_value)}, ${fmt(m.upper_value)}]`;
+  }
+  return `${fmt(m.left_value)} vs ${fmt(m.right_value)}`;
+}
+
+function evaluationMeasurementText(ev: ConditionEvaluation): string | null {
+  if (ev.measurement) return formatMeasurement(ev.measurement);
+  const outEntries = Object.entries(ev.output_measurements ?? {});
+  if (outEntries.length > 0) {
+    const parts = outEntries
+      .map(([name, m]) => {
+        const text = formatMeasurement(m);
+        return text ? (outEntries.length > 1 ? `${name}: ${text}` : text) : null;
+      })
+      .filter((x): x is string => x !== null);
+    return parts.length ? parts.join("；") : null;
+  }
+  return null;
+}
+
+const EVAL_STATUS_LABEL = {
+  matched: "满足",
+  not_matched: "不满足",
+  not_computable: "不可计算",
+  not_evaluated: "未求值",
+} as const;
+
+const EVAL_STATUS_TONE: Record<ConditionEvaluation["status"], Tone> = {
+  matched: "ok",
+  not_matched: "fail",
+  not_computable: "warn",
+  not_evaluated: "mute",
+};
+
+function subjectKey(subject: Member["subject"]): string {
+  return "security" in subject
+    ? `${subject.security.market}:${subject.security.code}:${subject.unit_id}`
+    : `${subject.market}:${subject.code}`;
+}
+
+function subjectCodeText(subject: Member["subject"]): string {
+  return "security" in subject
+    ? `${subject.security.market}${subject.security.code}`
+    : `${subject.market}${subject.code}`;
+}
+
+function ConditionEvalTree({
+  node,
+  evalNode,
+  snaps,
+  depth = 0,
+}: {
+  node: RouteConditionNode | RouteConditionGroup;
+  evalNode: ConditionEvaluation | undefined;
+  snaps?: FormulaSnapshot[];
+  depth?: number;
+}) {
+  const status = evalNode?.status ?? "not_evaluated";
+  const statusLabel = EVAL_STATUS_LABEL[status];
+  const statusTone = EVAL_STATUS_TONE[status];
+
+  if (node.kind === "group") {
+    const combineText = node.combine === "all" ? "全部满足" : "任一满足";
+    return (
+      <div className={cn("space-y-1", depth > 0 && "ml-3 border-l border-border-soft pl-2.5")}>
+        <div className="flex items-center gap-1.5 text-[11px]">
+          <span className="font-medium text-muted-foreground">{combineText}</span>
+          <Badge tone={statusTone} className="h-4 px-1.5 text-[10px]">
+            {statusLabel}
+          </Badge>
+          {status === "not_computable" && evalNode?.problem?.message && (
+            <span className="text-[10px] text-warn-fg">{evalNode.problem.message}</span>
+          )}
+        </div>
+        <div className="space-y-1">
+          {node.items.map((child, idx) => (
+            <ConditionEvalTree
+              key={idx}
+              node={child}
+              evalNode={evalNode?.items[idx]}
+              snaps={snaps}
+              depth={depth + 1}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (node.kind === "formula") {
+    const label = conditionLabel(node, snaps);
+    const outNames = node.use.outputs;
+    return (
+      <div
+        className={cn(
+          "rounded-md border border-border-soft bg-card/80 px-2.5 py-1.5 text-[11px]",
+          depth > 0 && "ml-3",
+        )}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium text-foreground">{label}</span>
+          <Badge tone={statusTone} className="h-4 px-1.5 text-[10px]">
+            {statusLabel}
+          </Badge>
+          {status === "not_computable" && evalNode?.problem?.message && (
+            <span className="text-[10px] text-warn-fg">{evalNode.problem.message}</span>
+          )}
+        </div>
+        {status !== "not_evaluated" && outNames.length > 0 && (
+          <div className="mt-1 space-y-0.5 pl-2 text-[10.5px]">
+            {outNames.map((out) => {
+              const outStatus = evalNode?.outputs?.[out] ?? "not_evaluated";
+              const meas =
+                outStatus !== "not_evaluated"
+                  ? formatMeasurement(evalNode?.output_measurements?.[out])
+                  : null;
+              return (
+                <div key={out} className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                  <span className="font-mono">{out}</span>
+                  <Badge tone={EVAL_STATUS_TONE[outStatus]} className="h-4 px-1 text-[9.5px]">
+                    {EVAL_STATUS_LABEL[outStatus]}
+                  </Badge>
+                  {outStatus === "not_computable" && evalNode?.output_problems?.[out]?.message && (
+                    <span className="text-warn-fg">{evalNode.output_problems[out].message}</span>
+                  )}
+                  {meas && <span className="font-mono text-foreground">实测 {meas}</span>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // compare 条件：未求值时绝不展示虚构实测值
+  const label = conditionLabel(node, snaps);
+  const meas = status !== "not_evaluated" ? formatMeasurement(evalNode?.measurement) : null;
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-1.5 rounded-md border border-border-soft bg-card/80 px-2.5 py-1.5 text-[11px]",
+        depth > 0 && "ml-3",
+      )}
+    >
+      <span className="font-medium text-foreground">{label}</span>
+      <Badge tone={statusTone} className="h-4 px-1.5 text-[10px]">
+        {statusLabel}
+      </Badge>
+      {meas && (
+        <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-[10.5px] text-foreground tabular-nums">
+          实测 {meas}
+        </span>
+      )}
+      {status === "not_computable" && evalNode?.problem?.message && (
+        <span className="text-[10.5px] text-warn-fg">{evalNode.problem.message}</span>
+      )}
+    </div>
+  );
+}
+
+function MemberTracePanel({
+  trace,
+  loading,
+  error,
+  nodes,
+  currentNodeId,
+  kindName,
+  catalog,
+  snaps,
+  onClear,
+  onJumpNode,
+}: {
+  trace: MemberTrace | undefined;
+  loading: boolean;
+  error: ApiError | undefined;
+  nodes: GraphNode[];
+  currentNodeId: string;
+  kindName: (k: string) => string;
+  catalog: NodeCatalog;
+  snaps?: FormulaSnapshot[];
+  onClear: () => void;
+  onJumpNode: (resultId: string, portId?: string) => void;
+}) {
+  const nodeById = new Map(nodes.map((n) => [n.node_id, n]));
+  const hopLabel = (hop: MemberTraceHop) => {
+    const node = nodeById.get(hop.node_id);
+    const title = kindName(hop.node_kind);
+    const portText = hop.port_id ? outputPortLabel(node, hop.port_id) : undefined;
+    return portText ? `${title}（${portText}）` : title;
+  };
+  const stopReasonText = (hop: MemberTraceHop, node: GraphNode | undefined) => {
+    if (!hop.stop_reason) return null;
+    if (hop.stop_reason === "matched_rule" && hop.matched_port_id) {
+      return `命中规则「${outputPortLabel(node, hop.matched_port_id)}」：${ROUTE_STOP_REASON.matched_rule}`;
+    }
+    return ROUTE_STOP_REASON[hop.stop_reason];
+  };
+
+  return (
+    <div
+      data-testid="member-trace-panel"
+      className="flex flex-none flex-col gap-2.5 border-t border-border bg-inset/45 px-4 py-3"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-foreground">实际判断路径追溯</span>
+        {trace && (
+          <span className="rounded border border-border-soft bg-card px-1.5 py-0.5 font-mono text-2xs text-foreground">
+            {trace.name ? `${trace.name} · ` : ""}
+            {subjectCodeText(trace.subject)}
+            {"unit_id" in trace.subject ? ` · ${unitLabel(trace.subject.unit_id, catalog)}` : ""}
+          </span>
+        )}
+        <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-2xs" onClick={onClear}>
+          <X className="size-3" />
+          清除高亮
+        </Button>
+      </div>
+      <ErrorBanner error={error} />
+      {loading && !trace && <Skeleton className="h-16 w-full" />}
+      {trace && (
+        <>
+          <div className="flex flex-wrap items-center gap-1 text-2xs">
+            <span className="text-faint">实际路径：</span>
+            {trace.hops.length === 0 ? (
+              <span className="text-muted-foreground">该成员在本轮未留下节点轨迹</span>
+            ) : (
+              trace.hops.map((hop, idx) => (
+                <span key={`${hop.node_id}:${hop.port_id ?? ""}:${idx}`} className="inline-flex items-center gap-1">
+                  {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint" />}
+                  <button
+                    type="button"
+                    onClick={() => onJumpNode(hop.result_id, hop.port_id ?? undefined)}
+                    className={cn(
+                      "rounded-md border px-1.5 py-0.5 font-medium transition-colors",
+                      hop.node_id === currentNodeId
+                        ? "border-primary/50 bg-primary/10 text-foreground"
+                        : "border-border-soft bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {hopLabel(hop)}
+                  </button>
+                </span>
+              ))
+            )}
+          </div>
+          <div className="max-h-72 space-y-2 overflow-auto pr-1">
+            {trace.hops.map((hop, idx) => {
+              const node = nodeById.get(hop.node_id);
+              const routeCfg = node?.config.kind === "route" ? node.config : undefined;
+              const reasonText = stopReasonText(hop, node);
+              const matchedPortText = hop.matched_port_id
+                ? outputPortLabel(node, hop.matched_port_id)
+                : hop.port_id
+                  ? outputPortLabel(node, hop.port_id)
+                  : undefined;
+              return (
+                <div
+                  key={`${hop.node_id}:${hop.port_id ?? ""}:${idx}`}
+                  data-trace-hop={hop.node_id}
+                  className={cn(
+                    "space-y-2 rounded-lg border bg-card p-2.5",
+                    hop.node_id === currentNodeId ? "border-primary/45" : "border-border-soft",
+                  )}
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-semibold text-foreground">{kindName(hop.node_kind)}</span>
+                    {matchedPortText && (
+                      <Badge
+                        tone={
+                          hop.matched_port_id === ROUTE_INCOMPUTABLE_PORT_ID || hop.member_kind === "skipped"
+                            ? "warn"
+                            : "ok"
+                        }
+                      >
+                        {hop.node_kind === "route" ? `命中出口：${matchedPortText}` : `出口：${matchedPortText}`}
+                      </Badge>
+                    )}
+                    {hop.member_kind === "skipped" && (
+                      <Badge tone="warn">不可计算 / 拦截</Badge>
+                    )}
+                    {reasonText && (
+                      <span className="text-2xs text-muted-foreground">停止原因：{reasonText}</span>
+                    )}
+                  </div>
+                  {hop.problem && (
+                    <Banner tone="warn" variant="inline" className="text-2xs">
+                      {hop.problem.message}
+                    </Banner>
+                  )}
+                  {routeCfg && hop.evaluations.length > 0 && (
+                    <div className="space-y-1.5">
+                      {routeCfg.rules.map((rule, rIdx) => {
+                        const ruleEval = hop.evaluations.find((ev) => ev.port_id === rule.port_id);
+                        const rStatus = ruleEval?.status ?? "not_evaluated";
+                        return (
+                          <div
+                            key={rule.port_id}
+                            data-testid={`trace-rule-${rule.port_id}`}
+                            className={cn(
+                              "space-y-1.5 rounded-md border border-border-soft bg-inset/45 p-2",
+                              rStatus === "not_evaluated" && "opacity-75",
+                            )}
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5 text-2xs">
+                              <span className="inline-flex size-4 items-center justify-center rounded bg-muted font-mono text-[10px] font-semibold text-muted-foreground">
+                                {rIdx + 1}
+                              </span>
+                              <span className="font-semibold text-foreground">{rule.name}</span>
+                              <Badge tone={EVAL_STATUS_TONE[rStatus]} className="h-4 px-1.5 text-[10px]">
+                                {EVAL_STATUS_LABEL[rStatus]}
+                              </Badge>
+                            </div>
+                            <ConditionEvalTree
+                              node={rule.condition}
+                              evalNode={ruleEval?.condition}
+                              snaps={snaps}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {!routeCfg && (hop.rank != null || hop.score != null || hop.shares != null) && (
+                    <div className="flex flex-wrap gap-3 font-mono text-2xs text-muted-foreground tabular-nums">
+                      {hop.rank != null && <span>名次 #{hop.rank}</span>}
+                      {hop.score != null && <span>评分 {num(hop.score)}</span>}
+                      {hop.shares != null && <span>股数 {shares(hop.shares)}</span>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function sameUse(a: FormulaUse, b: FormulaUse): boolean {
@@ -1738,29 +2135,15 @@ function sameUse(a: FormulaUse, b: FormulaUse): boolean {
   );
 }
 
-function compareValue(c: Comparison, value: number): boolean {
-  switch (c.operator) {
-    case "eq":
-      return value === c.threshold;
-    case "ne":
-      return value !== c.threshold;
-    case "gt":
-      return value > c.threshold;
-    case "ge":
-      return value >= c.threshold;
-    case "lt":
-      return value < c.threshold;
-    case "le":
-      return value <= c.threshold;
-    case "between":
-      return c.upper != null && value >= c.threshold && value <= c.upper;
-  }
+function evaluationLeaves(item: ConditionEvaluation): ConditionEvaluation[] {
+  return item.kind === "group" ? item.items.flatMap(evaluationLeaves) : [item];
 }
 
 /** 成员展开区顶部的节点配置/选择条件说明条目。 */
 function nodeConfigDetails(
   node: GraphNode | undefined,
   nodes: GraphNode[],
+  edges: readonly { source_node_id: string; target_node_id: string; target_port_id: string; kind: string }[],
   kindName: (k: string) => string,
   catalog: NodeCatalog,
   snaps?: FormulaSnapshot[],
@@ -1779,20 +2162,29 @@ function nodeConfigDetails(
         heading: "持仓范围",
         items: c.unit_ids.map((id) => unitLabel(id, catalog)),
       };
-    case "filter":
+    case "route":
       return {
-        heading: `筛选条件（${c.combine === "all" ? "全部满足" : "任一满足"}）`,
-        items: c.conditions.map(
-          (cond, idx) => `${idx + 1}. ${conditionLabel(cond, snaps)}`,
-        ),
+        heading: "条件分流规则",
+        items: [
+          ...c.rules.map((rule, idx) => `${idx + 1}. ${rule.name}：${conditionLabel(rule.condition, snaps)}`),
+          "兜底：其他（全部规则明确不满足）",
+        ],
       };
     case "set": {
       const items: string[] = [`运算：${SET_LABEL[c.operation]}`];
-      if (c.operation === "difference" && c.primary_node_id) {
-        const primary = nodes.find((x) => x.node_id === c.primary_node_id);
-        items.push(
-          `主输入：${primary ? `${kindName(primary.config.kind)}（${nodeSummary(primary.config, catalog)}）` : shortId(c.primary_node_id, "N-")}`,
-        );
+      if (c.operation === "difference") {
+        const formatUpstream = (nodeId: string) => {
+          const found = nodes.find((x) => x.node_id === nodeId);
+          return found ? `${kindName(found.config.kind)}（${nodeSummary(found.config, catalog)}）` : shortId(nodeId, "N-");
+        };
+        const minuends = edges
+          .filter((e) => e.kind === "data" && e.target_node_id === node.node_id && e.target_port_id === "minuend")
+          .map((e) => formatUpstream(e.source_node_id));
+        const subtrahends = edges
+          .filter((e) => e.kind === "data" && e.target_node_id === node.node_id && e.target_port_id === "subtrahend")
+          .map((e) => formatUpstream(e.source_node_id));
+        if (minuends.length) items.push(`被减数：${minuends.join("、")}`);
+        if (subtrahends.length) items.push(`减数：${subtrahends.join("、")}`);
       }
       return { heading: "集合规则", items };
     }
@@ -2000,7 +2392,7 @@ function RunHistory(props: RunViewProps) {
       </div>
     );
   }
-  return <RunDetail {...props} graph={basis.data.graph} />;
+  return <RunDetail key={props.run.run_id} {...props} graph={basis.data.graph} />;
 }
 
 function BranchSelect({
@@ -2080,8 +2472,61 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
     return { plansByNode, skipsByNode };
   }, [run.run_id, hasTrades, run.status], { topics: ["plans", "runs"] });
   const [selected, setSelected] = useState<string>();
-  const byNode = new Map(results.data?.items.map(r => [r.node_id, r]));
+  // 严格按 run_id 过滤轮次结果，防止入口切换期间旧轮次数据串入新轮次。
+  const byNode = new Map(
+    (results.data?.items ?? []).filter((r) => r.run_id === run.run_id).map((r) => [r.node_id, r]),
+  );
   const list = run.node_ids.flatMap(id => byNode.get(id) ?? []);
+  // 收集本轮所有节点冻结的公式快照，确保画布与条件追溯按历史原快照展示而非当前活公式。
+  const runSnapshotIds = useMemo(
+    () => Array.from(new Set(list.flatMap((r) => r.snapshot_ids ?? []))),
+    [list.map((r) => `${r.result_id}:${(r.snapshot_ids ?? []).join(",")}`).join("|")],
+  );
+  const runSnapshotsPoll = usePoll(
+    async (s) => {
+      if (!runSnapshotIds.length) return [] as FormulaSnapshot[];
+      const settled = await Promise.allSettled(runSnapshotIds.map((id) => api.snapshot(id, s)));
+      return settled
+        .filter((item): item is PromiseFulfilledResult<FormulaSnapshot> => item.status === "fulfilled")
+        .map((item) => item.value);
+    },
+    [runSnapshotIds.join()],
+  );
+  const runSnapshots = runSnapshotsPoll.data ?? [];
+  const runFormulas = useMemo<Definition[]>(() => {
+    const byFormulaId = new Map<string, Definition>();
+    for (const snap of runSnapshots) {
+      if (!byFormulaId.has(snap.definition.formula_id)) {
+        byFormulaId.set(snap.definition.formula_id, snap.definition);
+      }
+    }
+    return [...byFormulaId.values()];
+  }, [runSnapshots]);
+  const [tracedMember, setTracedMember] = useState<{ subject: Member["subject"]; name?: string | null }>();
+  const tracedKey = tracedMember ? subjectKey(tracedMember.subject) : "";
+  const memberTracePoll = usePoll(
+    async (s) => {
+      if (!tracedMember) return null;
+      return api.memberTrace(run.run_id, tracedMember.subject, s);
+    },
+    [run.run_id, tracedKey],
+  );
+  const activeTrace = tracedMember && memberTracePoll.data?.run_id === run.run_id ? memberTracePoll.data : undefined;
+  const pathHighlight = useMemo<PathHighlight | undefined>(() => {
+    if (!activeTrace) return undefined;
+    return {
+      nodeIds: new Set(activeTrace.node_ids),
+      portKeys: new Set(
+        activeTrace.hops
+          .filter((h) => Boolean(h.port_id))
+          .map((h) => `${h.node_id}:${h.port_id}`),
+      ),
+      edgeIds: new Set(activeTrace.edge_ids),
+      label: activeTrace.name
+        ? `${activeTrace.name}（${subjectCodeText(activeTrace.subject)}）`
+        : subjectCodeText(activeTrace.subject),
+    };
+  }, [activeTrace]);
   const branches = useMemo(
     () => extractRunBranches(run.node_ids, nodes, graph.edges),
     [run.node_ids, nodes, graph.edges],
@@ -2103,6 +2548,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
     } else if (r) {
       const [label, tone] = RESULT_STATUS[r.status];
       const known = r.status === "succeeded" || r.status === "partial";
+      const nodeFailed = isNodeFailureStatus(r.status);
       const trade = n.config.kind === "buy" || n.config.kind === "sell";
       const count = known ? resultCountText(n.config.kind, r) : undefined;
       // 常规成功节点仅用圆点 + 计数微标表达，避免满屏绿色“成功”贴纸；异常、等待或买卖意图保留文字说明。
@@ -2111,11 +2557,36 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
         : r.status === "succeeded" && count
           ? undefined
           : label;
+      const incompPort = r.ports.find((p) => p.port_id === ROUTE_INCOMPUTABLE_PORT_ID);
+      const abnormal = nodeFailed || (incompPort ? incompPort.total > 0 : r.skipped_total > 0);
+      let portsOverlay: Record<string, PortStatOverlay> | undefined;
+      if (n.config.kind === "route" && r.ports.length > 0) {
+        portsOverlay = {};
+        for (const p of r.ports) {
+          const portKnown = p.status === "succeeded" || p.status === "partial";
+          const connected = graph.edges.some(
+            (e) => e.kind === "data" && e.source_node_id === id && e.source_port_id === p.port_id,
+          );
+          portsOverlay[p.port_id] = {
+            portId: p.port_id,
+            total: p.total,
+            skippedTotal: p.skipped_total,
+            status: p.status,
+            ratioPercent: calcPortRatioPercent(p.total, r.input_total, portKnown),
+            connected,
+            abnormal: p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0,
+          };
+        }
+      }
       overlay.set(id, {
         label: showLabel,
         tone: trade && r.status === "succeeded" ? "mute" : tone,
         count,
         title: r.problem?.message ?? r.submission_problem?.message,
+        inputTotal: r.input_total,
+        known,
+        abnormal,
+        ports: portsOverlay,
       });
     }
   }
@@ -2130,6 +2601,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
   const [consoleMode, setConsoleMode] = useState<"collapsed" | "compact" | "expanded">("collapsed");
   const resultsOpen = consoleMode !== "collapsed";
   const [drawerResultId, setDrawerResultId] = useState<string>();
+  const [drawerPortId, setDrawerPortId] = useState<string>();
   const resultsRef = useRef<HTMLDivElement>(null);
   const toggle = (rid: string) =>
     setSelected(rid === selected ? undefined : rid);
@@ -2154,10 +2626,11 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
       if (target) {
         setSelected(target.result_id);
         setDrawerResultId(target.result_id);
+        setDrawerPortId(undefined);
       }
     }
   };
-  const openDrawerFor = (rid: string) => {
+  const openDrawerFor = (rid: string, portId?: string) => {
     const target = list.find((r) => r.result_id === rid);
     if (target && branches.length > 1 && !activeBranch?.nodeIds.includes(target.node_id)) {
       const matched = branches.find((b) => b.nodeIds.includes(target.node_id));
@@ -2165,6 +2638,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
     }
     setSelected(rid);
     setDrawerResultId(rid);
+    setDrawerPortId(portId);
   };
   const drawerIndex = branchList.findIndex((r) => r.result_id === drawerResultId);
   const drawerResult = drawerIndex >= 0 ? branchList[drawerIndex] : list.find((r) => r.result_id === drawerResultId);
@@ -2264,13 +2738,55 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
         </p>
       </ContextStrip>
       <section aria-label="轮次原修订画布" className="relative min-h-[240px] flex-1">
-        <Canvas graph={graph} kindName={kindName} selection={current && { node: current.node_id }}
+        <Canvas
+          graph={graph}
+          kindName={kindName}
+          formulas={runFormulas}
+          selection={current ? { node: current.node_id, portId: drawerPortId } : undefined}
           summary={(id) => nodeSummary(nodes.find((n) => n.node_id === id)!.config, catalog)}
-          overlay={overlay} onSelect={(s) => {
+          overlay={overlay}
+          highlight={pathHighlight}
+          onSelect={(s) => {
             const rid = s && "node" in s ? byNode.get(s.node)?.result_id : undefined;
-            if (rid) openDrawerFor(rid);
-            else setSelected(undefined);
-          }} />
+            if (rid) openDrawerFor(rid, s && "node" in s ? s.portId : undefined);
+            else {
+              setSelected(undefined);
+              setDrawerPortId(undefined);
+            }
+          }}
+        />
+        {tracedMember && (
+          <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-primary/40 bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
+            <StatusDot tone="live" />
+            <span className="font-medium text-foreground">
+              实际路径高亮：{pathHighlight?.label ?? subjectCodeText(tracedMember.subject)}
+            </span>
+            {activeTrace && (
+              <span className="font-mono text-muted-foreground tabular-nums">
+                {activeTrace.hops.length} 步
+              </span>
+            )}
+            {!drawerResult && activeTrace?.hops[0] && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-5 px-1.5 text-2xs"
+                onClick={() => openDrawerFor(activeTrace.hops[0]!.result_id, activeTrace.hops[0]!.port_id ?? undefined)}
+              >
+                查看依据
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-5 px-1.5 text-2xs"
+              onClick={() => setTracedMember(undefined)}
+            >
+              <X className="size-3" />
+              清除
+            </Button>
+          </div>
+        )}
       </section>
       <div
         className={cn(
@@ -2481,14 +2997,30 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           {meta.kind
                             ? resultCountText(meta.kind, {
                                 total: r.total,
-                                rejected_total: 0,
                                 skipped_total: 0,
                               })
                             : r.total}
                         </span>
-                        {!!r.rejected_total && (
-                          <span className="rounded-md bg-overlay/[.03] px-1.5 py-0.5 text-2xs text-faint">
-                            未通过 {r.rejected_total}
+                        {r.ports.length > 1 && (
+                          <span className="inline-flex flex-wrap items-center justify-end gap-1">
+                            {r.ports.map((p) => {
+                              const connected = graph.edges.some(
+                                (e) => e.kind === "data" && e.source_node_id === r.node_id && e.source_port_id === p.port_id,
+                              );
+                              const portKnown = p.status === "succeeded" || p.status === "partial";
+                              return (
+                                <span
+                                  key={p.port_id}
+                                  className={cn(
+                                    "rounded-md border border-border-soft bg-inset px-1.5 py-0.5 text-2xs",
+                                    portKnown && p.total === 0 ? "text-faint opacity-70" : "text-muted-foreground",
+                                  )}
+                                >
+                                  {outputPortLabel(meta.node, p.port_id)}
+                                  {!connected ? "（未连接）" : ""} {portKnown ? p.total : "—"}
+                                </span>
+                              );
+                            })}
                           </span>
                         )}
                         {!!r.skipped_total && (
@@ -2570,6 +3102,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         title={kindOf(r.node_id)}
                         node={meta.node}
                         nodes={nodes}
+                        edges={graph.edges}
                         kindName={kindName}
                         catalog={catalog}
                         onOpenDrawer={() => openDrawerFor(r.result_id)}
@@ -2706,29 +3239,59 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                 </SheetDescription>
 
                 <div className="mt-3 flex flex-wrap items-center gap-y-2 rounded-lg border border-border-soft bg-card px-3.5 py-2">
-                  <div className="pr-5">
+                  {drawerMeta.known && (
+                    <div className="pr-5">
+                      <span className="block text-2xs text-faint">输入成员</span>
+                      <b className="font-mono text-sm font-semibold text-foreground tabular-nums">
+                        {drawerResult.input_total}
+                      </b>
+                    </div>
+                  )}
+                  <div className={cn("pr-5", drawerMeta.known && "border-l border-border-soft pl-5")}>
                     <span className="block text-2xs text-faint">输出成员</span>
                     <b className="font-sans text-sm font-semibold text-foreground tabular-nums">
                       {drawerMeta.known
                         ? drawerMeta.kind
                           ? resultCountText(drawerMeta.kind, {
                               total: drawerResult.total,
-                              rejected_total: 0,
                               skipped_total: 0,
                             })
                           : drawerResult.total
                         : "—"}
                     </b>
                   </div>
-                  {(drawerMeta.kind === "filter" || (drawerResult.rejected_total ?? 0) > 0) && (
+                  {drawerResult.ports.length > 1 && (
                     <div className="border-l border-border-soft px-5">
-                      <span className="block text-2xs text-faint">未通过</span>
-                      <b className="font-mono text-sm font-semibold text-muted-foreground tabular-nums">
-                        {drawerResult.rejected_total ?? 0}
-                      </b>
+                      <span className="block text-2xs text-faint">各出口分布</span>
+                      <div className="mt-0.5 flex flex-wrap gap-1.5">
+                        {drawerResult.ports.map((p) => {
+                          const connected = graph.edges.some(
+                            (e) =>
+                              e.kind === "data" &&
+                              e.source_node_id === drawerResult.node_id &&
+                              e.source_port_id === p.port_id,
+                          );
+                          const portKnown = p.status === "succeeded" || p.status === "partial";
+                          const ratio = formatPortRatio(
+                            calcPortRatioPercent(p.total, drawerResult.input_total, portKnown),
+                          );
+                          return (
+                            <span
+                              key={p.port_id}
+                              className={cn(
+                                "rounded-md border border-border-soft bg-inset px-1.5 py-0.5 font-mono text-2xs tabular-nums",
+                                portKnown && p.total === 0 ? "text-faint opacity-70" : "text-foreground",
+                              )}
+                            >
+                              {outputPortLabel(drawerMeta.node, p.port_id)}
+                              {!connected ? "·未连接" : ""} {portKnown ? `${p.total} (${ratio})` : "—"}
+                            </span>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
-                  {(drawerMeta.kind === "filter" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
+                  {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
                     <div className="border-l border-border-soft px-5">
                       <span className="block text-2xs text-faint">不可计算</span>
                       <b className={cn("font-mono text-sm font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
@@ -2814,8 +3377,29 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   title={kindOf(drawerResult.node_id)}
                   node={drawerMeta.node}
                   nodes={nodes}
+                  edges={graph.edges}
                   kindName={kindName}
                   catalog={catalog}
+                  initialPortId={drawerPortId}
+                  runSnapshots={runSnapshots}
+                  selectedSubjectKey={tracedKey || undefined}
+                  onSelectMember={(m) => setTracedMember({ subject: m.subject, name: m.name })}
+                  tracePanel={
+                    tracedMember ? (
+                      <MemberTracePanel
+                        trace={activeTrace}
+                        loading={memberTracePoll.loading}
+                        error={memberTracePoll.error}
+                        nodes={nodes}
+                        currentNodeId={drawerResult.node_id}
+                        kindName={kindName}
+                        catalog={catalog}
+                        snaps={runSnapshots}
+                        onClear={() => setTracedMember(undefined)}
+                        onJumpNode={(rid, pid) => openDrawerFor(rid, pid)}
+                      />
+                    ) : undefined
+                  }
                   inDrawer
                 />
               </SheetBody>
@@ -2827,19 +3411,27 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
   );
 }
 
+/** 按历史原修订节点的端口声明解析出口显示名称，找不到声明时回退为稳定 port_id。 */
+function outputPortLabel(node: GraphNode | undefined, portId: string): string {
+  if (node) {
+    const found = nodePorts(node.config).find((p) => p.direction === "out" && p.port_id === portId);
+    if (found) return found.label;
+  }
+  return portId;
+}
+
 /** 根据成员视图与节点类型，返回切页标签。 */
 function memberTabLabel(
   nodeKind: GraphNode["config"]["kind"] | undefined,
-  tab: "members" | "rejected-members" | "skipped-members",
+  tab: "members" | "skipped-members",
   result: NodeResult,
 ): string {
   if (tab === "skipped-members") return `不可计算 ${result.skipped_total ?? 0}`;
-  if (tab === "rejected-members") return `未通过 ${result.rejected_total ?? 0}`;
   const noun: Record<GraphNode["config"]["kind"], string> = {
     trigger: "入口",
     source: "候选",
     positions: "持仓",
-    filter: "通过",
+    route: "已分流",
     set: "结果",
     sort: "已排序",
     take: "保留",
@@ -2854,8 +3446,14 @@ function Members({
   title,
   node,
   nodes,
+  edges,
   kindName,
   catalog,
+  initialPortId,
+  runSnapshots,
+  selectedSubjectKey,
+  onSelectMember,
+  tracePanel,
   onOpenDrawer,
   inDrawer = false,
 }: {
@@ -2863,21 +3461,65 @@ function Members({
   title: string;
   node: GraphNode | undefined;
   nodes: GraphNode[];
+  edges: readonly { source_node_id: string; source_port_id: string; target_node_id: string; target_port_id: string; kind: string }[];
   kindName: (k: string) => string;
   catalog: NodeCatalog;
+  initialPortId?: string;
+  runSnapshots?: FormulaSnapshot[];
+  selectedSubjectKey?: string;
+  onSelectMember?: (member: Member) => void;
+  tracePanel?: ReactNode;
   onOpenDrawer?: () => void;
   inDrawer?: boolean;
 }) {
-  const [kind, setKind] = useState<"members" | "rejected-members" | "skipped-members">("members");
+  const [kind, setKind] = useState<"members" | "skipped-members">("members");
+  const [activePortId, setActivePortId] = useState<string>(
+    () => initialPortId ?? result.ports[0]?.port_id ?? "",
+  );
+  useEffect(() => {
+    if (initialPortId && result.ports.some((p) => p.port_id === initialPortId)) {
+      setActivePortId(initialPortId);
+      if (initialPortId === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
+      setOffset(0);
+      setSearch("");
+    }
+  }, [initialPortId, result.result_id]);
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
   const limit = 100;
+  const multiPort = result.ports.length > 1;
+  const resolvedPortId =
+    result.ports.find((p) => p.port_id === activePortId)?.port_id ?? result.ports[0]?.port_id ?? "";
+  const activePort = result.ports.find((p) => p.port_id === resolvedPortId);
   const members = usePoll(
-    async s => ({ kind, offset, page: await api.members(result.result_id, kind, { offset, limit }, s) }),
-    [result.result_id, result.status, result.total, result.rejected_total, result.skipped_total, kind, offset],
+    async (s) => {
+      const page =
+        multiPort && resolvedPortId
+          ? await api.portMembers(result.run_id, result.node_id, resolvedPortId, kind, { offset, limit }, s)
+          : await api.members(result.result_id, kind, { offset, limit }, s);
+      return { kind, portId: resolvedPortId, offset, page };
+    },
+    [
+      result.result_id,
+      result.run_id,
+      result.node_id,
+      result.status,
+      result.total,
+      result.skipped_total,
+      multiPort,
+      resolvedPortId,
+      activePort?.status,
+      activePort?.total,
+      activePort?.skipped_total,
+      kind,
+      offset,
+    ],
     { topics: ["runs"] },
   );
-  const page = members.data?.kind === kind && members.data.offset === offset ? members.data.page : undefined;
+  const page =
+    members.data?.kind === kind && members.data.portId === resolvedPortId && members.data.offset === offset
+      ? members.data.page
+      : undefined;
   const rawList = page?.items ?? [];
   const needle = search.trim().toLowerCase();
   const list = needle
@@ -2888,11 +3530,14 @@ function Members({
       })
     : rawList;
   const nodeKind = node?.config.kind;
-  const isFilter = nodeKind === "filter";
+  const isRoute = nodeKind === "route";
   const isSort = nodeKind === "sort";
   const isSet = nodeKind === "set";
   const isTrade = nodeKind === "buy" || nodeKind === "sell";
-  const filterConfig = node?.config.kind === "filter" ? node.config : undefined;
+  const routeConfig = node?.config.kind === "route" ? node.config : undefined;
+  const activeRouteRule =
+    routeConfig?.rules.find((r) => r.port_id === resolvedPortId) ??
+    (routeConfig?.rules.length === 1 ? routeConfig.rules[0] : undefined);
   const sortConfig = node?.config.kind === "sort" ? node.config : undefined;
   // 合并节点自身快照与成员实际携带的快照，确保条件与输出列名都能解析到真实名称。
   const snapshotIds = Array.from(
@@ -2906,6 +3551,12 @@ function Members({
       Promise.all(snapshotIds.map(id => api.snapshot(id, s))),
     [snapshotIds.join()],
   );
+  const resolvedSnaps = useMemo(() => {
+    const byId = new Map<string, FormulaSnapshot>();
+    for (const sn of runSnapshots ?? []) byId.set(sn.snapshot_id, sn);
+    for (const sn of snaps.data ?? []) byId.set(sn.snapshot_id, sn);
+    return [...byId.values()];
+  }, [runSnapshots, snaps.data]);
   const memberSnapshotIds = Array.from(
     new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
   );
@@ -2919,7 +3570,7 @@ function Members({
     return names.map((name) => ({ id, name }));
   });
   const colName = (id: string, output: string) => {
-    const sn = snaps.data?.find((x) => x?.snapshot_id === id);
+    const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     if (!sn) return shortId(id, "#");
     const d = sn.definition;
     const name = d.name.split(" · ").pop() || d.name;
@@ -2928,23 +3579,27 @@ function Members({
     return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
   };
   const isSignalOutput = (id: string, output: string) => {
-    const sn = snaps.data?.find((x) => x?.snapshot_id === id);
+    const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     return sn?.definition.outputs.find((o) => o.name === output)?.kind === "signal";
   };
-  const outputComparison = (id: string, output: string): Comparison | undefined => {
-    if (!filterConfig) return undefined;
-    const sn = snaps.data?.find((x) => x?.snapshot_id === id);
+  const activeLeafConditions = activeRouteRule ? collectLeafConditions(activeRouteRule.condition) : [];
+  const outputComparison = (id: string, output: string) => {
+    if (!activeRouteRule) return undefined;
+    const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
-    for (const cond of filterConfig.conditions) {
-      if (cond.kind === "formula" && sameUse(cond.use, sn.use)) {
-        return cond.comparisons[output];
+    for (const [index, cond] of activeLeafConditions.entries()) {
+      if (cond.kind === "formula" && sameUse(cond.use, sn.use) && cond.comparisons[output]) {
+        return { comparison: cond.comparisons[output], index };
+      }
+      if (cond.kind === "compare" && cond.left.kind === "formula" && cond.left.output === output && sameUse(cond.left.use, sn.use)) {
+        return { comparison: cond.comparison, index };
       }
     }
     return undefined;
   };
   const outputSortMeta = (id: string, output: string): string | undefined => {
     if (!sortConfig) return undefined;
-    const sn = snaps.data?.find((x) => x?.snapshot_id === id);
+    const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
     const term = sortConfig.terms.find(
       (t) => t.use.outputs.includes(output) && sameUse(t.use, sn.use),
@@ -2954,17 +3609,20 @@ function Members({
     return sortConfig.method === "weighted" ? `${dir} 权${term.weight}` : dir;
   };
   const scalarHint = (field: "rank" | "score"): string | undefined => {
-    if (!filterConfig) return undefined;
-    const rules = filterConfig.conditions
-      .filter((c): c is Extract<typeof c, { kind: "scalar" }> => c.kind === "scalar" && c.value === field)
-      .map((c) => comparisonLabel(c.comparison));
+    if (!activeRouteRule) return undefined;
+    const rules = activeLeafConditions
+      .filter(
+        (c): c is Extract<RouteLeafCondition, { kind: "compare" }> =>
+          c.kind === "compare" && c.left.kind === "scalar" && c.left.value === field,
+      )
+      .map((c) => comparisonLabel(c.comparison, resolvedSnaps));
     return rules.length ? rules.join(" · ") : undefined;
   };
   const rankHint = scalarHint("rank");
   const scoreHint = scalarHint("score");
 
   // 按节点类型与本页数据共同决定展示列，既避免无意义空列，又突出当前节点的核心维度。
-  const hasConditions = isFilter ? list.some((m) => m.conditions.length > 0) : false;
+  const hasConditions = isRoute ? list.some((m) => m.evaluations.length > 0) : false;
   const hasRank = list.some((m) => m.rank !== null);
   const hasScore =
     sortConfig?.method === "lexicographic"
@@ -2976,18 +3634,17 @@ function Members({
     list.some((m) => m.source_ids.length > (nodeKind === "source" ? 1 : 0));
   const showSeq = isTrade || nodeKind === "take";
 
-  const conditionTitles = filterConfig
-    ? filterConfig.conditions.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
+  const conditionTitles = activeRouteRule
+    ? activeRouteRule.condition.items.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
     : [];
-  const configDetails = nodeConfigDetails(node, nodes, kindName, catalog, snaps.data);
+  const configDetails = nodeConfigDetails(node, nodes, edges, kindName, catalog, snaps.data);
 
-  // 保留原有的筛选切换栏形式，同时非筛选节点若无未通过/跳过记录则收起无意义的零计数 tab。
-  const tabs: ("members" | "rejected-members" | "skipped-members")[] = [
+  const isIncomputablePort = resolvedPortId === ROUTE_INCOMPUTABLE_PORT_ID;
+  const hasProblem =
+    kind === "skipped-members" || isIncomputablePort || list.some((m) => m.problem != null);
+  const tabs: ("members" | "skipped-members")[] = [
     "members",
-    ...(isFilter || (result.rejected_total ?? 0) > 0 || kind === "rejected-members"
-      ? (["rejected-members"] as const)
-      : []),
-    ...(isFilter || isSort || (result.skipped_total ?? 0) > 0 || kind === "skipped-members"
+    ...(!isIncomputablePort && (isRoute || isSort || (result.skipped_total ?? 0) > 0 || kind === "skipped-members")
       ? (["skipped-members"] as const)
       : []),
   ];
@@ -3001,7 +3658,7 @@ function Members({
 
   const showTabs = tabs.length > 1;
   const showSearch = rawList.length > 5;
-  const showToolbar = !inDrawer || showTabs || showSearch;
+  const showToolbar = !inDrawer || multiPort || showTabs || showSearch;
 
   return (
     <div className={cn("bg-card", inDrawer && "flex min-h-0 flex-1 flex-col")}>
@@ -3014,11 +3671,57 @@ function Members({
           )}
         >
           {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
+          {multiPort && (
+            <Tabs
+              value={resolvedPortId}
+              onValueChange={(next) => {
+                setActivePortId(next);
+                if (next === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
+                setOffset(0);
+                setSearch("");
+              }}
+            >
+              <TabsList aria-label="输出端口">
+                {result.ports.map((p) => {
+                  const connected = edges.some(
+                    (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
+                  );
+                  const portKnown = p.status === "succeeded" || p.status === "partial";
+                  const ratio = formatPortRatio(calcPortRatioPercent(p.total, result.input_total, portKnown));
+                  return (
+                    <TabsTrigger
+                      key={p.port_id}
+                      value={p.port_id}
+                      className={cn(
+                        "h-6 gap-1 py-0",
+                        portKnown && p.total === 0 && "opacity-65",
+                        p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0 && "text-warn-fg",
+                      )}
+                    >
+                      <span>
+                        {outputPortLabel(node, p.port_id)}
+                        {!connected ? "（未连接）" : ""}
+                      </span>{" "}
+                      <span className="font-mono tabular-nums">
+                        {portKnown ? p.total : "—"}
+                      </span>
+                      {portKnown && result.input_total > 0 && (
+                        <>
+                          {" "}
+                          <span className="font-mono text-[10px] text-faint tabular-nums">{ratio}</span>
+                        </>
+                      )}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
+          )}
           {showTabs ? (
             <Tabs
               value={kind}
               onValueChange={(next) => {
-                setKind(next as "members" | "rejected-members" | "skipped-members");
+                setKind(next as "members" | "skipped-members");
                 setOffset(0);
                 setSearch("");
               }}
@@ -3106,7 +3809,7 @@ function Members({
                 {hasSources && <th className="!text-left">来源策略</th>}
                 {hasConditions && (
                   <th className="!text-center">
-                    条件（{filterConfig?.combine === "any" ? "任一" : "全部"}）
+                    条件（{activeRouteRule?.condition.combine === "any" ? "任一" : "全部"}）
                   </th>
                 )}
                 {hasRank && (
@@ -3138,9 +3841,9 @@ function Members({
                   </th>
                 )}
                 {outputs.map((o) => {
-                  const cmp = outputComparison(o.id, o.name);
+                  const cmp = outputComparison(o.id, o.name)?.comparison;
                   const sortMeta = outputSortMeta(o.id, o.name);
-                  const hint = cmp ? comparisonLabel(cmp) : sortMeta;
+                  const hint = cmp ? comparisonLabel(cmp, snaps.data) : sortMeta;
                   const label = colName(o.id, o.name);
                   return (
                     <th key={`${o.id}:${o.name}`} className="max-w-56 truncate">
@@ -3158,14 +3861,26 @@ function Members({
                   );
                 })}
                 {hasShares && <th>股数</th>}
-                {kind === "skipped-members" && <th className="!text-left">原因</th>}
+                {hasProblem && <th className="!text-left">原因</th>}
               </tr>
             </thead>
             <tbody>
-              {list.map((m, i) => (
+              {list.map((m, i) => {
+                const mKey = subjectKey(m.subject);
+                const isTraced = selectedSubjectKey === mKey;
+                const ruleEval = m.evaluations.find((evaluation) => evaluation.port_id === activeRouteRule?.port_id);
+                const leaves = ruleEval ? evaluationLeaves(ruleEval.condition) : [];
+                return (
                 <tr
                   key={i}
-                  className="tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-primary/[.04] [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-4 [&>td]:text-right [&:last-child>td]:border-b-0"
+                  data-member-row={mKey}
+                  aria-selected={isTraced || undefined}
+                  onClick={() => onSelectMember?.(m)}
+                  className={cn(
+                    "tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-primary/[.05] [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-4 [&>td]:text-right [&:last-child>td]:border-b-0",
+                    onSelectMember && "cursor-pointer",
+                    isTraced && "bg-primary/[.09]",
+                  )}
                 >
                   {showSeq && (
                     <td className="!text-left font-mono">
@@ -3184,41 +3899,66 @@ function Members({
                   )}
                   {hasConditions && (
                     <td className="!text-center">
-                      {m.conditions.length ? (
-                        <Tip
-                          content={
-                            <div className="space-y-0.5 whitespace-pre-line">
-                              {m.conditions
-                                .map(
-                                  (p, idx) =>
-                                    `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${p ? "通过" : "未通过"}`,
-                                )
-                                .join("\n")}
-                            </div>
-                          }
-                        >
-                          <span className="inline-flex items-center justify-center gap-1">
-                            {m.conditions.map((p, idx) => (
-                              <span
-                                key={idx}
-                                aria-label={p ? "通过" : "未通过"}
-                                className={cn(
-                                  "inline-grid size-5 place-items-center rounded-md border",
-                                  p
-                                    ? "border-border-soft bg-inset text-body"
-                                    : "border-destructive/25 bg-destructive/8 text-fail-fg",
-                                )}
-                              >
-                                {p ? (
-                                  <Check aria-hidden className="size-3" strokeWidth={2.25} />
-                                ) : (
-                                  <X aria-hidden className="size-3" strokeWidth={2.25} />
-                                )}
+                      {m.evaluations.length ? (() => {
+                        const activeEval =
+                          (activeRouteRule
+                            ? m.evaluations.find((ev) => ev.port_id === activeRouteRule.port_id)
+                            : undefined) ?? m.evaluations[0]!;
+                        const items = activeEval.condition.items;
+                        const inlineMeasurements = items
+                          .map((item) => evaluationMeasurementText(item))
+                          .filter((x): x is string => x !== null);
+                        return (
+                          <Tip
+                            content={
+                              <div className="space-y-0.5 whitespace-pre-line">
+                                {items
+                                  .map((item, idx) => {
+                                    const meas = evaluationMeasurementText(item);
+                                    return `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${EVAL_STATUS_LABEL[item.status]}${meas ? `（实测 ${meas}）` : ""}`;
+                                  })
+                                  .join("\n")}
+                              </div>
+                            }
+                          >
+                            <span className="inline-flex flex-col items-center justify-center gap-0.5">
+                              <span className="inline-flex items-center justify-center gap-1">
+                                {items.map((item, idx) => (
+                                  <span
+                                    key={idx}
+                                    aria-label={EVAL_STATUS_LABEL[item.status]}
+                                    className={cn(
+                                      "inline-grid size-5 place-items-center rounded-md border text-[10px] font-medium",
+                                      item.status === "matched"
+                                        ? "border-border-soft bg-inset text-body"
+                                        : item.status === "not_matched"
+                                          ? "border-destructive/25 bg-destructive/8 text-fail-fg"
+                                          : item.status === "not_computable"
+                                            ? "border-warn-border bg-warn-bg text-warn-fg"
+                                            : "border-border-soft bg-inset/40 text-faint",
+                                    )}
+                                  >
+                                    {item.status === "matched" ? (
+                                      <Check aria-hidden className="size-3" strokeWidth={2.25} />
+                                    ) : item.status === "not_matched" ? (
+                                      <X aria-hidden className="size-3" strokeWidth={2.25} />
+                                    ) : item.status === "not_computable" ? (
+                                      <AlertTriangle aria-hidden className="size-3" strokeWidth={2.25} />
+                                    ) : (
+                                      <span aria-hidden>—</span>
+                                    )}
+                                  </span>
+                                ))}
                               </span>
-                            ))}
-                          </span>
-                        </Tip>
-                      ) : (
+                              {inlineMeasurements.length > 0 && (
+                                <span className="font-mono text-2xs text-muted-foreground">
+                                  {inlineMeasurements.join(" · ")}
+                                </span>
+                              )}
+                            </span>
+                          </Tip>
+                        );
+                      })() : (
                         <span className="text-faint">—</span>
                       )}
                     </td>
@@ -3238,16 +3978,17 @@ function Members({
                   {outputs.map((o) => {
                     const v = m.outputs[o.id]?.[o.name];
                     const signal = isSignalOutput(o.id, o.name);
-                    const cmp = outputComparison(o.id, o.name);
-                    const matched =
-                      cmp && typeof v === "number" ? compareValue(cmp, v) : undefined;
+                    const reference = outputComparison(o.id, o.name);
+                    const leaf = reference && leaves[reference.index];
+                    const status = leaf?.kind === "formula" ? leaf.outputs?.[o.name] : leaf?.status;
+                    const matched = status === "matched" ? true : status === "not_matched" ? false : undefined;
                     const isBoolSignal = signal && typeof v === "number";
                     const text = isBoolSignal ? (v !== 0 ? "是" : "否") : num(v);
                     const tip =
                       v == null
                         ? undefined
-                        : cmp && matched !== undefined
-                          ? `${v}（${comparisonLabel(cmp)}：${matched ? "满足" : "不满足"}）`
+                        : reference && status
+                          ? `${v}（${comparisonLabel(reference.comparison, snaps.data)}：${EVAL_STATUS_LABEL[status]}）`
                           : String(v);
                     return (
                       <td
@@ -3261,7 +4002,7 @@ function Members({
                         <Tip content={tip}>
                           {isBoolSignal ? (
                             <Badge
-                              tone={matched === false ? "fail" : v !== 0 ? "ok" : "mute"}
+                              tone={matched === false ? "fail" : reference && !matched ? "mute" : v !== 0 ? "ok" : "mute"}
                               className={cn(
                                 "font-sans",
                                 matched !== false && v === 0 && "border-border-soft/60 bg-transparent font-normal text-faint",
@@ -3281,7 +4022,7 @@ function Members({
                       {m.shares === null ? "—" : shares(m.shares)}
                     </td>
                   )}
-                  {kind === "skipped-members" && (
+                  {hasProblem && (
                     <td className="max-w-72 truncate !text-left text-2xs text-warn-fg">
                       <Tip content={m.problem?.message}>
                         <span>{m.problem?.message ?? "—"}</span>
@@ -3289,7 +4030,8 @@ function Members({
                     </td>
                   )}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -3298,6 +4040,26 @@ function Members({
             <Skeleton className="h-7 w-full" />
             <Skeleton className="h-7 w-full" />
             <Skeleton className="h-7 w-2/3" />
+          </div>
+        ) : list.length === 0 && !members.error && !needle && isNodeFailureStatus(result.status) ? (
+          <div data-state-kind="node_failed" className="p-4">
+            <EmptyState
+              tone="warn"
+              title="节点失败"
+              description={result.problem?.message ?? `节点执行未成功（${RESULT_STATUS[result.status][0]}），未产出可消费成员`}
+            />
+          </div>
+        ) : list.length === 0 && !members.error && !needle && kind === "members" && (result.status === "succeeded" || result.status === "partial") ? (
+          <div data-state-kind="empty_set" className="p-4">
+            <EmptyState
+              tone="mute"
+              title="成功空集"
+              description={
+                result.input_total === 0
+                  ? "本节点输入为空，已成功产出空集合（0 项）"
+                  : `本出口已成功完成，零命中产出空集合（0 / ${result.input_total} · 0%）`
+              }
+            />
           </div>
         ) : (
           <PollStatus
@@ -3308,14 +4070,13 @@ function Members({
                 ? `本页没有匹配「${search.trim()}」的证券`
                 : kind === "skipped-members"
                   ? "没有不可计算成员"
-                  : kind === "rejected-members"
-                    ? "没有未通过成员"
-                    : "没有成员"
+                  : "没有成员"
             }
             count={list.length}
           />
         )}
       </div>
+      {tracePanel}
       {page && page.total > limit && (
         <div className="flex flex-none items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-4 py-2 text-xs">
           <span className="text-2xs text-muted-foreground">第 {offset + 1}–{offset + rawList.length} 项，共 {page.total} 项</span>

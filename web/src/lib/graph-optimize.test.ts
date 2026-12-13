@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {
   blankGraph,
+  constantOperand,
   defaultConfig,
   emptyUse,
   validate,
@@ -21,11 +22,19 @@ const node = (node_id: string, config: NodeConfig, enabled = true): DraftNode =>
   config,
 });
 
-const edge = (a: string, b: string, kind: "start" | "data" = "data"): Edge => ({
+const edge = (
+  a: string,
+  b: string,
+  kind: "start" | "data" = "data",
+  source_port_id = kind === "start" ? "start" : "out",
+  target_port_id = kind === "start" ? "start" : "in",
+): Edge => ({
   kind,
-  edge_id: `${a}>${b}`,
+  edge_id: `${a}:${source_port_id}>${b}:${target_port_id}`,
   source_node_id: a,
+  source_port_id,
   target_node_id: b,
+  target_port_id,
 });
 
 function formulaCond(formulaId: string, output: string, comparison: Comparison, n = 10): FormulaCondition {
@@ -61,26 +70,69 @@ function weightedSortConfig(): NodeConfig {
   };
 }
 
-function excludeBoardFilter(): NodeConfig {
+function routeNode(conditions: FormulaCondition[], combine: "all" | "any" = "all"): NodeConfig {
   return {
-    kind: "filter",
-    combine: "all",
-    conditions: [
-      {
-        kind: "formula",
-        combine: "all",
-        use: { ...emptyUse(), formula_id: "builtin-exclude-board", outputs: [], parameters: { GEM: 1, MAIN: 0, STAR: 1 } },
-        comparisons: {},
-      },
-    ],
+    kind: "route",
+    show_other: true,
+    show_incomputable: false,
+    rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine, items: conditions }, custom_name: false }],
   };
 }
 
+function excludeBoardFilter(): NodeConfig {
+  return routeNode([
+    {
+      kind: "formula",
+      combine: "all",
+      use: { ...emptyUse(), formula_id: "builtin-exclude-board", outputs: [], parameters: { GEM: 1, MAIN: 0, STAR: 1 } },
+      comparisons: {},
+    },
+  ]);
+}
+
 describe("工作流连线优化 optimizeGraphWiring", () => {
+  it("同一输出的更严阈值不能提前跳过中间的行情请求", () => {
+    const threshold = (value: number) => ({ operator: "gt" as const, threshold: constantOperand(value), upper: null });
+    const original = routeNode([
+      formulaCond("signal", "值", threshold(0)),
+      formulaCond("history", "均线", threshold(1)),
+      formulaCond("signal", "值", threshold(5)),
+    ]);
+    const graph: Graph = {
+      ...blankGraph(),
+      nodes: [node("src", defaultConfig("source")), node("route", original)],
+      edges: [edge("src", "route")],
+    };
+    expect(optimizeGraphWiring(graph).graph.nodes.find((item) => item.node_id === "route")?.config).toEqual(original);
+  });
+
+  it("保留短路判断的条件顺序和多输出顺序", () => {
+    const comparison = { operator: "ge" as const, threshold: constantOperand(1), upper: null };
+    const cheap = formulaCond("false", "信号", comparison);
+    const costly = formulaCond("history", "均线", comparison);
+    const multi = (outputs: string[]): FormulaCondition => ({
+      ...cheap,
+      use: { ...cheap.use, formula_id: "multi", outputs },
+      comparisons: { 信号: comparison, 均线: comparison },
+    });
+    const graph: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("src", { kind: "source", plugin_id: "source", strategy_id: "s" }),
+        node("first", routeNode([cheap, costly])),
+        node("second", routeNode([costly, cheap])),
+        node("third", routeNode([multi(["信号", "均线"])])),
+        node("fourth", routeNode([multi(["均线", "信号"])])),
+      ],
+      edges: ["first", "second", "third", "fourth"].map((id) => edge("src", id)),
+    };
+    expect(optimizeGraphWiring(graph).graph.nodes.map((item) => item.config)).toEqual(graph.nodes.map((item) => item.config));
+  });
+
   it("平铺的 5 条双因子阿尔法变体自动压缩为最优 4 筛选树，且保留各自加权排序尾巴与幂等性", () => {
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
-    const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -5, upper: null }, 10);
-    const vol12 = formulaCond("builtin-previous-volume-ratio", "量比", { operator: "ge", threshold: 1.2, upper: null }, 5);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
+    const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-5), upper: null }, 10);
+    const vol12 = formulaCond("builtin-previous-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.2), upper: null }, 5);
 
     const buyCfg = defaultConfig("buy") as Extract<NodeConfig, { kind: "buy" }>;
     buyCfg.unit_id = "u1";
@@ -101,25 +153,25 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
         node("take0", { kind: "take", count: 2 }),
         node("excl0", excludeBoardFilter()),
 
-        node("f1", { kind: "filter", combine: "all", conditions: [chg10] }),
+        node("f1", routeNode([chg10])),
         node("sort1", weightedSortConfig()),
         node("take1", { kind: "take", count: 2 }),
         node("excl1", excludeBoardFilter()),
         node("buy", buyCfg),
 
-        node("f2a", { kind: "filter", combine: "all", conditions: [chg10] }),
-        node("f2b", { kind: "filter", combine: "all", conditions: [vol12] }),
+        node("f2a", routeNode([chg10])),
+        node("f2b", routeNode([vol12])),
         node("sort2", weightedSortConfig()),
         node("take2", { kind: "take", count: 2 }),
         node("excl2", excludeBoardFilter()),
 
-        node("f3", { kind: "filter", combine: "all", conditions: [chg5] }),
+        node("f3", routeNode([chg5])),
         node("sort3", weightedSortConfig()),
         node("take3", { kind: "take", count: 2 }),
         node("excl3", excludeBoardFilter()),
 
-        node("f4a", { kind: "filter", combine: "all", conditions: [chg5] }),
-        node("f4b", { kind: "filter", combine: "all", conditions: [vol12] }),
+        node("f4a", routeNode([chg5])),
+        node("f4b", routeNode([vol12])),
         node("sort4", weightedSortConfig()),
         node("take4", { kind: "take", count: 2 }),
         node("excl4", excludeBoardFilter()),
@@ -132,25 +184,25 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
         edge("take0", "excl0"),
 
         edge("src", "f1"),
-        edge("f1", "sort1"),
+        edge("f1", "sort1", "data", "rule-1", "in"),
         edge("sort1", "take1"),
         edge("take1", "excl1"),
-        edge("excl1", "buy"),
+        edge("excl1", "buy", "data", "rule-1", "in"),
 
         edge("src", "f2a"),
-        edge("f2a", "f2b"),
-        edge("f2b", "sort2"),
+        edge("f2a", "f2b", "data", "rule-1", "in"),
+        edge("f2b", "sort2", "data", "rule-1", "in"),
         edge("sort2", "take2"),
         edge("take2", "excl2"),
 
         edge("src", "f3"),
-        edge("f3", "sort3"),
+        edge("f3", "sort3", "data", "rule-1", "in"),
         edge("sort3", "take3"),
         edge("take3", "excl3"),
 
         edge("src", "f4a"),
-        edge("f4a", "f4b"),
-        edge("f4b", "sort4"),
+        edge("f4a", "f4b", "data", "rule-1", "in"),
+        edge("f4b", "sort4", "data", "rule-1", "in"),
         edge("sort4", "take4"),
         edge("take4", "excl4"),
       ],
@@ -179,19 +231,19 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
   });
 
   it("自动抽取多分支共享筛选条件，并串联同公式区间包含链", () => {
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
-    const turn2 = formulaCond("builtin-turnover", "换手", { operator: "ge", threshold: 2, upper: null }, 5);
-    const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: 1.2, upper: null }, 5);
-    const vol15 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: 1.5, upper: null }, 5);
-    const pe50 = formulaCond("builtin-pe", "市盈率", { operator: "le", threshold: 50, upper: null }, 1);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
+    const turn2 = formulaCond("builtin-turnover", "换手", { operator: "ge", threshold: constantOperand(2), upper: null }, 5);
+    const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.2), upper: null }, 5);
+    const vol15 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.5), upper: null }, 5);
+    const pe50 = formulaCond("builtin-pe", "市盈率", { operator: "le", threshold: constantOperand(50), upper: null }, 1);
 
     const g: Graph = {
       ...blankGraph(),
       nodes: [
         node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
-        node("b1", { kind: "filter", combine: "all", conditions: [chg10, turn2, vol12] }),
-        node("b2", { kind: "filter", combine: "all", conditions: [chg10, turn2, vol15] }),
-        node("b3", { kind: "filter", combine: "all", conditions: [chg10, turn2, pe50] }),
+        node("b1", routeNode([chg10, turn2, vol12])),
+        node("b2", routeNode([chg10, turn2, vol15])),
+        node("b3", routeNode([chg10, turn2, pe50])),
         node("t1", { kind: "take", count: 2 }),
         node("t2", { kind: "take", count: 2 }),
         node("t3", { kind: "take", count: 2 }),
@@ -200,9 +252,9 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
         edge("src", "b1"),
         edge("src", "b2"),
         edge("src", "b3"),
-        edge("b1", "t1"),
-        edge("b2", "t2"),
-        edge("b3", "t3"),
+        edge("b1", "t1", "data", "rule-1", "in"),
+        edge("b2", "t2", "data", "rule-1", "in"),
+        edge("b3", "t3", "data", "rule-1", "in"),
       ],
     };
 
@@ -220,25 +272,25 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
   });
 
   it("消除链内被上游蕴含的冗余筛选节点", () => {
-    const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -5, upper: null }, 10);
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
+    const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-5), upper: null }, 10);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
 
     const g: Graph = {
       ...blankGraph(),
       nodes: [
         node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
-        node("f1", { kind: "filter", combine: "all", conditions: [chg5] }),
-        node("f2", { kind: "filter", combine: "all", conditions: [chg10] }),
+        node("f1", routeNode([chg5])),
+        node("f2", routeNode([chg10])),
         node("take", { kind: "take", count: 2 }),
       ],
-      edges: [edge("src", "f1"), edge("f1", "f2"), edge("f2", "take")],
+      edges: [edge("src", "f1"), edge("f1", "f2", "data", "rule-1", "in"), edge("f2", "take", "data", "rule-1", "in")],
     };
 
     const res = optimizeGraphWiring(g);
     expect(res.changed).toBe(true);
     expect(validate(res.graph)).toEqual([]);
     expect(res.nodesRemoved).toBe(1);
-    expect(res.graph.nodes.filter((n) => n.config.kind === "filter")).toHaveLength(1);
+    expect(res.graph.nodes.filter((n) => n.config.kind === "route")).toHaveLength(1);
   });
 
   it("合并同入口下重复的 来源→排序→截取 前缀，同时保留各自独立的买入终点", () => {
@@ -295,13 +347,13 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
     expect(optimizeGraphWiring(crossEntry).changed).toBe(false);
 
     // 2. 启用与禁用节点不可合并
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
     const disabledMix: Graph = {
       ...blankGraph(),
       nodes: [
         node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
-        node("f_on", { kind: "filter", combine: "all", conditions: [chg10] }, true),
-        node("f_off", { kind: "filter", combine: "all", conditions: [chg10] }, false),
+        node("f_on", routeNode([chg10]), true),
+        node("f_off", routeNode([chg10]), false),
       ],
       edges: [edge("src", "f_on"), edge("src", "f_off")],
     };
@@ -319,32 +371,37 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
     expect(optimizeGraphWiring(cyclic).changed).toBe(false);
   });
 
-  it("合并上游筛选节点时同步维护差集节点的 primary_node_id", () => {
-    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: -10, upper: null }, 10);
-    const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: 1.2, upper: null }, 5);
+  it("合并上游筛选节点时保留差集节点的 minuend 与 subtrahend 端口角色", () => {
+    const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
+    const vol12 = formulaCond("builtin-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.2), upper: null }, 5);
 
     const g: Graph = {
       ...blankGraph(),
       nodes: [
         node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
-        node("f1", { kind: "filter", combine: "all", conditions: [chg10] }),
-        node("f2", { kind: "filter", combine: "all", conditions: [chg10] }),
-        node("f3", { kind: "filter", combine: "all", conditions: [vol12] }),
-        node("diff", { kind: "set", operation: "difference", primary_node_id: "f2" }),
+        node("f1", routeNode([chg10])),
+        node("f2", routeNode([chg10])),
+        node("f3", routeNode([vol12])),
+        node("diff", { kind: "set", operation: "difference" }),
       ],
       edges: [
         edge("src", "f1"),
         edge("src", "f2"),
         edge("src", "f3"),
-        edge("f2", "diff"),
-        edge("f3", "diff"),
+        edge("f2", "diff", "data", "rule-1", "minuend"),
+        edge("f3", "diff", "data", "rule-1", "subtrahend"),
       ],
     };
 
     const res = optimizeGraphWiring(g);
     expect(res.changed).toBe(true);
     expect(validate(res.graph)).toEqual([]);
-    const diffNode = res.graph.nodes.find((n) => n.node_id === "diff")!;
-    expect(diffNode.config.kind === "set" && diffNode.config.primary_node_id).toBe("f1");
+    const diffEdges = res.graph.edges.filter((e) => e.target_node_id === "diff");
+    expect(diffEdges).toContainEqual(
+      expect.objectContaining({ source_node_id: "f1", source_port_id: "rule-1", target_port_id: "minuend" }),
+    );
+    expect(diffEdges).toContainEqual(
+      expect.objectContaining({ source_node_id: "f3", source_port_id: "rule-1", target_port_id: "subtrahend" }),
+    );
   });
 });

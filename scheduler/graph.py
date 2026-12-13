@@ -1,22 +1,43 @@
 """
-校验整图并确定拓扑顺序、对象类型、可用排序依据及配置引用。
+校验整图并确定拓扑顺序、端口能力、对象类型、可用排序依据及配置引用。
 """
 
+import json
 from collections import deque
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, replace
 from math import isfinite
+from types import MappingProxyType
 from typing import Literal, NoReturn
+
+from pydantic_core import to_jsonable_python
 
 from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import FormulaUse
 from contracts.workflows import (
+    ROUTE_INCOMPUTABLE_PORT_ID,
+    ROUTE_OTHER_PORT_ID,
+    ROUTE_RESERVED_PORT_IDS,
     BuyNode,
-    FilterNode,
+    CompareCondition,
+    Comparison,
+    Condition,
+    ConditionGroup,
+    ConditionNode,
+    ConstantOperand,
+    Edge,
     FormulaCondition,
+    FormulaOperand,
     Graph,
     Node,
     NodeConfig,
+    NumericOperand,
+    PortDescriptor,
     PositionsNode,
+    RouteNode,
+    RouteRule,
+    ScalarOperand,
     SellNode,
     SetNode,
     SortNode,
@@ -24,23 +45,184 @@ from contracts.workflows import (
     TakeNode,
     TriggerNode,
     Workflow,
+    iter_conditions,
+    node_ports,
 )
+from scheduler.diagnostics import diagnose_graph, diagnose_route_rules
 from scheduler.schedules import schedule_error
 
+__all__ = [
+    "Context",
+    "InputBinding",
+    "PortState",
+    "Step",
+    "TradeEligibility",
+    "analyze",
+    "diagnose_graph",
+    "diagnose_route_rules",
+    "dump",
+    "entry_scopes",
+    "entry_steps",
+    "invalid",
+    "revision_impact",
+    "unit_ids",
+    "uses",
+]
+
 type Context = Literal["candidate", "position"]
+type TradeEligibility = Literal["eligible", "restricted", "mixed"]
 
 
-def invalid(message: str, field: str, node: str | None = None, edge: str | None = None) -> NoReturn:
+_EMPTY_CONST_OUTPUTS: Mapping[str, AbstractSet[str]] = MappingProxyType({})
+
+
+def dump(value: object) -> str:
     """
-    拒绝草稿并保留画布定位信息。
+    为公式引用等结构生成确定性 JSON 规范键，用于单轮内去重查找快照与静态校验对齐。
+
+    :param value: 待规范化的合同数据对象。
+    :return: 按键排序且不含 NaN 的紧凑 JSON 字符串。
     """
-    raise Rejected(Problem("invalid", message, node_id=node, edge_id=edge, field=field))
+    return json.dumps(
+        to_jsonable_python(value), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
+    )
+
+
+def _comparison_operands(comparison: Comparison) -> Iterator[NumericOperand]:
+    yield comparison.threshold
+    if comparison.upper is not None:
+        yield comparison.upper
+
+
+def _operand_is_real(op: NumericOperand, rank_data_backed: bool, constant_uses: AbstractSet[str]) -> bool:
+    if isinstance(op, ConstantOperand):
+        return False
+    if isinstance(op, FormulaOperand):
+        return dump(op.use) not in constant_uses
+    return rank_data_backed
+
+
+def _comparison_has_real_operand(
+    comparison: Comparison, rank_data_backed: bool, constant_uses: AbstractSet[str]
+) -> bool:
+    return any(_operand_is_real(op, rank_data_backed, constant_uses) for op in _comparison_operands(comparison))
+
+
+def _condition_lifts(
+    cond: Condition,
+    rank_data_backed: bool,
+    constant_uses: AbstractSet[str],
+    constant_outputs: Mapping[str, AbstractSet[str]],
+    *,
+    for_other: bool,
+) -> bool:
+    if isinstance(cond, CompareCondition):
+        return _operand_is_real(cond.left, rank_data_backed, constant_uses) or _comparison_has_real_operand(
+            cond.comparison, rank_data_backed, constant_uses
+        )
+    use_key = dump(cond.use)
+    all_constant = use_key in constant_uses
+    if not cond.use.outputs:
+        return not all_constant
+    const_outs = constant_outputs.get(use_key, ())
+    flags = tuple(
+        (not all_constant and name not in const_outs)
+        or _comparison_has_real_operand(cond.comparisons[name], rank_data_backed, constant_uses)
+        for name in cond.use.outputs
+        if name in cond.comparisons
+    )
+    if not flags:
+        return not all_constant
+    if for_other:
+        return all(flags) if cond.combine == "all" else any(flags)
+    return any(flags) if cond.combine == "all" else all(flags)
+
+
+def _node_lifts_match(
+    node: ConditionNode,
+    rank_data_backed: bool,
+    constant_uses: AbstractSet[str],
+    constant_outputs: Mapping[str, AbstractSet[str]],
+) -> bool:
+    if isinstance(node, ConditionGroup):
+        flags = tuple(_node_lifts_match(item, rank_data_backed, constant_uses, constant_outputs) for item in node.items)
+        return any(flags) if node.combine == "all" else all(flags)
+    return _condition_lifts(node, rank_data_backed, constant_uses, constant_outputs, for_other=False)
+
+
+def _node_lifts_other(
+    node: ConditionNode,
+    rank_data_backed: bool,
+    constant_uses: AbstractSet[str],
+    constant_outputs: Mapping[str, AbstractSet[str]],
+) -> bool:
+    if isinstance(node, ConditionGroup):
+        flags = tuple(_node_lifts_other(item, rank_data_backed, constant_uses, constant_outputs) for item in node.items)
+        return all(flags) if node.combine == "all" else any(flags)
+    return _condition_lifts(node, rank_data_backed, constant_uses, constant_outputs, for_other=True)
+
+
+def _rule_lifts_match(
+    rule: RouteRule,
+    rank_data_backed: bool,
+    constant_uses: AbstractSet[str],
+    constant_outputs: Mapping[str, AbstractSet[str]],
+) -> bool:
+    return _node_lifts_match(rule.condition, rank_data_backed, constant_uses, constant_outputs)
+
+
+def _rule_lifts_other(
+    rule: RouteRule,
+    rank_data_backed: bool,
+    constant_uses: AbstractSet[str],
+    constant_outputs: Mapping[str, AbstractSet[str]],
+) -> bool:
+    return _node_lifts_other(rule.condition, rank_data_backed, constant_uses, constant_outputs)
+
+
+def invalid(
+    message: str,
+    field: str,
+    node: str | None = None,
+    edge: str | None = None,
+    port: str | None = None,
+) -> NoReturn:
+    """
+    拒绝草稿并保留画布节点、连线与端口定位信息。
+    """
+    raise Rejected(Problem("invalid", message, node_id=node, edge_id=edge, field=field, port_id=port))
+
+
+@dataclass(frozen=True)
+class InputBinding:
+    """
+    已校验的一条数据输入连线，保留两端节点与稳定端口身份。
+    """
+
+    edge_id: str
+    source_node_id: str
+    source_port_id: str
+    target_port_id: str
+
+
+@dataclass(frozen=True)
+class PortState:
+    """
+    端口在整图静态推导后携带的集合类型、排序能力与交易资格状态，供下游校验与多出口节点复用。
+    """
+
+    port: PortDescriptor
+    context: Context | None
+    ranked: bool
+    scored: bool
+    trade_eligibility: TradeEligibility = "eligible"
+    rank_data_backed: bool = False
 
 
 @dataclass(frozen=True)
 class Step:
     """
-    已验证的节点，依赖只来自同一图的其他节点。
+    已验证的节点，依赖与端口能力均只来自同一图的其他节点与端口。
     """
 
     node: Node
@@ -48,14 +230,51 @@ class Step:
     context: Context
     ranked: bool
     scored: bool
+    inputs: tuple[InputBinding, ...] = ()
+    output_ports: tuple[PortState, ...] = ()
+
+    def output_port(self, port_id: str) -> PortState:
+        """
+        按稳定端口身份读取本节点的输出端口推导状态。
+
+        :param port_id: 输出端口稳定身份。
+        :return: 对应输出端口的状态。
+        :raises KeyError: 端口不存在时抛出。
+        """
+        for state in self.output_ports:
+            if state.port.port_id == port_id:
+                return state
+        raise KeyError(port_id)
+
+
+def _iter_condition_uses(cond: Condition) -> Iterator[FormulaUse]:
+    if isinstance(cond, FormulaCondition):
+        yield cond.use
+        for name in cond.use.outputs:
+            comparison = cond.comparisons.get(name)
+            if comparison is not None:
+                for op in _comparison_operands(comparison):
+                    if isinstance(op, FormulaOperand):
+                        yield op.use
+        return
+    if isinstance(cond.left, FormulaOperand):
+        yield cond.left.use
+    for op in _comparison_operands(cond.comparison):
+        if isinstance(op, FormulaOperand):
+            yield op.use
 
 
 def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
     """
-    返回全部配置引用（含零权重），供保存校验与轮次快照使用。
+    返回全部配置引用（含零权重及比较两侧、区间上限引用的公式），供保存校验与轮次快照使用。
     """
-    if isinstance(config, FilterNode):
-        return tuple(c.use for c in config.conditions if isinstance(c, FormulaCondition))
+    if isinstance(config, RouteNode):
+        return tuple(
+            use
+            for rule in config.rules
+            for cond in iter_conditions(rule.condition)
+            for use in _iter_condition_uses(cond)
+        )
     if isinstance(config, SortNode):
         return tuple(t.use for t in config.terms)
     return ()
@@ -70,42 +289,142 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     return (config.unit_id,) if isinstance(config, BuyNode) else ()
 
 
-def analyze(graph: Graph) -> tuple[Step, ...]:
+def _validate_operand(op: NumericOperand, node_id: str, port_id: str, *, ranked: bool, scored: bool) -> None:
+    if isinstance(op, ConstantOperand):
+        if not isfinite(op.value):
+            invalid("常量数值无效", "comparisons", node_id, port=port_id)
+        return
+    if isinstance(op, ScalarOperand):
+        if (op.value == "score" and not scored) or (op.value == "rank" and not ranked):
+            invalid("须有本路径可用的排序依据", "value", node_id, port=port_id)
+        return
+    if not op.use.formula_id.strip():
+        invalid("公式操作数须选择公式", "comparisons", node_id, port=port_id)
+    if not op.output.strip() or op.use.outputs != (op.output,):
+        invalid("公式操作数须选择单个命名输出且与引用一致", "comparisons", node_id, port=port_id)
+
+
+def _validate_comparison(comparison: Comparison, node_id: str, port_id: str, *, ranked: bool, scored: bool) -> None:
+    _validate_operand(comparison.threshold, node_id, port_id, ranked=ranked, scored=scored)
+    if comparison.operator == "between":
+        if comparison.upper is None:
+            invalid("闭区间须配置上限操作数", "comparisons", node_id, port=port_id)
+        _validate_operand(comparison.upper, node_id, port_id, ranked=ranked, scored=scored)
+        if (
+            isinstance(comparison.threshold, ConstantOperand)
+            and isinstance(comparison.upper, ConstantOperand)
+            and comparison.upper.value < comparison.threshold.value
+        ):
+            invalid("闭区间上限不能小于下限", "comparisons", node_id, port=port_id)
+    elif comparison.upper is not None:
+        invalid("仅闭区间运算符支持上限", "comparisons", node_id, port=port_id)
+
+
+def _validate_condition_group(group: ConditionGroup, node_id: str, port_id: str, *, ranked: bool, scored: bool) -> None:
+    if not group.items:
+        invalid("条件组至少需要一个条件或子条件组", "conditions", node_id, port=port_id)
+    for cond in group.items:
+        if isinstance(cond, ConditionGroup):
+            _validate_condition_group(cond, node_id, port_id, ranked=ranked, scored=scored)
+            continue
+        if isinstance(cond, FormulaCondition):
+            if len(set(cond.use.outputs)) != len(cond.use.outputs):
+                invalid("所选输出不能重复", "outputs", node_id, port=port_id)
+            if set(cond.comparisons) != set(cond.use.outputs):
+                invalid("每个选定输出必须且只能配置一条比较规则", "comparisons", node_id, port=port_id)
+            if not cond.use.outputs and cond.combine != "all":
+                invalid("仅筛选公式无需组合输出", "combine", node_id, port=port_id)
+            for comparison in cond.comparisons.values():
+                _validate_comparison(comparison, node_id, port_id, ranked=ranked, scored=scored)
+        else:
+            _validate_operand(cond.left, node_id, port_id, ranked=ranked, scored=scored)
+            _validate_comparison(cond.comparison, node_id, port_id, ranked=ranked, scored=scored)
+
+
+def _ports_by_id(node: Node) -> dict[str, PortDescriptor]:
+    if isinstance(node.config, RouteNode):
+        for rule in node.config.rules:
+            if not rule.port_id.strip() or rule.port_id in ROUTE_RESERVED_PORT_IDS:
+                invalid("规则端口身份为空或与保留端口冲突", "ports", node.node_id, port=rule.port_id)
+    declared: dict[str, PortDescriptor] = {}
+    for port in node_ports(node.config):
+        if not port.port_id.strip() or port.port_id in declared:
+            invalid("节点声明了空或重复端口身份", "ports", node.node_id, port=port.port_id)
+        declared[port.port_id] = port
+    return declared
+
+
+def analyze(
+    graph: Graph,
+    *,
+    constant_uses: AbstractSet[str] = frozenset(),
+    constant_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+) -> tuple[Step, ...]:
     """
-    按拓扑次序返回可独立执行的节点；无效图抛出带位置的拒绝。
+    按拓扑次序返回可独立执行的节点；校验端口身份、方向、类型、容量、交易资格限制、无环与入口覆盖，
+    无效图抛出带位置的拒绝。
+
+    :param graph: 待校验的工作流图。
+    :param constant_uses: 已知仅依赖常量或参数的公式引用规范键集合，用于阻止纯常量条件解除不可计算交易限制。
+    :param constant_outputs: 公式引用规范键到纯常量命名输出集合的映射，用于多输出条件按输出粒度校验交易资格解除。
+    :return: 按拓扑次序排列的已验证数据节点步骤元组。
     """
     nodes: dict[str, Node] = {}
+    ports: dict[str, dict[str, PortDescriptor]] = {}
     for n in graph.nodes:
         if not n.node_id.strip() or n.node_id in nodes:
             invalid("节点标识为空或重复", "node_id", n.node_id)
         if not isfinite(n.x) or not isfinite(n.y):
             invalid("画布坐标必须是有限数值", "x" if not isfinite(n.x) else "y", n.node_id)
         nodes[n.node_id] = n
+        ports[n.node_id] = _ports_by_id(n)
+
+    incoming_by_port: dict[tuple[str, str], list[Edge]] = {}
+    outgoing_by_port: dict[tuple[str, str], list[Edge]] = {}
+    data_inputs: dict[str, list[InputBinding]] = {k: [] for k in nodes}
     parents: dict[str, list[str]] = {k: [] for k in nodes}
     children: dict[str, list[str]] = {k: [] for k in nodes}
-    starts: dict[str, set[str]] = {k: set() for k, n in nodes.items() if isinstance(n.config, TriggerNode)}
-    edges = set()
+    seen_edge_ids: set[str] = set()
+    seen_port_pairs: set[tuple[str, str, str, str]] = set()
+
     for e in graph.edges:
-        a, b = e.source_node_id, e.target_node_id
-        if (
-            not e.edge_id.strip()
-            or e.edge_id in edges
-            or a not in nodes
-            or b not in nodes
-            or a in parents[b]
-            or isinstance(nodes[a].config, (BuyNode, SellNode))
-        ):
-            invalid("无效、重复连线或交易节点非终点", "edges", edge=e.edge_id)
-        edges.add(e.edge_id)
-        if e.kind == "start":
-            if a not in starts or not isinstance(nodes[b].config, (SourceNode, PositionsNode)) or b in starts[a]:
-                invalid("启动连线必须由入口指向一个不同的来源或持仓起点", "edges", b, e.edge_id)
-            starts[a].add(b)
-            continue
-        if a in starts or b in starts or isinstance(nodes[b].config, (SourceNode, PositionsNode)):
-            invalid("数据连线须连接起点下游的数据节点", "edges", b, e.edge_id)
-        parents[b].append(a)
-        children[a].append(b)
+        a, sp, b, tp = e.source_node_id, e.source_port_id, e.target_node_id, e.target_port_id
+        if not e.edge_id.strip() or e.edge_id in seen_edge_ids or a not in nodes or b not in nodes:
+            invalid("连线标识为空、重复或节点不存在", "edges", edge=e.edge_id)
+        seen_edge_ids.add(e.edge_id)
+
+        source_port = ports[a].get(sp)
+        if source_port is None:
+            invalid("起点输出端口不存在", "source_port_id", a, e.edge_id, sp)
+        if source_port.direction != "out":
+            invalid("连线起点必须是输出端口", "source_port_id", a, e.edge_id, sp)
+
+        target_port = ports[b].get(tp)
+        if target_port is None:
+            invalid("终点输入端口不存在", "target_port_id", b, e.edge_id, tp)
+        if target_port.direction != "in":
+            invalid("连线终点必须是输入端口", "target_port_id", b, e.edge_id, tp)
+
+        if source_port.edge_kind != e.kind or target_port.edge_kind != e.kind:
+            invalid("连线类型与端口不匹配", "edges", b, e.edge_id, tp)
+
+        pair = (a, sp, b, tp)
+        if pair in seen_port_pairs:
+            invalid("同一对端口不能重复连线", "edges", edge=e.edge_id)
+        seen_port_pairs.add(pair)
+
+        if e.kind == "data" and not (set(source_port.data_types) & set(target_port.data_types)):
+            invalid("端口数据类型不匹配", "edges", b, e.edge_id, tp)
+
+        outgoing_by_port.setdefault((a, sp), []).append(e)
+        incoming_by_port.setdefault((b, tp), []).append(e)
+
+        if e.kind == "data":
+            data_inputs[b].append(InputBinding(e.edge_id, a, sp, tp))
+            if a not in parents[b]:
+                parents[b].append(a)
+                children[a].append(b)
+
     degree = {k: len(v) for k, v in parents.items()}
     queue = deque(k for k in nodes if not degree[k])
     steps: dict[str, Step] = {}
@@ -113,71 +432,110 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
         k = queue.popleft()
         n = nodes[k]
         c = n.config
-        ins = parents[k]
+        declared = ports[k]
+        ins = data_inputs[k]
+
+        for port in declared.values():
+            connected = (
+                incoming_by_port.get((k, port.port_id), [])
+                if port.direction == "in"
+                else outgoing_by_port.get((k, port.port_id), [])
+            )
+            if len(connected) < port.min_edges:
+                invalid(f"端口「{port.label}」至少需要 {port.min_edges} 条连线", "edges", k, port=port.port_id)
+            if port.max_edges is not None and len(connected) > port.max_edges:
+                invalid(f"端口「{port.label}」最多允许 {port.max_edges} 条连线", "edges", k, port=port.port_id)
+
         context: Context = "candidate"
         ranked = scored = False
+        trade_eligibility: TradeEligibility = "eligible"
+        rank_data_backed = False
+        port_eligibilities: dict[str, TradeEligibility] = {}
         if isinstance(c, TriggerNode):
             if not c.name.strip():
                 invalid("须填写入口名称", "name", k)
             if error := schedule_error(c.schedule):
                 invalid(error, "schedule", k)
-            if not starts[k]:
-                invalid("入口须连接来源或持仓起点", "edges", k)
             if not n.enabled:
                 invalid("请通过暂停控制停用入口", "enabled", k)
-        elif isinstance(c, (SourceNode, PositionsNode)):
-            if ins:
-                invalid("起点不能有输入", "edges", k)
-            if isinstance(c, SourceNode):
-                if not c.plugin_id.strip() or not c.strategy_id.strip():
-                    invalid("须选择来源策略", "source", k)
-            else:
-                context = "position"
-                if not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids):
-                    invalid("须明确选择不同的交易单元", "unit_ids", k)
+        elif isinstance(c, SourceNode):
+            if not c.plugin_id.strip() or not c.strategy_id.strip():
+                invalid("须选择来源策略", "source", k)
+        elif isinstance(c, PositionsNode):
+            context = "position"
+            if not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids):
+                invalid("须明确选择不同的交易单元", "unit_ids", k)
         elif isinstance(c, SetNode):
-            if len(ins) < 2 or len({steps[i].context for i in ins}) != 1:
+            in_states = [steps[inp.source_node_id].output_port(inp.source_port_id) for inp in ins]
+            contexts = {st.context for st in in_states}
+            if len(contexts) != 1 or None in contexts:
                 invalid("集合运算须有多个同类型输入", "edges", k)
-            if (c.operation == "difference" and c.primary_node_id not in ins) or (
-                c.operation != "difference" and c.primary_node_id is not None
-            ):
-                invalid("差集须指定主输入，其他运算无需指定", "primary_node_id", k)
-            context = steps[ins[0]].context
+            first_context = in_states[0].context
+            assert first_context is not None
+            context = first_context
+            in_elig = [st.trade_eligibility for st in in_states]
+            if c.operation == "union":
+                if all(e == "eligible" for e in in_elig):
+                    trade_eligibility = "eligible"
+                elif all(e == "restricted" for e in in_elig):
+                    trade_eligibility = "restricted"
+                else:
+                    trade_eligibility = "mixed"
+            elif c.operation == "intersection":
+                if any(e == "restricted" for e in in_elig):
+                    trade_eligibility = "restricted"
+                elif any(e == "mixed" for e in in_elig):
+                    trade_eligibility = "mixed"
+                else:
+                    trade_eligibility = "eligible"
+            else:
+                minuend_binding = next(inp for inp in ins if inp.target_port_id == "minuend")
+                trade_eligibility = (
+                    steps[minuend_binding.source_node_id].output_port(minuend_binding.source_port_id).trade_eligibility
+                )
         else:
-            if len(ins) != 1:
-                invalid("节点须有且仅有一个输入", "edges", k)
-            prev = steps[ins[0]]
-            context, ranked, scored = prev.context, prev.ranked, prev.scored
-            if isinstance(c, FilterNode):
-                if not c.conditions:
-                    invalid("至少需要一个条件", "conditions", k)
-                for cond in c.conditions:
-                    if isinstance(cond, FormulaCondition):
-                        if len(set(cond.use.outputs)) != len(cond.use.outputs):
-                            invalid("所选输出不能重复", "outputs", k)
-                        if set(cond.comparisons) != set(cond.use.outputs):
-                            invalid("每个选定输出必须且只能配置一条比较规则", "comparisons", k)
-                        if not cond.use.outputs and cond.combine != "all":
-                            invalid("仅筛选公式无需组合输出", "combine", k)
-                        comparisons = cond.comparisons.values()
-                    else:
-                        if (cond.value == "score" and not scored) or (cond.value == "rank" and not ranked):
-                            invalid("须有本路径可用的排序依据", "value", k)
-                        comparisons = (cond.comparison,)
-                    for comparison in comparisons:
-                        if (
-                            not isfinite(comparison.threshold)
-                            or (
-                                comparison.operator == "between"
-                                and (
-                                    comparison.upper is None
-                                    or not isfinite(comparison.upper)
-                                    or comparison.upper < comparison.threshold
-                                )
-                            )
-                            or (comparison.operator != "between" and comparison.upper is not None)
-                        ):
-                            invalid("阈值或闭区间无效", "comparisons", k)
+            prev_binding = ins[0]
+            prev_port = steps[prev_binding.source_node_id].output_port(prev_binding.source_port_id)
+            assert prev_port.context is not None
+            context, ranked, scored = prev_port.context, prev_port.ranked, prev_port.scored
+            trade_eligibility = prev_port.trade_eligibility
+            rank_data_backed = prev_port.rank_data_backed
+            target_port = declared[prev_binding.target_port_id]
+            if context not in target_port.data_types:
+                invalid(
+                    "买入须选单元并输入候选，卖出须输入持仓",
+                    "edges",
+                    k,
+                    prev_binding.edge_id,
+                    target_port.port_id,
+                )
+            if isinstance(c, RouteNode):
+                if not c.show_incomputable and outgoing_by_port.get((k, ROUTE_INCOMPUTABLE_PORT_ID)):
+                    invalid("已连接的「不可计算」出口不可隐藏", "show_incomputable", k, port=ROUTE_INCOMPUTABLE_PORT_ID)
+                if not c.rules:
+                    invalid("条件分流至少需要一条普通规则", "rules", k)
+                if not c.show_other and outgoing_by_port.get((k, ROUTE_OTHER_PORT_ID)):
+                    invalid("已连接的「其他」出口不可隐藏", "show_other", k, port=ROUTE_OTHER_PORT_ID)
+                seen_names: set[str] = {"其他", "不可计算"}
+                for rule in c.rules:
+                    clean_name = rule.name.strip()
+                    if not clean_name:
+                        invalid("规则名称不能为空", "rules", k, port=rule.port_id)
+                    if clean_name in seen_names:
+                        invalid("同一节点内的规则名称不能重复或与固定出口重名", "rules", k, port=rule.port_id)
+                    seen_names.add(clean_name)
+                    _validate_condition_group(rule.condition, k, rule.port_id, ranked=ranked, scored=scored)
+                    lifts_match = _rule_lifts_match(rule, rank_data_backed, constant_uses, constant_outputs)
+                    port_eligibilities[rule.port_id] = (
+                        "eligible" if (trade_eligibility == "eligible" or lifts_match) else trade_eligibility
+                    )
+                lifts_other = any(
+                    _rule_lifts_other(r, rank_data_backed, constant_uses, constant_outputs) for r in c.rules
+                )
+                port_eligibilities[ROUTE_OTHER_PORT_ID] = (
+                    "eligible" if (trade_eligibility == "eligible" or lifts_other) else trade_eligibility
+                )
+                port_eligibilities[ROUTE_INCOMPUTABLE_PORT_ID] = "restricted"
             elif isinstance(c, SortNode):
                 if (
                     not c.terms
@@ -188,18 +546,22 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                     invalid("排序项、方向或权重无效", "terms", k)
                 ranked = True
                 scored = c.method != "lexicographic"
+                rank_data_backed = any(t.weight > 0 and dump(t.use) not in constant_uses for t in c.terms)
             elif isinstance(c, TakeNode):
                 # 0 表示成功的空集；负数会让切片静默丢弃末尾成员，必须拒绝。
                 if c.count < 0:
                     invalid("截取数量不能为负", "count", k)
             elif isinstance(c, (BuyNode, SellNode)):
-                if (
-                    isinstance(c, BuyNode)
-                    and (context != "candidate" or not c.unit_id.strip())
-                    or isinstance(c, SellNode)
-                    and context != "position"
-                ):
-                    invalid("买入须选单元并输入候选，卖出须输入持仓", "edges", k)
+                if trade_eligibility == "restricted":
+                    invalid(
+                        "不可计算出口成员未经有效替代判断，不能直接连接交易节点",
+                        "edges",
+                        k,
+                        prev_binding.edge_id,
+                        target_port.port_id,
+                    )
+                if isinstance(c, BuyNode) and not c.unit_id.strip():
+                    invalid("买入须选单元并输入候选，卖出须输入持仓", "unit_id", k)
                 p = c.rule.pricing
                 if p.mode in ("bid", "ask"):
                     if (
@@ -216,29 +578,44 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                         invalid("固定价格须为正且无档位或偏移", "pricing", k)
                 elif p.rank is not None or p.price is not None or not p.offset_pct.is_finite() or p.offset_pct <= -100:
                     invalid("参考量偏移无效", "pricing", k)
-        steps[k] = Step(n, tuple(ins), context, ranked, scored)
+
+        output_ports = tuple(
+            PortState(
+                port=port,
+                context=None if port.edge_kind == "start" else context,
+                ranked=ranked if port.edge_kind == "data" else False,
+                scored=scored if port.edge_kind == "data" else False,
+                trade_eligibility=port_eligibilities.get(port.port_id, trade_eligibility)
+                if port.edge_kind == "data"
+                else "eligible",
+                rank_data_backed=rank_data_backed if port.edge_kind == "data" else False,
+            )
+            for port in declared.values()
+            if port.direction == "out"
+        )
+        steps[k] = Step(n, tuple(parents[k]), context, ranked, scored, tuple(ins), output_ports)
         for child in children[k]:
             degree[child] -= 1
             if not degree[child]:
                 queue.append(child)
+
     if len(steps) != len(nodes):
         invalid("图中不能有循环", "edges", next(k for k in nodes if k not in steps))
     ordered = tuple(s for s in steps.values() if not isinstance(s.node.config, TriggerNode))
-    incoming = {(e.source_node_id, e.target_node_id): e.edge_id for e in graph.edges}
     for entry_id, (_, scope) in entry_scopes(graph, ordered).items():
         covered_ids = {step.node.node_id for step in scope}
         for step in scope:
-            for parent in step.parents:
-                if parent not in covered_ids:
-                    nid = step.node.node_id
+            for inp in step.inputs:
+                if inp.source_node_id not in covered_ids:
                     raise Rejected(
                         Problem(
                             "invalid",
-                            f"入口 {entry_id} 缺少来自 {parent} 的输入",
+                            f"入口 {entry_id} 缺少来自 {inp.source_node_id} 的输入",
                             entry_id=entry_id,
-                            node_id=nid,
-                            edge_id=incoming[parent, nid],
+                            node_id=step.node.node_id,
+                            edge_id=inp.edge_id,
                             field="edges",
+                            port_id=inp.target_port_id,
                         )
                     )
     return ordered
@@ -273,8 +650,18 @@ def entry_scopes(graph: Graph, ordered: tuple[Step, ...]) -> dict[str, tuple[Tri
 
 
 def _execution_basis(steps: tuple[Step, ...]) -> tuple:
-    # 画布坐标和连线标识不参与计算。保留节点的执行顺序及汇合输入顺序。
-    return tuple((s.node.node_id, s.node.enabled, s.node.config, s.parents) for s in steps)
+    # 画布坐标、连线标识、未连接特殊出口显隐和同端口连线次序不参与计算；端口角色与来源端口变化会影响执行。
+    return tuple(
+        (
+            s.node.node_id,
+            s.node.enabled,
+            replace(s.node.config, show_other=True, show_incomputable=False)
+            if isinstance(s.node.config, RouteNode)
+            else s.node.config,
+            tuple(sorted((inp.target_port_id, inp.source_node_id, inp.source_port_id) for inp in s.inputs)),
+        )
+        for s in steps
+    )
 
 
 def revision_impact(w: Workflow, previous: Graph, graph: Graph, ordered: tuple[Step, ...]) -> tuple[EntryImpact, ...]:

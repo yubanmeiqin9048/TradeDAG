@@ -8,18 +8,36 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from api.forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
 from api.http import Key
-from contracts.common import EntryImpact, Page
+from contracts.common import EntryImpact, Page, PositionKey, Security
 from contracts.workflows import (
+    BuyNode,
+    ConditionGroup,
     Entry,
     EntryOverview,
     Graph,
+    ManualSchedule,
     Member,
+    MemberTrace,
+    NodeConfig,
     NodeResult,
+    PortResult,
+    PositionsNode,
+    Pricing,
     Revision,
+    RouteNode,
+    RouteRule,
     Run,
     SavedRevision,
     ScheduleSkip,
+    SellNode,
+    SetNode,
+    SortNode,
+    SourceNode,
+    TakeNode,
+    TradeRule,
+    TriggerNode,
     Workflow,
+    node_ports,
 )
 from scheduler.service import WorkflowService
 
@@ -39,20 +57,19 @@ router = APIRouter(prefix="/api/workbench", tags=["P04"])
 @router.get("/node-types", operation_id="node_types")
 def node_types() -> tuple[NodeType, ...]:
     both = ("candidate", "position")
-    return tuple(
-        NodeType(kind=k, name=n, input_types=ins)
-        for k, n, ins in (
-            ("trigger", "触发入口", ()),
-            ("source", "选股来源", ()),
-            ("positions", "读取持仓", ()),
-            ("filter", "筛选", both),
-            ("set", "集合运算", both),
-            ("sort", "排序", both),
-            ("take", "截取", both),
-            ("buy", "买入", ("candidate",)),
-            ("sell", "卖出", ("position",)),
-        )
+    rule = TradeRule(1, Pricing("previous_close"))
+    samples: tuple[tuple[str, str, tuple[str, ...], NodeConfig], ...] = (
+        ("trigger", "触发入口", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
+        ("source", "选股来源", (), SourceNode("source", "", "")),
+        ("positions", "读取持仓", (), PositionsNode("positions", ())),
+        ("route", "条件分流", both, RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),))),
+        ("set", "集合运算", both, SetNode("set", "union")),
+        ("sort", "排序", both, SortNode("sort", "single", ())),
+        ("take", "截取", both, TakeNode("take", 5)),
+        ("buy", "买入", ("candidate",), BuyNode("buy", "", rule)),
+        ("sell", "卖出", ("position",), SellNode("sell", rule)),
     )
+    return tuple(NodeType(kind=k, name=n, input_types=ins, ports=node_ports(cfg)) for k, n, ins, cfg in samples)
 
 
 @router.get("/workflows", operation_id="list_workflows")
@@ -97,8 +114,8 @@ def authorization(service: WorkflowsDep, workflow_id: str, body: Permission) -> 
 
 @router.post("/workflows/{workflow_id}/validate", operation_id="validate_graph")
 def validate_graph(service: WorkflowsDep, workflow_id: str, body: Graph) -> Validation:
-    service.validate(workflow_id, body)
-    return Validation(valid=True)
+    warnings = service.validate(workflow_id, body)
+    return Validation(valid=True, warnings=warnings)
 
 
 @router.post("/workflows/{workflow_id}/revisions", operation_id="save_revision")
@@ -173,16 +190,58 @@ def node_results(service: WorkflowsDep, run_id: str, offset: Offset = 0, limit: 
     return service.results(run_id, offset, limit)
 
 
-@router.get("/results/{result_id}/rejected-members", operation_id="rejected_members")
-def rejected_members(service: WorkflowsDep, result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
-    return service.members(result_id, offset, limit, rejected=True)
+@router.get("/runs/{run_id}/member-trace", operation_id="member_trace")
+def member_trace(
+    service: WorkflowsDep,
+    run_id: str,
+    market: Literal["SH", "SZ"],
+    code: str,
+    unit_id: str | None = None,
+) -> MemberTrace:
+    """
+    按原修订与持久化出口结果反查单个成员在该轮次中的实际流转路径、经过连线与逐节点判断树，不触发行情读取或历史重算。
+    """
+    sec = Security(market, code)
+    subject = PositionKey(unit_id, sec) if unit_id else sec
+    return service.member_trace(run_id, subject)
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}", operation_id="port_result")
+def port_result(service: WorkflowsDep, run_id: str, node_id: str, port_id: str) -> PortResult:
+    return service.port_result(run_id, node_id, port_id)
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members", operation_id="port_members")
+def port_members(
+    service: WorkflowsDep, run_id: str, node_id: str, port_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[Member]:
+    return service.port_members(run_id, node_id, port_id, offset, limit)
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members", operation_id="port_skipped_members")
+def port_skipped_members(
+    service: WorkflowsDep, run_id: str, node_id: str, port_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[Member]:
+    return service.port_members(run_id, node_id, port_id, offset, limit, skipped=True)
 
 
 @router.get("/results/{result_id}/members", operation_id="result_members")
-def result_members(service: WorkflowsDep, result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
-    return service.members(result_id, offset, limit)
+def result_members(
+    service: WorkflowsDep,
+    result_id: str,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    port_id: str | None = None,
+) -> Page[Member]:
+    return service.members(result_id, offset, limit, port_id=port_id)
 
 
 @router.get("/results/{result_id}/skipped-members", operation_id="skipped_members")
-def skipped_members(service: WorkflowsDep, result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
-    return service.members(result_id, offset, limit, skipped=True)
+def skipped_members(
+    service: WorkflowsDep,
+    result_id: str,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    port_id: str | None = None,
+) -> Page[Member]:
+    return service.members(result_id, offset, limit, port_id=port_id, skipped=True)
