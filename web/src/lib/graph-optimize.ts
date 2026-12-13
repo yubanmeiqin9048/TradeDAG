@@ -493,6 +493,7 @@ function buildDeltaFilterConfig(
         custom_name: template?.custom_name ?? false,
       },
     ],
+    show_incomputable: false,
   };
 }
 

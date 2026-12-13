@@ -788,3 +788,40 @@ def test_multiple_outputs_do_not_hide_common_read_failure_behind_short_history()
     with pytest.raises(Rejected) as caught:
         evaluate(replace(snapshot, use=use), replace(inputs, history=history, current=quote))
     assert (caught.value.problem.code, caught.value.problem.output) == ("read_failed", "实时")
+
+
+@pytest.mark.parametrize(
+    ("text", "params", "outputs", "expected_constant"),
+    [
+        ("1 > 0", (), (), True),
+        ("值:1 + 2;", (), ("值",), True),
+        ("值:N + 1;", (Parameter("N", "integer", 5, 1, 10),), ("值",), True),
+        ("值:CLOSE;", (), ("值",), False),
+        ("值:DYNAINFO(7);", (), ("值",), False),
+        ("值:持有交易日数;", (), ("值",), False),
+        ("值:CAPITAL;", (), ("值",), False),
+        ("CODELIKE('60')", (), (), False),
+        ("NOT(NAMELIKE('ST'))", (), (), False),
+        ("值:BARSCOUNT(1);", (), ("值",), False),
+    ],
+)
+def test_dependencies_distinguishes_constant_only_from_data_backed_formulas(
+    text: str,
+    params: tuple[Parameter, ...],
+    outputs: tuple[str, ...],
+    expected_constant: bool,
+) -> None:
+    definition = Definition(
+        "const-check",
+        "常量识别",
+        text,
+        params,
+        tuple(Output(name, "number") for name in outputs),
+    )
+    use = FormulaUse(
+        "const-check",
+        outputs,
+        {p.name: p.default for p in params},
+        InputSpec("day", "none", False, 5),
+    )
+    assert dependencies(select(definition, use)).constant_only is expected_constant
