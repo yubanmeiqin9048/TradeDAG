@@ -19,6 +19,7 @@ from contracts.workflows import (
     Member,
     NodeConfig,
     NodeResult,
+    PortResult,
     PositionsNode,
     Pricing,
     Revision,
@@ -186,16 +187,47 @@ def node_results(service: WorkflowsDep, run_id: str, offset: Offset = 0, limit: 
     return service.results(run_id, offset, limit)
 
 
+@router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}", operation_id="port_result")
+def port_result(service: WorkflowsDep, run_id: str, node_id: str, port_id: str) -> PortResult:
+    return service.port_result(run_id, node_id, port_id)
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members", operation_id="port_members")
+def port_members(
+    service: WorkflowsDep, run_id: str, node_id: str, port_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[Member]:
+    return service.port_members(run_id, node_id, port_id, offset, limit)
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members", operation_id="port_skipped_members")
+def port_skipped_members(
+    service: WorkflowsDep, run_id: str, node_id: str, port_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[Member]:
+    return service.port_members(run_id, node_id, port_id, offset, limit, skipped=True)
+
+
 @router.get("/results/{result_id}/rejected-members", operation_id="rejected_members")
 def rejected_members(service: WorkflowsDep, result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
     return service.members(result_id, offset, limit, rejected=True)
 
 
 @router.get("/results/{result_id}/members", operation_id="result_members")
-def result_members(service: WorkflowsDep, result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
-    return service.members(result_id, offset, limit)
+def result_members(
+    service: WorkflowsDep,
+    result_id: str,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    port_id: str | None = None,
+) -> Page[Member]:
+    return service.members(result_id, offset, limit, port_id=port_id)
 
 
 @router.get("/results/{result_id}/skipped-members", operation_id="skipped_members")
-def skipped_members(service: WorkflowsDep, result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
-    return service.members(result_id, offset, limit, skipped=True)
+def skipped_members(
+    service: WorkflowsDep,
+    result_id: str,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    port_id: str | None = None,
+) -> Page[Member]:
+    return service.members(result_id, offset, limit, port_id=port_id, skipped=True)

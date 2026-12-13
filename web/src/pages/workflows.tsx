@@ -100,7 +100,7 @@ import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
-import { extractRunBranches, reachableNodes, type Comparison, type FormulaUse, type RunBranch } from "@/lib/graph";
+import { extractRunBranches, nodePorts, reachableNodes, type Comparison, type FormulaUse, type RunBranch } from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
 import {
   pipelineStepLabel,
@@ -2009,7 +2009,7 @@ function RunHistory(props: RunViewProps) {
       </div>
     );
   }
-  return <RunDetail {...props} graph={basis.data.graph} />;
+  return <RunDetail key={props.run.run_id} {...props} graph={basis.data.graph} />;
 }
 
 function BranchSelect({
@@ -2089,7 +2089,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
     return { plansByNode, skipsByNode };
   }, [run.run_id, hasTrades, run.status], { topics: ["plans", "runs"] });
   const [selected, setSelected] = useState<string>();
-  const byNode = new Map(results.data?.items.map(r => [r.node_id, r]));
+  // 严格按 run_id 过滤轮次结果，防止入口切换期间旧轮次数据串入新轮次。
+  const byNode = new Map(
+    (results.data?.items ?? []).filter((r) => r.run_id === run.run_id).map((r) => [r.node_id, r]),
+  );
   const list = run.node_ids.flatMap(id => byNode.get(id) ?? []);
   const branches = useMemo(
     () => extractRunBranches(run.node_ids, nodes, graph.edges),
@@ -2495,6 +2498,28 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                               })
                             : r.total}
                         </span>
+                        {r.ports.length > 1 && (
+                          <span className="inline-flex flex-wrap items-center justify-end gap-1">
+                            {r.ports.map((p) => {
+                              const connected = graph.edges.some(
+                                (e) => e.kind === "data" && e.source_node_id === r.node_id && e.source_port_id === p.port_id,
+                              );
+                              const portKnown = p.status === "succeeded" || p.status === "partial";
+                              return (
+                                <span
+                                  key={p.port_id}
+                                  className={cn(
+                                    "rounded-md border border-border-soft bg-inset px-1.5 py-0.5 text-2xs",
+                                    portKnown && p.total === 0 ? "text-faint opacity-70" : "text-muted-foreground",
+                                  )}
+                                >
+                                  {outputPortLabel(meta.node, p.port_id)}
+                                  {!connected ? "（未连接）" : ""} {portKnown ? p.total : "—"}
+                                </span>
+                              );
+                            })}
+                          </span>
+                        )}
                         {!!r.rejected_total && (
                           <span className="rounded-md bg-overlay/[.03] px-1.5 py-0.5 text-2xs text-faint">
                             未通过 {r.rejected_total}
@@ -2730,6 +2755,34 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         : "—"}
                     </b>
                   </div>
+                  {drawerResult.ports.length > 1 && (
+                    <div className="border-l border-border-soft px-5">
+                      <span className="block text-2xs text-faint">各出口分布</span>
+                      <div className="mt-0.5 flex flex-wrap gap-1.5">
+                        {drawerResult.ports.map((p) => {
+                          const connected = graph.edges.some(
+                            (e) =>
+                              e.kind === "data" &&
+                              e.source_node_id === drawerResult.node_id &&
+                              e.source_port_id === p.port_id,
+                          );
+                          const portKnown = p.status === "succeeded" || p.status === "partial";
+                          return (
+                            <span
+                              key={p.port_id}
+                              className={cn(
+                                "rounded-md border border-border-soft bg-inset px-1.5 py-0.5 font-mono text-2xs tabular-nums",
+                                portKnown && p.total === 0 ? "text-faint opacity-70" : "text-foreground",
+                              )}
+                            >
+                              {outputPortLabel(drawerMeta.node, p.port_id)}
+                              {!connected ? "·未连接" : ""} {portKnown ? p.total : "—"}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   {(drawerMeta.kind === "filter" || (drawerResult.rejected_total ?? 0) > 0) && (
                     <div className="border-l border-border-soft px-5">
                       <span className="block text-2xs text-faint">未通过</span>
@@ -2838,6 +2891,15 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
   );
 }
 
+/** 按历史原修订节点的端口声明解析出口显示名称，找不到声明时回退为稳定 port_id。 */
+function outputPortLabel(node: GraphNode | undefined, portId: string): string {
+  if (node) {
+    const found = nodePorts(node.config).find((p) => p.direction === "out" && p.port_id === portId);
+    if (found) return found.label;
+  }
+  return portId;
+}
+
 /** 根据成员视图与节点类型，返回切页标签。 */
 function memberTabLabel(
   nodeKind: GraphNode["config"]["kind"] | undefined,
@@ -2875,22 +2937,51 @@ function Members({
   title: string;
   node: GraphNode | undefined;
   nodes: GraphNode[];
-  edges: readonly { source_node_id: string; target_node_id: string; target_port_id: string; kind: string }[];
+  edges: readonly { source_node_id: string; source_port_id: string; target_node_id: string; target_port_id: string; kind: string }[];
   kindName: (k: string) => string;
   catalog: NodeCatalog;
   onOpenDrawer?: () => void;
   inDrawer?: boolean;
 }) {
   const [kind, setKind] = useState<"members" | "rejected-members" | "skipped-members">("members");
+  const [activePortId, setActivePortId] = useState<string>(() => result.ports[0]?.port_id ?? "");
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
   const limit = 100;
+  const multiPort = result.ports.length > 1;
+  const resolvedPortId =
+    result.ports.find((p) => p.port_id === activePortId)?.port_id ?? result.ports[0]?.port_id ?? "";
+  const activePort = result.ports.find((p) => p.port_id === resolvedPortId);
   const members = usePoll(
-    async s => ({ kind, offset, page: await api.members(result.result_id, kind, { offset, limit }, s) }),
-    [result.result_id, result.status, result.total, result.rejected_total, result.skipped_total, kind, offset],
+    async (s) => {
+      const page =
+        multiPort && kind !== "rejected-members" && resolvedPortId
+          ? await api.portMembers(result.run_id, result.node_id, resolvedPortId, kind, { offset, limit }, s)
+          : await api.members(result.result_id, kind, { offset, limit }, s);
+      return { kind, portId: resolvedPortId, offset, page };
+    },
+    [
+      result.result_id,
+      result.run_id,
+      result.node_id,
+      result.status,
+      result.total,
+      result.rejected_total,
+      result.skipped_total,
+      multiPort,
+      resolvedPortId,
+      activePort?.status,
+      activePort?.total,
+      activePort?.skipped_total,
+      kind,
+      offset,
+    ],
     { topics: ["runs"] },
   );
-  const page = members.data?.kind === kind && members.data.offset === offset ? members.data.page : undefined;
+  const page =
+    members.data?.kind === kind && members.data.portId === resolvedPortId && members.data.offset === offset
+      ? members.data.page
+      : undefined;
   const rawList = page?.items ?? [];
   const needle = search.trim().toLowerCase();
   const list = needle
@@ -3014,7 +3105,7 @@ function Members({
 
   const showTabs = tabs.length > 1;
   const showSearch = rawList.length > 5;
-  const showToolbar = !inDrawer || showTabs || showSearch;
+  const showToolbar = !inDrawer || multiPort || showTabs || showSearch;
 
   return (
     <div className={cn("bg-card", inDrawer && "flex min-h-0 flex-1 flex-col")}>
@@ -3027,6 +3118,35 @@ function Members({
           )}
         >
           {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
+          {multiPort && (
+            <Tabs
+              value={resolvedPortId}
+              onValueChange={(next) => {
+                setActivePortId(next);
+                setOffset(0);
+                setSearch("");
+              }}
+            >
+              <TabsList aria-label="输出端口">
+                {result.ports.map((p) => {
+                  const connected = edges.some(
+                    (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
+                  );
+                  const portKnown = p.status === "succeeded" || p.status === "partial";
+                  return (
+                    <TabsTrigger
+                      key={p.port_id}
+                      value={p.port_id}
+                      className={cn("h-6 py-0", portKnown && p.total === 0 && "opacity-70")}
+                    >
+                      {outputPortLabel(node, p.port_id)}
+                      {!connected ? "（未连接）" : ""} {portKnown ? p.total : "—"}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
+          )}
           {showTabs ? (
             <Tabs
               value={kind}

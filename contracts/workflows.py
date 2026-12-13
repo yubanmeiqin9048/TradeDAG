@@ -443,30 +443,53 @@ class Run:
     scheduled_at: Annotated[datetime | None, Field(description="自动触发的预定整秒，手动轮次为空")] = None
 
 
+type ResultStatus = Literal[
+    "waiting",
+    "running",
+    "succeeded",
+    "partial",
+    "disabled",
+    "read_failed",
+    "not_computable",
+    "blocked",
+    "timed_out",
+    "expired",
+    "interrupted",
+    "failed",
+]
+
+
+@dataclass(frozen=True)
+class PortResult:
+    """
+    单个节点输出端口在指定轮次中的原子交付结果；由 `(run_id, node_id, port_id)` 唯一确定。
+    未连接的输出端口同样保留结果记录；正常空输入或零命中交付成功空集，节点失败时不发布可消费结果。
+    """
+
+    result_id: Annotated[str, Field(description="所属节点结果标识")]
+    run_id: Annotated[str, Field(description="所属轮次标识")]
+    node_id: Annotated[str, Field(description="所属节点标识")]
+    port_id: Annotated[str, Field(description="输出端口稳定身份")]
+    status: ResultStatus
+    total: Annotated[int, Field(ge=0, description="本出口交付的有效成员数；正常空输入或零命中为 0")]
+    skipped_total: Annotated[
+        int,
+        Field(ge=0, description="本出口随带保留的不可计算成员数，用于下游三态集合运算，不计入有效成员"),
+    ] = 0
+
+
 @dataclass(frozen=True)
 class NodeResult:
     """
+    节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
     succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
-    成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。
+    输出端口结果由 `(run_id, node_id, port_id)` 唯一定位，成员按出口分页；全部不可计算时不得作为合法空集消费。
     """
 
     result_id: str
     run_id: str
     node_id: str
-    status: Literal[
-        "waiting",
-        "running",
-        "succeeded",
-        "partial",
-        "disabled",
-        "read_failed",
-        "not_computable",
-        "blocked",
-        "timed_out",
-        "expired",
-        "interrupted",
-        "failed",
-    ]
+    status: ResultStatus
     total: int
     deadline: datetime
     inputs: tuple[Stamp, ...]
@@ -475,6 +498,10 @@ class NodeResult:
     rejected_total: Annotated[int, Field(description="未通过筛选的成员数，仅供分页核对，不属于输出集合")] = 0
     skipped_total: Annotated[int, Field(description="不可计算的成员数，保留原因，不作为筛选不通过或交易意图")] = 0
     submission_problem: Annotated[Problem | None, Field(description="计算后交接批次受阻的原因")] = None
+    ports: Annotated[
+        tuple[PortResult, ...],
+        Field(description="本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列"),
+    ] = ()
 
 
 @dataclass(frozen=True)
