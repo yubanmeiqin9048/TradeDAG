@@ -11728,6 +11728,14 @@
             "type": "object",
             "title": "Output Measurements",
             "description": "多输出公式各已求值输出的两侧实测值快照；被短路输出不记录"
+          },
+          "output_problems": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "type": "object",
+            "title": "Output Problems",
+            "description": "按输出名保留各不可计算原因，即使其他输出已决定组合结果"
           }
         },
         "additionalProperties": false,

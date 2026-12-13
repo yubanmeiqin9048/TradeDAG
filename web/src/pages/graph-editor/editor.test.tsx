@@ -890,6 +890,14 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   const incPort = container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']") as HTMLElement;
   expect(incPort).not.toBeNull();
 
+  const viewport = container.querySelector("[data-canvas-viewport]") as HTMLElement;
+  fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
+  fireEvent.pointerMove(viewport, { clientX: 700, clientY: 380 });
+  fireEvent.pointerUp(viewport, { button: 0, clientX: 700, clientY: 380 });
+  const quickMenu = screen.getByRole("menu", { name: "快捷添加节点" });
+  fireEvent.click(within(quickMenu).getByRole("menuitem", { name: "卖出" }));
+  expect(screen.getByText(/6 节点 · 2 连线/)).toBeInTheDocument();
+
   // 3. 尝试将不可计算出口直连卖出：即时拒绝，连线数不变
   const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
   fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
