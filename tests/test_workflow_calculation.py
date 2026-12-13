@@ -288,7 +288,7 @@ def test_common_failure_does_not_deliver_computed_prefix(
 
     service.formulas.evaluate.side_effect = evaluate
     with pytest.raises(Rejected) as rejected:
-        calculate_route(service, "route", config, rows, {dump(USE): snapshot}, {}, evidence, 60, lambda: None)
+        calculate_route(service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 60, lambda: None)
     assert rejected.value.problem.code == code
     assert service.formulas.evaluate.call_count == 2
     assert all(not row.outputs and row.evaluations == () for row in rows)
@@ -347,11 +347,15 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
     service.market.quote_many.side_effect = quote_many
     if public_failure:
         with pytest.raises(Rejected) as caught:
-            calculate_route(service, "route", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
+            calculate_route(
+                service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 5, lambda: None
+            )
         assert (caught.value.problem.node_id, caught.value.problem.formula_id) == ("route", USE.formula_id)
         service.formulas.evaluate.assert_not_called()
     else:
-        result = calculate_route(service, "route", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
+        result = calculate_route(
+            service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 5, lambda: None
+        )
         assert len(result.by_port["rule-1"]) == 2 and result.by_port["other"] == () and result.skipped == ()
         assert evidence.deadline == service.clock.now() + timedelta(seconds=5)
     service.market.quote_many.assert_called_once()
@@ -588,7 +592,9 @@ def test_skipped_member_with_older_quote_does_not_expire_retained_member() -> No
     config = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))
     evidence = Evidence(now + timedelta(seconds=60))
 
-    result = calculate_route(service, "route", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
+    result = calculate_route(
+        service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 5, lambda: None
+    )
     assert [m.subject for m in result.by_port["rule-1"]] == [SEC]
     assert result.by_port["other"] == ()
     assert [m.subject for m in result.skipped] == [older]
@@ -2921,7 +2927,7 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         cfg,
         rows,
         {dump(use_n5_w10): snap},
-        shared_values,
+        RoundCache(values=shared_values),
         Evidence(now + timedelta(seconds=60)),
         60,
         lambda: None,
@@ -2932,7 +2938,7 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         cfg,
         rows,
         {dump(use_n5_w10): snap},
-        shared_values,
+        RoundCache(values=shared_values),
         Evidence(now + timedelta(seconds=60)),
         60,
         lambda: None,
@@ -2979,3 +2985,220 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
     assert sort_cached == sort_fresh
     assert (h_cached, e_cached) == (2, 2)
     assert (h_fresh, e_fresh) == (3, 3)
+
+
+def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_lookup() -> None:
+    """
+    同轮内宽字段集合的报价或事实缺失错误不得污染后续窄字段集合的查询，且结果须与无缓存一致；
+    更宽（超集）字段集合则可安全复用既有缺失错误避免重复采集。
+    """
+    clock = Clock()
+    now = clock.now()
+    s1 = Security("SH", "600001")
+    spec = InputSpec("day", "none", False, 1)
+
+    # 1. 报价缓存：r1 请求 {last, amount} 失败 -> r2(替代判断) 仅请求 {last} 应成功 -> r3 请求 {last, amount, volume_shares} 应复用失败
+    use_q_wide = FormulaUse("q_wide", ("v",), {}, spec)
+    use_q_narrow = FormulaUse("q_narrow", ("v",), {}, spec)
+    use_q_super = FormulaUse("q_super", ("v",), {}, spec)
+    snaps_q = {
+        dump(u): FormulaSnapshot(
+            f"snap-{u.formula_id}",
+            "run-q",
+            Definition(u.formula_id, u.formula_id, "v:1;", (), (Output("v", "number"),)),
+            u,
+        )
+        for u in (use_q_wide, use_q_narrow, use_q_super)
+    }
+    deps_q = {
+        "q_wide": Dependencies((), ("amount", "last"), (), 0, ()),
+        "q_narrow": Dependencies((), ("last",), (), 0, ()),
+        "q_super": Dependencies((), ("amount", "last", "volume_shares"), (), 0, ()),
+    }
+
+    def run_quote_pipeline(shared: bool):
+        quote_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+        m_svc = Mock()
+        m_svc.clock = clock
+        m_svc.market.cached_name.return_value = None
+        m_svc.formulas.dependencies.side_effect = lambda dfn, use: deps_q[dfn.formula_id]
+        m_svc.formulas.evaluate.side_effect = lambda sn, inp: {"v": float(inp.current.last)}
+
+        def quote_many(secs, dl, *, fields):
+            quote_calls.append((tuple(secs), tuple(fields)))
+            out = {}
+            for sec in secs:
+                if "amount" in fields:
+                    out[sec] = Problem("missing_input", "缺少成交额", subject=sec, field="amount")
+                else:
+                    out[sec] = Quote(
+                        sec,
+                        Stamp("q-last", now, None, now.date(), "q"),
+                        Decimal("12.5"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        (),
+                        (),
+                        None,
+                        high=None,
+                        low=None,
+                        volume_shares=None,
+                        amount=None,
+                        problems=(),
+                    )
+            return out
+
+        m_svc.market.quote_many.side_effect = quote_many
+        init_rows = (Member(s1, (), {}, (), None, None, None, None),)
+        rc = RoundCache() if shared else None
+        r1 = calculate_route(
+            m_svc,
+            "r1",
+            _route_config(CompareCondition(FormulaOperand(use_q_wide, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            init_rows,
+            snaps_q,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        r2_input = tuple(
+            replace(m, problem=None, evaluations=(), matched_port_id=None, stop_reason=None, trade_restricted=True)
+            for m in r1.incomputable
+        )
+        r2 = calculate_route(
+            m_svc,
+            "r2",
+            _route_config(CompareCondition(FormulaOperand(use_q_narrow, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            r2_input,
+            snaps_q,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        r3 = calculate_route(
+            m_svc,
+            "r3",
+            _route_config(CompareCondition(FormulaOperand(use_q_super, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            init_rows,
+            snaps_q,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        return r1, r2, r3, quote_calls
+
+    q_r1_c, q_r2_c, q_r3_c, q_calls_c = run_quote_pipeline(shared=True)
+    q_r1_f, q_r2_f, q_r3_f, q_calls_f = run_quote_pipeline(shared=False)
+    assert [m.subject for m in q_r1_c.incomputable] == [s1]
+    assert [m.subject for m in q_r2_c.by_port["rule-1"]] == [s1]
+    assert [m.subject for m in q_r3_c.incomputable] == [s1]
+    assert (q_r1_c, q_r2_c, q_r3_c) == (q_r1_f, q_r2_f, q_r3_f)
+    # 共享缓存时 r3(超集) 复用 r1 缺失错误，只发生 2 次 quote_many；无缓存时发生 3 次
+    assert len(q_calls_c) == 2
+    assert len(q_calls_f) == 3
+
+    # 2. 辅助事实缓存：r1 请求 {circulating_shares, total_shares} 失败 -> r2 仅请求 {circulating_shares} 应成功 -> r3 请求超集复用失败
+    use_f_wide = FormulaUse("f_wide", ("v",), {}, spec)
+    use_f_narrow = FormulaUse("f_narrow", ("v",), {}, spec)
+    use_f_super = FormulaUse("f_super", ("v",), {}, spec)
+    snaps_f = {
+        dump(u): FormulaSnapshot(
+            f"snap-{u.formula_id}",
+            "run-f",
+            Definition(u.formula_id, u.formula_id, "v:1;", (), (Output("v", "number"),)),
+            u,
+        )
+        for u in (use_f_wide, use_f_narrow, use_f_super)
+    }
+    deps_f = {
+        "f_wide": Dependencies((), (), (), 0, ("circulating_shares", "total_shares")),
+        "f_narrow": Dependencies((), (), (), 0, ("circulating_shares",)),
+        "f_super": Dependencies((), (), (), 0, ("circulating_shares", "name", "total_shares")),
+    }
+
+    def run_facts_pipeline(shared: bool):
+        facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+        known_names: dict[Security, str] = {}
+        m_svc = Mock()
+        m_svc.clock = clock
+        m_svc.market.cached_name.side_effect = known_names.get
+        m_svc.formulas.dependencies.side_effect = lambda dfn, use: deps_f[dfn.formula_id]
+        m_svc.formulas.evaluate.side_effect = lambda sn, inp: {"v": float(inp.facts.circulating_shares)}
+
+        def facts_many(secs, dl, *, fields):
+            facts_calls.append((tuple(secs), tuple(fields)))
+            out = {}
+            for sec in secs:
+                if "total_shares" in fields:
+                    out[sec] = Problem("missing_input", "缺少总股本", subject=sec, field="total_shares")
+                else:
+                    known_names[sec] = "测试股"
+                    out[sec] = SecurityFacts(
+                        sec,
+                        Stamp("f-float", now, None, now.date(), "f"),
+                        name="测试股",
+                        ordinary_a_share=True,
+                        st=False,
+                        suspended=False,
+                        circulating_shares=Decimal(1000),
+                    )
+            return out
+
+        m_svc.market.facts_many.side_effect = facts_many
+        init_rows = (Member(s1, (), {}, (), None, None, None, None),)
+        rc = RoundCache() if shared else None
+        r1 = calculate_route(
+            m_svc,
+            "r1",
+            _route_config(CompareCondition(FormulaOperand(use_f_wide, "v"), Comparison("ge", ConstantOperand(500.0)))),
+            init_rows,
+            snaps_f,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        r2_input = tuple(
+            replace(m, problem=None, evaluations=(), matched_port_id=None, stop_reason=None, trade_restricted=True)
+            for m in r1.incomputable
+        )
+        r2 = calculate_route(
+            m_svc,
+            "r2",
+            _route_config(
+                CompareCondition(FormulaOperand(use_f_narrow, "v"), Comparison("ge", ConstantOperand(500.0)))
+            ),
+            r2_input,
+            snaps_f,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        r3 = calculate_route(
+            m_svc,
+            "r3",
+            _route_config(CompareCondition(FormulaOperand(use_f_super, "v"), Comparison("ge", ConstantOperand(500.0)))),
+            init_rows,
+            snaps_f,
+            rc if rc is not None else RoundCache(),
+            Evidence(now + timedelta(seconds=60)),
+            60,
+            lambda: None,
+        )
+        return r1, r2, r3, facts_calls
+
+    f_r1_c, f_r2_c, f_r3_c, f_calls_c = run_facts_pipeline(shared=True)
+    f_r1_f, f_r2_f, f_r3_f, f_calls_f = run_facts_pipeline(shared=False)
+    assert [m.subject for m in f_r1_c.incomputable] == [s1]
+    assert [m.subject for m in f_r2_c.by_port["rule-1"]] == [s1]
+    assert [m.subject for m in f_r3_c.incomputable] == [s1]
+    assert (f_r1_c, f_r2_c, f_r3_c) == (f_r1_f, f_r2_f, f_r3_f)
+    assert len(f_calls_c) == 2
+    assert len(f_calls_f) == 3

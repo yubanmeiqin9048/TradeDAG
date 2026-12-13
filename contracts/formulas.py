@@ -141,6 +141,10 @@ class Dependencies:
         bool,
         Field(description="所选输出是否仅依赖常量或参数、不引用任何证券行情、事实、代码或持仓数据"),
     ] = False
+    constant_outputs: Annotated[
+        tuple[str, ...],
+        Field(description="在所选命名输出中，仅依赖常量或参数的输出名称"),
+    ] = ()
 
 
 class References(Protocol):

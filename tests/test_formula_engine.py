@@ -825,3 +825,17 @@ def test_dependencies_distinguishes_constant_only_from_data_backed_formulas(
         InputSpec("day", "none", False, 5),
     )
     assert dependencies(select(definition, use)).constant_only is expected_constant
+
+
+def test_dependencies_reports_constant_outputs_per_selected_output() -> None:
+    definition = Definition(
+        "mixed-const",
+        "混合输出",
+        "A:C;B:1;D:2+3;",
+        (),
+        (Output("A", "number"), Output("B", "number"), Output("D", "number")),
+    )
+    use = FormulaUse("mixed-const", ("A", "B", "D"), {}, InputSpec("day", "none", False, 1))
+    deps = dependencies(select(definition, use))
+    assert deps.constant_only is False
+    assert deps.constant_outputs == ("B", "D")

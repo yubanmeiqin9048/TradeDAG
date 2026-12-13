@@ -32,10 +32,11 @@ from contracts.workflows import (
     TriggerNode,
     Workflow,
 )
-from scheduler.graph import Step, analyze, diagnose_graph, revision_impact, unit_ids, uses
+from scheduler.diagnostics import diagnose_graph
+from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
 from scheduler.schedules import next_slot
 from scheduler.store import dump, identity
-from storage.workflows import WorkflowStore
+from storage.workflows import RunMemberEntry, WorkflowStore
 
 
 def _expected(w: Workflow, rid: str) -> None:
@@ -108,6 +109,7 @@ class WorkflowCommands:
     def _validate(self, tx: ReadTx, wid: str, g: Graph) -> tuple[Step, ...]:
         steps = analyze(g)
         constant_uses: set[str] = set()
+        constant_outputs: dict[str, frozenset[str]] = {}
         for step in steps:
             n = step.node
             ids = unit_ids(n.config)
@@ -118,11 +120,15 @@ class WorkflowCommands:
                     deps = self.formulas.validate_use(tx, u, step.context)
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, workflow_id=wid, node_id=n.node_id)) from exc
-                if isinstance(deps, Dependencies) and deps.constant_only:
-                    constant_uses.add(dump(u))
-        if constant_uses:
+                if isinstance(deps, Dependencies):
+                    key = dump(u)
+                    if deps.constant_only:
+                        constant_uses.add(key)
+                    if deps.constant_outputs:
+                        constant_outputs[key] = frozenset(deps.constant_outputs)
+        if constant_uses or constant_outputs:
             try:
-                steps = analyze(g, constant_uses=constant_uses)
+                steps = analyze(g, constant_uses=constant_uses, constant_outputs=constant_outputs)
             except Rejected as exc:
                 raise Rejected(replace(exc.problem, workflow_id=wid)) from exc
         return steps
@@ -606,9 +612,9 @@ class WorkflowCommands:
             if edge.kind == "data":
                 incoming_data.setdefault(edge.target_node_id, []).append((edge.source_node_id, edge.source_port_id))
 
-        entries_by_node: dict[str, list[tuple[str, str, Literal["delivered", "skipped"], Member]]] = {}
-        for node_id, result_id, port_id, kind, member in entries:
-            entries_by_node.setdefault(node_id, []).append((result_id, port_id, kind, member))
+        entries_by_node: dict[str, list[RunMemberEntry]] = {}
+        for entry in entries:
+            entries_by_node.setdefault(entry.node_id, []).append(entry)
 
         delivered_ports: set[tuple[str, str]] = set()
         visited_nodes: list[str] = []
@@ -622,8 +628,8 @@ class WorkflowCommands:
             node_entries = entries_by_node.get(node_id)
             if node is None or res is None or not node_entries:
                 continue
-            delivered_rows = [item for item in node_entries if item[2] == "delivered"]
-            skipped_rows = [item for item in node_entries if item[2] == "skipped"]
+            delivered_rows = [item for item in node_entries if item.kind == "delivered"]
+            skipped_rows = [item for item in node_entries if item.kind == "skipped"]
 
             if delivered_rows:
                 chosen_rows = delivered_rows
@@ -637,19 +643,20 @@ class WorkflowCommands:
 
             visited_nodes.append(node_id)
             visited_set.add(node_id)
-            for result_id, port_id, kind, member in chosen_rows:
+            for item in chosen_rows:
+                member = item.member
                 if persisted_name is None and member.name:
                     persisted_name = member.name
-                if kind == "delivered" and port_id:
-                    delivered_ports.add((node_id, port_id))
+                if item.kind == "delivered" and item.port_id:
+                    delivered_ports.add((node_id, item.port_id))
                 hops.append(
                     MemberTraceHop(
                         node_id=node_id,
                         node_kind=node.config.kind,
-                        result_id=result_id,
+                        result_id=item.result_id,
                         result_status=res.status,
-                        port_id=port_id or None,
-                        member_kind=kind,
+                        port_id=item.port_id or None,
+                        member_kind=item.kind,
                         matched_port_id=member.matched_port_id,
                         stop_reason=member.stop_reason,
                         evaluations=member.evaluations,
