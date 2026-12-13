@@ -2963,6 +2963,7 @@ export interface components {
              * @description 轮次执行时冻结的原工作流修订标识
              */
             revision_id: string;
+            /** @description 被追溯的证券或持仓主体 */
             subject: components["schemas"]["Subject-Output"];
             /**
              * Name
@@ -3008,6 +3009,7 @@ export interface components {
              * @description 对应节点结果标识
              */
             result_id: string;
+            /** @description 对应节点结果的执行状态 */
             result_status: components["schemas"]["ResultStatus"];
             /**
              * Port Id
@@ -4250,6 +4252,7 @@ export interface components {
              * @description 输出端口稳定身份
              */
             port_id: string;
+            /** @description 本输出端口的发布状态；节点失败时不发布可消费结果 */
             status: components["schemas"]["ResultStatus"];
             /**
              * Total

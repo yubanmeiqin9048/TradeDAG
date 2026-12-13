@@ -773,6 +773,71 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     );
   });
 
+  it("多输出 FormulaCondition 逐输出校验纯常量：any 含纯常量出口拒绝对规则出口解限，all 含纯常量出口拒绝对兜底出口解限", () => {
+    const formulas = [
+      { formula_id: "f_real", outputs: [{ name: "值", kind: "number" as const }], text: "值: C;" },
+      {
+        formula_id: "f_mixed",
+        outputs: [
+          { name: "A", kind: "number" as const },
+          { name: "B", kind: "number" as const },
+        ],
+        text: "A: C; B: 1;",
+      },
+    ];
+    const realUse = { ...emptyUse(), formula_id: "f_real", outputs: ["值"] };
+    const mixedUse = { ...emptyUse(), formula_id: "f_mixed", outputs: ["A", "B"] };
+    const buildGraph = (combine: "all" | "any", outPort: "rule-1" | "other"): Graph => ({
+      ...blankGraph(),
+      nodes: [
+        node("pos", { kind: "positions", unit_ids: ["u1"] }),
+        node("r1", {
+          ...(route([
+            {
+              kind: "formula",
+              use: realUse,
+              comparisons: { 值: { operator: "gt", threshold: constantOperand(0), upper: null } },
+              combine: "all",
+            },
+          ]) as Extract<NodeConfig, { kind: "route" }>),
+          show_incomputable: true,
+        }),
+        node(
+          "r2",
+          route([
+            {
+              kind: "formula",
+              use: mixedUse,
+              comparisons: {
+                A: { operator: "gt", threshold: constantOperand(0), upper: null },
+                B: { operator: "eq", threshold: constantOperand(combine === "any" ? 1 : 2), upper: null },
+              },
+              combine,
+            },
+          ]),
+        ),
+        node("sell", defaultConfig("sell")),
+      ],
+      edges: [
+        edge("pos", "r1"),
+        edge("r1", "r2", "data", "incomputable", "in"),
+        edge("r2", "sell", "data", outPort, "in"),
+      ],
+    });
+
+    // any + rule-1 拒绝（B:1 可常量命中短路）；any + other 允许（失败需 A 为否）
+    expect(validate(buildGraph("any", "rule-1"), formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "sell", field: "edges" }),
+    );
+    expect(validate(buildGraph("any", "other"), formulas)).toEqual([]);
+
+    // all + other 拒绝（B==2 可常量判否落入兜底）；all + rule-1 允许（命中需 A 为真）
+    expect(validate(buildGraph("all", "other"), formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "sell", field: "edges" }),
+    );
+    expect(validate(buildGraph("all", "rule-1"), formulas)).toEqual([]);
+  });
+
   it("按上游能力传递推导名次与得分：逐条件仅有名次、分流/截取保留、集合运算清零、显式重排恢复，并定位失效标量引用", () => {
     const scoreUse = { ...emptyUse(), formula_id: "f_score", outputs: ["分"] };
     const formulas = [{ formula_id: "f_score", outputs: [{ name: "分", kind: "number" as const }] }];

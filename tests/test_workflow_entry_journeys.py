@@ -928,6 +928,26 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
         ma60_use = make_formula("ma60", "MA60", "MA(C,60)", window=60)
         held_use = make_formula("held", "持有交易日数", "持有交易日数")
         const_use = make_formula("const", "纯常量", "1")
+        s.call(
+            "PUT",
+            "formulas/mixed_multi",
+            {
+                "formula_id": "mixed_multi",
+                "name": "混合多输出",
+                "text": "A:C;B:1;",
+                "parameters": [],
+                "outputs": [
+                    {"name": "A", "kind": "number"},
+                    {"name": "B", "kind": "number"},
+                ],
+            },
+        )
+        mixed_multi_use = {
+            "formula_id": "mixed_multi",
+            "outputs": ["A", "B"],
+            "parameters": {},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+        }
 
         def route_cfg(use, op: str, threshold: float, *, show_incomputable: bool = False):
             return {
@@ -1027,6 +1047,110 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
                     edge("entry", "pos", "start"),
                     edge("pos", "r1", "data"),
                     edge("r1", "r2", "data", source_port="incomputable"),
+                ],
+            },
+            # 多输出 FormulaCondition 中含纯常量输出 B:1：combine=any 时 B==1 可常量命中短路，rule-1 不能解除限制
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "盘中"}),
+                    node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                    node("r1", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
+                    node(
+                        "r_multi_any",
+                        {
+                            "kind": "route",
+                            "rules": [
+                                {
+                                    "port_id": "rule-1",
+                                    "name": "任一",
+                                    "condition": {
+                                        "kind": "group",
+                                        "combine": "all",
+                                        "items": [
+                                            {
+                                                "kind": "formula",
+                                                "use": mixed_multi_use,
+                                                "comparisons": {
+                                                    "A": {
+                                                        "operator": "gt",
+                                                        "threshold": {"kind": "constant", "value": 0},
+                                                        "upper": None,
+                                                    },
+                                                    "B": {
+                                                        "operator": "eq",
+                                                        "threshold": {"kind": "constant", "value": 1},
+                                                        "upper": None,
+                                                    },
+                                                },
+                                                "combine": "any",
+                                            }
+                                        ],
+                                    },
+                                    "custom_name": False,
+                                }
+                            ],
+                            "show_incomputable": False,
+                        },
+                    ),
+                    node("sell", trade()),
+                ],
+                "edges": [
+                    edge("entry", "pos", "start"),
+                    edge("pos", "r1", "data"),
+                    edge("r1", "r_multi_any", "data", source_port="incomputable"),
+                    edge("r_multi_any", "sell", "data", source_port="rule-1"),
+                ],
+            },
+            # 多输出 FormulaCondition 中含纯常量输出 B:1：combine=all 时 B==2 可常量判否落入 other，other 不能解除限制
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "盘中"}),
+                    node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                    node("r1", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
+                    node(
+                        "r_multi_all",
+                        {
+                            "kind": "route",
+                            "rules": [
+                                {
+                                    "port_id": "rule-1",
+                                    "name": "全部",
+                                    "condition": {
+                                        "kind": "group",
+                                        "combine": "all",
+                                        "items": [
+                                            {
+                                                "kind": "formula",
+                                                "use": mixed_multi_use,
+                                                "comparisons": {
+                                                    "A": {
+                                                        "operator": "gt",
+                                                        "threshold": {"kind": "constant", "value": 0},
+                                                        "upper": None,
+                                                    },
+                                                    "B": {
+                                                        "operator": "eq",
+                                                        "threshold": {"kind": "constant", "value": 2},
+                                                        "upper": None,
+                                                    },
+                                                },
+                                                "combine": "all",
+                                            }
+                                        ],
+                                    },
+                                    "custom_name": False,
+                                }
+                            ],
+                            "show_incomputable": False,
+                        },
+                    ),
+                    node("sell", trade()),
+                ],
+                "edges": [
+                    edge("entry", "pos", "start"),
+                    edge("pos", "r1", "data"),
+                    edge("r1", "r_multi_all", "data", source_port="incomputable"),
+                    edge("r_multi_all", "sell", "data", source_port="other"),
                 ],
             },
         ]

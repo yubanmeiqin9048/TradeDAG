@@ -1,4 +1,5 @@
 from dataclasses import replace
+from typing import Literal
 
 import pytest
 
@@ -19,6 +20,7 @@ from contracts.workflows import (
     Graph,
     ManualSchedule,
     Node,
+    NumericOperand,
     PortDescriptor,
     PositionsNode,
     Pricing,
@@ -685,6 +687,51 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
     with pytest.raises(Rejected) as caught:
         analyze(g_const_sort, constant_uses={dump(const_use)})
     assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e3")
+
+    # 6. 多输出 FormulaCondition 含纯常量输出时按输出粒度判定解限：
+    #    combine="any" 时 B 可常量命中短路 -> rule-1 拒绝、other 允许；
+    #    combine="all" 时 B 可常量判否落入 other -> other 拒绝、rule-1 允许；
+    #    若 B 的比较右操作数来自真实数据因子，则 rule-1 与 other 均允许。
+    mixed_use = FormulaUse("mixed", ("A", "B"), {}, InputSpec("day", "none", False, 1))
+    const_outs = {dump(mixed_use): frozenset({"B"})}
+
+    def _mixed_graph(combine: Literal["all", "any"], port_id: str, b_threshold: NumericOperand) -> Graph:
+        cond = FormulaCondition(
+            mixed_use,
+            {
+                "A": Comparison("gt", ConstantOperand(0)),
+                "B": Comparison("eq", b_threshold),
+            },
+            combine,
+        )
+        r2 = RouteNode("route", (RouteRule("rule-1", "多输出", ConditionGroup("all", (cond,))),))
+        return Graph(
+            (
+                Node("s", 0, 0, True, POS),
+                Node("r1", 0, 0, True, route_open),
+                Node("r2", 0, 0, True, r2),
+                Node("t", 0, 0, True, sell),
+            ),
+            (
+                Edge("e0", "s", "out", "r1", "in", "data"),
+                Edge("e1", "r1", "incomputable", "r2", "in", "data"),
+                Edge("e2", "r2", port_id, "t", "in", "data"),
+            ),
+        )
+
+    with pytest.raises(Rejected) as caught:
+        analyze(_mixed_graph("any", "rule-1", ConstantOperand(1)), constant_outputs=const_outs)
+    assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e2")
+    analyze(_mixed_graph("any", "other", ConstantOperand(1)), constant_outputs=const_outs)
+
+    with pytest.raises(Rejected) as caught:
+        analyze(_mixed_graph("all", "other", ConstantOperand(2)), constant_outputs=const_outs)
+    assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e2")
+    analyze(_mixed_graph("all", "rule-1", ConstantOperand(2)), constant_outputs=const_outs)
+
+    real_rhs = FormulaOperand(VALUE, "out")
+    analyze(_mixed_graph("any", "rule-1", real_rhs), constant_outputs=const_outs)
+    analyze(_mixed_graph("all", "other", real_rhs), constant_outputs=const_outs)
 
 
 def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_union():

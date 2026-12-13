@@ -27,12 +27,12 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
 )
-from scheduler.calculation import BEIJING, CalculationCache, Evidence, RoundCache, calculate, calculate_route
+from scheduler.calculation import BEIJING, Evidence, RoundCache, calculate, calculate_route
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
 from scheduler.store import dump, identity
-from storage.workflows import MemberKind
+from storage.workflows import PortMemberBatch
 
 
 class _Interrupted(Exception):
@@ -128,7 +128,7 @@ class Round:
         r = self.run
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         self._rank_backed.clear()
-        cache: CalculationCache = RoundCache()
+        cache = RoundCache()
         next_read: dict[str, datetime] = {}
         steps = self.steps
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
@@ -160,7 +160,7 @@ class Round:
                         {s.input_id: s for i in step.parents for s in self.states[i].inputs},
                     )
                     state = self.states[nid]
-                    member_batches: list[tuple[str, MemberKind, tuple[Member, ...]]] = []
+                    member_batches: list[PortMemberBatch] = []
                     deliveries_by_port: dict[str, PortDelivery] | None = None
                     if not step.node.enabled:
                         state = replace(
@@ -224,9 +224,9 @@ class Round:
                                     total += len(delivery.delivered)
                                     skipped_total += len(delivery.skipped)
                                     if delivery.delivered:
-                                        member_batches.append((pid, "delivered", delivery.delivered))
+                                        member_batches.append(PortMemberBatch(pid, "delivered", delivery.delivered))
                                     if delivery.skipped:
-                                        member_batches.append((pid, "skipped", delivery.skipped))
+                                        member_batches.append(PortMemberBatch(pid, "skipped", delivery.skipped))
                                 if outcome.total is not None:
                                     total = outcome.total
                                 if outcome.skipped_total is not None:
@@ -242,9 +242,9 @@ class Round:
                                     else len(delivery.skipped)
                                 )
                                 if delivery.delivered:
-                                    member_batches.append(("", "delivered", delivery.delivered))
+                                    member_batches.append(PortMemberBatch("", "delivered", delivery.delivered))
                                 if delivery.skipped:
-                                    member_batches.append(("", "skipped", delivery.skipped))
+                                    member_batches.append(PortMemberBatch("", "skipped", delivery.skipped))
                                 next_ports = ()
                             state = replace(
                                 state,
@@ -398,7 +398,7 @@ class Round:
     def _publish(
         self,
         state: NodeResult,
-        member_batches: tuple[tuple[str, MemberKind, tuple[Member, ...]], ...],
+        member_batches: tuple[PortMemberBatch, ...],
     ) -> None:
         with self.service.uow.write() as tx:
             if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
@@ -432,7 +432,7 @@ class Round:
         self,
         s: Step,
         rows: dict[tuple[str, str], tuple[Member, ...]],
-        cache: CalculationCache,
+        cache: RoundCache,
         e: Evidence,
     ) -> NodeExecution | SourceResult:
         if isinstance(s.node.config, RouteNode):
@@ -529,7 +529,7 @@ class Round:
         )
 
     def _execute(
-        self, s: Step, rows: dict[tuple[str, str], tuple[Member, ...]], cache: CalculationCache, e: Evidence
+        self, s: Step, rows: dict[tuple[str, str], tuple[Member, ...]], cache: RoundCache, e: Evidence
     ) -> tuple[Member, ...] | SourceResult:
         svc = self.service
         c = s.node.config

@@ -24,7 +24,7 @@ type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
 type RouteRule = RouteConfig["rules"][number];
 type ConditionGroup = RouteRule["condition"];
 type ConditionNode = ConditionGroup["items"][number];
-type FilterCondition = Exclude<ConditionNode, { kind: "group" }>;
+type RouteCondition = Exclude<ConditionNode, { kind: "group" }>;
 
 export interface OptimizeWiringResult {
   graph: Graph;
@@ -295,7 +295,7 @@ interface FilterState {
 
 interface RegionCatalog {
   vars: Map<string, NumericVarDescriptor>;
-  atoms: Map<string, FilterCondition>;
+  atoms: Map<string, RouteCondition>;
 }
 
 function emptyState(): FilterState {
@@ -433,7 +433,7 @@ function buildDeltaFilterConfig(
   catalog: RegionCatalog,
   template?: RouteRule,
 ): RouteConfig {
-  const conditions: FilterCondition[] = [];
+  const conditions: RouteCondition[] = [];
 
   // 1. 聚合公式数值比较：同 (formula_id, inputs, parameters) 的首条比较并入同一 FormulaCondition
   const formulaGroups = new Map<
@@ -513,7 +513,7 @@ function buildDeltaFilterConfig(
   };
 }
 
-function countFilterConditions(config: RouteConfig): number {
+function countRouteConditions(config: RouteConfig): number {
   let total = 0;
   for (const c of config.rules[0]!.condition.items) {
     if (c.kind === "group") total += 1;
@@ -922,7 +922,7 @@ function optimizeFilterRegions(g: Graph): {
     let beforeConditions = 0;
     let beforeReuse = 0;
     for (const id of regionIds) {
-      beforeConditions += countFilterConditions(byId.get(id)!.config as RouteConfig);
+      beforeConditions += countRouteConditions(byId.get(id)!.config as RouteConfig);
       if (nodeParentInRegion.get(id) !== root.node_id) beforeReuse += 1;
     }
     const beforeNodes = regionIds.size;
