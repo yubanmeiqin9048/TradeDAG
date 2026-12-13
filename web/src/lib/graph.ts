@@ -879,12 +879,15 @@ function conditionLifts(
       comparisonHasRealOperand(cond.comparison, rankDataBacked, formulas)
     );
   }
-  const leftReal = !isConstantOnlyFormulaUse(cond.use, formulas);
-  if (cond.use.outputs.length === 0) return leftReal;
+  if (cond.use.outputs.length === 0) return !isConstantOnlyFormulaUse(cond.use, formulas);
   const flags = cond.use.outputs
     .filter((name) => name in cond.comparisons)
-    .map((name) => leftReal || comparisonHasRealOperand(cond.comparisons[name]!, rankDataBacked, formulas));
-  if (!flags.length) return leftReal;
+    .map(
+      (name) =>
+        !isConstantOnlyFormulaUse({ ...cond.use, outputs: [name] }, formulas) ||
+        comparisonHasRealOperand(cond.comparisons[name]!, rankDataBacked, formulas),
+    );
+  if (!flags.length) return !isConstantOnlyFormulaUse(cond.use, formulas);
   if (forOther) {
     return cond.combine === "all" ? flags.every(Boolean) : flags.some(Boolean);
   }

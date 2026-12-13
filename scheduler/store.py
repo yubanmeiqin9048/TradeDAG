@@ -4,17 +4,16 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from uuid import uuid4
-
-from pydantic_core import to_jsonable_python
 
 from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import Reference
 from contracts.runtime import ReadTx
-from scheduler.graph import analyze, entry_scopes, unit_ids, uses
+from scheduler.graph import analyze, dump, entry_scopes, unit_ids, uses
 from storage.workflows import WorkflowStore
+
+__all__ = ["SubmissionGate", "WorkflowReferences", "dump", "identity"]
 
 
 def identity() -> str:
@@ -24,18 +23,6 @@ def identity() -> str:
     :return: 32 位十六进制随机标识字符串。
     """
     return uuid4().hex
-
-
-def dump(value: object) -> str:
-    """
-    为公式引用等结构生成确定性 JSON 规范键，用于单轮内去重查找快照。
-
-    :param value: 待规范化的合同数据对象。
-    :return: 按键排序且不含 NaN 的紧凑 JSON 字符串。
-    """
-    return json.dumps(
-        to_jsonable_python(value), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
-    )
 
 
 class WorkflowReferences:

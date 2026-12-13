@@ -13190,7 +13190,8 @@
             "description": "轮次执行时冻结的原工作流修订标识"
           },
           "subject": {
-            "$ref": "#/components/schemas/Subject-Output"
+            "$ref": "#/components/schemas/Subject-Output",
+            "description": "被追溯的证券或持仓主体"
           },
           "name": {
             "anyOf": [
@@ -13260,7 +13261,8 @@
             "description": "对应节点结果标识"
           },
           "result_status": {
-            "$ref": "#/components/schemas/ResultStatus"
+            "$ref": "#/components/schemas/ResultStatus",
+            "description": "对应节点结果的执行状态"
           },
           "port_id": {
             "anyOf": [
@@ -15864,7 +15866,8 @@
             "description": "输出端口稳定身份"
           },
           "status": {
-            "$ref": "#/components/schemas/ResultStatus"
+            "$ref": "#/components/schemas/ResultStatus",
+            "description": "本输出端口的发布状态；节点失败时不发布可消费结果"
           },
           "total": {
             "type": "integer",

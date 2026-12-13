@@ -34,7 +34,7 @@ from contracts.workflows import (
 )
 from factors.engine import evaluate
 from factors.validation import dependencies, select
-from scheduler.calculation import Evidence, calculate_route
+from scheduler.calculation import Evidence, RoundCache, calculate_route
 from scheduler.collections import combine
 from scheduler.store import dump
 from tests.market_fake import configure_batches
@@ -351,7 +351,9 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
         if service.clock.now() >= evidence.deadline:
             raise Rejected(Problem("expired", "原期限已到"))
 
-    routed = calculate_route(service, "route", config, members, {dump(snapshot.use): snapshot}, {}, evidence, 60, check)
+    routed = calculate_route(
+        service, "route", config, members, {dump(snapshot.use): snapshot}, RoundCache(), evidence, 60, check
+    )
     (valid,) = routed.by_port["rule-1"]
     (skipped,) = routed.skipped
     assert routed.by_port["other"] == ()

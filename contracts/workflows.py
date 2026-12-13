@@ -637,7 +637,7 @@ class PortResult:
     run_id: Annotated[str, Field(description="所属轮次标识")]
     node_id: Annotated[str, Field(description="所属节点标识")]
     port_id: Annotated[str, Field(description="输出端口稳定身份")]
-    status: ResultStatus
+    status: Annotated[ResultStatus, Field(description="本输出端口的发布状态；节点失败时不发布可消费结果")]
     total: Annotated[int, Field(ge=0, description="本出口交付的有效成员数；正常空输入或零命中为 0")]
     skipped_total: Annotated[
         int,
@@ -792,7 +792,7 @@ class MemberTraceHop:
     node_id: Annotated[str, Field(description="节点标识")]
     node_kind: Annotated[str, Field(description="原修订中的节点类型")]
     result_id: Annotated[str, Field(description="对应节点结果标识")]
-    result_status: ResultStatus
+    result_status: Annotated[ResultStatus, Field(description="对应节点结果的执行状态")]
     port_id: Annotated[
         str | None,
         Field(description="成员实际离开的输出端口身份；终端节点为空"),
@@ -843,7 +843,7 @@ class MemberTrace:
 
     run_id: Annotated[str, Field(description="轮次标识")]
     revision_id: Annotated[str, Field(description="轮次执行时冻结的原工作流修订标识")]
-    subject: Subject
+    subject: Annotated[Subject, Field(description="被追溯的证券或持仓主体")]
     name: Annotated[str | None, Field(description="持久化证券名称快照")] = None
     node_ids: Annotated[
         tuple[str, ...],

@@ -34,7 +34,7 @@ from contracts.workflows import (
 )
 from storage.change_tracking import ChangeTopic
 from storage.registry import SCHEMA_COMPONENTS
-from storage.workflows import WORKFLOWS_SCHEMA, WorkflowStore
+from storage.workflows import WORKFLOWS_SCHEMA, PortMemberBatch, WorkflowStore
 from tests.memory_uow import MemoryUnitOfWork
 
 BEIJING = timezone(timedelta(hours=8))
@@ -282,9 +282,9 @@ def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
                 tx,
                 done,
                 (
-                    ("high", "delivered", (m1,)),
-                    ("low", "delivered", ()),
-                    ("unconnected", "delivered", (m2,)),
+                    PortMemberBatch("high", "delivered", (m1,)),
+                    PortMemberBatch("low", "delivered", ()),
+                    PortMemberBatch("unconnected", "delivered", (m2,)),
                 ),
             )
             raise RuntimeError("写入中断")
@@ -304,9 +304,9 @@ def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
                 tx,
                 done,
                 (
-                    ("high", "delivered", (m1,)),
-                    ("low", "delivered", ()),
-                    ("unconnected", "delivered", (m2,)),
+                    PortMemberBatch("high", "delivered", (m1,)),
+                    PortMemberBatch("low", "delivered", ()),
+                    PortMemberBatch("unconnected", "delivered", (m2,)),
                 ),
             )
 
