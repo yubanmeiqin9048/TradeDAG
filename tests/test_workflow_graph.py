@@ -36,7 +36,7 @@ from contracts.workflows import (
     Workflow,
     node_ports,
 )
-from scheduler.graph import analyze, revision_impact, uses
+from scheduler.graph import analyze, diagnose_graph, diagnose_route_rules, revision_impact, uses
 
 SRC = SourceNode("source", "niulai", "s")
 POS = PositionsNode("positions", ("unit",))
@@ -974,3 +974,330 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
     steps_allowed = {st.node.node_id: st for st in analyze(allowed)}
     assert steps_allowed["r2"].output_port("r1").trade_eligibility == "eligible"
     assert steps_allowed["r2"].output_port("other").trade_eligibility == "eligible"
+
+
+def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without_blocking():
+    """
+    验证条件分流静态诊断：同因子同参数确定遮蔽（含 >=10% 在 >=20% 之前）、重复规则与简单区间矛盾均产生非阻断警告，
+    调序后遮蔽消失，且 analyze 始终放行。
+    """
+    ret_use = FormulaUse("builtin-position-return", ("return_pct",), {"scale": 1.0}, InputSpec("day", "none", False, 1))
+    held_use = FormulaUse("builtin-position-held-days", ("held_days",), {}, InputSpec("day", "none", False, 1))
+
+    def ge_rule(port_id: str, name: str, threshold: float) -> RouteRule:
+        return RouteRule(
+            port_id,
+            name,
+            ConditionGroup(
+                "all", (FormulaCondition(ret_use, {"return_pct": Comparison("ge", ConstantOperand(threshold))}, "all"),)
+            ),
+        )
+
+    # 1. 至少 10% 在至少 20% 之前：确定遮蔽，定位被遮蔽规则并指向先前规则
+    shadowed_cfg = RouteNode("route", (ge_rule("r10", "至少10%", 10.0), ge_rule("r20", "至少20%", 20.0)))
+    g_shadowed = Graph(
+        (Node("p", 0, 0, True, POS), Node("rt", 0, 0, True, shadowed_cfg)),
+        (Edge("e1", "p", "out", "rt", "in", "data"),),
+    )
+    assert len(analyze(g_shadowed)) == 2
+    warnings = diagnose_graph(g_shadowed)
+    assert len(warnings) == 1
+    w = warnings[0]
+    assert (w.kind, w.node_id, w.port_id, w.related_port_id) == ("shadowed", "rt", "r20", "r10")
+    assert "至少20%" in w.message and "至少10%" in w.message
+
+    # 调序为 至少20% 在 至少10% 之前后，遮蔽警告立即消失
+    reordered_cfg = RouteNode("route", (ge_rule("r20", "至少20%", 20.0), ge_rule("r10", "至少10%", 10.0)))
+    assert diagnose_route_rules("rt", reordered_cfg) == ()
+
+    # 2. 重复规则：FormulaCondition 与等价 CompareCondition 也能识别重复
+    dup_cfg = RouteNode(
+        "route",
+        (
+            ge_rule("r1", "首路", 10.0),
+            RouteRule(
+                "r2",
+                "次路",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(
+                            FormulaOperand(ret_use, "return_pct"),
+                            Comparison("ge", ConstantOperand(10.0)),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    dup_warnings = diagnose_route_rules("rt", dup_cfg)
+    assert len(dup_warnings) == 1
+    assert (dup_warnings[0].kind, dup_warnings[0].port_id, dup_warnings[0].related_port_id) == ("duplicate", "r2", "r1")
+
+    # 3. 简单区间矛盾（含常见边界组合与区间交集为空）
+    contradiction_cases = [
+        (Comparison("ge", ConstantOperand(20.0)), Comparison("le", ConstantOperand(10.0))),
+        (Comparison("gt", ConstantOperand(5.0)), Comparison("lt", ConstantOperand(5.0))),
+        (Comparison("gt", ConstantOperand(5.0)), Comparison("le", ConstantOperand(5.0))),
+        (Comparison("eq", ConstantOperand(5.0)), Comparison("eq", ConstantOperand(10.0))),
+        (Comparison("eq", ConstantOperand(5.0)), Comparison("ne", ConstantOperand(5.0))),
+        (Comparison("between", ConstantOperand(10.0), ConstantOperand(20.0)), Comparison("gt", ConstantOperand(20.0))),
+        (Comparison("between", ConstantOperand(10.0), ConstantOperand(20.0)), Comparison("lt", ConstantOperand(10.0))),
+    ]
+    for idx, (c1, c2) in enumerate(contradiction_cases):
+        cfg = RouteNode(
+            "route",
+            (
+                RouteRule(
+                    f"c{idx}",
+                    f"矛盾{idx}",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(FormulaOperand(ret_use, "return_pct"), c1),
+                            CompareCondition(FormulaOperand(ret_use, "return_pct"), c2),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        ws = diagnose_route_rules("rt", cfg)
+        assert len(ws) == 1 and ws[0].kind == "contradiction" and ws[0].port_id == f"c{idx}"
+
+    # 临界可满足区间（x >= 5 AND x <= 5, x between [10,20] AND x >= 20）不得误报矛盾
+    for c1, c2 in (
+        (Comparison("ge", ConstantOperand(5.0)), Comparison("le", ConstantOperand(5.0))),
+        (Comparison("between", ConstantOperand(10.0), ConstantOperand(20.0)), Comparison("ge", ConstantOperand(20.0))),
+    ):
+        cfg = RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "ok",
+                    "边界可满足",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(FormulaOperand(ret_use, "return_pct"), c1),
+                            CompareCondition(FormulaOperand(ret_use, "return_pct"), c2),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assert diagnose_route_rules("rt", cfg) == ()
+
+    # 4. 复合条件与排序名次的确定遮蔽
+    compound_shadow = RouteNode(
+        "route",
+        (
+            ge_rule("r1", "宽松", 10.0),
+            RouteRule(
+                "r2",
+                "更严且加持有天数",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(
+                            FormulaOperand(ret_use, "return_pct"), Comparison("ge", ConstantOperand(20.0))
+                        ),
+                        CompareCondition(FormulaOperand(held_use, "held_days"), Comparison("ge", ConstantOperand(5.0))),
+                    ),
+                ),
+            ),
+        ),
+    )
+    cw = diagnose_route_rules("rt", compound_shadow)
+    assert len(cw) == 1 and (cw[0].kind, cw[0].port_id, cw[0].related_port_id) == ("shadowed", "r2", "r1")
+
+    # 标量名次：rank <= 10 在 rank <= 5 之前确定遮蔽；反之不遮蔽
+    rank_shadow = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rk10",
+                "前10",
+                ConditionGroup(
+                    "all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(10.0))),)
+                ),
+            ),
+            RouteRule(
+                "rk5",
+                "前5",
+                ConditionGroup(
+                    "all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(5.0))),)
+                ),
+            ),
+        ),
+    )
+    rw = diagnose_route_rules("rt", rank_shadow)
+    assert len(rw) == 1 and (rw[0].kind, rw[0].port_id, rw[0].related_port_id) == ("shadowed", "rk5", "rk10")
+
+
+def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_outputs_or_complex_formulas():
+    """
+    验证静态诊断防误报底线：同公式但参数、输入周期或输出不同，或因子间比较、宽松条件附加额外且项、
+    以及严格不等号在前时，绝不误报遮蔽或区间矛盾。
+    """
+    ma5 = FormulaUse("ma", ("MA",), {"period": 5.0}, InputSpec("day", "none", False, 30))
+    ma20 = FormulaUse("ma", ("MA",), {"period": 20.0}, InputSpec("day", "none", False, 30))
+    ma20_week = FormulaUse("ma", ("MA",), {"period": 20.0}, InputSpec("60m", "none", False, 30))
+    macd_dif = FormulaUse("macd", ("dif",), {"fast": 12.0}, InputSpec("day", "none", False, 60))
+    macd_dea = FormulaUse("macd", ("dea",), {"fast": 12.0}, InputSpec("day", "none", False, 60))
+    held = FormulaUse("held", ("held_days",), {}, InputSpec("day", "none", False, 1))
+
+    # 不同参数 MA(5) >= 10 在 MA(20) >= 20 之前 -> 不得报遮蔽
+    diff_param_shadow = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "MA5",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("ge", ConstantOperand(10.0))),)
+                ),
+            ),
+            RouteRule(
+                "r2",
+                "MA20",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma20, "MA"), Comparison("ge", ConstantOperand(20.0))),)
+                ),
+            ),
+        ),
+    )
+    assert diagnose_route_rules("rt", diff_param_shadow) == ()
+
+    # 不同参数 MA(5) >= 20 AND MA(20) <= 10 -> 不得报矛盾
+    diff_param_contra = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "双均线",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(FormulaOperand(ma5, "MA"), Comparison("ge", ConstantOperand(20.0))),
+                        CompareCondition(FormulaOperand(ma20, "MA"), Comparison("le", ConstantOperand(10.0))),
+                    ),
+                ),
+            ),
+        ),
+    )
+    assert diagnose_route_rules("rt", diff_param_contra) == ()
+
+    # 不同输入规范（day vs week）-> 不得报遮蔽
+    diff_input = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "日线",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma20, "MA"), Comparison("ge", ConstantOperand(10.0))),)
+                ),
+            ),
+            RouteRule(
+                "r2",
+                "周线",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma20_week, "MA"), Comparison("ge", ConstantOperand(20.0))),)
+                ),
+            ),
+        ),
+    )
+    assert diagnose_route_rules("rt", diff_input) == ()
+
+    # 不同输出（dif vs dea）-> 不得报遮蔽
+    diff_output = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "DIF",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(macd_dif, "dif"), Comparison("ge", ConstantOperand(0.0))),)
+                ),
+            ),
+            RouteRule(
+                "r2",
+                "DEA",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(macd_dea, "dea"), Comparison("ge", ConstantOperand(1.0))),)
+                ),
+            ),
+        ),
+    )
+    assert diagnose_route_rules("rt", diff_output) == ()
+
+    # 因子 vs 因子比较不得猜测数学关系（MA5 > MA20 在 MA5 > MA20_week 之前）
+    factor_vs_factor = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "交叉1",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("gt", FormulaOperand(ma20, "MA"))),)
+                ),
+            ),
+            RouteRule(
+                "r2",
+                "交叉2",
+                ConditionGroup(
+                    "all",
+                    (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("gt", FormulaOperand(ma20_week, "MA"))),),
+                ),
+            ),
+        ),
+    )
+    assert diagnose_route_rules("rt", factor_vs_factor) == ()
+
+    # 严格不等号 > 10 在 >= 10 之前（边界值 10 仍能命中第二路）-> 不遮蔽
+    strict_before_inclusive = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "大于10",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("gt", ConstantOperand(10.0))),)
+                ),
+            ),
+            RouteRule(
+                "r2",
+                "至少10",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("ge", ConstantOperand(10.0))),)
+                ),
+            ),
+        ),
+    )
+    assert diagnose_route_rules("rt", strict_before_inclusive) == ()
+
+    # 先前规则多了额外且条件（MA5 >= 10 AND held >= 5）在 MA5 >= 20 之前 -> 不遮蔽
+    extra_conjunct_earlier = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "r1",
+                "组合",
+                ConditionGroup(
+                    "all",
+                    (
+                        CompareCondition(FormulaOperand(ma5, "MA"), Comparison("ge", ConstantOperand(10.0))),
+                        CompareCondition(FormulaOperand(held, "held_days"), Comparison("ge", ConstantOperand(5.0))),
+                    ),
+                ),
+            ),
+            RouteRule(
+                "r2",
+                "仅均线",
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("ge", ConstantOperand(20.0))),)
+                ),
+            ),
+        ),
+    )
+    assert diagnose_route_rules("rt", extra_conjunct_earlier) == ()

@@ -9,6 +9,8 @@ import type { components } from "@/api/schema";
 type S = components["schemas"];
 
 export type Graph = S["Graph-Input"];
+export type GraphWarning = S["GraphWarning"];
+export type RouteDiagnosticKind = S["RouteDiagnosticKind"];
 export type DraftNode = S["Node-Input"];
 export type NodeConfig = DraftNode["config"];
 export type NodeKind = NodeConfig["kind"];
