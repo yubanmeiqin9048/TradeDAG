@@ -45,6 +45,7 @@ import {
   findPort,
   inputPorts,
   outputPorts,
+  ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   type DraftNode,
   type Edge,
@@ -52,7 +53,12 @@ import {
   type NodeKind,
 } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
-import { isRouteOtherHidden, ruleSummary, visibleOutputPorts } from "@/lib/route-rules";
+import {
+  isRouteIncomputableHidden,
+  isRouteOtherHidden,
+  ruleSummary,
+  visibleOutputPorts,
+} from "@/lib/route-rules";
 import { cn } from "@/lib/utils";
 
 export const NODE_W = 172;
@@ -76,10 +82,12 @@ export function nodeHeight(
 ): number {
   if (n.config.kind === "route") {
     const showOther = !isRouteOtherHidden(n.config, n.node_id ?? "", edges);
+    const showInc = !isRouteIncomputableHidden(n.config, n.node_id ?? "", edges);
     return (
       ROUTE_HEADER_H +
       n.config.rules.length * ROUTE_ROW_H +
       (showOther ? ROUTE_FOOTER_ROW_H : 0) +
+      (showInc ? ROUTE_FOOTER_ROW_H : 0) +
       ROUTE_PAD_B
     );
   }
@@ -104,6 +112,15 @@ function portOffsetYForNode(
     if (idx >= 0) return ROUTE_HEADER_H + idx * ROUTE_ROW_H + ROUTE_ROW_H / 2;
     if (portId === ROUTE_OTHER_PORT_ID) {
       return ROUTE_HEADER_H + node.config.rules.length * ROUTE_ROW_H + ROUTE_FOOTER_ROW_H / 2;
+    }
+    if (portId === ROUTE_INCOMPUTABLE_PORT_ID) {
+      const showOther = !isRouteOtherHidden(node.config, node.node_id, edges);
+      return (
+        ROUTE_HEADER_H +
+        node.config.rules.length * ROUTE_ROW_H +
+        (showOther ? ROUTE_FOOTER_ROW_H : 0) +
+        ROUTE_FOOTER_ROW_H / 2
+      );
     }
     return h / 2;
   }
@@ -1021,7 +1038,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           const linkTargetValid = Boolean(
             link &&
               link.fromDir === "out" &&
-              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id).ok),
+              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id, formulas).ok),
           );
           const startNodePointer = (e: PointerEvent, portId?: string) => {
             if (spaceDown || e.button === 1) return;
@@ -1122,7 +1139,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               {ins.map((port, idx) => {
                 const topPx = portOffsetY(idx, ins.length, h);
                 const validDrop = Boolean(
-                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id).ok,
+                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas).ok,
                 );
                 return (
                   <span
@@ -1330,6 +1347,22 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       <span className="font-medium">其他</span>
                       <span className="rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-faint">
                         兜底
+                      </span>
+                    </div>
+                  )}
+                  {!isRouteIncomputableHidden(n.config, n.node_id, graph.edges) && (
+                    <div
+                      data-route-row={ROUTE_INCOMPUTABLE_PORT_ID}
+                      style={{ height: ROUTE_FOOTER_ROW_H }}
+                      onPointerDown={(e) => startNodePointer(e, ROUTE_INCOMPUTABLE_PORT_ID)}
+                      className={cn(
+                        "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] text-warn-fg transition-colors",
+                        focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID && "bg-primary/[.08]",
+                      )}
+                    >
+                      <span className="font-medium">不可计算</span>
+                      <span className="rounded bg-warn/15 px-1 py-0.5 text-[9.5px] leading-none text-warn-fg">
+                        异常
                       </span>
                     </div>
                   )}

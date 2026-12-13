@@ -9,6 +9,7 @@ import {
   emptyCondition,
   newId,
   outputPorts,
+  ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   ROUTE_RESERVED_PORT_IDS,
   type Comparison,
@@ -305,6 +306,18 @@ export function isRouteOtherHidden(
   );
 }
 
+/** 判断条件分流的「不可计算」出口当前在画布上是否处于隐藏状态（已连接时强制可见）。 */
+export function isRouteIncomputableHidden(
+  config: RouteConfig,
+  nodeId: string,
+  edges: readonly Edge[],
+): boolean {
+  if (config.show_incomputable) return false;
+  return !edges.some(
+    (e) => e.source_node_id === nodeId && e.source_port_id === ROUTE_INCOMPUTABLE_PORT_ID,
+  );
+}
+
 /** 返回节点在画布上应显示的输出端口列表（过滤已隐藏且未连接的特殊出口）。 */
 export function visibleOutputPorts(
   config: NodeConfig,
@@ -313,6 +326,11 @@ export function visibleOutputPorts(
 ): PortDescriptor[] {
   const outs = outputPorts(config);
   if (config.kind !== "route") return outs;
-  if (!isRouteOtherHidden(config, nodeId, edges)) return outs;
-  return outs.filter((p) => p.port_id !== ROUTE_OTHER_PORT_ID);
+  const hideOther = isRouteOtherHidden(config, nodeId, edges);
+  const hideInc = isRouteIncomputableHidden(config, nodeId, edges);
+  return outs.filter(
+    (p) =>
+      !(hideOther && p.port_id === ROUTE_OTHER_PORT_ID) &&
+      !(hideInc && p.port_id === ROUTE_INCOMPUTABLE_PORT_ID),
+  );
 }

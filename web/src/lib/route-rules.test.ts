@@ -40,6 +40,7 @@ function tierConfig(): RouteConfig {
   return {
     kind: "route",
     show_other: true,
+    show_incomputable: false,
     rules: [
       {
         port_id: "tier-20",

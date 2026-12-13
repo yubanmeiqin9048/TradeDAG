@@ -46,10 +46,12 @@ const route = (
   combine: "all" | "any" = "all",
   port_id = "rule-1",
   name = "满足",
+  show_incomputable = false,
 ): NodeConfig => ({
   kind: "route",
   show_other: true,
   rules: [{ port_id, name, conditions, combine, custom_name: false }],
+  show_incomputable,
 });
 
 function chain(): Graph {
@@ -114,18 +116,134 @@ describe("图本地校验", () => {
     expect(validate(g, formulas)).toContainEqual({ message: "仅筛选公式不能用于排序", field: "terms", node_id: "sort" });
   });
 
-  it("条件分流声明规则与兜底双出口并校验规则端口与名称唯一性", () => {
+  it("条件分流声明规则、兜底与不可计算出口并校验规则端口与名称唯一性", () => {
     const def = defaultConfig("route");
     expect(nodePorts(def).map((p) => [p.port_id, p.label, p.direction])).toEqual([
       ["in", "输入", "in"],
       ["rule-1", "满足", "out"],
       ["other", "其他", "out"],
+      ["incomputable", "不可计算", "out"],
     ]);
     const g = chain();
-    g.nodes[2] = node("flt", { kind: "route", show_other: true, rules: [] });
+    g.nodes[2] = node("flt", { kind: "route", show_other: true, show_incomputable: false, rules: [] });
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
     g.nodes[2] = node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));
+  });
+
+  it("不可计算出口默认隐藏、已连不可隐藏，且阻止未经有效替代判断的交易连线", () => {
+    const formulas = [
+      { formula_id: "ma60", text: "值:MA(C,60);", outputs: [{ name: "值", kind: "number" as const }] },
+      { formula_id: "held", text: "值:持有交易日数;", outputs: [{ name: "值", kind: "number" as const }] },
+      { formula_id: "const", text: "值:1;", outputs: [{ name: "值", kind: "number" as const }] },
+    ];
+    const cond = (fid: string) => ({
+      kind: "formula" as const,
+      use: { ...emptyUse(), formula_id: fid, outputs: ["值"] },
+      comparisons: { 值: { operator: "gt" as const, threshold: 0, upper: null } },
+      combine: "all" as const,
+    });
+    const pos = node("pos", { kind: "positions", unit_ids: ["u1"] });
+    const sell = node("sell", defaultConfig("sell"));
+    const sortNode = node("sort", {
+      kind: "sort",
+      method: "single",
+      terms: [{ use: { ...emptyUse(), formula_id: "held", outputs: ["值"] }, direction: "descending", weight: 1 }],
+    });
+
+    // 1. 已连接的不可计算出口不能隐藏
+    const hiddenConnected: Graph = {
+      nodes: [
+        pos,
+        node("r1", route([cond("ma60")], "all", "rule-1", "满足", false)),
+        node("r2", route([cond("held")])),
+      ],
+      edges: [edge("pos", "r1"), edge("r1", "r2", "data", "incomputable", "in")],
+    };
+    expect(validate(hiddenConnected, formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "r1", field: "show_incomputable", port_id: "incomputable" }),
+    );
+
+    // 2. 直连卖出被即时连线校验与整图校验双阻断
+    const baseOpen: Graph = {
+      nodes: [pos, node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)), sell],
+      edges: [edge("pos", "r1")],
+    };
+    expect(canConnectPorts(baseOpen, "r1", "incomputable", "sell", "in")).toMatchObject({ ok: false });
+    const directIllegal: Graph = {
+      ...baseOpen,
+      edges: [...baseOpen.edges, edge("r1", "sell", "data", "incomputable", "in")],
+    };
+    expect(validate(directIllegal, formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "sell", field: "edges" }),
+    );
+
+    // 3. 经排序绕行卖出同样被即时连线校验与整图校验阻断
+    const viaSortBase: Graph = {
+      nodes: [pos, node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)), sortNode, sell],
+      edges: [edge("pos", "r1"), edge("r1", "sort", "data", "incomputable", "in")],
+    };
+    expect(canConnectPorts(viaSortBase, "sort", "out", "sell", "in")).toMatchObject({ ok: false });
+    const viaSortIllegal: Graph = {
+      ...viaSortBase,
+      edges: [...viaSortBase.edges, edge("sort", "sell")],
+    };
+    expect(validate(viaSortIllegal, formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "sell", field: "edges" }),
+    );
+
+    // 4. 经纯常量条件分流绕行卖出被阻断
+    const viaConstIllegal: Graph = {
+      nodes: [
+        pos,
+        node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)),
+        node("r2", route([cond("const")])),
+        sell,
+      ],
+      edges: [
+        edge("pos", "r1"),
+        edge("r1", "r2", "data", "incomputable", "in"),
+        edge("r2", "sell", "data", "rule-1", "in"),
+      ],
+    };
+    expect(validate(viaConstIllegal, formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "sell", field: "edges" }),
+    );
+
+    // 5. 经独立真实条件（持有交易日数）重判的满足出口或兜底出口均允许卖出
+    for (const outPort of ["rule-1", "other"]) {
+      const validAlt: Graph = {
+        nodes: [
+          pos,
+          node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)),
+          node("r2", route([cond("held")])),
+          sell,
+        ],
+        edges: [
+          edge("pos", "r1"),
+          edge("r1", "r2", "data", "incomputable", "in"),
+          edge("r2", "sell", "data", outPort, "in"),
+        ],
+      };
+      expect(validate(validAlt, formulas)).toEqual([]);
+    }
+
+    // 6. 混合并集（正常路径 + 不可计算路径）允许保存，交由运行时按成员复核
+    const mixedUnion: Graph = {
+      nodes: [
+        pos,
+        node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)),
+        node("u", { kind: "set", operation: "union" }),
+        sell,
+      ],
+      edges: [
+        edge("pos", "r1"),
+        edge("r1", "u", "data", "rule-1", "in"),
+        edge("r1", "u", "data", "incomputable", "in"),
+        edge("u", "sell"),
+      ],
+    };
+    expect(validate(mixedUnion, formulas)).toEqual([]);
   });
 
   it("合法链路无问题", () => {

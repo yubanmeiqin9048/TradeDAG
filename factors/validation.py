@@ -174,6 +174,7 @@ def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
         tuple(sorted({f for d in deps for f in d.position_fields})),
         max(d.minimum_bars for d in deps),
         tuple(sorted({f for d in deps for f in d.fact_fields})),
+        constant_only=all(d.constant_only for d in deps),
     )
 
 
@@ -223,12 +224,15 @@ def _select(
         facts.add("name")
     if "return_pct" in pos:
         cur.add("last")
+    min_bars = spec.window if recursive else bars
+    has_member_data = bool(hist or cur or pos or facts or min_bars > 0) or any(op.startswith("CODELIKE:") for op in ops)
     deps = Dependencies(
         tuple(sorted(hist)),
         tuple(sorted(cur)),
         tuple(sorted(pos)),
-        spec.window if recursive else bars,
+        min_bars,
         tuple(sorted(facts)),
+        constant_only=not has_member_data,
     )
     return Selection(root, deps, bars)
 

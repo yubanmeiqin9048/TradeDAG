@@ -43,10 +43,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tip } from "@/components/ui/tooltip";
 import { yuan } from "@/lib/format";
 import {
   ENTRY_DURATIONS,
+  ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   defaultComparison,
   emptyCondition,
@@ -645,6 +647,7 @@ export function NodeForm({
   onChange,
   catalog,
   inputs,
+  connectedOutputPorts,
   routeContext,
 }: {
   config: NodeConfig;
@@ -652,6 +655,8 @@ export function NodeForm({
   catalog: Catalog;
   /** 当前连入本节点的端口接线信息，供差集展示被减数与减数。 */
   inputs: NodeInputBinding[];
+  /** 当前节点已有出边连接的输出端口身份集合，用于保护已连接的特殊出口不可隐藏。 */
+  connectedOutputPorts?: ReadonlySet<string>;
   /** 条件分流节点的画布同步与安全删除上下文。 */
   routeContext?: RouteEditorContext;
 }) {
@@ -847,6 +852,10 @@ export function NodeForm({
           c={c}
           onChange={onChange}
           formulas={catalog.formulas}
+          incomputableConnected={
+            (routeContext?.outgoingCountByPort?.get(ROUTE_INCOMPUTABLE_PORT_ID) ?? 0) > 0 ||
+            (connectedOutputPorts?.has(ROUTE_INCOMPUTABLE_PORT_ID) ?? false)
+          }
           routeContext={routeContext}
         />
       );
@@ -978,11 +987,13 @@ function RouteForm({
   c,
   onChange,
   formulas,
+  incomputableConnected = false,
   routeContext,
 }: {
   c: Of<"route">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
+  incomputableConnected?: boolean;
   routeContext?: RouteEditorContext;
 }) {
   const [activePortId, setActivePortId] = useState<string>(
@@ -1473,6 +1484,38 @@ function RouteForm({
               ? "该出口已连接下游节点，不可隐藏"
               : "隐藏仅简化画布展示，不改变分流归属"}
           </p>
+        </Section>
+      </div>
+      <div
+        data-panel-special-port={ROUTE_INCOMPUTABLE_PORT_ID}
+        className={cn(
+          "rounded-xl transition-shadow",
+          activePortId === ROUTE_INCOMPUTABLE_PORT_ID && "ring-1 ring-primary/40",
+        )}
+      >
+        <Section
+          title="不可计算出口"
+          aside={incomputableConnected ? "不可计算 · 已连接" : "不可计算 · 可选展开"}
+        >
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/60 px-2.5 py-2">
+            <div className="min-w-0">
+              <span className="block text-xs font-medium text-foreground">展开「不可计算」出口</span>
+              <span className="block text-2xs text-muted-foreground">
+                {incomputableConnected
+                  ? "已连接下游，断开连线后才可隐藏；须经独立非纯常量替代判断得出明确结果才可恢复交易资格。"
+                  : "默认隐藏不改变判断，未连接也可在运行视图查看原因；展开后可接入替代判断。"}
+              </span>
+            </div>
+            <Switch
+              aria-label="展开不可计算出口"
+              checked={Boolean(c.show_incomputable || incomputableConnected)}
+              disabled={incomputableConnected}
+              onCheckedChange={(checked) => {
+                if (!checked && incomputableConnected) return;
+                onChange({ ...c, show_incomputable: checked });
+              }}
+            />
+          </div>
         </Section>
       </div>
     </>

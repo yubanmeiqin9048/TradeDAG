@@ -10,7 +10,7 @@ from typing import Literal
 from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
 from contracts.data import MarketData, Sources
 from contracts.execution import Execution
-from contracts.formulas import Formulas
+from contracts.formulas import Dependencies, Formulas
 from contracts.ledger import Ledger
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import (
@@ -30,7 +30,7 @@ from contracts.workflows import (
 )
 from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
 from scheduler.schedules import next_slot
-from scheduler.store import identity
+from scheduler.store import dump, identity
 from storage.workflows import WorkflowStore
 
 
@@ -103,6 +103,7 @@ class WorkflowCommands:
 
     def _validate(self, tx: ReadTx, wid: str, g: Graph) -> tuple[Step, ...]:
         steps = analyze(g)
+        constant_uses: set[str] = set()
         for step in steps:
             n = step.node
             ids = unit_ids(n.config)
@@ -110,9 +111,16 @@ class WorkflowCommands:
                 raise Rejected(Problem("invalid", "交易单元不存在或已归档", wid, node_id=n.node_id, field="unit_ids"))
             for u in uses(n.config):
                 try:
-                    self.formulas.validate_use(tx, u, step.context)
+                    deps = self.formulas.validate_use(tx, u, step.context)
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, workflow_id=wid, node_id=n.node_id)) from exc
+                if isinstance(deps, Dependencies) and deps.constant_only:
+                    constant_uses.add(dump(u))
+        if constant_uses:
+            try:
+                steps = analyze(g, constant_uses=constant_uses)
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, workflow_id=wid)) from exc
         return steps
 
     def _validate_sources(self, wid: str, graph: Graph) -> None:

@@ -17,9 +17,11 @@ const routeCfg = (
   conditions: Extract<NodeConfig, { kind: "route" }>["rules"][number]["conditions"],
   combine: "all" | "any" = "all",
   name = "满足",
+  show_incomputable = false,
 ): NodeConfig => ({
   kind: "route",
   show_other: true,
+  show_incomputable,
   rules: [{ port_id: "rule-1", name, conditions, combine, custom_name: false }],
 });
 
@@ -362,11 +364,45 @@ it("集合运算差集表单按显式端口展示被减数与减数，不提供�
   expect(screen.getByText("选股来源 · 候选输出 (B)")).toBeInTheDocument();
 });
 
+it("条件分流可展开与隐藏未连接的不可计算出口，已连接时禁止隐藏", () => {
+  let latest: NodeConfig | undefined;
+  function Harness({ connected }: { connected: boolean }) {
+    const [config, setConfig] = useState<NodeConfig>(routeCfg([], "all", "满足", connected));
+    latest = config;
+    return (
+      <NodeForm
+        config={config}
+        catalog={catalog}
+        inputs={[]}
+        connectedOutputPorts={connected ? new Set(["incomputable"]) : new Set()}
+        onChange={setConfig}
+      />
+    );
+  }
+
+  const { unmount } = render(<Harness connected={false} />);
+  const toggle = screen.getByRole("switch", { name: "展开不可计算出口" });
+  expect(toggle).not.toBeChecked();
+  expect(toggle).toBeEnabled();
+  fireEvent.click(toggle);
+  expect(latest).toMatchObject({ kind: "route", show_incomputable: true });
+  fireEvent.click(toggle);
+  expect(latest).toMatchObject({ kind: "route", show_incomputable: false });
+  unmount();
+
+  render(<Harness connected={true} />);
+  const lockedToggle = screen.getByRole("switch", { name: "展开不可计算出口" });
+  expect(lockedToggle).toBeChecked();
+  expect(lockedToggle).toBeDisabled();
+  expect(screen.getByText(/已连接下游，断开连线后才可隐藏/)).toBeInTheDocument();
+});
+
 it("条件分流面板支持多规则复制、自动/自定义命名与唯一性保护、兜底显隐锁定和最后一路不可删", () => {
   let saved: NodeConfig;
   const initial: NodeConfig = {
     kind: "route",
     show_other: true,
+    show_incomputable: false,
     rules: [
       {
         port_id: "tier-20",

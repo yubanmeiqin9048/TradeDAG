@@ -61,7 +61,9 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
         PortDescriptor("subtrahend", "in", "data", "减数", ("candidate", "position"), min_edges=1, max_edges=None),
         PortDescriptor("out", "out", "data", "输出", ("candidate", "position"), min_edges=0, max_edges=None),
     )
-    assert node_ports(RouteNode("route", (RouteRule("rule-1", "满足", (), "all"),))) == (
+    route_cfg = RouteNode("route", (RouteRule("rule-1", "满足", (), "all"),))
+    assert route_cfg.show_incomputable is False
+    assert node_ports(route_cfg) == (
         PortDescriptor("in", "in", "data", "输入", ("candidate", "position"), min_edges=1, max_edges=1),
         PortDescriptor(
             "rule-1", "out", "data", "满足", ("candidate", "position"), min_edges=0, max_edges=None, dynamic=True
@@ -69,13 +71,23 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
         PortDescriptor(
             "other", "out", "data", "其他", ("candidate", "position"), min_edges=0, max_edges=None, dynamic=False
         ),
+        PortDescriptor(
+            "incomputable",
+            "out",
+            "data",
+            "不可计算",
+            ("candidate", "position"),
+            min_edges=0,
+            max_edges=None,
+            dynamic=False,
+        ),
     )
     assert not hasattr(wf_contracts, "FilterNode")
     palette = node_types()
     assert all(item.kind != "filter" for item in palette)
     route_type = next(item for item in palette if item.kind == "route")
     assert route_type.name == "条件分流"
-    assert [port.port_id for port in route_type.ports] == ["in", "rule-1", "other"]
+    assert [port.port_id for port in route_type.ports] == ["in", "rule-1", "other", "incomputable"]
     assert node_ports(BuyNode("buy", "unit", RULE)) == (
         PortDescriptor("in", "in", "data", "候选输入", ("candidate",), min_edges=1, max_edges=1),
     )
@@ -278,7 +290,7 @@ def test_filter_only_formula_uses_no_comparisons():
     )
     steps = analyze(graph)
     route_step = next(s for s in steps if s.node.node_id == "route")
-    assert [p.port.port_id for p in route_step.output_ports] == ["rule-1", "other"]
+    assert [p.port.port_id for p in route_step.output_ports] == ["rule-1", "other", "incomputable"]
     for bad in (replace(condition, comparisons={"允许": Comparison("eq", 1)}), replace(condition, combine="any")):
         node = replace(graph.nodes[1], config=RouteNode("route", (replace(rule, conditions=(bad,)),)))
         with pytest.raises(Rejected) as caught:
@@ -298,6 +310,10 @@ def test_filter_only_formula_uses_no_comparisons():
         ((RouteRule("", "空端口", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "ports"),
         ((RouteRule("rule-1", "   ", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "rules"),
         ((RouteRule("rule-1", "其他", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "rules"),
+        (
+            (RouteRule("rule-1", "不可计算", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),),
+            "rules",
+        ),
         (
             (
                 RouteRule("rule-1", "同档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
@@ -337,6 +353,229 @@ def test_sort_term_requires_exactly_one_output(outputs):
     assert caught.value.problem.node_id == "sort"
 
 
+def test_connected_incomputable_port_cannot_be_hidden():
+    real_rule = RouteRule("rule-1", "满足", (FormulaCondition(VALUE, {"out": Comparison("gt", 0)}, "all"),), "all")
+    graph = Graph(
+        (
+            Node("pos", 0, 0, True, POS),
+            Node("route", 0, 0, True, RouteNode("route", (real_rule,), show_incomputable=False)),
+            Node("alt", 0, 0, True, RouteNode("route", (real_rule,))),
+        ),
+        (
+            Edge("e0", "pos", "out", "route", "in", "data"),
+            Edge("e1", "route", "incomputable", "alt", "in", "data"),
+        ),
+    )
+    with pytest.raises(Rejected) as caught:
+        analyze(graph)
+    assert (caught.value.problem.node_id, caught.value.problem.field, caught.value.problem.port_id) == (
+        "route",
+        "show_incomputable",
+        "incomputable",
+    )
+
+
+def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
+    from scheduler.store import dump
+
+    real_use = VALUE
+    const_use = FormulaUse("const-f", ("out",), {}, VALUE.inputs)
+    real_cond = FormulaCondition(real_use, {"out": Comparison("gt", 0)}, "all")
+    const_cond = FormulaCondition(const_use, {"out": Comparison("gt", 0)}, "all")
+    route_open = RouteNode("route", (RouteRule("rule-1", "满足", (real_cond,), "all"),), show_incomputable=True)
+    const_route = RouteNode("route", (RouteRule("rule-1", "纯常量", (const_cond,), "all"),))
+    sell = SellNode("sell", RULE)
+    buy = BuyNode("buy", "unit", RULE)
+    const_sort = SortNode("sort", "single", (SortTerm(const_use, "descending", 1),))
+
+    # 1. 直连卖出 / 买入
+    for start_node, trade_node in ((POS, sell), (SRC, buy)):
+        g = Graph(
+            (Node("s", 0, 0, True, start_node), Node("r", 0, 0, True, route_open), Node("t", 0, 0, True, trade_node)),
+            (Edge("e0", "s", "out", "r", "in", "data"), Edge("e1", "r", "incomputable", "t", "in", "data")),
+        )
+        with pytest.raises(Rejected) as caught:
+            analyze(g)
+        assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e1")
+
+    # 2. 经排序 / 截取绕行交易
+    for mid in (SORT, KEEP):
+        g = Graph(
+            (
+                Node("s", 0, 0, True, POS),
+                Node("r", 0, 0, True, route_open),
+                Node("m", 0, 0, True, mid),
+                Node("t", 0, 0, True, sell),
+            ),
+            (
+                Edge("e0", "s", "out", "r", "in", "data"),
+                Edge("e1", "r", "incomputable", "m", "in", "data"),
+                Edge("e2", "m", "out", "t", "in", "data"),
+            ),
+        )
+        with pytest.raises(Rejected) as caught:
+            analyze(g)
+        assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e2")
+
+    # 3. 集合运算：双受限并集、与持仓交集、受限被减数差集均不能解除限制
+    for set_cfg, edges in (
+        (
+            SetNode("set", "union"),
+            (
+                Edge("e0", "s", "out", "r1", "in", "data"),
+                Edge("e1", "s", "out", "r2", "in", "data"),
+                Edge("e2", "r1", "incomputable", "u", "in", "data"),
+                Edge("e3", "r2", "incomputable", "u", "in", "data"),
+                Edge("e4", "u", "out", "t", "in", "data"),
+            ),
+        ),
+        (
+            SetNode("set", "intersection"),
+            (
+                Edge("e0", "s", "out", "r1", "in", "data"),
+                Edge("e1", "s", "out", "r2", "in", "data"),
+                Edge("e2", "s", "out", "u", "in", "data"),
+                Edge("e3", "r1", "incomputable", "u", "in", "data"),
+                Edge("e4", "u", "out", "t", "in", "data"),
+            ),
+        ),
+        (
+            SetNode("set", "difference"),
+            (
+                Edge("e0", "s", "out", "r1", "in", "data"),
+                Edge("e1", "s", "out", "r2", "in", "data"),
+                Edge("e2", "r1", "incomputable", "u", "minuend", "data"),
+                Edge("e3", "r2", "rule-1", "u", "subtrahend", "data"),
+                Edge("e4", "u", "out", "t", "in", "data"),
+            ),
+        ),
+    ):
+        g = Graph(
+            (
+                Node("s", 0, 0, True, POS),
+                Node("r1", 0, 0, True, route_open),
+                Node("r2", 0, 0, True, route_open),
+                Node("u", 0, 0, True, set_cfg),
+                Node("t", 0, 0, True, sell),
+            ),
+            edges,
+        )
+        with pytest.raises(Rejected) as caught:
+            analyze(g)
+        assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e4")
+
+    # 4. 纯常量条件分流（无论走规则出口还是兜底「其他」）均不能解除限制
+    for port_id in ("rule-1", "other"):
+        g = Graph(
+            (
+                Node("s", 0, 0, True, POS),
+                Node("r1", 0, 0, True, route_open),
+                Node("r2", 0, 0, True, const_route),
+                Node("t", 0, 0, True, sell),
+            ),
+            (
+                Edge("e0", "s", "out", "r1", "in", "data"),
+                Edge("e1", "r1", "incomputable", "r2", "in", "data"),
+                Edge("e2", "r2", port_id, "t", "in", "data"),
+            ),
+        )
+        with pytest.raises(Rejected) as caught:
+            analyze(g, constant_uses={dump(const_use)})
+        assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e2")
+
+    # 5. 纯常量排序后按名次分流也不能解除限制
+    rank_route = RouteNode(
+        "route",
+        (RouteRule("rule-1", "前3", (ScalarCondition("rank", Comparison("le", 3)),), "all"),),
+    )
+    g_const_sort = Graph(
+        (
+            Node("s", 0, 0, True, POS),
+            Node("r1", 0, 0, True, route_open),
+            Node("sort", 0, 0, True, const_sort),
+            Node("r2", 0, 0, True, rank_route),
+            Node("t", 0, 0, True, sell),
+        ),
+        (
+            Edge("e0", "s", "out", "r1", "in", "data"),
+            Edge("e1", "r1", "incomputable", "sort", "in", "data"),
+            Edge("e2", "sort", "out", "r2", "in", "data"),
+            Edge("e3", "r2", "rule-1", "t", "in", "data"),
+        ),
+    )
+    with pytest.raises(Rejected) as caught:
+        analyze(g_const_sort, constant_uses={dump(const_use)})
+    assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e3")
+
+
+def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_union():
+    real_cond = FormulaCondition(VALUE, {"out": Comparison("gt", 0)}, "all")
+    route_open = RouteNode("route", (RouteRule("rule-1", "满足", (real_cond,), "all"),), show_incomputable=True)
+    alt_route = RouteNode("route", (RouteRule("rule-1", "替代", (real_cond,), "all"),))
+    sell = SellNode("sell", RULE)
+
+    # 1. 经独立真实条件分流的规则出口或兜底「其他」出口均可恢复交易资格
+    for port_id in ("rule-1", "other"):
+        g = Graph(
+            (
+                Node("s", 0, 0, True, POS),
+                Node("r1", 0, 0, True, route_open),
+                Node("r2", 0, 0, True, alt_route),
+                Node("t", 0, 0, True, sell),
+            ),
+            (
+                Edge("e0", "s", "out", "r1", "in", "data"),
+                Edge("e1", "r1", "incomputable", "r2", "in", "data"),
+                Edge("e2", "r2", port_id, "t", "in", "data"),
+            ),
+        )
+        steps = {st.node.node_id: st for st in analyze(g)}
+        assert steps["r1"].output_port("incomputable").trade_eligibility == "restricted"
+        assert steps["r2"].output_port(port_id).trade_eligibility == "eligible"
+
+    # 2. 正常路径与不可计算路径并集（混合路径）允许保存，交由运行时逐成员复核
+    g_mixed = Graph(
+        (
+            Node("s", 0, 0, True, POS),
+            Node("r1", 0, 0, True, route_open),
+            Node("u", 0, 0, True, SetNode("set", "union")),
+            Node("t", 0, 0, True, sell),
+        ),
+        (
+            Edge("e0", "s", "out", "r1", "in", "data"),
+            Edge("e1", "r1", "rule-1", "u", "in", "data"),
+            Edge("e2", "r1", "incomputable", "u", "in", "data"),
+            Edge("e3", "u", "out", "t", "in", "data"),
+        ),
+    )
+    steps_mixed = {st.node.node_id: st for st in analyze(g_mixed)}
+    assert steps_mixed["u"].output_port("out").trade_eligibility == "mixed"
+
+    # 3. 真实排序后按名次分流允许恢复交易资格
+    rank_route = RouteNode(
+        "route",
+        (RouteRule("rule-1", "前3", (ScalarCondition("rank", Comparison("le", 3)),), "all"),),
+    )
+    g_rank = Graph(
+        (
+            Node("s", 0, 0, True, POS),
+            Node("r1", 0, 0, True, route_open),
+            Node("sort", 0, 0, True, SORT),
+            Node("r2", 0, 0, True, rank_route),
+            Node("t", 0, 0, True, sell),
+        ),
+        (
+            Edge("e0", "s", "out", "r1", "in", "data"),
+            Edge("e1", "r1", "incomputable", "sort", "in", "data"),
+            Edge("e2", "sort", "out", "r2", "in", "data"),
+            Edge("e3", "r2", "rule-1", "t", "in", "data"),
+        ),
+    )
+    steps_rank = {st.node.node_id: st for st in analyze(g_rank)}
+    assert steps_rank["sort"].output_port("out").trade_eligibility == "restricted"
+    assert steps_rank["r2"].output_port("rule-1").trade_eligibility == "eligible"
+
+
 def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected():
     """
     兜底「其他」出口仅在未连接时可隐藏，已连接时拒绝保存。
@@ -348,7 +587,7 @@ def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected()
     )
     steps = analyze(hidden_unconnected)
     route_step = next(s for s in steps if s.node.node_id == "route")
-    assert [p.port.port_id for p in route_step.output_ports] == ["tier-1", "other"]
+    assert [p.port.port_id for p in route_step.output_ports] == ["tier-1", "other", "incomputable"]
 
     hidden_connected = Graph(
         (

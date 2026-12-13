@@ -2,17 +2,23 @@
 校验整图并确定拓扑顺序、端口能力、对象类型、可用排序依据及配置引用。
 """
 
+import json
 from collections import deque
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from math import isfinite
 from typing import Literal, NoReturn
 
+from pydantic_core import to_jsonable_python
+
 from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import FormulaUse
 from contracts.workflows import (
+    ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
     ROUTE_RESERVED_PORT_IDS,
     BuyNode,
+    Condition,
     Edge,
     FormulaCondition,
     Graph,
@@ -21,6 +27,7 @@ from contracts.workflows import (
     PortDescriptor,
     PositionsNode,
     RouteNode,
+    RouteRule,
     SellNode,
     SetNode,
     SortNode,
@@ -33,6 +40,29 @@ from contracts.workflows import (
 from scheduler.schedules import schedule_error
 
 type Context = Literal["candidate", "position"]
+type TradeEligibility = Literal["eligible", "restricted", "mixed"]
+
+
+def _use_key(use: FormulaUse) -> str:
+    return json.dumps(
+        to_jsonable_python(use), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
+    )
+
+
+def _is_real_condition(cond: Condition, rank_data_backed: bool, constant_uses: AbstractSet[str]) -> bool:
+    if isinstance(cond, FormulaCondition):
+        return _use_key(cond.use) not in constant_uses
+    return rank_data_backed
+
+
+def _rule_lifts_match(rule: RouteRule, rank_data_backed: bool, constant_uses: AbstractSet[str]) -> bool:
+    flags = tuple(_is_real_condition(cond, rank_data_backed, constant_uses) for cond in rule.conditions)
+    return any(flags) if rule.combine == "all" else all(flags)
+
+
+def _rule_lifts_other(rule: RouteRule, rank_data_backed: bool, constant_uses: AbstractSet[str]) -> bool:
+    flags = tuple(_is_real_condition(cond, rank_data_backed, constant_uses) for cond in rule.conditions)
+    return all(flags) if rule.combine == "all" else any(flags)
 
 
 def invalid(
@@ -63,13 +93,15 @@ class InputBinding:
 @dataclass(frozen=True)
 class PortState:
     """
-    端口在整图静态推导后携带的集合类型与排序能力，供下游校验与后续多出口节点复用。
+    端口在整图静态推导后携带的集合类型、排序能力与交易资格状态，供下游校验与多出口节点复用。
     """
 
     port: PortDescriptor
     context: Context | None
     ranked: bool
     scored: bool
+    trade_eligibility: TradeEligibility = "eligible"
+    rank_data_backed: bool = False
 
 
 @dataclass(frozen=True)
@@ -133,9 +165,14 @@ def _ports_by_id(node: Node) -> dict[str, PortDescriptor]:
     return declared
 
 
-def analyze(graph: Graph) -> tuple[Step, ...]:
+def analyze(graph: Graph, *, constant_uses: AbstractSet[str] = frozenset()) -> tuple[Step, ...]:
     """
-    按拓扑次序返回可独立执行的节点；校验端口身份、方向、类型、容量、无环与入口覆盖，无效图抛出带位置的拒绝。
+    按拓扑次序返回可独立执行的节点；校验端口身份、方向、类型、容量、交易资格限制、无环与入口覆盖，
+    无效图抛出带位置的拒绝。
+
+    :param graph: 待校验的工作流图。
+    :param constant_uses: 已知仅依赖常量或参数的公式引用规范键集合，用于阻止纯常量条件解除不可计算交易限制。
+    :return: 按拓扑次序排列的已验证数据节点步骤元组。
     """
     nodes: dict[str, Node] = {}
     ports: dict[str, dict[str, PortDescriptor]] = {}
@@ -216,6 +253,9 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
 
         context: Context = "candidate"
         ranked = scored = False
+        trade_eligibility: TradeEligibility = "eligible"
+        rank_data_backed = False
+        port_eligibilities: dict[str, TradeEligibility] = {}
         if isinstance(c, TriggerNode):
             if not c.name.strip():
                 invalid("须填写入口名称", "name", k)
@@ -238,11 +278,33 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
             first_context = in_states[0].context
             assert first_context is not None
             context = first_context
+            in_elig = [st.trade_eligibility for st in in_states]
+            if c.operation == "union":
+                if all(e == "eligible" for e in in_elig):
+                    trade_eligibility = "eligible"
+                elif all(e == "restricted" for e in in_elig):
+                    trade_eligibility = "restricted"
+                else:
+                    trade_eligibility = "mixed"
+            elif c.operation == "intersection":
+                if any(e == "restricted" for e in in_elig):
+                    trade_eligibility = "restricted"
+                elif any(e == "mixed" for e in in_elig):
+                    trade_eligibility = "mixed"
+                else:
+                    trade_eligibility = "eligible"
+            else:
+                minuend_binding = next(inp for inp in ins if inp.target_port_id == "minuend")
+                trade_eligibility = (
+                    steps[minuend_binding.source_node_id].output_port(minuend_binding.source_port_id).trade_eligibility
+                )
         else:
             prev_binding = ins[0]
             prev_port = steps[prev_binding.source_node_id].output_port(prev_binding.source_port_id)
             assert prev_port.context is not None
             context, ranked, scored = prev_port.context, prev_port.ranked, prev_port.scored
+            trade_eligibility = prev_port.trade_eligibility
+            rank_data_backed = prev_port.rank_data_backed
             target_port = declared[prev_binding.target_port_id]
             if context not in target_port.data_types:
                 invalid(
@@ -253,11 +315,13 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                     target_port.port_id,
                 )
             if isinstance(c, RouteNode):
+                if not c.show_incomputable and outgoing_by_port.get((k, ROUTE_INCOMPUTABLE_PORT_ID)):
+                    invalid("已连接的「不可计算」出口不可隐藏", "show_incomputable", k, port=ROUTE_INCOMPUTABLE_PORT_ID)
                 if not c.rules:
                     invalid("条件分流至少需要一条普通规则", "rules", k)
                 if not c.show_other and outgoing_by_port.get((k, ROUTE_OTHER_PORT_ID)):
                     invalid("已连接的「其他」出口不可隐藏", "show_other", k, port=ROUTE_OTHER_PORT_ID)
-                seen_names: set[str] = {"其他"}
+                seen_names: set[str] = {"其他", "不可计算"}
                 for rule in c.rules:
                     clean_name = rule.name.strip()
                     if not clean_name:
@@ -294,6 +358,15 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                                 or (comparison.operator != "between" and comparison.upper is not None)
                             ):
                                 invalid("阈值或闭区间无效", "comparisons", k, port=rule.port_id)
+                    lifts_match = _rule_lifts_match(rule, rank_data_backed, constant_uses)
+                    port_eligibilities[rule.port_id] = (
+                        "eligible" if (trade_eligibility == "eligible" or lifts_match) else trade_eligibility
+                    )
+                lifts_other = any(_rule_lifts_other(r, rank_data_backed, constant_uses) for r in c.rules)
+                port_eligibilities[ROUTE_OTHER_PORT_ID] = (
+                    "eligible" if (trade_eligibility == "eligible" or lifts_other) else trade_eligibility
+                )
+                port_eligibilities[ROUTE_INCOMPUTABLE_PORT_ID] = "restricted"
             elif isinstance(c, SortNode):
                 if (
                     not c.terms
@@ -304,11 +377,20 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                     invalid("排序项、方向或权重无效", "terms", k)
                 ranked = True
                 scored = c.method != "lexicographic"
+                rank_data_backed = any(t.weight > 0 and _use_key(t.use) not in constant_uses for t in c.terms)
             elif isinstance(c, TakeNode):
                 # 0 表示成功的空集；负数会让切片静默丢弃末尾成员，必须拒绝。
                 if c.count < 0:
                     invalid("截取数量不能为负", "count", k)
             elif isinstance(c, (BuyNode, SellNode)):
+                if trade_eligibility == "restricted":
+                    invalid(
+                        "不可计算出口成员未经有效替代判断，不能直接连接交易节点",
+                        "edges",
+                        k,
+                        prev_binding.edge_id,
+                        target_port.port_id,
+                    )
                 if isinstance(c, BuyNode) and not c.unit_id.strip():
                     invalid("买入须选单元并输入候选，卖出须输入持仓", "unit_id", k)
                 p = c.rule.pricing
@@ -334,6 +416,10 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                 context=None if port.edge_kind == "start" else context,
                 ranked=ranked if port.edge_kind == "data" else False,
                 scored=scored if port.edge_kind == "data" else False,
+                trade_eligibility=port_eligibilities.get(port.port_id, trade_eligibility)
+                if port.edge_kind == "data"
+                else "eligible",
+                rank_data_backed=rank_data_backed if port.edge_kind == "data" else False,
             )
             for port in declared.values()
             if port.direction == "out"
@@ -400,7 +486,9 @@ def _execution_basis(steps: tuple[Step, ...]) -> tuple:
         (
             s.node.node_id,
             s.node.enabled,
-            replace(s.node.config, show_other=True) if isinstance(s.node.config, RouteNode) else s.node.config,
+            replace(s.node.config, show_other=True, show_incomputable=False)
+            if isinstance(s.node.config, RouteNode)
+            else s.node.config,
             tuple(sorted((inp.target_port_id, inp.source_node_id, inp.source_port_id) for inp in s.inputs)),
         )
         for s in steps
