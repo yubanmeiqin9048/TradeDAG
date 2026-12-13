@@ -75,6 +75,7 @@ const FILTER_NODE: GraphNode = {
   enabled: true,
   config: {
     kind: "route",
+    show_other: true,
     rules: [
       {
         port_id: "rule-1",
@@ -99,6 +100,7 @@ const FILTER_NODE: GraphNode = {
         },
       },
     ],
+    show_incomputable: false,
   },
 };
 
@@ -474,6 +476,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
       sort_node_id: null,
       shares: null,
       problem: null,
+      trade_restricted: false,
     },
   ];
   const sortMembers: Member[] = [
@@ -488,6 +491,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
       sort_node_id: SORT_NODE.node_id,
       shares: null,
       problem: null,
+      trade_restricted: false,
     },
   ];
 
@@ -564,7 +568,7 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
       status: "matched",
       condition: { kind: "group", status: "matched", combine: "all", items: [{ kind: "formula", status: "matched", combine: "all", items: [], outputs: { 涨幅: "matched" }, problem: null }], outputs: {}, problem: null },
     }],
-    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
+    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
   }], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
@@ -588,7 +592,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
     subject: { market: "SZ", code: String(i).padStart(6, "0") }, name: `成员${i}`, source_ids: [],
-    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
+    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
   vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100 }) => {
@@ -979,6 +983,7 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
         sort_node_id: null,
         shares: null,
         problem: null,
+        trade_restricted: false,
       },
     ],
     total: 1,
@@ -1049,6 +1054,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       sort_node_id: "n-sort",
       shares: null,
       problem: null,
+      trade_restricted: false,
     },
     {
       subject: { market: "SH", code: "600000" },
@@ -1061,6 +1067,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       sort_node_id: "n-sort",
       shares: null,
       problem: null,
+      trade_restricted: false,
     },
   ];
 
@@ -1396,6 +1403,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     enabled: true,
     config: {
       kind: "route",
+      show_other: true,
       rules: [
         {
           port_id: "rule-1",
@@ -1416,6 +1424,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
           },
         },
       ],
+      show_incomputable: false,
     },
   };
   const buyNode: GraphNode = {
@@ -1484,6 +1493,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       sort_node_id: null,
       shares: null,
       problem: null,
+      trade_restricted: false,
     },
     {
       subject: { market: "SH", code: "601919" },
@@ -1510,6 +1520,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       sort_node_id: null,
       shares: null,
       problem: null,
+      trade_restricted: false,
     },
   ];
   const buyMembers: Member[] = [
@@ -1524,6 +1535,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       sort_node_id: "n-sort",
       shares: null,
       problem: null,
+      trade_restricted: false,
     },
   ];
   const position: Plan["position"] = { unit_id: "u1", security: { market: "SH", code: "600059" } };
@@ -1649,7 +1661,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SH", code: "600000" }, name: "浦发银行", source_ids: [],
-          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
         }],
         total: 1,
         refreshed_at: NOW,
@@ -1659,7 +1671,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SZ", code: "000002" }, name: "万科A", source_ids: [],
-          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
         }],
         total: 1,
         refreshed_at: NOW,
@@ -1720,6 +1732,7 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
       sort_node_id: null,
       shares: null,
       problem: null,
+      trade_restricted: false,
     }],
     total: 1,
     refreshed_at: NOW,
@@ -1737,4 +1750,81 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
   expect(await nextPipeline.findByRole("button", { name: /候选 7/ })).toBeInTheDocument();
   expect(screen.queryByText("旧入口标的")).not.toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
+});
+
+it("运行查看器支持直接下钻未连接的不可计算出口并展示成员原因", async () => {
+  const routeResult: NodeResult = {
+    result_id: "res-route-inc",
+    run_id: RUN.run_id,
+    node_id: FILTER_NODE.node_id,
+    status: "partial",
+    total: 0,
+    skipped_total: 2,
+    deadline: RUN.deadline,
+    inputs: [],
+    snapshot_ids: [],
+    problem: null,
+    submission_problem: null,
+    ports: [
+      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "partial", total: 0, skipped_total: 2 },
+      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "partial", total: 0, skipped_total: 2 },
+      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "incomputable", status: "succeeded", total: 2, skipped_total: 0 },
+    ],
+  };
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [routeResult], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId) => {
+    if (portId === "incomputable") {
+      return {
+        items: [
+          {
+            subject: { market: "SH", code: "600001" },
+            name: "邯郸钢铁",
+            source_ids: [],
+            evaluations: [],
+            outputs: {},
+            score: null,
+            rank: null,
+            sort_node_id: null,
+            shares: null,
+            problem: { code: "history_short", message: "历史 K 线不足 60 根" },
+            trade_restricted: true,
+          },
+          {
+            subject: { market: "SH", code: "600002" },
+            name: "齐鲁石化",
+            source_ids: [],
+            evaluations: [],
+            outputs: {},
+            score: null,
+            rank: null,
+            sort_node_id: null,
+            shares: null,
+            problem: { code: "history_short", message: "历史 K 线不足 60 根" },
+            trade_restricted: true,
+          },
+        ],
+        total: 2,
+        refreshed_at: NOW,
+      };
+    }
+    return { items: [], total: 0, refreshed_at: NOW };
+  });
+
+  render(
+    <RunDetail
+      run={{ ...RUN, status: "partial", node_ids: [FILTER_NODE.node_id] }}
+      graph={{ nodes: [FILTER_NODE], edges: [] }}
+      kindName={(k) => ({ route: "条件分流" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  fireEvent.click(pipeline.getByRole("button", { name: /条件分流/ }));
+  const drawer = within(await screen.findByRole("dialog"));
+  const portTabs = within(drawer.getByRole("tablist", { name: "输出端口" }));
+  activateRadixTab(portTabs.getByRole("tab", { name: /不可计算（未连接） 2/ }));
+  expect(await drawer.findByText("邯郸钢铁")).toBeInTheDocument();
+  expect(drawer.getByText("齐鲁石化")).toBeInTheDocument();
+  expect(drawer.getAllByText("历史 K 线不足 60 根")).toHaveLength(2);
 });

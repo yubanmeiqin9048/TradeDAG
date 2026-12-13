@@ -9,9 +9,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.common import Problem, Rejected, Security
-from contracts.data import Quote, SourceResult, Stamp
-from contracts.formulas import Dependencies
+from contracts.common import PositionKey, Problem, Rejected, Security
+from contracts.data import Bar, History, InputSpec, Quote, SourceResult, Stamp
+from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
+from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
     Comparison,
     ConditionGroup,
@@ -19,9 +20,16 @@ from contracts.workflows import (
     FormulaCondition,
     Graph,
     Member,
+    PositionsNode,
+    Pricing,
     RouteNode,
     RouteRule,
+    SellNode,
     SetNode,
+    SortNode,
+    SortTerm,
+    TakeNode,
+    TradeRule,
 )
 from factors.engine import evaluate
 from factors.validation import dependencies, select
@@ -158,6 +166,7 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     assert [(p.port_id, p.total, p.skipped_total) for p in states["first"].ports] == [
         ("rule-1", 0, 1),
         ("other", 1, 1),
+        ("incomputable", 1, 0),
     ]
     assert states["again"].status == "partial" and states["again"].total == 0 and states["again"].skipped_total == 1
     assert states["difference"].status == "partial" and states["difference"].skipped_total == 1
@@ -347,3 +356,374 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
     assert skipped.subject == BAD and skipped.problem is not None and skipped.problem.code == "missing_input"
     assert evidence.deadline == NOW + timedelta(seconds=119)
     assert tuple(evidence.stamps) == (SEC.code,)
+
+
+def _position_setup(workflow_setup, count: int):
+    svc, _, sources, market, formulas, ledger, execution, clock = workflow_setup
+    unit = Unit("u1", UnitConfig("主单元", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
+    ledger.units.side_effect = lambda tx, ids: (unit,) if "u1" in ids else ()
+    positions = tuple(
+        Position(
+            PositionKey("u1", Security("SH", f"6000{i:02d}")),
+            100,
+            100,
+            0,
+            Decimal(10),
+        )
+        for i in range(count)
+    )
+    ledger.positions.side_effect = lambda tx, ids: positions
+    return svc, sources, market, formulas, ledger, execution, clock, positions
+
+
+def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held_days(workflow_setup) -> None:
+    svc, _, market, formulas, ledger, execution, clock, positions = _position_setup(workflow_setup, 10)
+    now = clock.now()
+    ma60_use = FormulaUse("ma60", ("均线",), {}, InputSpec("day", "none", False, 60))
+    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
+    ma60_def = Definition("ma60", "MA60", "均线:MA(C,60);", (), (Output("均线", "number"),))
+    held_def = Definition("held", "持有交易日数", "持有天数:持有交易日数;", (), (Output("持有天数", "number"),))
+
+    def snap(tx, rid, u):
+        defn = ma60_def if u.formula_id == "ma60" else held_def
+        return FormulaSnapshot(f"snap-{u.formula_id}", rid, defn, u)
+
+    formulas.snapshot.side_effect = snap
+    formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
+    formulas.evaluate.side_effect = evaluate
+    market.history.side_effect = lambda sec, spec, as_of, deadline: (_ for _ in ()).throw(
+        Rejected(Problem("history_short", "历史 K 线不足 60 根", subject=sec))
+    )
+
+    # 前 5 份持有 >= 5 天进规则出口，中间 3 份持有 < 5 天进「其他」出口，后 2 份持有天数本身缺失再次进不可计算。
+    def ledger_context(tx, pos: PositionKey, as_of, last, need_held_days=True):
+        idx = int(pos.security.code[-2:])
+        if idx >= 8:
+            raise Rejected(Problem("missing_input", "持仓买入日记录缺失", subject=pos))
+        held_days = 10 if idx < 5 else 2
+        return PositionContext(pos, Decimal(10), now.date() - timedelta(days=held_days), held_days, None)
+
+    ledger.context.side_effect = ledger_context
+    sell_rule = TradeRule(1, Pricing("previous_close"))
+    route_ma60 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "高于均线",
+                ConditionGroup("all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    route_held = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "持有满5日",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
+            ),
+        ),
+        show_incomputable=False,
+    )
+    sort_ma60 = SortNode("sort", "single", (SortTerm(ma60_use, "descending", 1),))
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("r_ma60", route_ma60),
+            _n("r_held", route_held),
+            _n("sell_match", SellNode("sell", sell_rule)),
+            _n("sell_other", SellNode("sell", sell_rule)),
+            _n("sort_ma60", sort_ma60),
+            _n("after_sort", TakeNode("take", 3)),
+        ),
+        (
+            Edge("e0", "pos", "out", "r_ma60", "in", "data"),
+            Edge("e1", "r_ma60", "incomputable", "r_held", "in", "data"),
+            Edge("e2", "r_held", "rule-1", "sell_match", "in", "data"),
+            Edge("e3", "r_held", "other", "sell_other", "in", "data"),
+            Edge("e4", "pos", "out", "sort_ma60", "in", "data"),
+            Edge("e5", "sort_ma60", "out", "after_sort", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    svc.authorize_entry(wid, "entry", True)
+    run = svc.trigger(wid, "entry", rev, "ten-missing-ma60")
+    _finished(svc, run.run_id)
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+
+    # 10 份持仓全部缺少 MA60：r_ma60 仍发布全部出口，普通与兜底 0 命中但保留 10 条未知归属，不可计算出口交付 10 份及原因。
+    assert states["r_ma60"].status == "partial"
+    assert states["r_ma60"].total == 0 and states["r_ma60"].skipped_total == 10
+    assert [(p.port_id, p.status, p.total, p.skipped_total) for p in states["r_ma60"].ports] == [
+        ("rule-1", "partial", 0, 10),
+        ("other", "partial", 0, 10),
+        ("incomputable", "succeeded", 10, 0),
+    ]
+    inc_members = svc.port_members(run.run_id, "r_ma60", "incomputable").items
+    assert len(inc_members) == 10
+    assert all(m.problem is not None and m.problem.code == "history_short" for m in inc_members)
+    assert all(m.trade_restricted is True for m in inc_members)
+
+    # 下游按持有交易日数重判：5 份明确满足 + 3 份明确进兜底均恢复交易资格；2 份再次不可计算仍留在未连接的不可计算出口且可查原因。
+    assert [(p.port_id, p.status, p.total, p.skipped_total) for p in states["r_held"].ports] == [
+        ("rule-1", "partial", 5, 2),
+        ("other", "partial", 3, 2),
+        ("incomputable", "succeeded", 2, 0),
+    ]
+    held_inc = svc.port_members(run.run_id, "r_held", "incomputable").items
+    assert len(held_inc) == 2
+    assert all(m.problem is not None and m.problem.code == "missing_input" for m in held_inc)
+    assert all(m.trade_restricted is False for m in svc.port_members(run.run_id, "r_held", "rule-1").items)
+    assert all(m.trade_restricted is False for m in svc.port_members(run.run_id, "r_held", "other").items)
+
+    # 仅 5 + 3 = 8 份明确重判持仓生成卖出意图，后 2 份再次未知绝不生成意图。
+    execution.plan_batch.assert_called_once()
+    intents = execution.plan_batch.call_args.args[0].intents
+    sold_by_node = {
+        nid: [intent.position for intent in intents if intent.node_id == nid] for nid in ("sell_match", "sell_other")
+    }
+    assert sold_by_node["sell_match"] == [p.position for p in positions[:5]]
+    assert sold_by_node["sell_other"] == [p.position for p in positions[5:8]]
+
+    # 排序节点非空输入全员不可计算仍阻断下游（ADR-0005）。
+    assert states["sort_ma60"].status == "not_computable" and states["sort_ma60"].skipped_total == 10
+    assert states["after_sort"].status == "blocked"
+
+
+def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility(workflow_setup) -> None:
+    svc, _, market, formulas, ledger, execution, clock, positions = _position_setup(workflow_setup, 3)
+    now = clock.now()
+    p0 = positions[0].position
+    ma60_use = FormulaUse("ma60", ("均线",), {}, InputSpec("day", "none", False, 60))
+    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
+    const_use = FormulaUse("const", ("常量",), {}, InputSpec("day", "none", False, 1))
+    defs = {
+        "ma60": Definition("ma60", "MA60", "均线:MA(C,60);", (), (Output("均线", "number"),)),
+        "held": Definition("held", "持有天数", "持有天数:持有交易日数;", (), (Output("持有天数", "number"),)),
+        "const": Definition("const", "纯常量", "常量:1;", (), (Output("常量", "number"),)),
+    }
+    formulas.snapshot.side_effect = lambda tx, rid, u: FormulaSnapshot(
+        f"snap-{u.formula_id}", rid, defs[u.formula_id], u
+    )
+    formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
+    formulas.evaluate.side_effect = evaluate
+    market.history.side_effect = lambda sec, spec, as_of, deadline: (_ for _ in ()).throw(
+        Rejected(Problem("history_short", "历史 K 线不足 60 根", subject=sec))
+    )
+    # 独立正常路径：只有 p0 满足持有天数 >= 5；p1、p2 不满足。
+    ledger.context.side_effect = lambda tx, pos, as_of, last, need_held_days=True: PositionContext(
+        pos, Decimal(10), now.date() - timedelta(days=10), 10 if pos == p0 else 1, None
+    )
+
+    sell_rule = TradeRule(1, Pricing("previous_close"))
+    route_ma60 = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "均线",
+                ConditionGroup("all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    route_normal = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "正常路径",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 5)}, "all"),)),
+            ),
+        ),
+    )
+    route_const = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "纯常量",
+                ConditionGroup("all", (FormulaCondition(const_use, {"常量": Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
+    )
+    # 混合并集：正常路径（p0）与 不可计算->纯常量（p0, p1, p2）合并到卖出节点。
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("r_ma60", route_ma60),
+            _n("r_normal", route_normal),
+            _n("r_const", route_const),
+            _n("union", SetNode("set", "union")),
+            _n("sell", SellNode("sell", sell_rule)),
+        ),
+        (
+            Edge("e0", "pos", "out", "r_ma60", "in", "data"),
+            Edge("e1", "pos", "out", "r_normal", "in", "data"),
+            Edge("e2", "r_ma60", "incomputable", "r_const", "in", "data"),
+            Edge("e3", "r_normal", "rule-1", "union", "in", "data"),
+            Edge("e4", "r_const", "rule-1", "union", "in", "data"),
+            Edge("e5", "union", "out", "sell", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    svc.authorize_entry(wid, "entry", True)
+    run = svc.trigger(wid, "entry", rev, "mixed-union-const")
+    _finished(svc, run.run_id)
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+
+    # 纯常量出口不能解除受限；p0 因有独立正常路径保留交易资格，p1、p2 被运行时复核拦截。
+    const_members = svc.port_members(run.run_id, "r_const", "rule-1").items
+    assert len(const_members) == 3 and all(m.trade_restricted is True for m in const_members)
+    assert states["sell"].status == "partial" and states["sell"].total == 1 and states["sell"].skipped_total == 2
+    execution.plan_batch.assert_called_once()
+    intents = execution.plan_batch.call_args.args[0].intents
+    assert [intent.position for intent in intents] == [p0]
+
+
+@pytest.mark.parametrize("failure_kind", ["market", "calendar", "source", "deadline", "engine"])
+def test_public_failures_abort_route_without_publishing_incomputable_port(workflow_setup, failure_kind: str) -> None:
+    svc, sources, market, formulas, ledger, execution, clock, _ = _position_setup(workflow_setup, 3)
+    now = clock.now()
+    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
+    ma_use = FormulaUse("ma", ("均线",), {}, InputSpec("day", "none", False, 5))
+    held_def = Definition("held", "持有天数", "持有天数:持有交易日数;", (), (Output("持有天数", "number"),))
+    ma_def = Definition("ma", "MA5", "均线:MA(C,5);", (), (Output("均线", "number"),))
+
+    use = held_use if failure_kind == "calendar" else ma_use
+    defn = held_def if failure_kind == "calendar" else ma_def
+    formulas.snapshot.side_effect = lambda tx, rid, u: FormulaSnapshot(f"snap-{u.formula_id}", rid, defn, u)
+    formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
+
+    if failure_kind == "source":
+        from contracts.workflows import SourceNode
+
+        sources.candidates.side_effect = Rejected(Problem("read_failed", "选股来源读取失败"))
+        route_primary = RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "rule-1",
+                    "主条件",
+                    ConditionGroup("all", (FormulaCondition(ma_use, {"均线": Comparison("gt", 0)}, "all"),)),
+                ),
+            ),
+            show_incomputable=True,
+        )
+        route_alt = RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "rule-1",
+                    "替代",
+                    ConditionGroup("all", (FormulaCondition(ma_use, {"均线": Comparison("gt", 1)}, "all"),)),
+                ),
+            ),
+        )
+        graph = Graph(
+            (
+                _n("src", SourceNode("source", "niulai", "s")),
+                _n("r1", route_primary),
+                _n("r2", route_alt),
+            ),
+            (
+                Edge("e0", "src", "out", "r1", "in", "data"),
+                Edge("e1", "r1", "incomputable", "r2", "in", "data"),
+            ),
+        )
+        wid, rev = _ready(svc, graph)
+        run = svc.trigger(wid, "entry", rev, "pub-fail-source")
+        _finished(svc, run.run_id)
+        states = {s.node_id: s for s in svc.results(run.run_id).items}
+        assert states["src"].status == "read_failed"
+        assert states["r1"].status == "blocked" and states["r2"].status == "blocked"
+        for pid in ("rule-1", "other", "incomputable"):
+            assert svc.port_members(run.run_id, "r1", pid).items == ()
+        execution.plan_batch.assert_not_called()
+        return
+
+    if failure_kind == "market":
+        market.history.side_effect = Rejected(Problem("read_failed", "公共行情读取失败"))
+        formulas.evaluate.side_effect = evaluate
+    elif failure_kind == "calendar":
+        ledger.context.side_effect = Rejected(Problem("missing_input", "日期超出 XSHG 日历覆盖。"))
+        formulas.evaluate.side_effect = evaluate
+    elif failure_kind == "deadline":
+
+        def expire_on_history(sec, spec, as_of, deadline):
+            clock.now.return_value = deadline + timedelta(seconds=1)
+            raise Rejected(Problem("history_short", "短历史", subject=sec))
+
+        market.history.side_effect = expire_on_history
+        formulas.evaluate.side_effect = evaluate
+    else:
+
+        def fake_history(sec, spec, as_of, deadline):
+            day = now.date()
+            bar_rows = tuple(
+                Bar(
+                    now - timedelta(days=5 - idx),
+                    now - timedelta(days=5 - idx) + timedelta(hours=4),
+                    True,
+                    Decimal(10),
+                    Decimal(11),
+                    Decimal(9),
+                    Decimal(10) + idx,
+                    Decimal(1000),
+                    Decimal(10000),
+                )
+                for idx in range(5)
+            )
+            return History(sec, spec, Stamp(f"h-{sec.code}", now, None, day, "行情"), bar_rows)
+
+        market.history.side_effect = fake_history
+        formulas.evaluate.side_effect = Rejected(Problem("invalid", "引擎执行异常"))
+
+    out_name = use.outputs[0]
+    route_primary = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "主条件",
+                ConditionGroup("all", (FormulaCondition(use, {out_name: Comparison("gt", 0)}, "all"),)),
+            ),
+        ),
+        show_incomputable=True,
+    )
+    route_alt = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "替代",
+                ConditionGroup("all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", 1)}, "all"),)),
+            ),
+        ),
+    )
+    graph = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("r1", route_primary),
+            _n("r2", route_alt),
+        ),
+        (
+            Edge("e0", "pos", "out", "r1", "in", "data"),
+            Edge("e1", "r1", "incomputable", "r2", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", rev, f"pub-fail-{failure_kind}")
+    _finished(svc, run.run_id)
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+
+    assert states["r1"].status not in ("succeeded", "partial")
+    assert states["r1"].total == 0 and states["r1"].skipped_total == 0
+    for pid in ("rule-1", "other", "incomputable"):
+        port_res = svc.port_result(run.run_id, "r1", pid)
+        assert port_res.status == states["r1"].status and port_res.total == 0
+        assert svc.port_members(run.run_id, "r1", pid).items == ()
+    assert states["r2"].status == "blocked"
+    execution.plan_batch.assert_not_called()

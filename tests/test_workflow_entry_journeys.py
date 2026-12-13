@@ -849,3 +849,223 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         sell_results = {r["node_id"]: r for r in s.call("GET", f"runs/{sell_run['run_id']}/results")["items"]}
         sell_members = s.call("GET", f"results/{sell_results['sell']['result_id']}/members")["items"]
         assert [m["subject"]["security"]["code"] for m in sell_members] == ["000001"]
+
+
+def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
+    """
+    离线宿主端到端验证：
+    1. 不可计算出口直连交易、经排序绕行、经纯常量公式绕行及隐藏已连出口均在保存校验阶段被 422 拒绝；
+    2. 10 份持仓全部缺少 MA60 历史时，不可计算出口原子发布全部 10 份及原因，下游按持有交易日数重判后
+       明确满足与明确兜底均可恢复交易资格并生成卖出计划。
+    """
+    from contracts.common import Rejected
+    from contracts.data import History
+
+    scene = Scene(tmp_path / "live")
+    codes = [f"6000{i:02d}" for i in range(10)]
+    scene.window.holdings = tuple(position_fact(code, "SH", "100", "100") for code in codes)
+
+    def short_history(security, spec, as_of, deadline, *, stop=None) -> History:
+        raise Rejected(Problem("history_short", "历史 K 线不足 60 根", subject=security))
+
+    scene.market_capability.history = short_history  # type: ignore[method-assign]
+
+    with scene.open() as s:
+        # 前 6 份持仓买入于 2026-11-02（持有 >= 5 个交易日），后 4 份买入于 2026-11-18（持有 < 5 个交易日）。
+        s.call(
+            "PUT",
+            "account/fee-rule",
+            {
+                "commission_rate": "0.001",
+                "minimum_commission": "5",
+                "transfer_fee_rate": "0",
+                "stamp_tax_rate": "0.001",
+            },
+        )
+        unit = s.call("POST", "units", {"name": "重判单元", "max_holdings": 10, "allocation": "equal_batch"})["unit_id"]
+        account = s.call("POST", "account/refresh")["snapshot"]
+        aid = s.call(
+            "POST",
+            "allocations",
+            {
+                "unit_id": unit,
+                "cash": 50000,
+                "account_snapshot_id": account["account_snapshot_id"],
+                "lots": [
+                    {
+                        "security": {"market": "SH", "code": code},
+                        "shares": 100,
+                        "amount": 1000,
+                        "fee": 0,
+                        "bought": "2026-11-02" if idx < 6 else "2026-11-18",
+                    }
+                    for idx, code in enumerate(codes)
+                ],
+            },
+        )["allocation_id"]
+        s.call("POST", f"allocations/{aid}/confirm")
+
+        def make_formula(fid: str, name: str, expr: str, window: int = 1):
+            s.call(
+                "PUT",
+                f"formulas/{fid}",
+                {
+                    "formula_id": fid,
+                    "name": name,
+                    "text": f"值:{expr};",
+                    "parameters": [],
+                    "outputs": [{"name": "值", "kind": "number"}],
+                },
+            )
+            return {
+                "formula_id": fid,
+                "outputs": ["值"],
+                "parameters": {},
+                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": window},
+            }
+
+        ma60_use = make_formula("ma60", "MA60", "MA(C,60)", window=60)
+        held_use = make_formula("held", "持有交易日数", "持有交易日数")
+        const_use = make_formula("const", "纯常量", "1")
+
+        def route_cfg(use, op: str, threshold: float, *, show_incomputable: bool = False):
+            return {
+                "kind": "route",
+                "rules": [
+                    {
+                        "port_id": "rule-1",
+                        "name": "满足",
+                        "condition": {
+                            "kind": "group",
+                            "combine": "all",
+                            "items": [
+                                {
+                                    "kind": "formula",
+                                    "use": use,
+                                    "comparisons": {"值": {"operator": op, "threshold": threshold, "upper": None}},
+                                    "combine": "all",
+                                }
+                            ],
+                        },
+                        "custom_name": False,
+                    }
+                ],
+                "show_incomputable": show_incomputable,
+            }
+
+        wf = s.call("POST", "workflows", {"name": "不可计算重判"})
+        path = f"workflows/{wf['workflow_id']}"
+        rev_id = wf["revision_id"]
+
+        # 1. 保存校验拒绝：直连卖出、经排序卖出、纯常量条件重判卖出、隐藏已连接不可计算出口。
+        illegal_graphs = [
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "盘中"}),
+                    node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                    node("r1", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
+                    node("sell", trade()),
+                ],
+                "edges": [
+                    edge("entry", "pos", "start"),
+                    edge("pos", "r1", "data"),
+                    edge("r1", "sell", "data", source_port="incomputable"),
+                ],
+            },
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "盘中"}),
+                    node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                    node("r1", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
+                    node(
+                        "sort",
+                        {
+                            "kind": "sort",
+                            "method": "single",
+                            "terms": [{"use": held_use, "direction": "descending", "weight": 1}],
+                        },
+                    ),
+                    node("sell", trade()),
+                ],
+                "edges": [
+                    edge("entry", "pos", "start"),
+                    edge("pos", "r1", "data"),
+                    edge("r1", "sort", "data", source_port="incomputable"),
+                    edge("sort", "sell", "data"),
+                ],
+            },
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "盘中"}),
+                    node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                    node("r1", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
+                    node("r_const", route_cfg(const_use, "gt", 0)),
+                    node("sell", trade()),
+                ],
+                "edges": [
+                    edge("entry", "pos", "start"),
+                    edge("pos", "r1", "data"),
+                    edge("r1", "r_const", "data", source_port="incomputable"),
+                    edge("r_const", "sell", "data", source_port="rule-1"),
+                ],
+            },
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "盘中"}),
+                    node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                    node("r1", route_cfg(ma60_use, "gt", 0, show_incomputable=False)),
+                    node("r2", route_cfg(held_use, "ge", 5)),
+                ],
+                "edges": [
+                    edge("entry", "pos", "start"),
+                    edge("pos", "r1", "data"),
+                    edge("r1", "r2", "data", source_port="incomputable"),
+                ],
+            },
+        ]
+        for bad in illegal_graphs:
+            resp = s.http.post(path + "/revisions", json={"expected_revision_id": rev_id, "graph": bad})
+            assert resp.status_code == 422 and resp.json()["code"] == "invalid"
+
+        # 2. 保存合法重判图并触发运行：全部 10 份缺少 MA60 -> 按持有天数重判 -> 满足与兜底均生成卖出计划。
+        valid_graph = {
+            "nodes": [
+                node("entry", {"kind": "trigger", "name": "盘中"}),
+                node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                node("r_ma60", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
+                node("r_held", route_cfg(held_use, "ge", 5, show_incomputable=False)),
+                node("sell_match", trade()),
+                node("sell_other", trade()),
+            ],
+            "edges": [
+                edge("entry", "pos", "start"),
+                edge("pos", "r_ma60", "data"),
+                edge("r_ma60", "r_held", "data", source_port="incomputable"),
+                edge("r_held", "sell_match", "data", source_port="rule-1"),
+                edge("r_held", "sell_other", "data", source_port="other"),
+            ],
+        }
+        saved = s.call("POST", path + "/revisions", {"expected_revision_id": rev_id, "graph": valid_graph})
+        rev_id = saved["revision_id"]
+        s.call("POST", path + "/resume")
+        s.call("POST", path + "/entries/entry/resume")
+        s.call("PUT", path + "/entries/entry/authorization", {"authorized": True})
+
+        run = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev_id})
+        s.wait_run(run["run_id"], expected_status="partial")
+        results = {r["node_id"]: r for r in s.call("GET", f"runs/{run['run_id']}/results")["items"]}
+
+        assert results["r_ma60"]["status"] == "partial"
+        assert results["r_ma60"]["total"] == 0 and results["r_ma60"]["skipped_total"] == 10
+        inc_items = s.call("GET", f"runs/{run['run_id']}/nodes/r_ma60/ports/incomputable/members")["items"]
+        assert len(inc_items) == 10
+        assert all(item["problem"]["code"] == "history_short" for item in inc_items)
+
+        match_members = s.call("GET", f"results/{results['sell_match']['result_id']}/members")["items"]
+        other_members = s.call("GET", f"results/{results['sell_other']['result_id']}/members")["items"]
+        assert [m["subject"]["security"]["code"] for m in match_members] == codes[:6]
+        assert [m["subject"]["security"]["code"] for m in other_members] == codes[6:]
+
+        plans = s.call("GET", "plans")["items"]
+        planned_codes = sorted(p["position"]["security"]["code"] for p in plans)
+        assert planned_codes == codes

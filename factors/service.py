@@ -28,8 +28,9 @@ def _affected_entries(refs: tuple[Reference, ...]) -> tuple[EntryImpact, ...]:
     return tuple(dict.fromkeys(entry for ref in refs for entry in ref.entries))
 
 
-def _validate(definition: Definition, use: FormulaUse, context: Literal["candidate", "position"]) -> None:
-    for output, plan in select(definition, use).items():
+def _validate(definition: Definition, use: FormulaUse, context: Literal["candidate", "position"]) -> Dependencies:
+    plans = select(definition, use)
+    for output, plan in plans.items():
         if plan.deps.position_fields and context != "position":
             raise Rejected(
                 Problem(
@@ -42,6 +43,7 @@ def _validate(definition: Definition, use: FormulaUse, context: Literal["candida
                     field=plan.deps.position_fields[0],
                 )
             )
+    return dependencies(plans)
 
 
 class FormulaService:
@@ -63,16 +65,17 @@ class FormulaService:
             raise Rejected(Problem("not_found", "当前公式不存在", formula_id=formula_id))
         return definition
 
-    def validate_use(self, tx: ReadTx, use: FormulaUse, context: Literal["candidate", "position"]) -> None:
+    def validate_use(self, tx: ReadTx, use: FormulaUse, context: Literal["candidate", "position"]) -> Dependencies:
         """
-        加入图保存事务，按该时点的定义校验所选引用。
+        加入图保存事务，按该时点的定义校验所选引用并返回其依赖闭包。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param use: 待校验的公式引用配置。
         :param context: 引用所在的候选或持仓上下文。
+        :return: 所选输出合并后的依赖闭包（含是否仅依赖常量标记）。
         :raises Rejected: 公式不存在、参数非法或候选上下文使用了持仓字段时抛出。
         """
-        _validate(self._require_definition(tx, use.formula_id), use, context)
+        return _validate(self._require_definition(tx, use.formula_id), use, context)
 
     def snapshot(self, tx: WriteTx, run_id: str, use: FormulaUse) -> FormulaSnapshot:
         """

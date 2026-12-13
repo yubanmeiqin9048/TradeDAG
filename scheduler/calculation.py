@@ -72,6 +72,7 @@ class _LeafResult:
 class _EvalOutcome:
     member: Member
     evaluation: ConditionEvaluation
+    data_backed: bool = False
 
 
 class _BatchEvaluator:
@@ -557,6 +558,8 @@ def _eval_condition_node(
     members: list[Member],
     evaluator: _BatchEvaluator,
     snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
 ) -> dict[Subject, _EvalOutcome]:
     if not members:
         return {}
@@ -568,26 +571,31 @@ def _eval_condition_node(
             if val is None:
                 prob = Problem("missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject)
                 outcomes[m.subject] = _EvalOutcome(
-                    updated, ConditionEvaluation("scalar", "not_computable", problem=prob)
+                    updated, ConditionEvaluation("scalar", "not_computable", problem=prob), data_backed=False
                 )
             else:
                 st: ConditionStatus = "matched" if compare_value(node.comparison, val) else "not_matched"
-                outcomes[m.subject] = _EvalOutcome(updated, ConditionEvaluation("scalar", st))
+                outcomes[m.subject] = _EvalOutcome(
+                    updated, ConditionEvaluation("scalar", st), data_backed=rank_data_backed
+                )
         return outcomes
 
     if isinstance(node, FormulaCondition):
         snap = snapshots[dump(node.use)]
         if not node.use.outputs:
             leaf_map = evaluator.evaluate_leaf(members, snap, None)
+            dep = evaluator.leaf_dependencies.get((snap.snapshot_id, None))
+            leaf_real = not (isinstance(dep, Dependencies) and dep.constant_only)
             outcomes = {}
             for m in members:
                 res = leaf_map[m.subject]
                 if res.problem is not None:
                     ev = ConditionEvaluation("formula", "not_computable", combine=node.combine, problem=res.problem)
+                    outcomes[m.subject] = _EvalOutcome(res.member, ev, data_backed=False)
                 else:
                     assert isinstance(res.value, bool)
                     ev = ConditionEvaluation("formula", "matched" if res.value else "not_matched", combine=node.combine)
-                outcomes[m.subject] = _EvalOutcome(res.member, ev)
+                    outcomes[m.subject] = _EvalOutcome(res.member, ev, data_backed=leaf_real)
             return outcomes
 
         active_subjects = [m.subject for m in members]
@@ -595,6 +603,8 @@ def _eval_condition_node(
         out_statuses: dict[Subject, dict[str, ConditionStatus]] = {m.subject: {} for m in members}
         unknown_problem: dict[Subject, Problem] = {}
         decided: dict[Subject, ConditionStatus] = {}
+        matched_real: set[Subject] = set()
+        not_matched_real: set[Subject] = set()
 
         for out_name in node.use.outputs:
             active_set = set(active_subjects)
@@ -604,6 +614,8 @@ def _eval_condition_node(
             if not active_subjects:
                 continue
             leaf_map = evaluator.evaluate_leaf([current_member[s] for s in active_subjects], snap, out_name)
+            dep = evaluator.leaf_dependencies.get((snap.snapshot_id, out_name))
+            out_real = not (isinstance(dep, Dependencies) and dep.constant_only)
             next_active: list[Subject] = []
             for sub in active_subjects:
                 res = leaf_map[sub]
@@ -618,6 +630,11 @@ def _eval_condition_node(
                     "matched" if compare_value(node.comparisons[out_name], res.value) else "not_matched"
                 )
                 out_statuses[sub][out_name] = out_st
+                if out_real:
+                    if out_st == "matched":
+                        matched_real.add(sub)
+                    else:
+                        not_matched_real.add(sub)
                 if node.combine == "all" and out_st == "not_matched":
                     decided[sub] = "not_matched"
                 elif node.combine == "any" and out_st == "matched":
@@ -638,6 +655,13 @@ def _eval_condition_node(
             else:
                 status = "matched" if node.combine == "all" else "not_matched"
                 prob = None
+            is_backed = (
+                sub in matched_real
+                if status == "matched"
+                else sub in not_matched_real
+                if status == "not_matched"
+                else False
+            )
             outcomes[sub] = _EvalOutcome(
                 current_member[sub],
                 ConditionEvaluation(
@@ -647,6 +671,7 @@ def _eval_condition_node(
                     outputs=out_statuses[sub],
                     problem=prob,
                 ),
+                data_backed=is_backed,
             )
         return outcomes
 
@@ -656,6 +681,8 @@ def _eval_condition_node(
     child_evals: dict[Subject, list[ConditionEvaluation]] = {m.subject: [] for m in members}
     unknown_problem = {}
     group_decided: dict[Subject, ConditionStatus] = {}
+    group_matched_real: set[Subject] = set()
+    group_not_matched_real: set[Subject] = set()
 
     for child in node.items:
         active_set = set(active_subjects)
@@ -664,7 +691,13 @@ def _eval_condition_node(
                 child_evals[m.subject].append(not_evaluated_tree(child))
         if not active_subjects:
             continue
-        child_outcomes = _eval_condition_node(child, [current_member[s] for s in active_subjects], evaluator, snapshots)
+        child_outcomes = _eval_condition_node(
+            child,
+            [current_member[s] for s in active_subjects],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+        )
         next_active = []
         for sub in active_subjects:
             out = child_outcomes[sub]
@@ -674,12 +707,20 @@ def _eval_condition_node(
                 if out.evaluation.problem is not None:
                     unknown_problem.setdefault(sub, out.evaluation.problem)
                 next_active.append(sub)
-            elif node.combine == "all" and out.evaluation.status == "not_matched":
-                group_decided[sub] = "not_matched"
-            elif node.combine == "any" and out.evaluation.status == "matched":
-                group_decided[sub] = "matched"
+            elif out.evaluation.status == "matched":
+                if out.data_backed:
+                    group_matched_real.add(sub)
+                if node.combine == "any":
+                    group_decided[sub] = "matched"
+                else:
+                    next_active.append(sub)
             else:
-                next_active.append(sub)
+                if out.data_backed:
+                    group_not_matched_real.add(sub)
+                if node.combine == "all":
+                    group_decided[sub] = "not_matched"
+                else:
+                    next_active.append(sub)
         active_subjects = next_active
 
     outcomes = {}
@@ -695,6 +736,13 @@ def _eval_condition_node(
         else:
             status = "matched" if node.combine == "all" else "not_matched"
             prob = None
+        is_backed = (
+            sub in group_matched_real
+            if status == "matched"
+            else sub in group_not_matched_real
+            if status == "not_matched"
+            else False
+        )
         outcomes[sub] = _EvalOutcome(
             current_member[sub],
             ConditionEvaluation(
@@ -704,6 +752,7 @@ def _eval_condition_node(
                 items=tuple(child_evals[sub]),
                 problem=prob,
             ),
+            data_backed=is_backed,
         )
     return outcomes
 
@@ -718,12 +767,15 @@ def calculate_route(
     evidence: Evidence,
     ttl: int,
     check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
 ) -> RouteCalculation:
     """
     按规则优先级对每个成员执行嵌套条件组的 Kleene 三值判断与短路求值：
     按配置顺序延迟采集行情与计算，首个明确满足即确定归属并停止后续匹配；
     某路根条件组整体未知时保留原因并立即停止该成员的后续匹配，其余成员继续；
-    全部规则明确为否才进入「其他」。缓存由单轮独占，公共失败立即抛出。
+    全部规则明确为否才进入「其他」。仅独立非纯常量条件得出明确结果时才解除受限成员的交易资格限制；
+    缓存由单轮独占，公共失败立即抛出。
 
     :param service: 工作流命令服务（提供时钟、行情、公式与账本只读访问）。
     :param node_id: 当前条件分流节点标识。
@@ -734,6 +786,7 @@ def calculate_route(
     :param evidence: 节点输入证据累加器。
     :param ttl: 实时输入的有效秒数。
     :param check: 中断与截止时间检查回调。
+    :param rank_data_backed: 上游携带的排序名次或评分是否基于非纯常量数据因子。
     :return: 按出口端口分组的确定归属成员及成员级不可计算清单。
     """
     evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
@@ -743,6 +796,8 @@ def calculate_route(
     latest_member: dict[Subject, Member] = {m.subject: m for m in undecided}
     rule_evals: dict[Subject, list[RuleEvaluation]] = {m.subject: [] for m in undecided}
     assigned_port: dict[Subject, str] = {}
+    lifted_match: dict[Subject, bool] = {}
+    lifted_other: set[Subject] = set()
     node_skip_problem: dict[Subject, Problem] = {}
 
     for rule in config.rules:
@@ -754,7 +809,9 @@ def calculate_route(
                 )
         if not undecided:
             continue
-        outcomes = _eval_condition_node(rule.condition, undecided, evaluator, snapshots)
+        outcomes = _eval_condition_node(
+            rule.condition, undecided, evaluator, snapshots, rank_data_backed=rank_data_backed
+        )
         next_undecided: list[Member] = []
         for m in undecided:
             sub = m.subject
@@ -763,10 +820,13 @@ def calculate_route(
             rule_evals[sub].append(RuleEvaluation(rule.port_id, out.evaluation.status, out.evaluation))
             if out.evaluation.status == "matched":
                 assigned_port[sub] = rule.port_id
+                lifted_match[sub] = out.data_backed
             elif out.evaluation.status == "not_computable":
                 prob = out.evaluation.problem or Problem("missing_input", "条件不可计算", node_id=node_id, subject=sub)
                 node_skip_problem[sub] = prob
             else:
+                if out.data_backed:
+                    lifted_other.add(sub)
                 next_undecided.append(out.member)
         undecided = next_undecided
 
@@ -790,10 +850,17 @@ def calculate_route(
             skipped_list.append(final_m)
         else:
             port_id = assigned_port[sub]
+            cur = latest_member[sub]
+            restricted = (
+                cur.trade_restricted and sub not in lifted_other
+                if port_id == ROUTE_OTHER_PORT_ID
+                else cur.trade_restricted and not lifted_match.get(sub, False)
+            )
             final_m = replace(
-                latest_member[sub],
+                cur,
                 evaluations=tuple(rule_evals[sub]),
-                name=evaluator.resolve_name(latest_member[sub]),
+                trade_restricted=restricted,
+                name=evaluator.resolve_name(cur),
             )
             routed[port_id].append(final_m)
 

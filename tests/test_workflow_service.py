@@ -216,7 +216,11 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         "3",
     )
     routed = next(n for n in service.results(run.run_id).items if n.node_id == "5")
-    assert routed.total == 2 and [(p.port_id, p.total) for p in routed.ports] == [("rule-1", 1), ("other", 1)]
+    assert routed.total == 2 and [(p.port_id, p.total) for p in routed.ports] == [
+        ("rule-1", 1),
+        ("other", 1),
+        ("incomputable", 0),
+    ]
     other_members = service.members(routed.result_id, port_id="other")
     assert (
         other_members.total,
