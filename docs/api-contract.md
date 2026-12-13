@@ -17,12 +17,12 @@
 ## 调用与恢复
 
 - 写请求携带同源 `Origin`。只有需要按命令收据去重的原单命令和手动触发必须携带非空 `Idempotency-Key`：`POST /orders/{order_id}/query`、`POST /orders/{order_id}/cancel`、`POST /orders/{order_id}/evidence` 和 `POST /workflows/{workflow_id}/entries/{entry_id}/runs`。因响应丢失重试这些命令时，沿用原键和原内容。确认与取消固定计划（`POST /plans/{plan_id}/confirm`、`POST /plans/{plan_id}/cancel`）按 `plan_id` 天然幂等，其余写请求同样不读取该头、直接写入：结果未知时先重新读取核对，再决定是否重发；新建类请求重发可能产生重复资源，按资源 id 的 `PUT`（公式、参数预设）和按预览 id 的确认分配天然幂等。取舍见 [ADR-0011](adr/0011-idempotency-only-for-trading-commands.md)。收到修订冲突后先重新读取资源，再决定新的修改。
-- 编辑整图时，用 `preview_revision_impact` 将草稿与预期修订比较。编辑公式时，用 `preview_formula_impact` 查询当前引用它的入口。保存回执的 `affected_entries` 给出提交时的工作流、入口和变更类型；保存整图结果未知时重新读取工作流，已保存的修订会使原预期修订的重发返回修订冲突。公式试算只返回本次计算结果和输入采集信息，不返回过期状态。
+- 编辑整图时，所有节点通过 `GET /api/workbench/node-types` 声明输入/输出端口契约（无独立 `filter` 节点类型，条件分流为 `kind: "route"`）；每条 `Edge` 显式携带 `source_port_id` 与 `target_port_id`，差集 `SetNode` 通过 `minuend`（被减数）与 `subtrahend`（减数）端口区分角色，条件分流 `RouteNode` 的各普通规则拥有稳定 `port_id`，另带固定 `other` 与 `incomputable` 出口。校验草稿调用 `POST /workflows/{workflow_id}/validate`，通过时返回 `Validation(valid=True, warnings=...)`，其中 `warnings` 返回重复规则、简单区间矛盾与确定遮蔽等非阻断诊断，不阻止 `save_revision`。用 `preview_revision_impact` 将草稿与预期修订比较，编辑公式时用 `preview_formula_impact` 查询当前引用它的入口。保存回执的 `affected_entries` 给出提交时的工作流、入口和变更类型；保存整图结果未知时重新读取工作流，已保存的修订会使原预期修订的重发返回修订冲突。公式试算只返回本次计算结果和输入采集信息，不返回过期状态。
 - `PUT /workflows/{workflow_id}/authorization` 批量设置当前全部触发入口的提交许可，`PUT /workflows/{workflow_id}/entries/{entry_id}/authorization` 只设置指定入口。`Workflow.authorized` 仅汇总是否有入口且全部允许提交，不参与判断；新轮只取发起入口的许可。禁止提交使对应未发送计划失效但不停止计算；重新允许不恢复旧轮或计划。
 - 最终发送许可复查通过后，并发暂停、撤销授权或重连不保证阻止本次发送。这些操作成功不表示原单未发送或已撤销；原单及预占继续按既定流程核对，处理时沿用原单身份。发送许可与事务边界见[通用插件开发指南](plugin-development.md#发送许可时序与事务边界)与 [ADR-0012](adr/0012-generic-plugin-framework.md)。
 - 保存修订保留已有入口的暂停状态和提交许可。新建或复制入口默认暂停且禁止提交。删除入口会中断其活动轮次并使未发送计划失效。手动启动时提交预期修订，遇忙可按响应中的当前轮次查看进度。同一键重发已接纳的手动触发返回该轮次的当前状态（`run_id` 不变）；被拒绝的触发不记录，换键或同键重发都会重新判断。历史结果按轮次保存的入口和原修订解释。
 - 单张计划取消与发送按同一身份裁决。收到已生成原单的响应时，按返回的原单身份查询核对状态或申请撤单。刷新或重试时沿用原计划、原单及命令身份。
-- 展示节点结果时分别读取有效、未通过和不可计算成员。不能用当前分页长度判断整节点是否成功，也不能把不可计算显示成条件不满足。买卖节点的计算结果只代表交易意图；批次交接受阻看 `submission_problem`，有批次时按意图身份关联固定计划。计划已生成原单不等于终端已受理或已成交。
+- 展示节点结果时，每个节点在单轮内至多计算一次并原子发布全部输出端口（含零命中与未连接出口）。`GET /runs/{run_id}/results` 返回包含 `input_total` 与 `ports: PortResult[]` 的节点结果；按端口查询使用 `GET /runs/{run_id}/nodes/{node_id}/ports/{port_id}`、`GET /runs/{run_id}/nodes/{node_id}/ports/{port_id}/members` 与 `GET /runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members`（或 `GET /results/{result_id}/members?port_id=...` 与 `GET /results/{result_id}/skipped-members?port_id=...`；旧 `/rejected-members` 接口已移除）。反查单个成员在整轮中的实际经过节点、连线、各跳实测值、三值条件求值树（`matched` / `not_matched` / `not_computable` / `not_evaluated`）、命中出口与停止原因使用 `GET /runs/{run_id}/member-trace`（按原修订与冻结快照回放，不读取新行情）。不能用当前分页长度判断整节点是否成功，也不能把不可计算显示成条件不满足。买卖节点的计算结果只代表交易意图；批次交接受阻看 `submission_problem`，有批次时按意图身份关联固定计划。计划已生成原单不等于终端已受理或已成交。当前 SQLite 基线版本为 `SCHEMA_VERSION = 13`。
 - `GET /account` 返回最近保存的终端实测快照，`GET /account/reconciliation` 返回最近一轮核对的实测与检查结果，`GET /account/resources` 返回按基准、已确认成交及原单预占推算的账户可用资源。推算基准标明原始实测、核对时间和连续活动范围。推算采用本地费用规则，现金或个别证券无有效证据时对应数量为空，真实零值仍为零。普通读取只访问本地数据，主动刷新使用 `POST /account/refresh`。
 - 备份列表只读取当前页清单，单项异常随条目返回；可列出不代表内容校验通过。进入页面、创建备份或手动刷新时重读列表，校验结果与时间只在本次页面内展示。创建、显式校验及隔离恢复均完整检查备份内容。每次创建都生成新快照。隔离恢复校验备份后在目标同级暂存，再整体移到目标空目录；目标已存在且非空时返回 `busy`。恢复结果未知时，先检查目标目录：已恢复成功则重发会因目标非空被拒绝。
 
@@ -33,7 +33,7 @@
 ## 公式约定
 
 - **口径与窗口边界**：`DYNAINFO(14)` 的 `0.05` 表示 5%，持仓收益率的 `5` 表示 5%，混用前须统一口径。即时快照与历史指标组合时，先用 `CONST` 固定历史窗口末值。累计指标以本次配置的历史窗口为界，扩大窗口后应重新试算，不能将其当作上市以来的累计值。
-- **仅筛选公式**：仅筛选公式（如内置的「板块排除」「排除 ST 与退市」）不声明命名输出，文本以未命名条件表达式结尾，前面可用 `:=` 定义中间变量。结果为 `1` 时通过、`0` 时不通过，不可计算不等于未通过。筛选节点引用时设 `use.outputs: []`、`comparisons: {}`、`combine: "all"`，不配置数值比较，也不能用于排序。试算返回 `matched` 表示通过与否，`outputs` 仍为空。
+- **仅筛选公式**：仅筛选公式（如内置的「板块排除」「排除 ST 与退市」）不声明命名输出，文本以未命名条件表达式结尾，前面可用 `:=` 定义中间变量。结果为 `1` 时通过、`0` 时不通过，不可计算不等于未通过。在条件分流节点以 `FormulaCondition` 引用时设 `use.outputs: []`、`comparisons: {}`、`combine: "all"`，不配置数值比较，也不能用于排序或数值操作数比较。试算返回 `matched` 表示通过与否，`outputs` 仍为空。
 
 ## 决策依据
 
@@ -48,5 +48,8 @@
 - [只有交易命令保留请求身份](adr/0011-idempotency-only-for-trading-commands.md)
 - [统一外部插件框架，能力类型由宿主定义](adr/0012-generic-plugin-framework.md)
 - [按业务职责集中存储，共享显式短事务](adr/0013-centralized-storage-with-explicit-transactions.md)
+- [以显式端口连接工作流，以出口归属结果](adr/0014-workflow-ports.md)
+- [按成员进行三值判断与互斥分流](adr/0015-exclusive-item-routing.md)
+- [按业务职责集中工作台 HTTP 接口](adr/0016-centralized-http-api.md)
 
 安装、更新或开发外部插件时，参见[通用插件安装与开发指南](plugin-development.md)。
