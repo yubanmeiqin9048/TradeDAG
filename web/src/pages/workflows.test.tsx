@@ -75,6 +75,7 @@ const FILTER_NODE: GraphNode = {
   enabled: true,
   config: {
     kind: "route",
+    show_other: true,
     rules: [
       {
         port_id: "rule-1",
@@ -1380,6 +1381,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     enabled: true,
     config: {
       kind: "route",
+      show_other: true,
       rules: [
         {
           port_id: "rule-1",
