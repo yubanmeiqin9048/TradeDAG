@@ -367,7 +367,7 @@ export function GraphEditor({
       ...node,
       node_id: newId("n"),
       x: node.x + 24,
-      y: node.y + 76,
+      y: node.y + NODE_H + 20,
       config: { ...node.config, name: `${node.config.name} 副本` },
     };
     const starts = graph.edges

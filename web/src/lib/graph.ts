@@ -634,8 +634,9 @@ export function downstreamNodes(g: Pick<Graph, "nodes" | "edges">, startId: stri
 }
 
 const SNAP_GRID = 8;
-const PLACE_NODE_W = 172;
-const PLACE_NODE_H = 56;
+const PLACE_NODE_W = 176;
+const PLACE_ROUTE_W = 196;
+const PLACE_NODE_H = 68;
 const snapCoord = (v: number) => Math.round(v / SNAP_GRID) * SNAP_GRID;
 
 /** 为新节点找一个不与现有节点重叠的落位坐标（按 8px 网格对齐）。 */
@@ -643,7 +644,7 @@ export function placeNewNode(
   nodes: ReadonlyArray<Pick<DraftNode, "x" | "y">>,
   preferred: { x: number; y: number },
   stepX = 32,
-  stepY = 88,
+  stepY = 96,
 ): { x: number; y: number } {
   let x = snapCoord(preferred.x);
   let y = snapCoord(preferred.y);
@@ -658,19 +659,20 @@ export function placeNewNode(
   return { x, y };
 }
 
-/** 为某上游节点的新下游分支计算落位：默认在其右侧，若已有下游则向下顺延一行。 */
+/** 为某上游节点的新下游分支计算落位：默认在其右侧（按源节点宽度留足连线间距），若已有下游则向下顺延一行。 */
 export function placeBranchChild(g: Pick<Graph, "nodes" | "edges">, sourceId: string): { x: number; y: number } {
   const source = g.nodes.find((n) => n.node_id === sourceId);
   if (!source) return placeNewNode(g.nodes, { x: 248, y: 48 });
+  const stepX = source.config.kind === "route" ? PLACE_ROUTE_W + 52 : PLACE_NODE_W + 48;
   const children = g.edges
     .filter((e) => e.source_node_id === sourceId)
     .map((e) => g.nodes.find((n) => n.node_id === e.target_node_id))
     .filter((n): n is DraftNode => !!n);
   const preferred =
     children.length > 0
-      ? { x: Math.max(source.x + 224, ...children.map((c) => c.x)), y: Math.max(...children.map((c) => c.y)) + 88 }
-      : { x: source.x + 224, y: source.y };
-  return placeNewNode(g.nodes, preferred, 0, 88);
+      ? { x: Math.max(source.x + stepX, ...children.map((c) => c.x)), y: Math.max(...children.map((c) => c.y)) + 96 }
+      : { x: source.x + stepX, y: source.y };
+  return placeNewNode(g.nodes, preferred, 0, 96);
 }
 
 /**
@@ -1634,11 +1636,15 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
 const LAYOUT_X0 = 248;
 const LAYOUT_Y0 = 48;
 const LAYOUT_COL_GAP = 224;
-const LAYOUT_ROW_GAP = 88;
+const LAYOUT_ROUTE_COL_GAP = 248;
+const LAYOUT_ROW_GAP = 96;
 const LAYOUT_COMPONENT_GAP = 32;
 const LAYOUT_GRID = 8;
 
 function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
+  if (n.config.kind === "set" && n.config.operation === "difference") {
+    return Math.max(LAYOUT_ROW_GAP, snapGrid(30 + 60 + 28));
+  }
   if (n.config.kind !== "route") return LAYOUT_ROW_GAP;
   const otherConnected = edges.some(
     (e) => e.source_node_id === n.node_id && e.source_port_id === ROUTE_OTHER_PORT_ID,
@@ -1648,8 +1654,8 @@ function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
   );
   const showOther = n.config.show_other !== false || otherConnected;
   const showInc = Boolean(n.config.show_incomputable) || incConnected;
-  const cardH = 38 + n.config.rules.length * 40 + (showOther ? 28 : 0) + (showInc ? 28 : 0) + 6;
-  return Math.max(LAYOUT_ROW_GAP, snapGrid(cardH + 32));
+  const cardH = 30 + n.config.rules.length * 38 + (showOther ? 26 : 0) + (showInc ? 26 : 0);
+  return Math.max(LAYOUT_ROW_GAP, snapGrid(cardH + 28));
 }
 
 function snapGrid(value: number): number {
@@ -1790,12 +1796,21 @@ export function autoLayoutGraph(g: Graph): Graph {
     }
   }
 
-  // 压缩空列编号为连续 0..C-1
+  // 压缩空列编号为连续 0..C-1，并按各列是否包含较宽的条件分流节点计算横向 X 坐标
   const uniqueCols = [...new Set(depth.values())].sort((a, b) => a - b);
   const colIndex = new Map(uniqueCols.map((c, idx) => [c, idx]));
   const nodeCol = new Map<string, number>();
+  const colHasRoute = new Set<number>();
   for (const n of g.nodes) {
-    nodeCol.set(n.node_id, colIndex.get(depth.get(n.node_id) ?? 0) ?? 0);
+    const c = colIndex.get(depth.get(n.node_id) ?? 0) ?? 0;
+    nodeCol.set(n.node_id, c);
+    if (n.config.kind === "route") colHasRoute.add(c);
+  }
+  const colX = new Map<number, number>();
+  let curColX = LAYOUT_X0;
+  for (let c = 0; c < uniqueCols.length; c += 1) {
+    colX.set(c, snapGrid(curColX));
+    curColX += colHasRoute.has(c) ? LAYOUT_ROUTE_COL_GAP : LAYOUT_COL_GAP;
   }
 
   // 2. 拆分弱连通分量，按原画布自上而下顺序排列各独立流程
@@ -1980,7 +1995,7 @@ export function autoLayoutGraph(g: Graph): Graph {
     for (const n of comp) {
       const col = nodeCol.get(n.node_id) ?? 0;
       const row = (rowOf.get(n.node_id) ?? 0) - minRow;
-      assignedX.set(n.node_id, snapGrid(LAYOUT_X0 + col * LAYOUT_COL_GAP));
+      assignedX.set(n.node_id, colX.get(col) ?? snapGrid(LAYOUT_X0 + col * LAYOUT_COL_GAP));
       assignedY.set(n.node_id, rowY.get(row) ?? snapGrid(yOffset + row * LAYOUT_ROW_GAP));
     }
 

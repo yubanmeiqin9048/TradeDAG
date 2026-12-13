@@ -568,7 +568,8 @@ it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链
   expect(sellMinY).toBeGreaterThan(buyMaxY);
   expect(byId.get("sell-trg")!.y).toBe(byId.get("sell")!.y);
   expect(byId.get("sell")!.x).toBeLessThan(byId.get("buy")!.x);
-  expect(byId.get("sell")!.x - byId.get("s1")!.x).toBe(224);
+  expect(byId.get("s1")!.x - byId.get("pos")!.x).toBe(224);
+  expect(byId.get("sell")!.x - byId.get("s1")!.x).toBe(248);
 });
 
 it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链路", () => {

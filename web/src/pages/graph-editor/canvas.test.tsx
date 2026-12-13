@@ -742,3 +742,68 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
   expect(container.querySelector("[data-edge-id='e-rt-t1']")?.getAttribute("data-edge-path-active")).toBe("true");
   expect(container.querySelector("[data-edge-id='e-zero-empty']")?.getAttribute("data-edge-path-dimmed")).toBe("true");
 });
+
+it("普通节点与单规则条件分流共享统一高度与主端口基线，同行主链路连线保持水平笔直且短间距不倒折", () => {
+  const graph: Graph = {
+    nodes: [
+      { node_id: "src", x: 0, y: 100, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
+      {
+        node_id: "rt",
+        x: 224,
+        y: 100,
+        enabled: true,
+        config: {
+          kind: "route",
+          show_other: false,
+          show_incomputable: false,
+          rules: [
+            {
+              port_id: "r1",
+              name: "筛选通过",
+              custom_name: false,
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 0 }, upper: null } }],
+              },
+            },
+          ],
+        },
+      },
+      // 模拟旧布局 224px 步长下的紧凑间距（rt 宽 196，距 tk 仅 28px）
+      { node_id: "tk", x: 448, y: 100, enabled: true, config: { kind: "take", count: 2 } },
+    ],
+    edges: [
+      { kind: "data", edge_id: "e1", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
+      { kind: "data", edge_id: "e2", source_node_id: "rt", source_port_id: "r1", target_node_id: "tk", target_port_id: "in" },
+    ],
+  };
+
+  const { container } = render(
+    <Canvas
+      graph={graph}
+      kindName={(k) => k}
+      summary={(id) => (id === "src" ? "选股来源" : "取前 2 只")}
+      selection={undefined}
+    />,
+  );
+
+  const srcCard = container.querySelector("[data-canvas-node='src']") as HTMLElement;
+  const rtCard = container.querySelector("[data-canvas-node='rt']") as HTMLElement;
+  const tkCard = container.querySelector("[data-canvas-node='tk']") as HTMLElement;
+  expect(srcCard.style.height).toBe(rtCard.style.height);
+  expect(rtCard.style.height).toBe(tkCard.style.height);
+
+  // 同行节点的输入、首路规则输出与下游输入端口共线，主链路连线完全水平无折弯，且控制点不越界回钩
+  for (const edgeId of ["e1", "e2"]) {
+    const path = container.querySelector(`[data-edge-id='${edgeId}'] path:last-of-type`)?.getAttribute("d") ?? "";
+    const match = path.match(/^M([\d.-]+),([\d.-]+) C([\d.-]+),([\d.-]+) ([\d.-]+),([\d.-]+) ([\d.-]+),([\d.-]+)$/);
+    expect(match).not.toBeNull();
+    const [, x1, y1, cx1, cy1, cx2, cy2, x2, y2] = match!.map(Number);
+    expect(y1).toBe(y2);
+    expect(cy1).toBe(y1);
+    expect(cy2).toBe(y2);
+    expect(cx1).toBeLessThanOrEqual(x2!);
+    expect(cx2).toBeGreaterThanOrEqual(x1!);
+  }
+});

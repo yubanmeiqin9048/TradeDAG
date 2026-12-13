@@ -62,14 +62,17 @@ import {
 } from "@/lib/route-rules";
 import { cn } from "@/lib/utils";
 
-export const NODE_W = 172;
-export const ROUTE_NODE_W = 200;
-export const ROUTE_RUN_NODE_W = 240;
-export const NODE_H = 56;
-export const ROUTE_HEADER_H = 38;
-export const ROUTE_ROW_H = 40;
-export const ROUTE_FOOTER_ROW_H = 28;
-export const ROUTE_PAD_B = 6;
+export const NODE_W = 176;
+export const ROUTE_NODE_W = 196;
+export const ROUTE_RUN_NODE_W = 236;
+export const NODE_HEADER_H = 30;
+export const NODE_BODY_H = 38;
+export const NODE_H = NODE_HEADER_H + NODE_BODY_H;
+export const ROUTE_HEADER_H = NODE_HEADER_H;
+export const ROUTE_ROW_H = NODE_BODY_H;
+export const ROUTE_FOOTER_ROW_H = 26;
+export const SET_PORT_ROW_H = 30;
+export const MAIN_PORT_Y = NODE_HEADER_H + NODE_BODY_H / 2;
 export const NODE_DRAG_MIME = "application/x-tradedag-node-kind";
 
 /** 计算节点卡片宽度：条件分流节点略宽以容纳序号、名称、摘要与运行统计。 */
@@ -78,7 +81,7 @@ export function nodeWidth(n: Pick<DraftNode, "config">, hasRunPorts = false): nu
   return NODE_W;
 }
 
-/** 计算节点卡片高度：条件分流按可见规则行与底部特殊出口动态增高，其余多端口节点按端口数展开。 */
+/** 计算节点卡片高度：所有节点共享统一顶栏 + 内容区骨架；条件分流与多端口节点按行动态展开。 */
 export function nodeHeight(
   n: Pick<DraftNode, "config"> & { node_id?: string },
   edges: readonly Edge[] = [],
@@ -88,20 +91,14 @@ export function nodeHeight(
     const showOther = hasRunPorts || !isRouteOtherHidden(n.config, n.node_id ?? "", edges);
     const showInc = hasRunPorts || !isRouteIncomputableHidden(n.config, n.node_id ?? "", edges);
     return (
-      ROUTE_HEADER_H +
+      NODE_HEADER_H +
       n.config.rules.length * ROUTE_ROW_H +
       (showOther ? ROUTE_FOOTER_ROW_H : 0) +
-      (showInc ? ROUTE_FOOTER_ROW_H : 0) +
-      ROUTE_PAD_B
+      (showInc ? ROUTE_FOOTER_ROW_H : 0)
     );
   }
   const maxPorts = Math.max(inputPorts(n.config).length, outputPorts(n.config).length);
-  return maxPorts > 1 ? Math.max(NODE_H, maxPorts * 26 + 20) : NODE_H;
-}
-
-function portOffsetY(index: number, count: number, height: number): number {
-  if (count <= 1) return height / 2;
-  return (height / (count + 1)) * (index + 1);
+  return maxPorts > 1 ? NODE_HEADER_H + maxPorts * SET_PORT_ROW_H : NODE_H;
 }
 
 function portOffsetYForNode(
@@ -111,27 +108,31 @@ function portOffsetYForNode(
   edges: readonly Edge[] = [],
   hasRunPorts = false,
 ): number {
-  const h = nodeHeight(node, edges, hasRunPorts);
-  if (direction === "out" && node.config.kind === "route") {
+  if (node.config.kind === "route") {
+    if (direction === "in") return MAIN_PORT_Y;
     const idx = node.config.rules.findIndex((r) => r.port_id === portId);
-    if (idx >= 0) return ROUTE_HEADER_H + idx * ROUTE_ROW_H + ROUTE_ROW_H / 2;
+    if (idx >= 0) return NODE_HEADER_H + idx * ROUTE_ROW_H + ROUTE_ROW_H / 2;
     if (portId === ROUTE_OTHER_PORT_ID) {
-      return ROUTE_HEADER_H + node.config.rules.length * ROUTE_ROW_H + ROUTE_FOOTER_ROW_H / 2;
+      return NODE_HEADER_H + node.config.rules.length * ROUTE_ROW_H + ROUTE_FOOTER_ROW_H / 2;
     }
     if (portId === ROUTE_INCOMPUTABLE_PORT_ID) {
       const showOther = hasRunPorts || !isRouteOtherHidden(node.config, node.node_id, edges);
       return (
-        ROUTE_HEADER_H +
+        NODE_HEADER_H +
         node.config.rules.length * ROUTE_ROW_H +
         (showOther ? ROUTE_FOOTER_ROW_H : 0) +
         ROUTE_FOOTER_ROW_H / 2
       );
     }
-    return h / 2;
+    return MAIN_PORT_Y;
   }
   const list = direction === "in" ? inputPorts(node.config) : outputPorts(node.config);
+  const maxPorts = Math.max(inputPorts(node.config).length, outputPorts(node.config).length);
+  if (maxPorts <= 1) return MAIN_PORT_Y;
+  if (list.length <= 1) return NODE_HEADER_H + (maxPorts * SET_PORT_ROW_H) / 2;
   const idx = list.findIndex((p) => p.port_id === portId);
-  return idx >= 0 ? portOffsetY(idx, list.length, h) : h / 2;
+  if (idx < 0) return MAIN_PORT_Y;
+  return NODE_HEADER_H + idx * SET_PORT_ROW_H + SET_PORT_ROW_H / 2;
 }
 
 function portPoint(
@@ -144,7 +145,7 @@ function portPoint(
   const port = findPort(node.config, portId);
   const direction = port?.direction ?? fallbackDirection;
   const y = node.y + portOffsetYForNode(node, portId, direction, edges, hasRunPorts);
-  const x = direction === "in" ? node.x - 2 : node.x + nodeWidth(node, hasRunPorts);
+  const x = direction === "in" ? node.x - 5 : node.x + nodeWidth(node, hasRunPorts);
   return { x, y };
 }
 
@@ -267,23 +268,37 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */
-export function KindIcon({ kind, className }: { kind: string; className?: string }) {
+export function KindIcon({
+  kind,
+  className,
+  iconClassName,
+}: {
+  kind: string;
+  className?: string;
+  iconClassName?: string;
+}) {
   const visual = KIND_VISUAL[kind] ?? { icon: GitFork, tone: NEUTRAL };
   const Icon = visual.icon;
   return (
     <span aria-hidden className={cn("grid size-7 flex-none place-items-center rounded-md", visual.tone, className)}>
-      <Icon className="size-3.5" strokeWidth={2} />
+      <Icon className={cn("size-3.5", iconClassName)} strokeWidth={2} />
     </span>
   );
 }
 
-/** 连线贝塞尔曲线；目标在左侧（往回连）时控制点只按纵向距离外伸，避免大幅斜穿画布。 */
+/** 连线贝塞尔曲线；前向短间距按比例收缩控制点避免倒折回钩，目标在左侧时按纵向距离平滑回绕。 */
 function curve(x1: number, y1: number, x2: number, y2: number) {
+  const dx = x2 - x1;
+  const dy = Math.abs(y2 - y1);
   const d =
-    x2 >= x1
-      ? Math.max(40, (x2 - x1) / 2)
-      : Math.min(120, Math.max(48, Math.abs(y2 - y1) / 2));
+    dx >= 16
+      ? Math.min(Math.max(dx * 0.48, Math.min(dy * 0.3, dx * 0.6)), Math.max(dx * 0.6, 120))
+      : Math.min(120, Math.max(44, dy * 0.45));
   return `M${x1},${y1} C${x1 + d},${y1} ${x2 - d},${y2} ${x2},${y2}`;
+}
+
+function isUnconfiguredSummary(text: string): boolean {
+  return !text || text.startsWith("未选") || text === "未命名入口";
 }
 
 function isEditableTarget(el: EventTarget | null): boolean {
@@ -1139,6 +1154,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             setEditingRule(null);
             onRenameRouteRule?.(nodeId, portId, draft);
           };
+          const nodeSummaryText = isRoute ? "" : summary(n.node_id);
+          const showRouteOther =
+            n.config.kind === "route" &&
+            (hasRunPorts || !isRouteOtherHidden(n.config, n.node_id, graph.edges));
+          const showRouteInc =
+            n.config.kind === "route" &&
+            (hasRunPorts || !isRouteIncomputableHidden(n.config, n.node_id, graph.edges));
+          const hasRouteFooters = showRouteOther || showRouteInc;
           return (
             <div
               key={n.node_id}
@@ -1147,10 +1170,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               data-path-dimmed={pathDimmed ? "true" : undefined}
               style={{ left: n.x, top: n.y, width: w, height: h }}
               className={cn(
-                "group/node pointer-events-auto absolute flex touch-none rounded-xl border bg-card shadow-node transition-[border-color,box-shadow,opacity] select-none",
-                isRoute ? "flex-col items-stretch" : "items-center gap-2.5 pr-3 pl-3",
-                !isRoute && ins.length > 1 && "pl-2",
-                !isRoute && outs.length > 1 && "pr-2",
+                "group/node pointer-events-auto absolute flex touch-none flex-col items-stretch rounded-lg border bg-card shadow-node transition-[border-color,box-shadow,opacity] select-none",
                 onSelect && !spaceDown && "cursor-pointer hover:border-input hover:shadow-node-hover",
                 canMove && !spaceDown && "cursor-grab active:cursor-grabbing",
                 spaceDown && "cursor-grab",
@@ -1195,8 +1215,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 }
               }}
             >
-              {ins.map((port, idx) => {
-                const topPx = portOffsetY(idx, ins.length, h);
+              {ins.map((port) => {
+                const topPx = portOffsetYForNode(n, port.port_id, "in", graph.edges, hasRunPorts);
                 const validDrop = Boolean(
                   link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas).ok,
                 );
@@ -1238,58 +1258,67 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   />
                 );
               })}
+              {/* 全节点统一轻顶栏（30px）：精致标题条，让下方 38px 内容主区成为视觉主角 */}
+              <div
+                style={{ height: NODE_HEADER_H }}
+                className="flex flex-none items-center gap-1.5 border-b border-border-soft px-2.5"
+              >
+                <KindIcon kind={kind} className="size-5 rounded-[5px]" iconClassName="size-3" />
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-none font-medium tracking-[-0.005em] text-muted-foreground">
+                  <span className="truncate">{kindName(kind)}</span>
+                  {!n.enabled && (
+                    <span className="flex-none rounded bg-inset px-1 py-0.5 text-[9.5px] leading-none font-normal text-faint">
+                      已停用
+                    </span>
+                  )}
+                </span>
+                {n.config.kind === "set" && n.config.operation === "difference" && (
+                  <span className="flex-none rounded bg-inset px-1.5 py-0.5 text-[9.5px] leading-none font-medium text-muted-foreground">
+                    差集
+                  </span>
+                )}
+                {isRoute && res?.known && res.inputTotal !== undefined && (
+                  <span className="flex-none rounded bg-inset px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-muted-foreground tabular-nums">
+                    输入 {res.inputTotal}
+                  </span>
+                )}
+                {isRoute && res?.abnormal && (
+                  <Tip content={res.title ?? "存在不可计算成员或节点异常"}>
+                    <span
+                      data-abnormal-badge="true"
+                      className={cn(
+                        "inline-flex flex-none items-center gap-0.5 rounded px-1 py-0.5 text-[10px] leading-none font-medium",
+                        res.tone === "fail"
+                          ? "bg-destructive/12 text-fail-fg"
+                          : "bg-warn/15 text-warn-fg",
+                      )}
+                    >
+                      <AlertTriangle aria-hidden className="size-2.5" />
+                      异常
+                    </span>
+                  </Tip>
+                )}
+                {isRoute && onAddRouteRule && (
+                  <Tip content="添加分流规则">
+                    <button
+                      type="button"
+                      aria-label="添加分流规则"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAddRouteRule(n.node_id);
+                      }}
+                      className="grid size-[18px] flex-none place-items-center rounded-[5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <Plus className="size-3" />
+                    </button>
+                  </Tip>
+                )}
+              </div>
               {n.config.kind === "route" ? (
                 <>
-                  <div
-                    style={{ height: ROUTE_HEADER_H }}
-                    className="flex flex-none items-center gap-1.5 border-b border-border-soft px-2.5"
-                  >
-                    <KindIcon kind={kind} className="size-6" />
-                    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs leading-tight font-semibold">
-                      <span className="truncate">{kindName(kind)}</span>
-                      {!n.enabled && (
-                        <span className="text-2xs font-normal text-faint">已停用</span>
-                      )}
-                    </span>
-                    {res?.known && res.inputTotal !== undefined && (
-                      <span className="flex-none rounded bg-inset px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">
-                        输入 {res.inputTotal}
-                      </span>
-                    )}
-                    {res?.abnormal && (
-                      <span
-                        data-abnormal-badge="true"
-                        title={res.title ?? "存在不可计算成员或节点异常"}
-                        className={cn(
-                          "inline-flex flex-none items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium",
-                          res.tone === "fail"
-                            ? "bg-destructive/12 text-fail-fg"
-                            : "bg-warn/15 text-warn-fg",
-                        )}
-                      >
-                        <AlertTriangle aria-hidden className="size-2.5" />
-                        异常
-                      </span>
-                    )}
-                    {onAddRouteRule && (
-                      <Tip content="添加分流规则">
-                        <button
-                          type="button"
-                          aria-label="添加分流规则"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onAddRouteRule(n.node_id);
-                          }}
-                          className="grid size-5 flex-none place-items-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        >
-                          <Plus className="size-3.5" />
-                        </button>
-                      </Tip>
-                    )}
-                  </div>
                   <div className="flex flex-col">
-                    {n.config.rules.map((rule, idx) => {
+                    {n.config.rules.map((rule, idx, rules) => {
                       const isRowFocused = focusedPortId === rule.port_id;
                       const isEditing =
                         editingRule?.nodeId === n.node_id && editingRule.portId === rule.port_id;
@@ -1304,6 +1333,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       const isPortPathActive = Boolean(
                         highlight?.portKeys.has(`${n.node_id}:${rule.port_id}`),
                       );
+                      const isBottomRow = !hasRouteFooters && idx === rules.length - 1;
                       return (
                         <div
                           key={rule.port_id}
@@ -1336,39 +1366,51 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                             }
                           }}
                           className={cn(
-                            "flex flex-col justify-center border-b border-border-soft/70 pr-3 pl-2 transition-colors last:border-b-0",
-                            isPortPathActive && "border-l-2 border-l-primary bg-primary/[.12]",
-                            !isPortPathActive && isRowFocused && "bg-primary/[.08]",
-                            !isPortPathActive && !isRowFocused && "hover:bg-inset/60",
+                            "flex flex-col justify-center border-b border-border-soft/70 pr-3 transition-colors last:border-b-0",
+                            onReorderRouteRules ? "pl-2" : "pl-2.5",
+                            isBottomRow && "rounded-b-[9px]",
+                            isPortPathActive && "bg-primary/[.10]",
+                            !isPortPathActive && isRowFocused && "bg-primary/[.06]",
+                            !isPortPathActive && !isRowFocused && "hover:bg-inset/55",
                             isZeroHit && !isPortPathActive && !isRowFocused && "opacity-55",
                             isDropHere && "border-t-2 border-t-primary",
                           )}
                         >
                           <div className="flex items-center gap-1">
                             {onReorderRouteRules && (
-                              <span
-                                role="button"
-                                tabIndex={-1}
-                                draggable
-                                data-rule-drag-handle={rule.port_id}
-                                aria-label={`拖动调整规则「${rule.name}」顺序`}
-                                title="拖动调整优先级"
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onDragStart={(e) => {
-                                  e.stopPropagation();
-                                  draggingRuleRef.current = { nodeId: n.node_id, fromIndex: idx };
-                                  e.dataTransfer?.setData("text/plain", rule.port_id);
-                                }}
-                                onDragEnd={() => {
-                                  draggingRuleRef.current = null;
-                                  setDropRuleTarget(null);
-                                }}
-                                className="grid size-4 flex-none cursor-grab place-items-center rounded text-faint hover:bg-muted hover:text-foreground active:cursor-grabbing"
-                              >
-                                <GripVertical className="size-3" />
-                              </span>
+                              <Tip content="拖动调整优先级">
+                                <span
+                                  role="button"
+                                  tabIndex={-1}
+                                  draggable
+                                  data-rule-drag-handle={rule.port_id}
+                                  aria-label={`拖动调整规则「${rule.name}」顺序`}
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onDragStart={(e) => {
+                                    e.stopPropagation();
+                                    draggingRuleRef.current = { nodeId: n.node_id, fromIndex: idx };
+                                    e.dataTransfer?.setData("text/plain", rule.port_id);
+                                  }}
+                                  onDragEnd={() => {
+                                    draggingRuleRef.current = null;
+                                    setDropRuleTarget(null);
+                                  }}
+                                  className="grid size-4 flex-none cursor-grab place-items-center rounded-sm text-faint hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                                >
+                                  <GripVertical className="size-3" />
+                                </span>
+                              </Tip>
                             )}
-                            <span className="inline-flex size-4 flex-none items-center justify-center rounded bg-muted font-mono text-[10px] font-semibold text-muted-foreground tabular-nums">
+                            <span
+                              className={cn(
+                                "inline-flex size-4 flex-none items-center justify-center rounded font-mono text-[10px] font-semibold tabular-nums",
+                                isPortPathActive
+                                  ? "bg-primary text-primary-foreground"
+                                  : isRowFocused
+                                    ? "bg-foreground/12 text-foreground"
+                                    : "bg-muted text-muted-foreground",
+                              )}
+                            >
                               {idx + 1}
                             </span>
                             {isEditing ? (
@@ -1398,21 +1440,22 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                                 className="h-5 min-w-0 flex-1 rounded border border-primary bg-background px-1 text-[11px] font-medium text-foreground outline-none"
                               />
                             ) : (
-                              <span
-                                title={onRenameRouteRule ? `${rule.name}（双击重命名）` : rule.name}
-                                onDoubleClick={(e) => {
-                                  if (!onRenameRouteRule) return;
-                                  e.stopPropagation();
-                                  setEditingRule({
-                                    nodeId: n.node_id,
-                                    portId: rule.port_id,
-                                    draft: rule.name,
-                                  });
-                                }}
-                                className="min-w-0 flex-1 truncate text-[11px] leading-tight font-medium text-foreground"
-                              >
-                                {rule.name}
-                              </span>
+                              <Tip content={onRenameRouteRule ? `${rule.name}（双击重命名）` : rule.name.length > 10 ? rule.name : undefined}>
+                                <span
+                                  onDoubleClick={(e) => {
+                                    if (!onRenameRouteRule) return;
+                                    e.stopPropagation();
+                                    setEditingRule({
+                                      nodeId: n.node_id,
+                                      portId: rule.port_id,
+                                      draft: rule.name,
+                                    });
+                                  }}
+                                  className="min-w-0 flex-1 truncate text-[12px] leading-tight font-semibold tracking-[-0.01em] text-foreground"
+                                >
+                                  {rule.name}
+                                </span>
+                              </Tip>
                             )}
                             {portStat && (
                               <span className="ml-auto flex flex-none items-center gap-1 font-mono text-[10px] tabular-nums">
@@ -1433,17 +1476,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                               </span>
                             )}
                           </div>
-                          <span
-                            title={liveSummary}
-                            className="mt-0.5 truncate pl-5 text-[10px] leading-tight text-muted-foreground"
-                          >
-                            {liveSummary}
-                          </span>
+                          <Tip content={liveSummary.length > 16 ? liveSummary : undefined}>
+                            <span className="mt-0.5 truncate pl-5 text-[10px] leading-tight text-muted-foreground">
+                              {liveSummary}
+                            </span>
+                          </Tip>
                         </div>
                       );
                     })}
                   </div>
-                  {(hasRunPorts || !isRouteOtherHidden(n.config, n.node_id, graph.edges)) &&
+                  {showRouteOther &&
                     (() => {
                       const portStat = res?.ports?.[ROUTE_OTHER_PORT_ID];
                       const portKnown =
@@ -1462,12 +1504,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                           onPointerDown={(e) => startNodePointer(e, ROUTE_OTHER_PORT_ID)}
                           className={cn(
                             "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] text-muted-foreground transition-colors",
-                            isPortPathActive && "border-l-2 border-l-primary bg-primary/[.12] text-foreground",
-                            !isPortPathActive && focusedPortId === ROUTE_OTHER_PORT_ID && "bg-primary/[.08] text-foreground",
+                            !showRouteInc && "rounded-b-[9px]",
+                            isPortPathActive && "bg-primary/[.10] text-foreground",
+                            !isPortPathActive && focusedPortId === ROUTE_OTHER_PORT_ID && "bg-primary/[.06] text-foreground",
                             isZeroHit && !isPortPathActive && focusedPortId !== ROUTE_OTHER_PORT_ID && "opacity-55",
                           )}
                         >
-                          <span className="flex items-center gap-1 font-medium">
+                          <span className="flex items-center gap-1.5 font-medium">
+                            {isPortPathActive && (
+                              <span aria-hidden className="size-1.5 flex-none rounded-full bg-primary" />
+                            )}
                             <span>其他</span>
                             {!portStat && (
                               <span className="rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-faint">
@@ -1491,7 +1537,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                         </div>
                       );
                     })()}
-                  {(hasRunPorts || !isRouteIncomputableHidden(n.config, n.node_id, graph.edges)) &&
+                  {showRouteInc &&
                     (() => {
                       const portStat = res?.ports?.[ROUTE_INCOMPUTABLE_PORT_ID];
                       const portKnown =
@@ -1509,14 +1555,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                           style={{ height: ROUTE_FOOTER_ROW_H }}
                           onPointerDown={(e) => startNodePointer(e, ROUTE_INCOMPUTABLE_PORT_ID)}
                           className={cn(
-                            "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] transition-colors",
+                            "flex flex-none items-center justify-between rounded-b-[9px] border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] transition-colors",
                             portKnown && portStat.total > 0 ? "text-warn-fg" : "text-muted-foreground",
-                            isPortPathActive && "border-l-2 border-l-primary bg-primary/[.12]",
-                            !isPortPathActive && focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID && "bg-primary/[.08]",
+                            isPortPathActive && "bg-primary/[.10]",
+                            !isPortPathActive && focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID && "bg-primary/[.06]",
                             isZeroHit && !isPortPathActive && focusedPortId !== ROUTE_INCOMPUTABLE_PORT_ID && "opacity-55",
                           )}
                         >
-                          <span className="flex items-center gap-1 font-medium">
+                          <span className="flex items-center gap-1.5 font-medium">
+                            {isPortPathActive && (
+                              <span aria-hidden className="size-1.5 flex-none rounded-full bg-primary" />
+                            )}
                             <span>不可计算</span>
                             {(!portStat || (portKnown && portStat.total > 0)) && (
                               <span className="rounded bg-warn/15 px-1 py-0.5 text-[9.5px] leading-none text-warn-fg">
@@ -1546,45 +1595,54 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       );
                     })()}
                 </>
+              ) : ins.length > 1 ? (
+                <div className="flex flex-col">
+                  {ins.map((port) => (
+                    <div
+                      key={port.port_id}
+                      style={{ height: SET_PORT_ROW_H }}
+                      className="flex flex-none items-center border-b border-border-soft/70 px-2.5 text-[12px] font-medium text-foreground last:rounded-b-[9px] last:border-b-0"
+                    >
+                      <span className="truncate">{port.label}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : outs.length > 1 ? (
+                <div className="flex flex-col">
+                  {outs.map((port) => (
+                    <div
+                      key={port.port_id}
+                      style={{ height: SET_PORT_ROW_H }}
+                      className="flex flex-none items-center justify-end border-b border-border-soft/70 px-2.5 text-[12px] font-medium text-foreground last:rounded-b-[9px] last:border-b-0"
+                    >
+                      <span className="truncate">{port.label}</span>
+                    </div>
+                  ))}
+                </div>
               ) : (
-                <>
-                  {ins.length > 1 && (
-                    <span className="flex flex-none flex-col justify-around self-stretch py-1 text-[10px] leading-none text-muted-foreground">
-                      {ins.map((port) => (
-                        <span key={port.port_id} className="whitespace-nowrap">
-                          {port.label}
-                        </span>
-                      ))}
-                    </span>
-                  )}
-                  <KindIcon kind={kind} />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="flex items-center gap-1.5 text-xs leading-tight font-semibold">
-                      {kindName(kind)}
-                      {!n.enabled && (
-                        <span className="text-2xs font-normal text-faint">已停用</span>
+                <div
+                  style={{ height: NODE_BODY_H }}
+                  className="flex flex-none items-center rounded-b-[9px] px-2.5"
+                >
+                  <Tip content={nodeSummaryText.length > 12 ? nodeSummaryText : undefined}>
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 truncate leading-snug",
+                        isUnconfiguredSummary(nodeSummaryText)
+                          ? "text-[12px] font-normal text-faint"
+                          : "text-[12.5px] font-semibold tracking-[-0.01em] text-foreground",
                       )}
+                    >
+                      {nodeSummaryText}
                     </span>
-                    <span className="truncate text-2xs leading-tight text-muted-foreground">
-                      {summary(n.node_id)}
-                    </span>
-                  </span>
-                  {outs.length > 1 && (
-                    <span className="ml-auto flex flex-none flex-col justify-around self-stretch py-1 text-right text-[10px] leading-none text-muted-foreground">
-                      {outs.map((port) => (
-                        <span key={port.port_id} className="max-w-[52px] truncate whitespace-nowrap">
-                          {port.label}
-                        </span>
-                      ))}
-                    </span>
-                  )}
-                </>
+                  </Tip>
+                </div>
               )}
               {res && (
                 <Tip content={res.title}>
                   <span
                     className={cn(
-                      "absolute -top-2.5 right-2 flex items-center gap-1",
+                      "absolute -top-3 right-2 flex items-center gap-1",
                       !res.title && "pointer-events-none",
                     )}
                   >
@@ -1696,8 +1754,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       <button
                         type="button"
                         aria-label={`在「${kindName(kind)}」右侧追加下游节点`}
+                        style={{ top: portOffsetYForNode(n, outs[0]!.port_id, "out", graph.edges) }}
                         className={cn(
-                          "absolute top-1/2 -right-7 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-opacity hover:border-primary hover:bg-primary hover:text-primary-foreground",
+                          "absolute -right-7 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-opacity hover:border-primary hover:bg-primary hover:text-primary-foreground",
                           on ? "opacity-100" : "opacity-0 group-hover/node:opacity-100 focus-visible:opacity-100",
                         )}
                         onPointerDown={(e) => e.stopPropagation()}
