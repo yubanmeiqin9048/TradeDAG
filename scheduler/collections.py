@@ -8,7 +8,7 @@ from math import fsum
 
 from contracts.common import PositionKey, Subject
 from contracts.formulas import FormulaSnapshot
-from contracts.workflows import Comparison, FilterNode, FormulaCondition, Member, SetNode, SortNode
+from contracts.workflows import Comparison, FormulaCondition, Member, RouteRule, SetNode, SortNode
 from scheduler.store import dump
 
 
@@ -98,20 +98,28 @@ def _test(c: Comparison, value: float) -> bool:
             return c.upper is not None and c.threshold <= value <= c.upper
 
 
-def evaluate_conditions(
-    c: FilterNode,
+def evaluate_rule(
+    rule: RouteRule,
     rows: tuple[Member, ...],
     snapshots: dict[str, FormulaSnapshot],
     matched: dict[tuple[Subject, str], bool],
-) -> tuple[Member, ...]:
+) -> tuple[tuple[Member, ...], tuple[Member, ...]]:
     """
-    判断全部条件再合取或析取；不可计算不是条件为假。
+    对当前尚未归属的有效成员逐项评估单条规则，按原顺序拆分为明确满足与明确不满足两组。
+
+    :param rule: 当前评估的条件分流规则。
+    :param rows: 尚未命中前序规则且非不可计算的有效成员元组。
+    :param snapshots: 本轮公式引用规范键到公式快照的映射。
+    :param matched: 仅筛选公式的 `(subject, snapshot_id) -> bool` 匹配结果映射。
+    :return: `(明确满足本规则的成员元组, 明确不满足本规则的成员元组)`。
     """
     bindings = [
         (item, snapshots[dump(item.use)].snapshot_id if isinstance(item, FormulaCondition) else None)
-        for item in c.conditions
+        for item in rule.conditions
     ]
-    result = []
+    passes = all if rule.combine == "all" else any
+    passed: list[Member] = []
+    unmatched: list[Member] = []
     for m in rows:
         checks = []
         for item, snapshot_id in bindings:
@@ -128,8 +136,12 @@ def evaluate_conditions(
                 # 图校验保证路径上已有可用的排名或评分。
                 assert value is not None
                 checks.append(_test(item.comparison, value))
-        result.append(replace(m, conditions=tuple(checks)))
-    return tuple(result)
+        evaluated = replace(m, conditions=tuple(checks))
+        if passes(checks):
+            passed.append(evaluated)
+        else:
+            unmatched.append(evaluated)
+    return tuple(passed), tuple(unmatched)
 
 
 def _fraction(x: float, lo: float, hi: float) -> float:

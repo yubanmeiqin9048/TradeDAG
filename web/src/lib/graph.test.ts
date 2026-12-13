@@ -41,6 +41,16 @@ const edge = (
 });
 const use = { ...emptyUse(), formula_id: "f", outputs: ["o"] };
 
+const route = (
+  conditions: Extract<NodeConfig, { kind: "route" }>["rules"][number]["conditions"],
+  combine: "all" | "any" = "all",
+  port_id = "rule-1",
+  name = "满足",
+): NodeConfig => ({
+  kind: "route",
+  rules: [{ port_id, name, conditions, combine, custom_name: false }],
+});
+
 function chain(): Graph {
   return {
     ...blankGraph(),
@@ -51,20 +61,14 @@ function chain(): Graph {
         method: "lexicographic",
         terms: [{ use, direction: "descending", weight: 1 }],
       }),
-      node("flt", {
-        kind: "filter",
-        combine: "all",
-        conditions: [
-          { kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } },
-        ],
-      }),
+      node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }])),
       node("take", { kind: "take", count: 2 }),
       node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
     ],
     edges: [
       edge("src", "sort"),
       edge("sort", "flt"),
-      edge("flt", "take"),
+      edge("flt", "take", "data", "rule-1", "in"),
       edge("take", "buy"),
     ],
   };
@@ -74,43 +78,53 @@ describe("图本地校验", () => {
   it("多输出条件不拆项，空选择和重复输出在保存前被拒绝", () => {
     const g = chain();
     const selection = { ...use, outputs: ["甲", "乙"] };
-    g.nodes[2] = node("flt", {
-      kind: "filter", combine: "any", conditions: [{
-        kind: "formula", use: selection, comparisons: {
-          甲: { operator: "gt", threshold: 0, upper: null },
-          乙: { operator: "between", threshold: -1, upper: 1 },
-        }, combine: "all",
-      }],
-    });
+    g.nodes[2] = node("flt", route([{
+      kind: "formula", use: selection, comparisons: {
+        甲: { operator: "gt", threshold: 0, upper: null },
+        乙: { operator: "between", threshold: -1, upper: 1 },
+      }, combine: "all",
+    }], "any"));
     const formulas = [{ formula_id: "f", outputs: [{ name: "甲", kind: "number" as const }, { name: "乙", kind: "number" as const }] }];
     expect(validate(g, formulas)).toEqual([]);
     for (const outputs of [[], ["甲", "甲"]]) {
       selection.outputs = outputs;
-      expect(validate(g, formulas)).toContainEqual({ message: "须选择公式与输出", field: "use", node_id: "flt" });
+      expect(validate(g, formulas)).toContainEqual(expect.objectContaining({ message: "须选择公式与输出", field: "use", node_id: "flt" }));
     }
   });
 
-  it("仅筛选公式只可作为无需比较与输出组合的筛选条件", () => {
+  it("仅筛选公式只可作为无需比较与输出组合的分流条件", () => {
     const g = chain();
     const direct = { ...use, formula_id: "direct", outputs: [] };
     const formulas = [{ formula_id: "direct", outputs: [] }];
     const condition = { kind: "formula" as const, use: direct, comparisons: {}, combine: "all" as const };
-    g.nodes[2] = node("flt", { kind: "filter", combine: "any", conditions: [condition] });
+    g.nodes[2] = node("flt", route([condition], "any"));
     expect(validate(g, formulas)).toEqual([]);
-    g.nodes[2] = node("flt", {
-      kind: "filter", combine: "any", conditions: [{
-        ...condition, combine: "any", comparisons: { o: { operator: "gt", threshold: 0 } },
-      }],
-    });
+    g.nodes[2] = node("flt", route([{
+      ...condition, combine: "any", comparisons: { o: { operator: "gt", threshold: 0 } },
+    }], "any"));
     expect(validate(g, formulas)).toEqual([
       expect.objectContaining({ field: "comparisons", node_id: "flt" }),
       expect.objectContaining({ field: "combine", node_id: "flt" }),
     ]);
-    g.nodes[2] = node("flt", { kind: "filter", combine: "any", conditions: [condition] });
+    g.nodes[2] = node("flt", route([condition], "any"));
     g.nodes[1] = node("sort", {
       kind: "sort", method: "single", terms: [{ use: direct, direction: "descending", weight: 1 }],
     });
     expect(validate(g, formulas)).toContainEqual({ message: "仅筛选公式不能用于排序", field: "terms", node_id: "sort" });
+  });
+
+  it("条件分流声明规则与兜底双出口并校验规则端口与名称唯一性", () => {
+    const def = defaultConfig("route");
+    expect(nodePorts(def).map((p) => [p.port_id, p.label, p.direction])).toEqual([
+      ["in", "输入", "in"],
+      ["rule-1", "满足", "out"],
+      ["other", "其他", "out"],
+    ]);
+    const g = chain();
+    g.nodes[2] = node("flt", { kind: "route", rules: [] });
+    expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
+    g.nodes[2] = node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }], "all", "other", "冲突"));
+    expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));
   });
 
   it("合法链路无问题", () => {
@@ -127,26 +141,20 @@ describe("图本地校验", () => {
       },
     ];
     for (const comparisons of rules) {
-      g.nodes[2] = node("flt", {
-        kind: "filter", combine: "all", conditions: [{
-          kind: "formula", use: { ...use, outputs: ["甲", "乙"] }, comparisons, combine: "any",
-        }],
-      });
+      g.nodes[2] = node("flt", route([{
+        kind: "formula", use: { ...use, outputs: ["甲", "乙"] }, comparisons, combine: "any",
+      }]));
       expect(validate(g).some((issue) => issue.node_id === "flt" && issue.field === "comparisons")).toBe(true);
     }
   });
 
   it("逐条件排序不提供得分", () => {
     const g = chain();
-    g.nodes[2] = node("flt", {
-      kind: "filter",
-      combine: "all",
-      conditions: [
-        { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
-      ],
-    });
+    g.nodes[2] = node("flt", route([
+      { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+    ]));
     expect(validate(g)).toEqual([
-      { message: "须有本路径可用的排序依据", field: "value", node_id: "flt" },
+      { message: "须有本路径可用的排序依据", field: "value", node_id: "flt", port_id: "rule-1" },
     ]);
   });
 
@@ -306,7 +314,7 @@ it("autoLayoutGraph 按拓扑数据流分层排列节点并对齐 8px 网格", (
   const messy: Graph = {
     nodes: [
       { ...node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig), x: 10, y: 300 },
-      { ...node("flt", defaultConfig("filter")), x: 500, y: 15 },
+      { ...node("flt", defaultConfig("route")), x: 500, y: 15 },
       { ...node("src1", { kind: "source", plugin_id: "g", strategy_id: "s1" }), x: 400, y: 200 },
       { ...node("src2", { kind: "source", plugin_id: "g", strategy_id: "s2" }), x: 400, y: 50 },
       { ...node("join", defaultConfig("set")), x: 120, y: 100 },
@@ -318,7 +326,7 @@ it("autoLayoutGraph 按拓扑数据流分层排列节点并对齐 8px 网格", (
       edge("src1", "join"),
       edge("src2", "join"),
       edge("join", "flt"),
-      edge("flt", "buy"),
+      edge("flt", "buy", "data", "rule-1", "in"),
     ],
   };
 
@@ -342,41 +350,41 @@ it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链
       { ...node("buy-trg", defaultConfig("trigger")), x: 0, y: 0 },
       { ...node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }), x: 100, y: 0 },
       // 分支 A（5 步长链）
-      { ...node("a1", defaultConfig("filter")), x: 200, y: 0 },
+      { ...node("a1", defaultConfig("route")), x: 200, y: 0 },
       { ...node("a2", defaultConfig("sort")), x: 300, y: 0 },
       { ...node("a3", defaultConfig("take")), x: 400, y: 0 },
-      { ...node("a4", defaultConfig("filter")), x: 500, y: 0 },
+      { ...node("a4", defaultConfig("route")), x: 500, y: 0 },
       { ...node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig), x: 600, y: 0 },
       // 分支 B（短 2 步变体）
       { ...node("b1", defaultConfig("sort")), x: 200, y: 120 },
       { ...node("b2", defaultConfig("take")), x: 300, y: 120 },
       // 分支 C（长 4 步变体，不应在分支 B 结束后被顶到上一行）
-      { ...node("c1", defaultConfig("filter")), x: 200, y: 240 },
+      { ...node("c1", defaultConfig("route")), x: 200, y: 240 },
       { ...node("c2", defaultConfig("sort")), x: 300, y: 240 },
       { ...node("c3", defaultConfig("take")), x: 400, y: 240 },
-      { ...node("c4", defaultConfig("filter")), x: 500, y: 240 },
+      { ...node("c4", defaultConfig("route")), x: 500, y: 240 },
       // 独立卖出流程（短链）
       { ...node("sell-trg", defaultConfig("trigger")), x: 0, y: 400 },
       { ...node("pos", { kind: "positions", unit_ids: ["u1"] }), x: 100, y: 400 },
-      { ...node("s1", defaultConfig("filter")), x: 200, y: 400 },
+      { ...node("s1", defaultConfig("route")), x: 200, y: 400 },
       { ...node("sell", defaultConfig("sell")), x: 300, y: 400 },
     ],
     edges: [
       edge("buy-trg", "src", "start"),
       edge("src", "a1"),
-      edge("a1", "a2"),
+      edge("a1", "a2", "data", "rule-1", "in"),
       edge("a2", "a3"),
       edge("a3", "a4"),
-      edge("a4", "buy"),
+      edge("a4", "buy", "data", "rule-1", "in"),
       edge("src", "b1"),
       edge("b1", "b2"),
       edge("src", "c1"),
-      edge("c1", "c2"),
+      edge("c1", "c2", "data", "rule-1", "in"),
       edge("c2", "c3"),
       edge("c3", "c4"),
       edge("sell-trg", "pos", "start"),
       edge("pos", "s1"),
-      edge("s1", "sell"),
+      edge("s1", "sell", "data", "rule-1", "in"),
     ],
   };
 
@@ -404,14 +412,14 @@ it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链
     node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
     node("var-sort", defaultConfig("sort")),
     node("var-take", defaultConfig("take")),
-    node("main-flt", defaultConfig("filter")),
+    node("main-flt", defaultConfig("route")),
     node("main-buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
   ];
   const edges = [
     edge("src", "var-sort"),
     edge("var-sort", "var-take"),
     edge("src", "main-flt"),
-    edge("main-flt", "main-buy"),
+    edge("main-flt", "main-buy", "data", "rule-1", "in"),
   ];
   const runNodeIds = ["src", "var-sort", "main-flt", "var-take", "main-buy"];
 

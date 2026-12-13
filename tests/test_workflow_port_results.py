@@ -21,7 +21,6 @@ from contracts.formulas import Dependencies
 from contracts.workflows import (
     Comparison,
     Edge,
-    FilterNode,
     FormulaCondition,
     Graph,
     ManualSchedule,
@@ -31,6 +30,8 @@ from contracts.workflows import (
     PortDescriptor,
     PortResult,
     Revision,
+    RouteNode,
+    RouteRule,
     Run,
     SetNode,
     SourceNode,
@@ -441,13 +442,23 @@ def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_req
 
         nodes = [
             _n("src", SourceNode("source", "niulai", "s")),
-            _n("flt", FilterNode("filter", (FormulaCondition(USE, {"out": Comparison("ge", 8)}, "all"),), "all")),
+            _n(
+                "flt",
+                RouteNode(
+                    "route",
+                    (
+                        RouteRule(
+                            "rule-1", "满足", (FormulaCondition(USE, {"out": Comparison("ge", 8)}, "all"),), "all"
+                        ),
+                    ),
+                ),
+            ),
         ]
         edges = [Edge("e-src-flt", "src", "out", "flt", "in", "data")]
         for idx in range(consumer_count):
             cid = f"take_{idx}"
             nodes.append(_n(cid, TakeNode("take", idx + 1)))
-            edges.append(Edge(f"e-flt-{cid}", "flt", "out", cid, "in", "data"))
+            edges.append(Edge(f"e-flt-{cid}", "flt", "rule-1", cid, "in", "data"))
         wid, rev = _ready(svc, Graph(tuple(nodes), tuple(edges)))
         run = svc.trigger(wid, "entry", rev, f"fanout-{consumer_count}")
         finished = _finished(svc, run.run_id)

@@ -13,15 +13,23 @@ const catalog: Catalog = {
   }],
 };
 
+const routeCfg = (
+  conditions: Extract<NodeConfig, { kind: "route" }>["rules"][number]["conditions"],
+  combine: "all" | "any" = "all",
+): NodeConfig => ({
+  kind: "route",
+  rules: [{ port_id: "rule-1", name: "满足", conditions, combine, custom_name: false }],
+});
+
 it("一个条件内各输出分别设置阈值和范围，保留参数及组合方式", () => {
   let saved: NodeConfig;
   function Editor() {
-    const [config, setConfig] = useState<NodeConfig>({
-      kind: "filter", combine: "any", conditions: [{
+    const [config, setConfig] = useState<NodeConfig>(
+      routeCfg([{
         kind: "formula", use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
         comparisons: { DIF: { operator: "between", threshold: -2, upper: 2 } }, combine: "all",
-      }],
-    });
+      }], "any"),
+    );
     saved = config;
     return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
   }
@@ -33,16 +41,19 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   selectRadixOption(screen.getByRole("combobox", { name: "DEA 比较符" }), /小于等于/);
   fireEvent.change(screen.getByLabelText("DEA 阈值"), { target: { value: "5" } });
   expect(saved!).toMatchObject({
-    kind: "filter", combine: "any", conditions: [{
-      kind: "formula", use: { formula_id: "macd", outputs: ["DIF", "DEA", "柱值"], parameters: { N: 15 } },
-      comparisons: { DIF: { operator: "between", threshold: -2, upper: 2 }, DEA: { operator: "le", threshold: 5, upper: null }, 柱值: { operator: "gt", threshold: 0, upper: null } }, combine: "any",
+    kind: "route",
+    rules: [{
+      port_id: "rule-1", name: "满足", combine: "any", conditions: [{
+        kind: "formula", use: { formula_id: "macd", outputs: ["DIF", "DEA", "柱值"], parameters: { N: 15 } },
+        comparisons: { DIF: { operator: "between", threshold: -2, upper: 2 }, DEA: { operator: "le", threshold: 5, upper: null }, 柱值: { operator: "gt", threshold: 0, upper: null } }, combine: "any",
+      }],
     }],
   });
   expect(screen.getAllByRole("button", { name: "删除条件" })).toHaveLength(1);
   expect(screen.queryByText("追加为新条件")).not.toBeInTheDocument();
   fireEvent.click(screen.getByLabelText("DIF"));
-  expect(saved!.kind === "filter" && saved!.conditions[0]).toMatchObject({ use: { outputs: ["DEA", "柱值"] }, comparisons: { DEA: { threshold: 5 } } });
-  expect(saved!.kind === "filter" && saved!.conditions[0].kind === "formula" && saved!.conditions[0].comparisons).not.toHaveProperty("DIF");
+  expect(saved!.kind === "route" && saved!.rules[0]!.conditions[0]).toMatchObject({ use: { outputs: ["DEA", "柱值"] }, comparisons: { DEA: { threshold: 5 } } });
+  expect(saved!.kind === "route" && saved!.rules[0]!.conditions[0]!.kind === "formula" && saved!.rules[0]!.conditions[0]!.comparisons).not.toHaveProperty("DIF");
   fireEvent.click(screen.getByLabelText("DIF"));
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
   expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
@@ -59,7 +70,7 @@ const singleSignal: Catalog["formulas"][number] = {
 };
 
 it.each([
-  { formula: singleSignal, output: "金叉", operator: "eq", threshold: 1 },
+  { formula: singleSignal, output: "金叉", operator: "eq" as const, threshold: 1 },
   {
     formula: {
       ...singleSignal,
@@ -68,16 +79,14 @@ it.each([
       text: `${singleSignal.text} 死叉:CROSS(MA(C,5),C);`,
       outputs: [...singleSignal.outputs, { name: "死叉", kind: "signal" as const }],
     },
-    output: "现价", operator: "gt", threshold: 0,
+    output: "现价", operator: "gt" as const, threshold: 0,
   },
-])("选择 $formula.name 时默认以 $output 判断筛选条件", ({ formula, output, operator, threshold }) => {
-  const initial: NodeConfig = {
-    kind: "filter", combine: "all", conditions: [{
-      kind: "formula", combine: "all",
-      use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
-      comparisons: { DIF: { operator: "ge", threshold: 2, upper: null } },
-    }],
-  };
+])("选择 $formula.name 时默认以 $output 判断分流条件", ({ formula, output, operator, threshold }) => {
+  const initial: NodeConfig = routeCfg([{
+    kind: "formula", combine: "all",
+    use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
+    comparisons: { DIF: { operator: "ge", threshold: 2, upper: null } },
+  }]);
   let saved: NodeConfig = initial;
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>(initial);
@@ -87,13 +96,11 @@ it.each([
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), formula.name);
-  expect(saved).toEqual({
-    kind: "filter", combine: "all", conditions: [{
-      kind: "formula", combine: "all",
-      use: { ...emptyUse(), formula_id: formula.formula_id, outputs: [output] },
-      comparisons: { [output]: { operator, threshold, upper: null } },
-    }],
-  });
+  expect(saved).toEqual(routeCfg([{
+    kind: "formula", combine: "all",
+    use: { ...emptyUse(), formula_id: formula.formula_id, outputs: [output] },
+    comparisons: { [output]: { operator, threshold, upper: null } },
+  }]));
 });
 
 const boardFilter: Catalog["formulas"][number] = {
@@ -105,40 +112,38 @@ const boardFilter: Catalog["formulas"][number] = {
   archived: false,
 };
 
-it("筛选节点选择仅筛选公式时直接判断条件，不配置命名输出或比较", () => {
+it("条件分流节点选择仅筛选公式时直接判断条件，不配置命名输出或比较", () => {
   let saved: NodeConfig;
   const inputs = { ...emptyUse().inputs, window: 60 };
   function Editor() {
-    const [config, setConfig] = useState<NodeConfig>({
-      kind: "filter", combine: "any", conditions: [{
+    const [config, setConfig] = useState<NodeConfig>(
+      routeCfg([{
         kind: "formula", combine: "any",
         use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF", "DEA"], parameters: { N: 15 }, inputs },
         comparisons: {
           DIF: { operator: "ge", threshold: 0, upper: null },
           DEA: { operator: "gt", threshold: 2, upper: null },
         },
-      }],
-    });
+      }], "any"),
+    );
     saved = config;
     return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, boardFilter] }} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /板块排除/);
-  expect(saved!).toEqual({
-    kind: "filter", combine: "any", conditions: [{
-      kind: "formula",
-      use: { formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: 1 }, inputs },
-      comparisons: {},
-      combine: "all",
-    }],
-  });
+  expect(saved!).toEqual(routeCfg([{
+    kind: "formula",
+    use: { formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: 1 }, inputs },
+    comparisons: {},
+    combine: "all",
+  }], "any"));
   expect(screen.getByText("末尾未命名表达式为真时通过，无需选择输出或设置比较规则。")).toBeInTheDocument();
   expect(screen.queryByText("选择输出")).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: /比较符/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("radiogroup", { name: "输出组合" })).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("STAR"), { target: { value: "0" } });
-  expect(saved!).toMatchObject({ conditions: [{ use: { outputs: [], parameters: { STAR: 0 } }, comparisons: {}, combine: "all" }] });
+  expect(saved!).toMatchObject({ rules: [{ conditions: [{ use: { outputs: [], parameters: { STAR: 0 } }, comparisons: {}, combine: "all" }] }] });
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   expect(screen.getByText("板块排除(0) · 条件为真时通过")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
@@ -178,16 +183,14 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
     outputs: [...numeric.outputs, { name: "金叉", kind: "signal" }],
   };
   const formulas = [withSignal, { ...numeric, formula_id: "other", name: "另一公式" }];
-  const initial: NodeConfig = {
-    kind: "filter", combine: "all", conditions: [{
-      kind: "formula", combine: "any",
-      use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF", "DEA"], parameters: { N: 15 } },
-      comparisons: {
-        DIF: { operator: "between", threshold: -2, upper: 2 },
-        DEA: { operator: "le", threshold: 5, upper: null },
-      },
-    }],
-  };
+  const initial: NodeConfig = routeCfg([{
+    kind: "formula", combine: "any",
+    use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF", "DEA"], parameters: { N: 15 } },
+    comparisons: {
+      DIF: { operator: "between", threshold: -2, upper: 2 },
+      DEA: { operator: "le", threshold: 5, upper: null },
+    },
+  }]);
   let saved: NodeConfig = initial;
   function Editor({ config }: { config: NodeConfig }) {
     const [current, setCurrent] = useState(config);
@@ -202,10 +205,10 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
   expect(screen.getByLabelText("DIF 下限")).toHaveValue("-2");
   expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "另一公式");
-  expect(saved).toMatchObject({ conditions: [{
+  expect(saved).toMatchObject({ rules: [{ conditions: [{
     use: { formula_id: "other", outputs: ["DIF"], parameters: { N: 12 } },
     comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },
-  }] });
+  }] }] });
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
   expect(screen.queryByLabelText("DEA 阈值")).not.toBeInTheDocument();
 });
@@ -266,18 +269,16 @@ it("来源节点按插件分组选择同名策略并提示缺失插件状态", (
   expect(screen.queryByText(/缺失或未启用/)).not.toBeInTheDocument();
 });
 
-it("筛选条件初始统一折叠（仅一条时也折叠），仅点击添加条件时新条件展开", () => {
+it("分流条件初始统一折叠（仅一条时也折叠），仅点击添加条件时新条件展开", () => {
   function Editor() {
-    const [config, setConfig] = useState<NodeConfig>({
-      kind: "filter",
-      combine: "all",
-      conditions: [{
+    const [config, setConfig] = useState<NodeConfig>(
+      routeCfg([{
         kind: "formula",
         combine: "all",
         use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
         comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },
-      }],
-    });
+      }]),
+    );
     return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
@@ -294,16 +295,14 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   let saved: NodeConfig;
   const formulas = [...catalog.formulas, singleSignal, boardFilter];
   function Editor() {
-    const [config, setConfig] = useState<NodeConfig>({
-      kind: "filter",
-      combine: "all",
-      conditions: [{
+    const [config, setConfig] = useState<NodeConfig>(
+      routeCfg([{
         kind: "formula",
         combine: "all",
         use: emptyUse(),
         comparisons: {},
-      }],
-    });
+      }]),
+    );
     saved = config;
     return <NodeForm config={config} catalog={{ ...catalog, formulas }} inputs={[]} onChange={setConfig} />;
   }
@@ -322,7 +321,7 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   expect(screen.queryByRole("option", { name: "MACD" })).not.toBeInTheDocument();
   expect(screen.getByRole("option", { name: "均线金叉" })).toBeInTheDocument();
   fireEvent.keyDown(combo, { key: "Enter" });
-  expect(saved!).toMatchObject({ conditions: [{ use: { formula_id: singleSignal.formula_id } }] });
+  expect(saved!).toMatchObject({ rules: [{ conditions: [{ use: { formula_id: singleSignal.formula_id } }] }] });
   expect(combo).toHaveValue("均线金叉");
 
   // 再次点击弹出完整列表（未残留搜索词）并可手选其他公式；输入无匹配时提示且 Escape 还原显示

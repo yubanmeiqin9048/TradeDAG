@@ -127,14 +127,20 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         flt_hit = node(
             "flt_hit",
             {
-                "kind": "filter",
-                "combine": "all",
-                "conditions": [
+                "kind": "route",
+                "rules": [
                     {
-                        "kind": "formula",
-                        "use": use,
-                        "comparisons": {"值": {"operator": "ge", "threshold": 1}},
+                        "port_id": "rule-1",
+                        "name": "满足",
                         "combine": "all",
+                        "conditions": [
+                            {
+                                "kind": "formula",
+                                "use": use,
+                                "comparisons": {"值": {"operator": "ge", "threshold": 1}},
+                                "combine": "all",
+                            }
+                        ],
                     }
                 ],
             },
@@ -142,14 +148,20 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         flt_zero = node(
             "flt_zero",
             {
-                "kind": "filter",
-                "combine": "all",
-                "conditions": [
+                "kind": "route",
+                "rules": [
                     {
-                        "kind": "formula",
-                        "use": use,
-                        "comparisons": {"值": {"operator": "gt", "threshold": 100}},
+                        "port_id": "rule-1",
+                        "name": "满足",
                         "combine": "all",
+                        "conditions": [
+                            {
+                                "kind": "formula",
+                                "use": use,
+                                "comparisons": {"值": {"operator": "gt", "threshold": 100}},
+                                "combine": "all",
+                            }
+                        ],
                     }
                 ],
             },
@@ -166,10 +178,10 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
                 edge("entry_b", "src_b", "start"),
                 edge("src_a", "flt_hit", "data"),
                 edge("src_a", "flt_zero", "data"),
-                edge("flt_hit", "take_1", "data"),
-                edge("flt_hit", "take_2", "data"),
-                edge("flt_hit", "merged", "data"),
-                edge("flt_zero", "merged", "data"),
+                edge("flt_hit", "take_1", "data", source_port="rule-1"),
+                edge("flt_hit", "take_2", "data", source_port="rule-1"),
+                edge("flt_hit", "merged", "data", source_port="rule-1"),
+                edge("flt_zero", "merged", "data", source_port="rule-1"),
                 edge("src_b", "take_b", "data"),
             ],
         }
@@ -200,9 +212,11 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         # 入口甲旧轮次保留全部原修订节点与按出口结果（含零命中空集与多消费者复用结果）。
         run_a_results = {item["node_id"]: item for item in s.call("GET", f"runs/{run_a['run_id']}/results")["items"]}
         assert set(run_a_results) == {"src_a", "flt_hit", "flt_zero", "take_1", "take_2", "merged"}
-        zero_port = s.call("GET", f"runs/{run_a['run_id']}/nodes/flt_zero/ports/out")
+        zero_port = s.call("GET", f"runs/{run_a['run_id']}/nodes/flt_zero/ports/rule-1")
         assert zero_port["status"] == "succeeded" and zero_port["total"] == 0
-        assert s.call("GET", f"runs/{run_a['run_id']}/nodes/flt_zero/ports/out/members")["items"] == []
+        assert s.call("GET", f"runs/{run_a['run_id']}/nodes/flt_zero/ports/rule-1/members")["items"] == []
+        other_port = s.call("GET", f"runs/{run_a['run_id']}/nodes/flt_zero/ports/other")
+        assert other_port["status"] == "succeeded" and other_port["total"] == 2
         merged_members = s.call("GET", f"runs/{run_a['run_id']}/nodes/merged/ports/out/members")["items"]
         take1_members = s.call("GET", f"runs/{run_a['run_id']}/nodes/take_1/ports/out/members")["items"]
         take2_members = s.call("GET", f"runs/{run_a['run_id']}/nodes/take_2/ports/out/members")["items"]
@@ -211,7 +225,7 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         # 入口乙旧轮次仅包含入口乙节点，绝不串用入口甲的节点或出口结果。
         run_b_results = {item["node_id"]: item for item in s.call("GET", f"runs/{run_b['run_id']}/results")["items"]}
         assert set(run_b_results) == {"src_b", "take_b"}
-        assert s.http.get(f"runs/{run_b['run_id']}/nodes/flt_hit/ports/out").status_code == 404
+        assert s.http.get(f"runs/{run_b['run_id']}/nodes/flt_hit/ports/rule-1").status_code == 404
         assert s.http.get(f"runs/{run_a['run_id']}/nodes/take_b/ports/out").status_code == 404
 
         # 重开历史查询不触发任何新来源或行情读取。

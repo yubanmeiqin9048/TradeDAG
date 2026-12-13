@@ -6070,130 +6070,6 @@
         }
       }
     },
-    "/api/workbench/results/{result_id}/rejected-members": {
-      "get": {
-        "tags": [
-          "P04"
-        ],
-        "summary": "Rejected Members",
-        "operationId": "rejected_members",
-        "parameters": [
-          {
-            "name": "result_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Result Id"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Offset"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Member_"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/workbench/results/{result_id}/members": {
       "get": {
         "tags": [
@@ -12136,72 +12012,6 @@
         "title": "Fill",
         "description": "成交证据的 fill_id 是凭证上的券商成交编号原文，保留前导零。"
       },
-      "FilterNode-Input": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "filter",
-            "title": "Kind"
-          },
-          "conditions": {
-            "items": {
-              "$ref": "#/components/schemas/Condition-Input"
-            },
-            "type": "array",
-            "title": "Conditions"
-          },
-          "combine": {
-            "type": "string",
-            "enum": [
-              "all",
-              "any"
-            ],
-            "title": "Combine"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "conditions",
-          "combine"
-        ],
-        "title": "FilterNode",
-        "description": "筛选保留输入顺序与原排序依据。"
-      },
-      "FilterNode-Output": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "filter",
-            "title": "Kind"
-          },
-          "conditions": {
-            "items": {
-              "$ref": "#/components/schemas/Condition-Output"
-            },
-            "type": "array",
-            "title": "Conditions"
-          },
-          "combine": {
-            "type": "string",
-            "enum": [
-              "all",
-              "any"
-            ],
-            "title": "Combine"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "conditions",
-          "combine"
-        ],
-        "title": "FilterNode",
-        "description": "筛选保留输入顺序与原排序依据。"
-      },
       "FormulaCondition-Input": {
         "properties": {
           "use": {
@@ -12900,7 +12710,7 @@
             "$ref": "#/components/schemas/PositionsNode"
           },
           {
-            "$ref": "#/components/schemas/FilterNode-Input"
+            "$ref": "#/components/schemas/RouteNode-Input"
           },
           {
             "$ref": "#/components/schemas/SetNode"
@@ -12931,7 +12741,7 @@
             "$ref": "#/components/schemas/PositionsNode"
           },
           {
-            "$ref": "#/components/schemas/FilterNode-Output"
+            "$ref": "#/components/schemas/RouteNode-Output"
           },
           {
             "$ref": "#/components/schemas/SetNode"
@@ -13000,16 +12810,10 @@
               }
             ]
           },
-          "rejected_total": {
-            "type": "integer",
-            "title": "Rejected Total",
-            "description": "未通过筛选的成员数，仅供分页核对，不属于输出集合",
-            "default": 0
-          },
           "skipped_total": {
             "type": "integer",
             "title": "Skipped Total",
-            "description": "不可计算的成员数，保留原因，不作为筛选不通过或交易意图",
+            "description": "不可计算的成员数，保留原因，不视为条件不满足或交易意图",
             "default": 0
           },
           "submission_problem": {
@@ -16010,6 +15814,150 @@
         ],
         "title": "Revision",
         "description": "保存后的整图依据；轮次固定此身份。"
+      },
+      "RouteNode-Input": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "route",
+            "title": "Kind"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RouteRule-Input"
+            },
+            "type": "array",
+            "title": "Rules",
+            "description": "按优先级从高到低排列的普通规则，至少一条"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "rules"
+        ],
+        "title": "RouteNode",
+        "description": "逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
+      },
+      "RouteNode-Output": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "route",
+            "title": "Kind"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RouteRule-Output"
+            },
+            "type": "array",
+            "title": "Rules",
+            "description": "按优先级从高到低排列的普通规则，至少一条"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "rules"
+        ],
+        "title": "RouteNode",
+        "description": "逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
+      },
+      "RouteRule-Input": {
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "本规则对应的稳定输出端口身份"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "面向用户的规则展示名称，不承担端口身份"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/Condition-Input"
+            },
+            "type": "array",
+            "title": "Conditions",
+            "description": "本规则的条件列表，至少一条"
+          },
+          "combine": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Combine",
+            "description": "本规则内各条件全部或任一满足",
+            "default": "all"
+          },
+          "custom_name": {
+            "type": "boolean",
+            "title": "Custom Name",
+            "description": "是否为手动自定义名称；为 True 时不随条件变更自动重写",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "port_id",
+          "name",
+          "conditions"
+        ],
+        "title": "RouteRule",
+        "description": "条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。"
+      },
+      "RouteRule-Output": {
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "本规则对应的稳定输出端口身份"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "面向用户的规则展示名称，不承担端口身份"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/Condition-Output"
+            },
+            "type": "array",
+            "title": "Conditions",
+            "description": "本规则的条件列表，至少一条"
+          },
+          "combine": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Combine",
+            "description": "本规则内各条件全部或任一满足",
+            "default": "all"
+          },
+          "custom_name": {
+            "type": "boolean",
+            "title": "Custom Name",
+            "description": "是否为手动自定义名称；为 True 时不随条件变更自动重写",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "port_id",
+          "name",
+          "conditions"
+        ],
+        "title": "RouteRule",
+        "description": "条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。"
       },
       "Run": {
         "properties": {

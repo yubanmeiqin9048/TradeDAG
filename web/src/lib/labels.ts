@@ -88,7 +88,7 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
   positions: "持仓",
-  filter: "通过",
+  route: "已分流",
   set: "结果",
   sort: "已排序",
   take: "保留",
@@ -97,28 +97,27 @@ const RESULT_NOUN: Record<NodeKind, string> = {
 };
 
 /**
- * 节点结果数量的一句话摘要，如「通过 12 −3 跳过 1」；按节点类型换用对应名词，
- * 剔除、跳过数非零才附加。仅 succeeded/partial 调用，未知总数由调用方另行处理。
+ * 节点结果数量的一句话摘要，如「已分流 12 跳过1」；按节点类型换用对应名词，
+ * 跳过数非零才附加。仅 succeeded/partial 调用，未知总数由调用方另行处理。
  */
 export function resultCountText(
   kind: NodeKind,
-  r: { total: number; rejected_total: number; skipped_total: number },
+  r: { total: number; skipped_total: number },
 ): string {
   const noun = RESULT_NOUN[kind];
-  const rejected = r.rejected_total ? ` −${r.rejected_total}` : "";
   const skipped = r.skipped_total ? ` 跳过${r.skipped_total}` : "";
-  return `${noun} ${r.total}${rejected}${skipped}`;
+  return `${noun} ${r.total}${skipped}`;
 }
 
 /**
  * 管线步骤胶囊的计数口径：单标签独立展示时同时交代环节与计数含义，
- * 避免仅显示节点名加裸数字（如「买入 2」「筛选 8」）引起误读。
+ * 避免仅显示节点名加裸数字（如「买入 2」「条件分流 8」）引起误读。
  */
 const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
   positions: "持仓",
-  filter: "筛选通过",
+  route: "条件分流",
   set: "集合结果",
   sort: "已排序",
   take: "保留",

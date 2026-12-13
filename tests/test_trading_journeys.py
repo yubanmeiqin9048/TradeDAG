@@ -390,6 +390,15 @@ class Scene:
             entries = {"entry": [key for key, config in nodes.items() if config["kind"] in ("source", "positions")]}
         triggers = {entry: {"kind": "trigger", "name": entry, "schedule": {"mode": "manual"}} for entry in entries}
         nodes = {**triggers, **nodes}
+
+        def _default_source_port(node_id: str) -> str:
+            cfg = nodes[node_id]
+            if isinstance(cfg, dict) and cfg.get("kind") == "route":
+                rules = cfg.get("rules")
+                if isinstance(rules, list) and rules and isinstance(rules[0], dict):
+                    return str(rules[0]["port_id"])
+            return "out"
+
         graph = {
             "nodes": [{"node_id": k, "x": 0, "y": 0, "enabled": True, "config": v} for k, v in nodes.items()],
             "edges": [
@@ -407,13 +416,13 @@ class Scene:
             + [
                 {
                     "edge_id": str(i),
-                    "source_node_id": a,
-                    "source_port_id": "out",
-                    "target_node_id": b,
-                    "target_port_id": "in",
+                    "source_node_id": item[0],
+                    "source_port_id": item[1] if len(item) == 4 else _default_source_port(item[0]),
+                    "target_node_id": item[2] if len(item) == 4 else item[1],
+                    "target_port_id": item[3] if len(item) == 4 else "in",
                     "kind": "data",
                 }
-                for i, (a, b) in enumerate(edges)
+                for i, item in enumerate(edges)
             ],
         }
         rev = self.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
@@ -894,22 +903,28 @@ def test_buy_waits_while_sell_hands_off_successful_paths_before_observer(tmp_pat
                 "buy": trade(unit),
                 "positions": {"kind": "positions", "unit_ids": [unit]},
                 "sell": trade(),
-                "filter": {
-                    "kind": "filter",
-                    "combine": "all",
-                    "conditions": [
+                "route": {
+                    "kind": "route",
+                    "rules": [
                         {
-                            "kind": "formula",
-                            "use": invalid,
-                            "comparisons": {"值": {"operator": "gt", "threshold": 0}},
+                            "port_id": "rule-1",
+                            "name": "满足",
                             "combine": "all",
+                            "conditions": [
+                                {
+                                    "kind": "formula",
+                                    "use": invalid,
+                                    "comparisons": {"值": {"operator": "gt", "threshold": 0}},
+                                    "combine": "all",
+                                }
+                            ],
                         }
                     ],
                 },
                 "filtered": trade(),
                 "observer": source("half_past_ten"),
             },
-            [("source", "buy"), ("positions", "sell"), ("positions", "filter"), ("filter", "filtered")],
+            [("source", "buy"), ("positions", "sell"), ("positions", "route"), ("route", "filtered")],
             entries={"buy-entry": ["source"], "sell-entry": ["positions", "observer"]},
         )
         buy = s.run(*graph, entry="buy-entry", wait=False)
@@ -920,7 +935,7 @@ def test_buy_waits_while_sell_hands_off_successful_paths_before_observer(tmp_pat
         (batch,) = items
         assert {i["node_id"] for i in batch["intents"]} == {"sell"}
         states = {r["node_id"]: r["status"] for r in s.call("GET", f"runs/{sell}/results")["items"]}
-        assert states["filtered"] == "blocked" and states["filter"] == "not_computable"
+        assert states["filtered"] == "not_computable" and states["route"] == "partial"
         assert s.call("GET", f"runs/{buy}")["status"] == s.call("GET", f"runs/{sell}")["status"] == "running"
         s.pending.remove("morning_star")
         s.clock.at += timedelta(seconds=10)
@@ -1035,17 +1050,23 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             "a": source("auction_long"),
             "b": source("morning_star"),
             "union": {"kind": "set", "operation": "union"},
-            "filter": {
-                "kind": "filter",
-                "conditions": [
+            "route": {
+                "kind": "route",
+                "rules": [
                     {
-                        "kind": "formula",
-                        "use": use,
-                        "comparisons": {"值": {"operator": "ge", "threshold": 10}},
+                        "port_id": "rule-1",
+                        "name": "满足",
+                        "conditions": [
+                            {
+                                "kind": "formula",
+                                "use": use,
+                                "comparisons": {"值": {"operator": "ge", "threshold": 10}},
+                                "combine": "all",
+                            }
+                        ],
                         "combine": "all",
                     }
                 ],
-                "combine": "all",
             },
             "sort": {
                 "kind": "sort",
@@ -1061,8 +1082,8 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             [
                 ("a", "union"),
                 ("b", "union"),
-                ("union", "filter"),
-                ("filter", "sort"),
+                ("union", "route"),
+                ("route", "sort"),
                 ("sort", "take"),
                 ("take", "manual"),
                 ("take", "auto"),
