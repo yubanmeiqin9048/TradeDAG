@@ -2560,7 +2560,8 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
       const known = r.status === "succeeded" || r.status === "partial";
       const nodeFailed = isNodeFailureStatus(r.status);
       const trade = n.config.kind === "buy" || n.config.kind === "sell";
-      const count = known ? resultCountText(n.config.kind, r) : undefined;
+      const independent = n.config.kind === "route" && n.config.match_mode === "independent";
+      const count = known ? resultCountText(n.config.kind, r, independent ? "不可计算" : undefined) : undefined;
       // 常规成功节点仅用圆点 + 计数微标表达，避免满屏绿色“成功”贴纸；异常、等待或买卖意图保留文字说明。
       const showLabel = trade && r.status === "succeeded"
         ? "意图已计算"
@@ -2670,6 +2671,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
     const known = r.status === "succeeded" || r.status === "partial";
     const node = nodeOf(r.node_id);
     const kind = node?.config.kind;
+    const independent = node?.config.kind === "route" && node.config.match_mode === "independent";
     const trade = kind === "buy" || kind === "sell";
     let outcome = r.problem?.message;
     let outcomeTone: "mute" | "ok" | "warn" | "info" | "fail" = r.problem ? "fail" : "mute";
@@ -2698,6 +2700,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
       known,
       node,
       kind,
+      independent,
       trade,
       outcome,
       outcomeTone,
@@ -2865,7 +2868,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           </div>
                           <div className="text-muted-foreground">
                             {meta.badgeLabel}
-                            {meta.known && meta.kind ? ` · ${resultCountText(meta.kind, r)}` : ""}
+                            {meta.known && meta.kind ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined)}` : ""}
                             {" · "}截止 {beijingTime(r.deadline)}
                           </div>
                           {meta.outcome && <div className="text-warn-fg">{meta.outcome}</div>}
@@ -3035,7 +3038,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         )}
                         {!!r.skipped_total && (
                           <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
-                            {meta.node?.config.kind === "route" && meta.node.config.match_mode === "independent" ? "不可计算" : "跳过"} {r.skipped_total}
+                            {meta.independent ? "不可计算" : "跳过"} {r.skipped_total}
                           </span>
                         )}
                       </>
@@ -3172,7 +3175,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                                   </div>
                                   <div className="text-muted-foreground">
                                     {itemMeta.badgeLabel}
-                                    {itemMeta.known && itemMeta.kind ? ` · ${resultCountText(itemMeta.kind, r)}` : ""}
+                                    {itemMeta.known && itemMeta.kind ? ` · ${resultCountText(itemMeta.kind, r, itemMeta.independent ? "不可计算" : undefined)}` : ""}
                                   </div>
                                   {itemMeta.outcome && <div className="text-warn-fg">{itemMeta.outcome}</div>}
                                 </div>
@@ -3274,7 +3277,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                     <div className="border-l border-border-soft px-5">
                       <span className="block text-2xs text-faint">
                         各出口分布
-                        {drawerMeta.node?.config.kind === "route" && drawerMeta.node.config.match_mode === "independent" &&
+                        {drawerMeta.independent &&
                           " · 独立匹配允许多路命中，占比合计可超过 100%"}
                       </span>
                       <div className="mt-0.5 flex flex-wrap gap-1.5">

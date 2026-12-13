@@ -649,15 +649,22 @@ def entry_scopes(graph: Graph, ordered: tuple[Step, ...]) -> dict[str, tuple[Tri
     }
 
 
+def _route_execution_basis(config: RouteNode) -> RouteNode:
+    rules = (
+        tuple(sorted(config.rules, key=lambda rule: rule.port_id))
+        if config.match_mode == "independent"
+        else config.rules
+    )
+    return replace(config, rules=rules, show_other=True, show_incomputable=False)
+
+
 def _execution_basis(steps: tuple[Step, ...]) -> tuple:
     # 画布坐标、连线标识、未连接特殊出口显隐和同端口连线次序不参与计算；端口角色与来源端口变化会影响执行。
     return tuple(
         (
             s.node.node_id,
             s.node.enabled,
-            replace(s.node.config, show_other=True, show_incomputable=False)
-            if isinstance(s.node.config, RouteNode)
-            else s.node.config,
+            _route_execution_basis(s.node.config) if isinstance(s.node.config, RouteNode) else s.node.config,
             tuple(sorted((inp.target_port_id, inp.source_node_id, inp.source_port_id) for inp in s.inputs)),
         )
         for s in steps

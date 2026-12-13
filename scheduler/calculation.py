@@ -87,6 +87,10 @@ class Evidence:
 class RouteCalculation:
     """
     条件分流单次计算的按出口归属结果与成员级不可计算清单。
+
+    by_port 和 skipped_by_port 分别保存普通及兜底出口的确定成员和归属未知成员。
+    incomputable 是本节点新产生的不可计算出口成员，upstream_skipped 只随带上游未知成员。
+    skipped 按输入顺序汇总两类不可计算成员，每个成员只计一次，允许同时命中普通出口。
     """
 
     by_port: dict[str, tuple[Member, ...]]
@@ -108,6 +112,29 @@ class _EvalOutcome:
     member: Member
     evaluation: ConditionEvaluation
     data_backed: bool = False
+
+
+@dataclass
+class _RouteDecision:
+    """
+    一个输入成员的累计判断。每个命中出口单独记录是否有真实数据支持解除交易限制。
+    """
+
+    member: Member
+    evaluations: list[RuleEvaluation] = field(default_factory=list)
+    matched_data_backed: dict[str, bool] = field(default_factory=dict)
+    unknowns: dict[str, Problem] = field(default_factory=dict)
+    fallback_data_backed: bool = False
+    matched_evidence: Evidence | None = None
+    fallback_evidence: Evidence | None = None
+
+
+def _merge_route_evidence(current: Evidence | None, proof: Evidence) -> Evidence:
+    if current is None:
+        return proof
+    current.deadline = min(current.deadline, proof.deadline)
+    current.stamps.update(proof.stamps)
+    return current
 
 
 class _BatchEvaluator:
@@ -994,26 +1021,25 @@ def calculate_route(
     :param ttl: 实时输入的有效秒数。
     :param check: 中断与截止时间检查回调。
     :param rank_data_backed: 上游携带的排序名次或评分是否基于非纯常量数据因子。
-    :return: 按出口端口分组的确定归属成员及成员级不可计算清单。
+    :return: 各出口的确定和未知归属，以及本节点与上游的不可计算清单。
     """
     evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
     upstream_skipped = dict(evaluator.skipped)
     undecided = [m for m in rows if m.subject not in upstream_skipped]
-    evaluated_subjects = [m.subject for m in undecided]
-    latest_member: dict[Subject, Member] = {m.subject: m for m in undecided}
-    rule_evals: dict[Subject, list[RuleEvaluation]] = {m.subject: [] for m in undecided}
+    decisions = {member.subject: _RouteDecision(member) for member in undecided}
     independent = config.match_mode == "independent"
-    matches: dict[Subject, dict[str, bool]] = {sub: {} for sub in evaluated_subjects}
-    lifted_other: set[Subject] = set()
-    unknowns: dict[Subject, dict[str, Problem]] = {sub: {} for sub in evaluated_subjects}
+    evaluation_order = {rule.port_id: index for index, rule in enumerate(config.rules)}
+    rules = sorted(config.rules, key=lambda rule: rule.port_id) if independent else config.rules
 
-    for rule in config.rules:
-        undecided_set = {m.subject for m in undecided}
-        for sub in evaluated_subjects:
-            if sub not in undecided_set:
-                rule_evals[sub].append(
-                    RuleEvaluation(rule.port_id, "not_evaluated", not_evaluated_tree(rule.condition))
-                )
+    for rule in rules:
+        if independent:
+            evaluator.member_evidence = {member.subject: Evidence(evidence.deadline) for member in undecided}
+        if not independent:
+            for decision in decisions.values():
+                if decision.matched_data_backed or decision.unknowns:
+                    decision.evaluations.append(
+                        RuleEvaluation(rule.port_id, "not_evaluated", not_evaluated_tree(rule.condition))
+                    )
         if not undecided:
             continue
         outcomes = _eval_condition_node(
@@ -1023,16 +1049,23 @@ def calculate_route(
         for m in undecided:
             sub = m.subject
             out = outcomes[sub]
-            latest_member[sub] = out.member
-            rule_evals[sub].append(RuleEvaluation(rule.port_id, out.evaluation.status, out.evaluation))
+            decision = decisions[sub]
+            decision.member = out.member
+            decision.evaluations.append(RuleEvaluation(rule.port_id, out.evaluation.status, out.evaluation))
             if out.evaluation.status == "matched":
-                matches[sub][rule.port_id] = out.data_backed
+                decision.matched_data_backed[rule.port_id] = out.data_backed
             elif out.evaluation.status == "not_computable":
-                unknowns[sub][rule.port_id] = out.evaluation.problem or Problem(
+                decision.unknowns[rule.port_id] = out.evaluation.problem or Problem(
                     "missing_input", "条件不可计算", node_id=node_id, subject=sub
                 )
             elif out.data_backed:
-                lifted_other.add(sub)
+                decision.fallback_data_backed = True
+            if independent and out.evaluation.status in ("matched", "not_matched"):
+                proof = evaluator.member_evidence[sub]
+                if out.evaluation.status == "matched":
+                    decision.matched_evidence = _merge_route_evidence(decision.matched_evidence, proof)
+                else:
+                    decision.fallback_evidence = _merge_route_evidence(decision.fallback_evidence, proof)
             if independent or out.evaluation.status == "not_matched":
                 next_undecided.append(out.member)
         undecided = next_undecided
@@ -1041,39 +1074,38 @@ def calculate_route(
     routed[ROUTE_OTHER_PORT_ID] = []
     skipped_list: list[Member] = []
     incomputable_list: list[Member] = []
-    upstream_list: list[Member] = []
-    skipped_by_port: dict[str, list[Member]] = {port_id: [] for port_id in routed}
+    skipped_by_port: dict[str, list[Member]] = {port_id: [] if independent else skipped_list for port_id in routed}
     for m in rows:
         sub = m.subject
         if sub in upstream_skipped:
             skipped_list.append(upstream_skipped[sub])
-            upstream_list.append(upstream_skipped[sub])
-            for skipped in skipped_by_port.values():
-                skipped.append(m)
+            if independent:
+                for skipped in skipped_by_port.values():
+                    skipped.append(m)
             continue
+        decision = decisions[sub]
+        if independent:
+            decision.evaluations.sort(key=lambda evaluation: evaluation_order[evaluation.port_id])
         cur = replace(
-            latest_member[sub], evaluations=tuple(rule_evals[sub]), name=evaluator.resolve_name(latest_member[sub])
+            decision.member, evaluations=tuple(decision.evaluations), name=evaluator.resolve_name(decision.member)
         )
-        if unknowns[sub]:
+        if decision.unknowns:
             final_m = replace(
                 cur,
-                problem=next(iter(unknowns[sub].values())),
+                problem=next(iter(decision.unknowns.values())),
                 matched_port_id=ROUTE_INCOMPUTABLE_PORT_ID,
                 stop_reason=None if independent else "incomputable",
             )
             skipped_list.append(final_m)
             incomputable_list.append(final_m)
             if independent:
-                for port_id, problem in unknowns[sub].items():
+                for port_id, problem in decision.unknowns.items():
                     skipped_by_port[port_id].append(replace(final_m, problem=problem))
-                if not matches[sub]:
+                if not decision.matched_data_backed:
                     skipped_by_port[ROUTE_OTHER_PORT_ID].append(final_m)
-            else:
-                for skipped in skipped_by_port.values():
-                    skipped.append(final_m)
-        elif not matches[sub]:
-            matches[sub][ROUTE_OTHER_PORT_ID] = sub in lifted_other
-        for port_id, data_backed in matches[sub].items():
+        elif not decision.matched_data_backed:
+            decision.matched_data_backed[ROUTE_OTHER_PORT_ID] = decision.fallback_data_backed
+        for port_id, data_backed in decision.matched_data_backed.items():
             routed[port_id].append(
                 replace(
                     cur,
@@ -1087,12 +1119,19 @@ def calculate_route(
                 )
             )
 
-    evaluator.finalize_evidence(sub for sub in evaluated_subjects if matches[sub])
+    if independent:
+        evaluator.member_evidence = {
+            sub: proof
+            for sub, decision in decisions.items()
+            if decision.matched_data_backed
+            and (proof := decision.matched_evidence or decision.fallback_evidence) is not None
+        }
+    evaluator.finalize_evidence(sub for sub, decision in decisions.items() if decision.matched_data_backed)
     return RouteCalculation(
         by_port={port_id: tuple(members) for port_id, members in routed.items()},
         skipped=tuple(skipped_list),
         incomputable=tuple(incomputable_list),
-        upstream_skipped=tuple(upstream_list),
+        upstream_skipped=tuple(upstream_skipped.values()),
         skipped_by_port={port_id: tuple(items) for port_id, items in skipped_by_port.items()},
     )
 

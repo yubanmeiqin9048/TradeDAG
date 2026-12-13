@@ -103,9 +103,10 @@ const RESULT_NOUN: Record<NodeKind, string> = {
 export function resultCountText(
   kind: NodeKind,
   r: { total: number; skipped_total: number },
+  skippedLabel = "跳过",
 ): string {
   const noun = RESULT_NOUN[kind];
-  const skipped = r.skipped_total ? ` 跳过${r.skipped_total}` : "";
+  const skipped = r.skipped_total ? ` ${skippedLabel}${r.skipped_total}` : "";
   return `${noun} ${r.total}${skipped}`;
 }
 

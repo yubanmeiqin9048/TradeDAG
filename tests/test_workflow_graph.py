@@ -877,6 +877,12 @@ def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
     assert revision_impact(wf, before, hidden_other, analyze(hidden_other)) == ()
     impact = revision_impact(wf, before, reordered, analyze(reordered))
     assert [(i.entry_id, i.change) for i in impact] == [("trg", "updated")]
+    independent_config = RouteNode("route", (r1, r2), match_mode="independent")
+    independent = Graph((*base_nodes[:2], replace(base_nodes[2], config=independent_config)), edges)
+    independent_reordered = Graph(
+        (*base_nodes[:2], replace(base_nodes[2], config=replace(independent_config, rules=(r2, r1)))), edges
+    )
+    assert revision_impact(wf, independent, independent_reordered, analyze(independent_reordered)) == ()
 
 
 def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_gate():

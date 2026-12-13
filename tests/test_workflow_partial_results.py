@@ -363,6 +363,97 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
     assert tuple(evidence.stamps) == (SEC.code,)
 
 
+def test_independent_rule_order_and_unknown_rule_do_not_change_quote_reads_or_valid_deadline() -> None:
+    price, _ = expression("结果:DYNAINFO(7);")
+    high, _ = expression("结果:DYNAINFO(5);")
+    high = replace(
+        high,
+        snapshot_id="high",
+        definition=replace(high.definition, formula_id="high"),
+        use=replace(high.use, formula_id="high"),
+    )
+    service = Mock()
+    service.clock.now.return_value = NOW
+    reads: list[tuple[str, ...]] = []
+
+    def quotes(securities, deadline, *, fields):
+        reads.append(fields)
+        return {
+            security: Quote(
+                security,
+                Stamp(
+                    "-".join(fields), NOW - timedelta(seconds=30 if "high" in fields else 0), None, NOW.date(), "行情"
+                ),
+                Decimal(7),
+                None,
+                None,
+                None,
+                None,
+                None,
+                (),
+                (),
+                None,
+                high=Decimal(12),
+                volume_shares=None,
+                amount=None,
+                low=None,
+                problems=(),
+            )
+            for security in securities
+        }
+
+    service.market.quote_many.side_effect = quotes
+    service.formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
+
+    def evaluate_fn(snapshot, inputs):
+        if snapshot.use.formula_id == "high":
+            raise Rejected(Problem("division_by_zero", "最高价不可计算"))
+        return {"结果": 7}
+
+    service.formulas.evaluate.side_effect = evaluate_fn
+    snaps = {dump(s.use): s for s in (price, high)}
+    price_rule = RouteRule(
+        "price",
+        "现价",
+        ConditionGroup("all", (FormulaCondition(price.use, {"结果": Comparison("ge", ConstantOperand(1))}, "all"),)),
+    )
+    high_rule = RouteRule(
+        "high",
+        "最高价",
+        ConditionGroup("all", (FormulaCondition(high.use, {"结果": Comparison("ge", ConstantOperand(1))}, "all"),)),
+    )
+    members = (_member(SEC),)
+    evidence = Evidence(NOW + timedelta(seconds=180))
+    deadline = NOW + timedelta(seconds=60)
+    routed = calculate_route(
+        service,
+        "route",
+        RouteNode("route", (price_rule, high_rule), match_mode="independent"),
+        members,
+        snaps,
+        RoundCache(),
+        evidence,
+        60,
+        lambda: None,
+    )
+    reordered = calculate_route(
+        service,
+        "route",
+        RouteNode("route", (high_rule, price_rule), match_mode="independent"),
+        members,
+        snaps,
+        RoundCache(),
+        Evidence(NOW + timedelta(seconds=180)),
+        60,
+        lambda: None,
+    )
+    assert routed.by_port["price"] and reordered.by_port["price"]
+    assert routed.skipped[0].subject == reordered.skipped[0].subject == SEC
+    assert reads[:2] == reads[2:]
+    assert evidence.deadline == deadline
+    assert tuple(evidence.stamps) == ("last",)
+
+
 def _position_setup(workflow_setup, count: int):
     svc, _, sources, market, formulas, ledger, execution, clock = workflow_setup
     unit = Unit("u1", UnitConfig("主单元", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
