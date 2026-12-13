@@ -471,3 +471,80 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
   );
   expect(container.querySelector("[data-port-node='rt'][data-port-id='other']")).toBeTruthy();
 });
+
+it("同一分流多个出口接入同一集合运算渲染独立曲线、支持独立点选并可继续从其他出口接线", () => {
+  const onSelect = vi.fn();
+  const onConnect = vi.fn();
+  const graph: Graph = {
+    nodes: [
+      {
+        node_id: "rt",
+        x: 120,
+        y: 100,
+        enabled: true,
+        config: {
+          kind: "route",
+          show_other: true,
+          show_incomputable: false,
+          rules: [
+            {
+              port_id: "tier-20",
+              name: "高档",
+              custom_name: false,
+              combine: "all",
+              conditions: [{ kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 20, upper: null } }],
+            },
+            {
+              port_id: "tier-10",
+              name: "中档",
+              custom_name: false,
+              combine: "all",
+              conditions: [{ kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 10, upper: null } }],
+            },
+          ],
+        },
+      },
+      { node_id: "u", x: 420, y: 80, enabled: true, config: { kind: "set", operation: "union" } },
+      { node_id: "diff", x: 420, y: 200, enabled: true, config: { kind: "set", operation: "difference" } },
+    ],
+    edges: [
+      { kind: "data", edge_id: "e-u1", source_node_id: "rt", source_port_id: "tier-20", target_node_id: "u", target_port_id: "in" },
+      { kind: "data", edge_id: "e-u2", source_node_id: "rt", source_port_id: "tier-10", target_node_id: "u", target_port_id: "in" },
+      { kind: "data", edge_id: "e-d1", source_node_id: "rt", source_port_id: "tier-20", target_node_id: "diff", target_port_id: "minuend" },
+      { kind: "data", edge_id: "e-d2", source_node_id: "rt", source_port_id: "tier-10", target_node_id: "diff", target_port_id: "subtrahend" },
+    ],
+  };
+
+  const { container } = render(
+    <Canvas
+      graph={graph}
+      kindName={(k) => k}
+      summary={() => ""}
+      selection={undefined}
+      onSelect={onSelect}
+      onConnect={onConnect}
+    />,
+  );
+
+  // 四条多端口连线各自渲染为独立 SVG 曲线且路径几何互不重合
+  const edgeIds = ["e-u1", "e-u2", "e-d1", "e-d2"];
+  const paths = edgeIds.map((id) => {
+    const group = container.querySelector(`[data-edge-id='${id}']`) as SVGGElement | null;
+    expect(group).not.toBeNull();
+    return group!.querySelector("path")?.getAttribute("d");
+  });
+  expect(new Set(paths).size).toBe(4);
+
+  // 点击同一对节点间的不同连线可分别独立选中
+  const gU2 = container.querySelector("[data-edge-id='e-u2']") as SVGGElement;
+  fireEvent.pointerDown(gU2, { button: 0, clientX: 350, clientY: 160 });
+  fireEvent.pointerUp(gU2, { button: 0, clientX: 350, clientY: 160 });
+  expect(onSelect).toHaveBeenLastCalledWith({ edge: "e-u2" });
+
+  // 从分流 other 输出端口继续拖到差集 subtrahend 输入端口，按具体端口身份回调 onConnect
+  const subPort = container.querySelector("[data-port-node='diff'][data-port-id='subtrahend']") as HTMLElement;
+  const otherPort = container.querySelector("[data-port-node='rt'][data-port-id='other']") as HTMLElement;
+  fireEvent.pointerDown(otherPort, { button: 0, clientX: 320, clientY: 230 });
+  fireEvent.pointerUp(subPort, { button: 0, clientX: 418, clientY: 248 });
+  expect(onConnect).toHaveBeenLastCalledWith("rt", "other", "diff", "subtrahend");
+});

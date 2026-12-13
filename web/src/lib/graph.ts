@@ -1547,8 +1547,11 @@ export function autoLayoutGraph(g: Graph): Graph {
     if (!byId.has(e.source_node_id) || !byId.has(e.target_node_id) || e.source_node_id === e.target_node_id) {
       continue;
     }
-    incoming.get(e.target_node_id)!.push(e.source_node_id);
-    outgoing.get(e.source_node_id)!.push(e.target_node_id);
+    const inc = incoming.get(e.target_node_id)!;
+    if (!inc.includes(e.source_node_id)) {
+      inc.push(e.source_node_id);
+      outgoing.get(e.source_node_id)!.push(e.target_node_id);
+    }
   }
 
   // 1. 按最长路径计算全局列号（保留 trigger=0 / source&positions=1 的左对齐语义，不再强行把短链路终点拉到最右）

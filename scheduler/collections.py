@@ -48,8 +48,8 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
                 chosen = primary
                 merged = [primary, *unknown_subs]
             elif unknown_subs:
-                chosen = unknown_subs[0]
-                merged = unknown_subs
+                chosen = replace(primary, problem=unknown_subs[0].problem)
+                merged = [primary, *unknown_subs]
             else:
                 chosen = primary
                 merged = [primary]

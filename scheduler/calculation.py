@@ -47,6 +47,8 @@ class RouteCalculation:
 
     by_port: dict[str, tuple[Member, ...]]
     skipped: tuple[Member, ...]
+    incomputable: tuple[Member, ...] = ()
+    upstream_skipped: tuple[Member, ...] = ()
 
 
 class _BatchEvaluator:
@@ -352,6 +354,7 @@ def calculate_route(
     :return: 按出口端口分组的确定归属成员及成员级不可计算清单。
     """
     evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
+    upstream_subjects = {m.subject for m in rows if m.problem is not None}
     routed: dict[str, list[Member]] = {rule.port_id: [] for rule in config.rules}
     routed[ROUTE_OTHER_PORT_ID] = []
     undecided = [m for m in rows if m.subject not in evaluator.skipped]
@@ -389,9 +392,17 @@ def calculate_route(
     valid_subjects = [m.subject for members in routed.values() for m in members]
     evaluator.finalize_evidence(valid_subjects)
     skipped_ordered = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+    incomputable_ordered = tuple(
+        evaluator.skipped[m.subject]
+        for m in rows
+        if m.subject in evaluator.skipped and m.subject not in upstream_subjects
+    )
+    upstream_ordered = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in upstream_subjects)
     return RouteCalculation(
         by_port={port_id: tuple(members) for port_id, members in routed.items()},
         skipped=skipped_ordered,
+        incomputable=incomputable_ordered,
+        upstream_skipped=upstream_ordered,
     )
 
 
