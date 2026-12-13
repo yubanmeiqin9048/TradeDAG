@@ -7,6 +7,7 @@
  * - 只读模式（无编辑回调）保留平移、缩放、适应与点选查看，并在容器尺寸变化时自动适应。
  */
 import {
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   Briefcase,
@@ -35,7 +36,7 @@ import {
   type PointerEvent,
 } from "react";
 
-import type { Definition } from "@/api/resources";
+import type { Definition, ResultStatus } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
@@ -52,7 +53,7 @@ import {
   type Graph,
   type NodeKind,
 } from "@/lib/graph";
-import type { Tone } from "@/lib/labels";
+import { formatPortRatio, type Tone } from "@/lib/labels";
 import {
   isRouteIncomputableHidden,
   isRouteOtherHidden,
@@ -63,6 +64,7 @@ import { cn } from "@/lib/utils";
 
 export const NODE_W = 172;
 export const ROUTE_NODE_W = 200;
+export const ROUTE_RUN_NODE_W = 240;
 export const NODE_H = 56;
 export const ROUTE_HEADER_H = 38;
 export const ROUTE_ROW_H = 40;
@@ -70,19 +72,21 @@ export const ROUTE_FOOTER_ROW_H = 28;
 export const ROUTE_PAD_B = 6;
 export const NODE_DRAG_MIME = "application/x-tradedag-node-kind";
 
-/** 计算节点卡片宽度：条件分流节点略宽以容纳序号、名称与实时条件摘要。 */
-export function nodeWidth(n: Pick<DraftNode, "config">): number {
-  return n.config.kind === "route" ? ROUTE_NODE_W : NODE_W;
+/** 计算节点卡片宽度：条件分流节点略宽以容纳序号、名称、摘要与运行统计。 */
+export function nodeWidth(n: Pick<DraftNode, "config">, hasRunPorts = false): number {
+  if (n.config.kind === "route") return hasRunPorts ? ROUTE_RUN_NODE_W : ROUTE_NODE_W;
+  return NODE_W;
 }
 
 /** 计算节点卡片高度：条件分流按可见规则行与底部特殊出口动态增高，其余多端口节点按端口数展开。 */
 export function nodeHeight(
   n: Pick<DraftNode, "config"> & { node_id?: string },
   edges: readonly Edge[] = [],
+  hasRunPorts = false,
 ): number {
   if (n.config.kind === "route") {
-    const showOther = !isRouteOtherHidden(n.config, n.node_id ?? "", edges);
-    const showInc = !isRouteIncomputableHidden(n.config, n.node_id ?? "", edges);
+    const showOther = hasRunPorts || !isRouteOtherHidden(n.config, n.node_id ?? "", edges);
+    const showInc = hasRunPorts || !isRouteIncomputableHidden(n.config, n.node_id ?? "", edges);
     return (
       ROUTE_HEADER_H +
       n.config.rules.length * ROUTE_ROW_H +
@@ -105,8 +109,9 @@ function portOffsetYForNode(
   portId: string,
   direction: "in" | "out",
   edges: readonly Edge[] = [],
+  hasRunPorts = false,
 ): number {
-  const h = nodeHeight(node, edges);
+  const h = nodeHeight(node, edges, hasRunPorts);
   if (direction === "out" && node.config.kind === "route") {
     const idx = node.config.rules.findIndex((r) => r.port_id === portId);
     if (idx >= 0) return ROUTE_HEADER_H + idx * ROUTE_ROW_H + ROUTE_ROW_H / 2;
@@ -114,7 +119,7 @@ function portOffsetYForNode(
       return ROUTE_HEADER_H + node.config.rules.length * ROUTE_ROW_H + ROUTE_FOOTER_ROW_H / 2;
     }
     if (portId === ROUTE_INCOMPUTABLE_PORT_ID) {
-      const showOther = !isRouteOtherHidden(node.config, node.node_id, edges);
+      const showOther = hasRunPorts || !isRouteOtherHidden(node.config, node.node_id, edges);
       return (
         ROUTE_HEADER_H +
         node.config.rules.length * ROUTE_ROW_H +
@@ -134,11 +139,12 @@ function portPoint(
   portId: string,
   fallbackDirection: "in" | "out",
   edges: readonly Edge[] = [],
+  hasRunPorts = false,
 ): { x: number; y: number } {
   const port = findPort(node.config, portId);
   const direction = port?.direction ?? fallbackDirection;
-  const y = node.y + portOffsetYForNode(node, portId, direction, edges);
-  const x = direction === "in" ? node.x - 2 : node.x + nodeWidth(node);
+  const y = node.y + portOffsetYForNode(node, portId, direction, edges, hasRunPorts);
+  const x = direction === "in" ? node.x - 2 : node.x + nodeWidth(node, hasRunPorts);
   return { x, y };
 }
 
@@ -179,6 +185,27 @@ export function normalizeNodeSelection(ids: Iterable<string>): Selection {
   return { nodes: unique };
 }
 
+/** 运行模式下单个输出端口的统计叠加数据。 */
+export type PortStatOverlay = {
+  portId: string;
+  total: number;
+  skippedTotal: number;
+  status: ResultStatus;
+  /** 占本节点有效输入数的百分比（0-100）；空输入或节点未完成时为空，永不展示 NaN%。 */
+  ratioPercent?: number;
+  connected: boolean;
+  /** 是否存在异常成员或属于不可计算异常出口。 */
+  abnormal?: boolean;
+};
+
+/** 成员实际路径追溯高亮集合。 */
+export type PathHighlight = {
+  nodeIds: Set<string>;
+  portKeys: Set<string>;
+  edgeIds: Set<string>;
+  label?: string;
+};
+
 /** 在节点右上角标记参与状态；quiet 为静默微字（如未参与本轮），避免满屏贴纸噪声。 */
 export type Overlay = {
   label?: string;
@@ -187,6 +214,14 @@ export type Overlay = {
   title?: string;
   /** 静默次级态：节点降透且标签退为轻文字，不叠重描边徽标。 */
   quiet?: boolean;
+  /** 运行模式下进入本节点的有效成员总数。 */
+  inputTotal?: number;
+  /** 运行模式下节点是否已产出确定结果（succeeded / partial）。 */
+  known?: boolean;
+  /** 运行模式下节点是否带有不可计算异常或节点失败。 */
+  abnormal?: boolean;
+  /** 运行模式下各输出端口统计（按 port_id 索引）。 */
+  ports?: Record<string, PortStatOverlay>;
 };
 
 export type CanvasContextMenuEvent =
@@ -265,6 +300,8 @@ export interface CanvasProps {
   flagged?: Set<string>;
   /** 草稿可达性或指定轮次的结果标记。 */
   overlay?: Map<string, Overlay>;
+  /** 选中成员时的实际流转路径高亮。 */
+  highlight?: PathHighlight;
   onSelect?: (s: Selection) => void;
   onMove?: (id: string, x: number, y: number) => void;
   /** 多选节点整体移动回调；未提供时逐个回退到 onMove。 */
@@ -312,6 +349,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     selection,
     flagged,
     overlay,
+    highlight,
     onSelect,
     onMove,
     onMoveNodes,
@@ -942,12 +980,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               isNodeSelected(selection, e.target_node_id);
             const bad = flagged?.has(e.edge_id);
             const startEdge = e.kind === "start";
-            const p1 = portPoint(a, e.source_port_id, "out", graph.edges);
-            const p2 = portPoint(b, e.target_port_id, "in", graph.edges);
+            const edgePathActive = Boolean(highlight?.edgeIds.has(e.edge_id));
+            const edgePathDimmed = Boolean(highlight && !edgePathActive);
+            const aHasRunPorts = Boolean(overlay?.get(a.node_id)?.ports);
+            const bHasRunPorts = Boolean(overlay?.get(b.node_id)?.ports);
+            const p1 = portPoint(a, e.source_port_id, "out", graph.edges, aHasRunPorts);
+            const p2 = portPoint(b, e.target_port_id, "in", graph.edges, bHasRunPorts);
             const d = curve(p1.x, p1.y, p2.x, p2.y);
             const marker = bad
               ? "url(#edge-arrow-bad)"
-              : on || bothSelected
+              : on || bothSelected || edgePathActive
                 ? "url(#edge-arrow-active)"
                 : startEdge
                   ? "url(#edge-arrow-start)"
@@ -960,7 +1002,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 data-source-port={e.source_port_id}
                 data-target-node={e.target_node_id}
                 data-target-port={e.target_port_id}
-                className={onConnect ? "pointer-events-auto cursor-pointer" : undefined}
+                data-edge-path-active={edgePathActive ? "true" : undefined}
+                data-edge-path-dimmed={edgePathDimmed ? "true" : undefined}
+                className={cn(onConnect && "pointer-events-auto cursor-pointer", edgePathDimmed && "opacity-25")}
                 onPointerDown={(ev) => {
                   if (spaceDown || ev.button === 1) return;
                   ev.stopPropagation();
@@ -980,14 +1024,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   d={d}
                   fill="none"
                   strokeLinecap="round"
-                  strokeWidth={on || bothSelected ? 2.5 : 1.75}
+                  strokeWidth={edgePathActive ? 3 : on || bothSelected ? 2.5 : 1.75}
                   strokeDasharray={startEdge ? "5 4" : undefined}
                   markerEnd={marker}
                   className={cn(
                     "transition-colors",
                     bad
                       ? "stroke-destructive"
-                      : on || bothSelected
+                      : on || bothSelected || edgePathActive
                         ? "stroke-primary"
                         : startEdge
                           ? "stroke-faint/65"
@@ -1030,16 +1074,22 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         {nodes.map((n) => {
           const kind = n.config.kind;
           const isRoute = n.config.kind === "route";
+          const res = overlay?.get(n.node_id);
+          const hasRunPorts = Boolean(res?.ports);
           const ins = inputPorts(n.config);
-          const outs = visibleOutputPorts(n.config, n.node_id, graph.edges);
-          const w = nodeWidth(n);
-          const h = nodeHeight(n, graph.edges);
+          const outs =
+            isRoute && hasRunPorts
+              ? outputPorts(n.config)
+              : visibleOutputPorts(n.config, n.node_id, graph.edges);
+          const w = nodeWidth(n, hasRunPorts);
+          const h = nodeHeight(n, graph.edges, hasRunPorts);
           const on = isNodeSelected(selection, n.node_id);
           const focusedPortId =
             selection && "node" in selection && selection.node === n.node_id ? selection.portId : undefined;
           const bad = flagged?.has(n.node_id);
-          const res = overlay?.get(n.node_id);
           const muted = res?.quiet ?? (res?.tone === "mute" && !res.count && !res.label);
+          const pathActive = Boolean(highlight?.nodeIds.has(n.node_id));
+          const pathDimmed = Boolean(highlight && !pathActive);
           const linkTargetValid = Boolean(
             link &&
               link.fromDir === "out" &&
@@ -1093,9 +1143,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             <div
               key={n.node_id}
               data-canvas-node={n.node_id}
+              data-path-active={pathActive ? "true" : undefined}
+              data-path-dimmed={pathDimmed ? "true" : undefined}
               style={{ left: n.x, top: n.y, width: w, height: h }}
               className={cn(
-                "group/node pointer-events-auto absolute flex touch-none rounded-xl border bg-card shadow-node transition-[border-color,box-shadow] select-none",
+                "group/node pointer-events-auto absolute flex touch-none rounded-xl border bg-card shadow-node transition-[border-color,box-shadow,opacity] select-none",
                 isRoute ? "flex-col items-stretch" : "items-center gap-2.5 pr-3 pl-3",
                 !isRoute && ins.length > 1 && "pl-2",
                 !isRoute && outs.length > 1 && "pr-2",
@@ -1103,12 +1155,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 canMove && !spaceDown && "cursor-grab active:cursor-grabbing",
                 spaceDown && "cursor-grab",
                 !n.enabled && "border-dashed opacity-55",
-                muted && "border-border-soft opacity-50 shadow-none",
+                muted && !pathActive && "border-border-soft opacity-50 shadow-none",
+                pathDimmed && "opacity-35",
                 bad && "border-destructive/75 ring-2 ring-destructive/15",
-                res?.tone === "fail" && !bad && "border-destructive/55",
-                res?.tone === "warn" && !bad && "border-warn/50",
-                res?.tone === "live" && !on && "border-info/50",
-                on && "border-foreground/60 ring-2 ring-foreground/15",
+                res?.tone === "fail" && !bad && !pathActive && "border-destructive/55",
+                res?.tone === "warn" && !bad && !pathActive && "border-warn/50",
+                res?.tone === "live" && !on && !pathActive && "border-info/50",
+                on && !pathActive && "border-foreground/60 ring-2 ring-foreground/15",
+                pathActive && "border-primary ring-2 ring-primary/25 shadow-node-hover",
                 linkTargetValid && "border-primary ring-2 ring-primary/20",
               )}
               onContextMenu={(e) => {
@@ -1188,7 +1242,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 <>
                   <div
                     style={{ height: ROUTE_HEADER_H }}
-                    className="flex flex-none items-center gap-2 border-b border-border-soft px-2.5"
+                    className="flex flex-none items-center gap-1.5 border-b border-border-soft px-2.5"
                   >
                     <KindIcon kind={kind} className="size-6" />
                     <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs leading-tight font-semibold">
@@ -1197,6 +1251,26 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                         <span className="text-2xs font-normal text-faint">已停用</span>
                       )}
                     </span>
+                    {res?.known && res.inputTotal !== undefined && (
+                      <span className="flex-none rounded bg-inset px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">
+                        输入 {res.inputTotal}
+                      </span>
+                    )}
+                    {res?.abnormal && (
+                      <span
+                        data-abnormal-badge="true"
+                        title={res.title ?? "存在不可计算成员或节点异常"}
+                        className={cn(
+                          "inline-flex flex-none items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium",
+                          res.tone === "fail"
+                            ? "bg-destructive/12 text-fail-fg"
+                            : "bg-warn/15 text-warn-fg",
+                        )}
+                      >
+                        <AlertTriangle aria-hidden className="size-2.5" />
+                        异常
+                      </span>
+                    )}
                     {onAddRouteRule && (
                       <Tip content="添加分流规则">
                         <button
@@ -1222,11 +1296,21 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       const isDropHere =
                         dropRuleTarget?.nodeId === n.node_id && dropRuleTarget.index === idx;
                       const liveSummary = ruleSummary(rule, formulas ?? []);
+                      const portStat = res?.ports?.[rule.port_id];
+                      const portKnown =
+                        portStat !== undefined &&
+                        (portStat.status === "succeeded" || portStat.status === "partial");
+                      const isZeroHit = Boolean(portKnown && portStat.total === 0);
+                      const isPortPathActive = Boolean(
+                        highlight?.portKeys.has(`${n.node_id}:${rule.port_id}`),
+                      );
                       return (
                         <div
                           key={rule.port_id}
                           data-route-row={rule.port_id}
                           data-rule-index={idx}
+                          data-zero-hit={isZeroHit ? "true" : undefined}
+                          data-port-path-active={isPortPathActive ? "true" : undefined}
                           style={{ height: ROUTE_ROW_H }}
                           onPointerDown={(e) => startNodePointer(e, rule.port_id)}
                           onDragOver={(e) => {
@@ -1253,8 +1337,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                           }}
                           className={cn(
                             "flex flex-col justify-center border-b border-border-soft/70 pr-3 pl-2 transition-colors last:border-b-0",
-                            isRowFocused && "bg-primary/[.08]",
-                            !isRowFocused && "hover:bg-inset/60",
+                            isPortPathActive && "border-l-2 border-l-primary bg-primary/[.12]",
+                            !isPortPathActive && isRowFocused && "bg-primary/[.08]",
+                            !isPortPathActive && !isRowFocused && "hover:bg-inset/60",
+                            isZeroHit && !isPortPathActive && !isRowFocused && "opacity-55",
                             isDropHere && "border-t-2 border-t-primary",
                           )}
                         >
@@ -1328,6 +1414,24 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                                 {rule.name}
                               </span>
                             )}
+                            {portStat && (
+                              <span className="ml-auto flex flex-none items-center gap-1 font-mono text-[10px] tabular-nums">
+                                {!portStat.connected && (
+                                  <span className="rounded bg-inset px-1 text-[9px] text-faint">未连</span>
+                                )}
+                                <span
+                                  className={cn(
+                                    "font-semibold",
+                                    isZeroHit ? "text-faint" : "text-foreground",
+                                  )}
+                                >
+                                  {portKnown ? portStat.total : "—"}
+                                </span>
+                                <span className="text-faint">
+                                  {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
+                                </span>
+                              </span>
+                            )}
                           </div>
                           <span
                             title={liveSummary}
@@ -1339,38 +1443,108 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       );
                     })}
                   </div>
-                  {!isRouteOtherHidden(n.config, n.node_id, graph.edges) && (
-                    <div
-                      data-route-row={ROUTE_OTHER_PORT_ID}
-                      style={{ height: ROUTE_FOOTER_ROW_H }}
-                      onPointerDown={(e) => startNodePointer(e, ROUTE_OTHER_PORT_ID)}
-                      className={cn(
-                        "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] text-muted-foreground transition-colors",
-                        focusedPortId === ROUTE_OTHER_PORT_ID && "bg-primary/[.08] text-foreground",
-                      )}
-                    >
-                      <span className="font-medium">其他</span>
-                      <span className="rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-faint">
-                        兜底
-                      </span>
-                    </div>
-                  )}
-                  {!isRouteIncomputableHidden(n.config, n.node_id, graph.edges) && (
-                    <div
-                      data-route-row={ROUTE_INCOMPUTABLE_PORT_ID}
-                      style={{ height: ROUTE_FOOTER_ROW_H }}
-                      onPointerDown={(e) => startNodePointer(e, ROUTE_INCOMPUTABLE_PORT_ID)}
-                      className={cn(
-                        "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] text-warn-fg transition-colors",
-                        focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID && "bg-primary/[.08]",
-                      )}
-                    >
-                      <span className="font-medium">不可计算</span>
-                      <span className="rounded bg-warn/15 px-1 py-0.5 text-[9.5px] leading-none text-warn-fg">
-                        异常
-                      </span>
-                    </div>
-                  )}
+                  {(hasRunPorts || !isRouteOtherHidden(n.config, n.node_id, graph.edges)) &&
+                    (() => {
+                      const portStat = res?.ports?.[ROUTE_OTHER_PORT_ID];
+                      const portKnown =
+                        portStat !== undefined &&
+                        (portStat.status === "succeeded" || portStat.status === "partial");
+                      const isZeroHit = Boolean(portKnown && portStat.total === 0);
+                      const isPortPathActive = Boolean(
+                        highlight?.portKeys.has(`${n.node_id}:${ROUTE_OTHER_PORT_ID}`),
+                      );
+                      return (
+                        <div
+                          data-route-row={ROUTE_OTHER_PORT_ID}
+                          data-zero-hit={isZeroHit ? "true" : undefined}
+                          data-port-path-active={isPortPathActive ? "true" : undefined}
+                          style={{ height: ROUTE_FOOTER_ROW_H }}
+                          onPointerDown={(e) => startNodePointer(e, ROUTE_OTHER_PORT_ID)}
+                          className={cn(
+                            "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] text-muted-foreground transition-colors",
+                            isPortPathActive && "border-l-2 border-l-primary bg-primary/[.12] text-foreground",
+                            !isPortPathActive && focusedPortId === ROUTE_OTHER_PORT_ID && "bg-primary/[.08] text-foreground",
+                            isZeroHit && !isPortPathActive && focusedPortId !== ROUTE_OTHER_PORT_ID && "opacity-55",
+                          )}
+                        >
+                          <span className="flex items-center gap-1 font-medium">
+                            <span>其他</span>
+                            {!portStat && (
+                              <span className="rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-faint">
+                                兜底
+                              </span>
+                            )}
+                          </span>
+                          {portStat ? (
+                            <span className="flex items-center gap-1 font-mono text-[10px] tabular-nums">
+                              {!portStat.connected && (
+                                <span className="rounded bg-muted px-1 text-[9px] text-faint">未连</span>
+                              )}
+                              <span className={cn("font-semibold", isZeroHit ? "text-faint" : "text-foreground")}>
+                                {portKnown ? portStat.total : "—"}
+                              </span>
+                              <span className="text-faint">
+                                {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
+                              </span>
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
+                  {(hasRunPorts || !isRouteIncomputableHidden(n.config, n.node_id, graph.edges)) &&
+                    (() => {
+                      const portStat = res?.ports?.[ROUTE_INCOMPUTABLE_PORT_ID];
+                      const portKnown =
+                        portStat !== undefined &&
+                        (portStat.status === "succeeded" || portStat.status === "partial");
+                      const isZeroHit = Boolean(portKnown && portStat.total === 0);
+                      const isPortPathActive = Boolean(
+                        highlight?.portKeys.has(`${n.node_id}:${ROUTE_INCOMPUTABLE_PORT_ID}`),
+                      );
+                      return (
+                        <div
+                          data-route-row={ROUTE_INCOMPUTABLE_PORT_ID}
+                          data-zero-hit={isZeroHit ? "true" : undefined}
+                          data-port-path-active={isPortPathActive ? "true" : undefined}
+                          style={{ height: ROUTE_FOOTER_ROW_H }}
+                          onPointerDown={(e) => startNodePointer(e, ROUTE_INCOMPUTABLE_PORT_ID)}
+                          className={cn(
+                            "flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 pr-3 pl-2.5 text-[10.5px] transition-colors",
+                            portKnown && portStat.total > 0 ? "text-warn-fg" : "text-muted-foreground",
+                            isPortPathActive && "border-l-2 border-l-primary bg-primary/[.12]",
+                            !isPortPathActive && focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID && "bg-primary/[.08]",
+                            isZeroHit && !isPortPathActive && focusedPortId !== ROUTE_INCOMPUTABLE_PORT_ID && "opacity-55",
+                          )}
+                        >
+                          <span className="flex items-center gap-1 font-medium">
+                            <span>不可计算</span>
+                            {(!portStat || (portKnown && portStat.total > 0)) && (
+                              <span className="rounded bg-warn/15 px-1 py-0.5 text-[9.5px] leading-none text-warn-fg">
+                                异常
+                              </span>
+                            )}
+                          </span>
+                          {portStat ? (
+                            <span className="flex items-center gap-1 font-mono text-[10px] tabular-nums">
+                              {!portStat.connected && (
+                                <span className="rounded bg-muted px-1 text-[9px] text-faint">未连</span>
+                              )}
+                              <span
+                                className={cn(
+                                  "font-semibold",
+                                  isZeroHit ? "text-faint" : "text-warn-fg",
+                                )}
+                              >
+                                {portKnown ? portStat.total : "—"}
+                              </span>
+                              <span className="text-faint">
+                                {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
+                              </span>
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
                 </>
               ) : (
                 <>
@@ -1444,16 +1618,22 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 </Tip>
               )}
               {!onConnect &&
-                outs.map((port) => (
-                  <span
-                    key={port.port_id}
-                    data-port-node={n.node_id}
-                    data-port-id={port.port_id}
-                    data-port-direction="out"
-                    style={{ top: portOffsetYForNode(n, port.port_id, "out", graph.edges) }}
-                    className="absolute -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card"
-                  />
-                ))}
+                outs.map((port) => {
+                  const dotActive = Boolean(highlight?.portKeys.has(`${n.node_id}:${port.port_id}`));
+                  return (
+                    <span
+                      key={port.port_id}
+                      data-port-node={n.node_id}
+                      data-port-id={port.port_id}
+                      data-port-direction="out"
+                      style={{ top: portOffsetYForNode(n, port.port_id, "out", graph.edges, hasRunPorts) }}
+                      className={cn(
+                        "absolute -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 bg-card",
+                        dotActive ? "scale-125 border-primary bg-primary" : "border-input",
+                      )}
+                    />
+                  );
+                })}
               {onConnect && outs.length > 0 && (
                 <>
                   {outs.map((port) => {

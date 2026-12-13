@@ -12,6 +12,7 @@ from contracts.common import PositionKey, Problem, Rejected, Security, Subject, 
 from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
 from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workflows import (
+    ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
     CompareCondition,
     Comparison,
@@ -1144,6 +1145,8 @@ def calculate_route(
                 evaluations=tuple(rule_evals[sub]),
                 problem=node_skip_problem[sub],
                 name=evaluator.resolve_name(latest_member[sub]),
+                matched_port_id=ROUTE_INCOMPUTABLE_PORT_ID,
+                stop_reason="incomputable",
             )
             skipped_list.append(final_m)
             incomputable_list.append(final_m)
@@ -1160,6 +1163,8 @@ def calculate_route(
                 evaluations=tuple(rule_evals[sub]),
                 trade_restricted=restricted,
                 name=evaluator.resolve_name(cur),
+                matched_port_id=port_id,
+                stop_reason="fallback_other" if port_id == ROUTE_OTHER_PORT_ID else "matched_rule",
             )
             routed[port_id].append(final_m)
 
