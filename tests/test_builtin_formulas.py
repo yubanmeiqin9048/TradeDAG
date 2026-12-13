@@ -15,13 +15,13 @@ from contracts.common import PositionKey, Rejected
 from contracts.data import InputSpec, MarketData, Quote, SecurityFacts
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workbench import Preset
-from contracts.workflows import Comparison, Condition, FilterNode, FormulaCondition, Member
+from contracts.workflows import Comparison, Condition, FormulaCondition, Member, RouteNode, RouteRule
 from factors.builtin_formulas import BUILTIN_FORMULAS
 from factors.engine import evaluate, matches
 from factors.service import FormulaService
 from factors.validation import dependencies, select, validate_definition
-from scheduler.calculation import Evidence, calculate
-from scheduler.collections import evaluate_conditions
+from scheduler.calculation import Evidence, calculate_route
+from scheduler.collections import evaluate_rule
 from scheduler.commands import WorkflowCommands
 from scheduler.store import dump
 from storage.database import WorkbenchDatabase
@@ -105,8 +105,9 @@ def _conditions(
     snapshot: FormulaSnapshot, inputs: FormulaInputs, conditions: tuple[Condition, ...]
 ) -> tuple[bool, ...]:
     member = Member(inputs.subject, (), {snapshot.snapshot_id: evaluate(snapshot, inputs)}, (), None, None, None, None)
-    config = FilterNode("filter", conditions, "all")
-    return evaluate_conditions(config, (member,), {dump(snapshot.use): snapshot}, {})[0].conditions
+    rule = RouteRule("rule-1", "满足", conditions, "all")
+    passed, unmatched = evaluate_rule(rule, (member,), {dump(snapshot.use): snapshot}, {})
+    return (passed or unmatched)[0].conditions
 
 
 @pytest.mark.parametrize(
@@ -393,13 +394,16 @@ def test_board_workflow_filter_returns_checks_without_storing_outputs():
         Member(security, (), {}, (), None, None, None, None)
         for security in (SECURITY, replace(SECURITY, market="SH", code="688001"))
     )
-    config = FilterNode("filter", (FormulaCondition(snapshot.use, {}, "all"),), "all")
+    config = RouteNode("route", (RouteRule("rule-1", "满足", (FormulaCondition(snapshot.use, {}, "all"),), "all"),))
     cache = {}
     for _ in range(2):
         evidence = Evidence(NOW + timedelta(minutes=1))
-        kept, excluded = calculate(
+        routed = calculate_route(
             service, "node", config, rows, {dump(snapshot.use): snapshot}, cache, evidence, 5, lambda: None
         )
+        assert routed.skipped == ()
+        (kept,) = routed.by_port["rule-1"]
+        (excluded,) = routed.by_port["other"]
         assert kept.problem is excluded.problem is None
         assert (kept.conditions, excluded.conditions) == ((True,), (False,))
         assert kept.outputs == excluded.outputs == {}
@@ -458,23 +462,35 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
     service.market.history.return_value = inputs.history
     service.market.facts.return_value = inputs.facts
     member = Member(SECURITY, (), {}, (), None, None, None, None)
-    config = FilterNode(
-        "filter",
-        (FormulaCondition(snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"),),
-        "all",
+    config = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "满足",
+                (
+                    FormulaCondition(
+                        snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"
+                    ),
+                ),
+                "all",
+            ),
+        ),
     )
     evidence = Evidence(NOW + timedelta(minutes=1))
-    result = calculate(
+    routed = calculate_route(
         service, "node", config, (member,), {dump(snapshot.use): snapshot}, {}, evidence, 5, lambda: None
     )
-    assert result[0].problem is None and result[0].conditions == (True,)
+    assert routed.skipped == () and routed.by_port["other"] == ()
+    (result_member,) = routed.by_port["rule-1"]
+    assert result_member.problem is None and result_member.conditions == (True,)
     service.market.quote.assert_not_called()
     if financial:
-        assert result[0].outputs[snapshot.snapshot_id] == pytest.approx({output: 0.1})
+        assert result_member.outputs[snapshot.snapshot_id] == pytest.approx({output: 0.1})
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline, financial=True)
         service.market.history.assert_called_once_with(SECURITY, snapshot.use.inputs, NOW, evidence.deadline)
     else:
-        assert result[0].outputs == {}
+        assert result_member.outputs == {}
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline)
         service.market.history.assert_not_called()
 

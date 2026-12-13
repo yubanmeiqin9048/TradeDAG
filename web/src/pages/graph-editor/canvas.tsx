@@ -11,7 +11,7 @@ import {
   ArrowUpRight,
   Briefcase,
   Database,
-  Funnel,
+  GitFork,
   ListOrdered,
   Map as MapIcon,
   Maximize,
@@ -161,7 +161,7 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   trigger: { icon: Zap, tone: ENTRY_TONE },
   source: { icon: Database, tone: ENTRY_TONE },
   positions: { icon: Briefcase, tone: ENTRY_TONE },
-  filter: { icon: Funnel, tone: NEUTRAL },
+  route: { icon: GitFork, tone: NEUTRAL },
   set: { icon: Merge, tone: NEUTRAL },
   sort: { icon: ListOrdered, tone: NEUTRAL },
   take: { icon: Scissors, tone: NEUTRAL },
@@ -171,7 +171,7 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */
 export function KindIcon({ kind, className }: { kind: string; className?: string }) {
-  const visual = KIND_VISUAL[kind] ?? { icon: Funnel, tone: NEUTRAL };
+  const visual = KIND_VISUAL[kind] ?? { icon: GitFork, tone: NEUTRAL };
   const Icon = visual.icon;
   return (
     <span aria-hidden className={cn("grid size-7 flex-none place-items-center rounded-md", visual.tone, className)}>
@@ -954,6 +954,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               className={cn(
                 "group/node pointer-events-auto absolute flex touch-none items-center gap-2.5 rounded-xl border bg-card pr-3 pl-3 shadow-node transition-[border-color,box-shadow] select-none",
                 ins.length > 1 && "pl-2",
+                outs.length > 1 && "pr-2",
                 onSelect && !spaceDown && "cursor-pointer hover:border-input hover:shadow-node-hover",
                 canMove && !spaceDown && "cursor-grab active:cursor-grabbing",
                 spaceDown && "cursor-grab",
@@ -1098,6 +1099,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   {summary(n.node_id)}
                 </span>
               </span>
+              {outs.length > 1 && (
+                <span className="ml-auto flex flex-none flex-col justify-around self-stretch py-1 text-right text-[10px] leading-none text-muted-foreground">
+                  {outs.map((port) => (
+                    <span key={port.port_id} className="max-w-[52px] truncate whitespace-nowrap">
+                      {port.label}
+                    </span>
+                  ))}
+                </span>
+              )}
               {res && (
                 <Tip content={res.title}>
                   <span

@@ -14,7 +14,7 @@ from contracts.common import Problem, Rejected
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import Member, NodeResult, PortResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
 
-type MemberKind = Literal["delivered", "skipped", "rejected"]
+type MemberKind = Literal["delivered", "skipped"]
 
 from ._codec import canonical_json as _dump
 from ._codec import load_json as _load
@@ -892,8 +892,8 @@ class WorkflowStore:
         :param tx: 调用方提供的活动可写短事务句柄。
         :param result_id: 所属节点结果标识。
         :param members: 待按序写入的成员元组。
-        :param port_id: 所属输出端口标识；终端节点交付或筛选未通过集合为空字符串。
-        :param kind: 成员类别（`delivered`、`skipped` 或 `rejected`）。
+        :param port_id: 所属输出端口标识；终端节点交付为空字符串。
+        :param kind: 成员类别（`delivered` 或 `skipped`）。
         """
         if not members:
             return
@@ -934,8 +934,8 @@ class WorkflowStore:
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param result_id: 节点结果标识。
-        :param port_id: 输出端口标识；终端节点或筛选未通过集合为空字符串。
-        :param kind: 成员类别（`delivered`、`skipped` 或 `rejected`）。
+        :param port_id: 输出端口标识；终端节点为空字符串。
+        :param kind: 成员类别（`delivered` 或 `skipped`）。
         :param offset: 页内偏移条数。
         :param limit: 返回条数上限。
         :return: `(当前页成员元组, 该出口与类别的成员总数)`。

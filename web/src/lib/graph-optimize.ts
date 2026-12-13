@@ -18,8 +18,9 @@ import {
   type NodeConfig,
 } from "./graph";
 
-type FilterConfig = Extract<NodeConfig, { kind: "filter" }>;
-type FilterCondition = FilterConfig["conditions"][number];
+type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
+type RouteRule = RouteConfig["rules"][number];
+type FilterCondition = RouteRule["conditions"][number];
 type ScalarCondition = Exclude<FilterCondition, FormulaCondition>;
 
 export interface OptimizeWiringResult {
@@ -83,24 +84,31 @@ function canonicalConfig(config: NodeConfig): string {
         kind: "set",
         operation: config.operation,
       });
-    case "filter": {
-      const conds = config.conditions
-        .map((c) => {
-          if (c.kind === "scalar") return canonicalJson(c);
-          return canonicalJson({
-            kind: "formula",
-            combine: c.combine,
-            use: {
-              formula_id: c.use.formula_id,
-              inputs: c.use.inputs,
-              outputs: [...c.use.outputs].sort(),
-              parameters: c.use.parameters,
-            },
-            comparisons: c.comparisons,
-          });
-        })
-        .sort();
-      return canonicalJson({ kind: "filter", combine: config.combine, conditions: conds });
+    case "route": {
+      const rules = config.rules.map((rule) => {
+        const conds = rule.conditions
+          .map((c) => {
+            if (c.kind === "scalar") return canonicalJson(c);
+            return canonicalJson({
+              kind: "formula",
+              combine: c.combine,
+              use: {
+                formula_id: c.use.formula_id,
+                inputs: c.use.inputs,
+                outputs: [...c.use.outputs].sort(),
+                parameters: c.use.parameters,
+              },
+              comparisons: c.comparisons,
+            });
+          })
+          .sort();
+        return {
+          port_id: rule.port_id,
+          combine: rule.combine,
+          conditions: conds,
+        };
+      });
+      return canonicalJson({ kind: "route", rules });
     }
     default:
       return canonicalJson(config);
@@ -297,12 +305,14 @@ function stateKey(s: FilterState): string {
   return `${doms.join("&")}|${atoms.join("&")}`;
 }
 
-/** 检查节点是否为可安全拆解、重排和蕴含分析的合取筛选节点。 */
-function isOptimizableFilter(node: DraftNode, inDegree: number): boolean {
-  if (!node.enabled || node.config.kind !== "filter" || inDegree !== 1) return false;
-  const c = node.config;
-  if (c.combine !== "all" || c.conditions.length === 0) return false;
-  for (const cond of c.conditions) {
+/** 检查节点是否为可安全拆解、重排和蕴含分析的单规则合取条件分流节点（仅连接满足出口，未连接其他出口）。 */
+function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readonly Edge[]): boolean {
+  if (!node.enabled || node.config.kind !== "route" || inDegree !== 1) return false;
+  if (node.config.rules.length !== 1) return false;
+  const rule = node.config.rules[0]!;
+  if (outEdges.some((e) => e.source_port_id !== rule.port_id)) return false;
+  if (rule.combine !== "all" || rule.conditions.length === 0) return false;
+  for (const cond of rule.conditions) {
     if (cond.kind === "scalar") {
       if (!comparisonToDomain(cond.comparison)) return false;
     } else {
@@ -319,14 +329,14 @@ function isOptimizableFilter(node: DraftNode, inDegree: number): boolean {
   return true;
 }
 
-/** 将单个筛选节点的所有条件合取到给定状态中；若出现数值矛盾则返回 null。 */
+/** 将单个规则的所有条件合取到给定状态中；若出现数值矛盾则返回 null。 */
 function applyFilterToState(
   base: FilterState,
-  config: FilterConfig,
+  config: RouteConfig,
   catalog: RegionCatalog,
 ): FilterState | null {
   const next = cloneState(base);
-  for (const cond of config.conditions) {
+  for (const cond of config.rules[0]!.conditions) {
     if (cond.kind === "scalar") {
       const varKey = `scalar:${cond.value}`;
       if (!catalog.vars.has(varKey)) {
@@ -404,12 +414,13 @@ function stateDeltaCost(parent: FilterState, child: FilterState): number {
   return cost;
 }
 
-/** 将状态增量还原为规范的 FilterNode 配置；同公式多输出尽量合并在同一 FormulaCondition 内。 */
+/** 将状态增量还原为规范的单规则 RouteNode 配置；同公式多输出尽量合并在同一 FormulaCondition 内。 */
 function buildDeltaFilterConfig(
   parent: FilterState,
   child: FilterState,
   catalog: RegionCatalog,
-): FilterConfig {
+  template?: RouteRule,
+): RouteConfig {
   const conditions: FilterCondition[] = [];
 
   // 1. 聚合公式数值比较：同 (formula_id, inputs, parameters) 的首条比较并入同一 FormulaCondition
@@ -471,12 +482,23 @@ function buildDeltaFilterConfig(
     }
   }
 
-  return { kind: "filter", combine: "all", conditions };
+  return {
+    kind: "route",
+    rules: [
+      {
+        port_id: template?.port_id ?? "rule-1",
+        name: template?.name ?? "满足",
+        conditions,
+        combine: "all",
+        custom_name: template?.custom_name ?? false,
+      },
+    ],
+  };
 }
 
-function countFilterConditions(config: FilterConfig): number {
+function countFilterConditions(config: RouteConfig): number {
   let total = 0;
-  for (const c of config.conditions) {
+  for (const c of config.rules[0]!.conditions) {
     if (c.kind === "scalar") total += 1;
     else if (c.use.outputs.length === 0 || (c.use.outputs.length > 1 && c.combine === "any")) total += 1;
     else total += c.use.outputs.length;
@@ -795,17 +817,19 @@ function optimizeFilterRegions(g: Graph): {
   const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
   const dataParents = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
   const dataChildren = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
+  const dataOutEdges = new Map<string, Edge[]>(g.nodes.map((n) => [n.node_id, []]));
 
   for (const e of g.edges) {
     if (e.kind !== "data") continue;
     if (!byId.has(e.source_node_id) || !byId.has(e.target_node_id)) continue;
     dataParents.get(e.target_node_id)!.push(e.source_node_id);
     dataChildren.get(e.source_node_id)!.push(e.target_node_id);
+    dataOutEdges.get(e.source_node_id)!.push(e);
   }
 
   const optimizable = new Set<string>();
   for (const n of g.nodes) {
-    if (isOptimizableFilter(n, dataParents.get(n.node_id)!.length)) {
+    if (isOptimizableFilter(n, dataParents.get(n.node_id)!.length, dataOutEdges.get(n.node_id)!)) {
       optimizable.add(n.node_id);
     }
   }
@@ -813,19 +837,26 @@ function optimizeFilterRegions(g: Graph): {
     return { graph: g, conditionsReduced: 0, sharedFiltersCreated: 0 };
   }
 
-  // 每个非可优化节点，如果存在可优化筛选子节点，即为一个筛选区域的根
+  // 每个非可优化节点的每个输出端口，若存在可优化条件分流子节点，即为一个独立优化区域的根
   let currentNodes = [...g.nodes];
   let currentEdges = [...g.edges];
   let totalConditionsReduced = 0;
   let totalSharedCreated = 0;
 
-  const regionRoots = g.nodes.filter(
-    (n) =>
-      !optimizable.has(n.node_id) &&
-      (dataChildren.get(n.node_id) ?? []).some((ch) => optimizable.has(ch)),
-  );
+  const regionRoots: Array<{ root: DraftNode; rootPortId: string }> = [];
+  for (const n of g.nodes) {
+    if (optimizable.has(n.node_id)) continue;
+    const ports = new Set(
+      (dataOutEdges.get(n.node_id) ?? [])
+        .filter((e) => optimizable.has(e.target_node_id))
+        .map((e) => e.source_port_id),
+    );
+    for (const rootPortId of ports) {
+      regionRoots.push({ root: n, rootPortId });
+    }
+  }
 
-  for (const root of regionRoots) {
+  for (const { root, rootPortId } of regionRoots) {
     const catalog: RegionCatalog = { vars: new Map(), atoms: new Map() };
     const regionIds = new Set<string>();
     const nodeState = new Map<string, FilterState>();
@@ -836,11 +867,11 @@ function optimizeFilterRegions(g: Graph): {
 
     let aborted = false;
     const bfs: string[] = [];
-    for (const ch of dataChildren.get(root.node_id) ?? []) {
-      if (optimizable.has(ch)) {
-        regionIds.add(ch);
-        nodeParentInRegion.set(ch, root.node_id);
-        bfs.push(ch);
+    for (const e of dataOutEdges.get(root.node_id) ?? []) {
+      if (e.source_port_id === rootPortId && optimizable.has(e.target_node_id)) {
+        regionIds.add(e.target_node_id);
+        nodeParentInRegion.set(e.target_node_id, root.node_id);
+        bfs.push(e.target_node_id);
       }
     }
 
@@ -850,7 +881,7 @@ function optimizeFilterRegions(g: Graph): {
       const parentId = nodeParentInRegion.get(id)!;
       const nextState = applyFilterToState(
         nodeState.get(parentId)!,
-        node.config as FilterConfig,
+        node.config as RouteConfig,
         catalog,
       );
       if (!nextState) {
@@ -873,7 +904,7 @@ function optimizeFilterRegions(g: Graph): {
     let beforeConditions = 0;
     let beforeReuse = 0;
     for (const id of regionIds) {
-      beforeConditions += countFilterConditions(byId.get(id)!.config as FilterConfig);
+      beforeConditions += countFilterConditions(byId.get(id)!.config as RouteConfig);
       if (nodeParentInRegion.get(id) !== root.node_id) beforeReuse += 1;
     }
     const beforeNodes = regionIds.size;
@@ -965,18 +996,22 @@ function optimizeFilterRegions(g: Graph): {
       stateToNodeId.set(key, assigned);
     }
 
-    // 构造新筛选节点
+    // 构造新条件分流节点
     const newRegionNodes: DraftNode[] = [];
+    const regionPortByNodeId = new Map<string, string>();
     for (const key of activeKeys) {
       if (key === rootKey) continue;
       const pKey = parentOf.get(key)!;
       const nodeId = stateToNodeId.get(key)!;
       const orig = byId.get(nodeId);
+      const template = orig?.config.kind === "route" ? orig.config.rules[0] : undefined;
       const config = buildDeltaFilterConfig(
         candidates.get(pKey)!.state,
         candidates.get(key)!.state,
         catalog,
+        template,
       );
+      regionPortByNodeId.set(nodeId, config.rules[0]!.port_id);
       newRegionNodes.push({
         node_id: nodeId,
         x: orig?.x ?? root.x + 224,
@@ -993,15 +1028,20 @@ function optimizeFilterRegions(g: Graph): {
       const pKey = parentOf.get(key)!;
       const src = stateToNodeId.get(pKey)!;
       const tgt = stateToNodeId.get(key)!;
+      const srcPort = pKey === rootKey ? rootPortId : (regionPortByNodeId.get(src) ?? "rule-1");
       const origEdge = currentEdges.find(
-        (e) => e.kind === "data" && e.source_node_id === src && e.target_node_id === tgt,
+        (e) =>
+          e.kind === "data" &&
+          e.source_node_id === src &&
+          e.source_port_id === srcPort &&
+          e.target_node_id === tgt,
       );
       newRegionEdges.push(
         origEdge ?? {
           kind: "data",
           edge_id: newId("e"),
           source_node_id: src,
-          source_port_id: "out",
+          source_port_id: srcPort,
           target_node_id: tgt,
           target_port_id: "in",
         },
@@ -1021,13 +1061,14 @@ function optimizeFilterRegions(g: Graph): {
     const newExternalEdges: Edge[] = [];
     for (const consumer of externalConsumers) {
       const newSrc = stateToNodeId.get(consumer.stateKey)!;
-      const key = `${newSrc}|${consumer.edge.source_port_id}|${consumer.targetId}|${consumer.edge.target_port_id}`;
+      const newSrcPort = regionPortByNodeId.get(newSrc) ?? consumer.edge.source_port_id;
+      const key = `${newSrc}|${newSrcPort}|${consumer.targetId}|${consumer.edge.target_port_id}`;
       if (extEdgeKeys.has(key)) continue;
       extEdgeKeys.add(key);
       newExternalEdges.push(
-        newSrc === consumer.origSourceId
+        newSrc === consumer.origSourceId && newSrcPort === consumer.edge.source_port_id
           ? consumer.edge
-          : { ...consumer.edge, source_node_id: newSrc },
+          : { ...consumer.edge, source_node_id: newSrc, source_port_id: newSrcPort },
       );
     }
 

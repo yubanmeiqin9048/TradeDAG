@@ -125,7 +125,7 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "filter", name: "筛选", input_types: ["candidate"], ports: [] },
+    { kind: "route", name: "条件分流", input_types: ["candidate", "position"], ports: [] },
     { kind: "take", name: "截取", input_types: ["candidate"], ports: [] },
   ];
 
@@ -135,12 +135,18 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
     graph: {
       nodes: [
         { node_id: "n-src", x: 100, y: 100, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
-        { node_id: "n-flt", x: 320, y: 100, enabled: true, config: { kind: "filter", combine: "all", conditions: [] } },
+        {
+          node_id: "n-flt",
+          x: 320,
+          y: 100,
+          enabled: true,
+          config: { kind: "route", rules: [{ port_id: "rule-1", name: "满足", combine: "all", conditions: [], custom_name: false }] },
+        },
         { node_id: "n-take", x: 540, y: 100, enabled: true, config: { kind: "take", count: 2 } },
       ],
       edges: [
         { kind: "data", edge_id: "e-1", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-flt", target_port_id: "in" },
-        { kind: "data", edge_id: "e-2", source_node_id: "n-flt", source_port_id: "out", target_node_id: "n-take", target_port_id: "in" },
+        { kind: "data", edge_id: "e-2", source_node_id: "n-flt", source_port_id: "rule-1", target_node_id: "n-take", target_port_id: "in" },
       ],
     },
   };
@@ -193,7 +199,7 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "filter", name: "筛选", input_types: ["candidate"], ports: [] },
+    { kind: "route", name: "条件分流", input_types: ["candidate", "position"], ports: [] },
     { kind: "take", name: "截取", input_types: ["candidate"], ports: [] },
   ];
 
@@ -209,23 +215,35 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
     comparisons: { 涨幅: { operator: "ge" as const, threshold, upper: null } },
   });
 
-  // 两条平行分支：重复的 涨幅>=-10% 节点
+  // 两条平行分支：重复的 涨幅>=-10% 条件分流节点（仅连接满足出口）
   const dupRev: Revision = {
     workflow_id: "wf-1",
     revision_id: "rev-1",
     graph: {
       nodes: [
         { node_id: "n-src", x: 100, y: 100, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
-        { node_id: "n-f1", x: 320, y: 100, enabled: true, config: { kind: "filter", combine: "all", conditions: [cond(-10)] } },
-        { node_id: "n-f2", x: 320, y: 200, enabled: true, config: { kind: "filter", combine: "all", conditions: [cond(-10)] } },
+        {
+          node_id: "n-f1",
+          x: 320,
+          y: 100,
+          enabled: true,
+          config: { kind: "route", rules: [{ port_id: "rule-1", name: "满足", combine: "all", conditions: [cond(-10)], custom_name: false }] },
+        },
+        {
+          node_id: "n-f2",
+          x: 320,
+          y: 200,
+          enabled: true,
+          config: { kind: "route", rules: [{ port_id: "rule-1", name: "满足", combine: "all", conditions: [cond(-10)], custom_name: false }] },
+        },
         { node_id: "n-t1", x: 540, y: 100, enabled: true, config: { kind: "take", count: 2 } },
         { node_id: "n-t2", x: 540, y: 200, enabled: true, config: { kind: "take", count: 3 } },
       ],
       edges: [
         { kind: "data", edge_id: "e-1", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-f1", target_port_id: "in" },
         { kind: "data", edge_id: "e-2", source_node_id: "n-src", source_port_id: "out", target_node_id: "n-f2", target_port_id: "in" },
-        { kind: "data", edge_id: "e-3", source_node_id: "n-f1", source_port_id: "out", target_node_id: "n-t1", target_port_id: "in" },
-        { kind: "data", edge_id: "e-4", source_node_id: "n-f2", source_port_id: "out", target_node_id: "n-t2", target_port_id: "in" },
+        { kind: "data", edge_id: "e-3", source_node_id: "n-f1", source_port_id: "rule-1", target_node_id: "n-t1", target_port_id: "in" },
+        { kind: "data", edge_id: "e-4", source_node_id: "n-f2", source_port_id: "rule-1", target_node_id: "n-t2", target_port_id: "in" },
       ],
     },
   };
@@ -348,4 +366,116 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   fireEvent.pointerUp(subtrahendIn, { button: 0, clientX: 440, clientY: 88 });
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /减数.*至少需要 1 条连线/ })).not.toBeInTheDocument();
+});
+
+it("节点库仅提供条件分流而不提供独立筛选，并支持创建、接线双出口、保存后重开", async () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({
+    items: [
+      {
+        formula_id: "f-ret",
+        name: "涨幅指标",
+        text: "涨幅:1;",
+        parameters: [],
+        outputs: [{ name: "涨幅", kind: "number" }],
+        archived: false,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  let savedRevision: Revision | undefined;
+  const saveSpy = vi.spyOn(api, "saveRevision").mockImplementation(async (wid, body) => {
+    savedRevision = {
+      workflow_id: wid,
+      revision_id: "rev-2",
+      graph: body.graph as unknown as Revision["graph"],
+    };
+    return { ...savedRevision, affected_entries: [] };
+  });
+
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "route", name: "条件分流", input_types: ["candidate", "position"], ports: [] },
+    { kind: "take", name: "截取", input_types: ["candidate"], ports: [] },
+  ];
+
+  const baseRev: Revision = {
+    workflow_id: "wf-1",
+    revision_id: "rev-1",
+    graph: {
+      nodes: [
+        REV.graph.nodes[0]!,
+        REV.graph.nodes[1]!,
+        { node_id: "n-take-hit", x: 560, y: 60, enabled: true, config: { kind: "take", count: 2 } },
+        { node_id: "n-take-other", x: 560, y: 180, enabled: true, config: { kind: "take", count: 5 } },
+      ],
+      edges: [...REV.graph.edges],
+    },
+  };
+
+  const { container } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={baseRev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  // 节点库仅有「条件分流」，没有独立的「筛选」节点
+  expect(screen.getByRole("button", { name: "条件分流" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "筛选" })).not.toBeInTheDocument();
+
+  // 点击添加条件分流节点，默认生成「满足」与「其他」两个输出端口
+  fireEvent.click(screen.getByRole("button", { name: "条件分流" }));
+  const routeNodeEl = [...container.querySelectorAll("[data-canvas-node]")].find(
+    (el) => !["n-trg", "n-src", "n-take-hit", "n-take-other"].includes(el.getAttribute("data-canvas-node") ?? ""),
+  ) as HTMLElement;
+  const routeId = routeNodeEl.getAttribute("data-canvas-node")!;
+  const routeIn = container.querySelector(`[data-port-node='${routeId}'][data-port-id='in']`) as HTMLElement;
+  const routeRule = container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`) as HTMLElement;
+  const routeOther = container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`) as HTMLElement;
+  expect(routeRule).toHaveAttribute("aria-label", "输出端口 满足");
+  expect(routeOther).toHaveAttribute("aria-label", "输出端口 其他");
+
+  // 连接 source -> route.in、route.rule-1 -> take-hit.in、route.other -> take-other.in
+  const srcOut = container.querySelector("[data-port-node='n-src'][data-port-id='out']") as HTMLElement;
+  const hitIn = container.querySelector("[data-port-node='n-take-hit'][data-port-id='in']") as HTMLElement;
+  const otherIn = container.querySelector("[data-port-node='n-take-other'][data-port-id='in']") as HTMLElement;
+  fireEvent.pointerDown(srcOut, { button: 0, clientX: 250, clientY: 108 });
+  fireEvent.pointerUp(routeIn, { button: 0, clientX: 320, clientY: 108 });
+  fireEvent.pointerDown(routeRule, { button: 0, clientX: 492, clientY: 100 });
+  fireEvent.pointerUp(hitIn, { button: 0, clientX: 560, clientY: 88 });
+  fireEvent.pointerDown(routeOther, { button: 0, clientX: 492, clientY: 130 });
+  fireEvent.pointerUp(otherIn, { button: 0, clientX: 560, clientY: 208 });
+
+  // 在属性面板中选择公式并保存修订
+  fireEvent.pointerDown(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
+  fireEvent.pointerUp(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  const combo = screen.getByRole("combobox", { name: "公式" });
+  fireEvent.click(combo);
+  fireEvent.click(await screen.findByRole("option", { name: "涨幅指标" }));
+
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  expect(savedRevision).toBeDefined();
+  expect(savedRevision!.graph.edges).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ source_node_id: routeId, source_port_id: "rule-1", target_node_id: "n-take-hit" }),
+      expect.objectContaining({ source_node_id: routeId, source_port_id: "other", target_node_id: "n-take-other" }),
+    ]),
+  );
+
+  // 关闭后重新打开已保存修订，双出口节点与连线完整恢复
+  cleanup();
+  const reopened = render(
+    <TooltipProvider>
+      <GraphEditor wf={{ ...WF, revision_id: "rev-2" }} revision={savedRevision!} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+  expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`)).toBeInTheDocument();
+  expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeInTheDocument();
+  expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
 });

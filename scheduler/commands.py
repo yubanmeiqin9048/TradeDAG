@@ -532,43 +532,35 @@ class WorkflowCommands:
         limit: int = 50,
         *,
         port_id: str | None = None,
-        rejected: bool = False,
         skipped: bool = False,
     ) -> Page[Member]:
         """
-        分别读取指定节点结果（及可选出口）的有效、未通过或不可计算成员持久化分页，不重新抓取或计算。
+        分别读取指定节点结果（及可选出口）的有效或不可计算成员持久化分页，不重新抓取或计算。
 
         :param result_id: 节点结果标识。
         :param offset: 页内偏移条数。
         :param limit: 返回条数上限。
-        :param port_id: 可选输出端口标识；多出口节点查询有效或不可计算成员时必须提供。
-        :param rejected: 为 True 时读取筛选未通过成员。
+        :param port_id: 可选输出端口标识；多出口节点查询成员时必须提供。
         :param skipped: 为 True 时读取不可计算成员。
         :return: 成员分页。
         :raises Rejected: 结果或端口不存在时抛出 `not_found`；多出口节点未指定 `port_id` 时抛出 `invalid`。
         """
         with self.uow.read() as tx:
             state = self._require_result(tx, result_id)
-            if rejected:
+            kind: Literal["delivered", "skipped"] = "skipped" if skipped else "delivered"
+            declared_ids = {port.port_id for port in state.ports}
+            if port_id is not None:
+                if port_id not in declared_ids:
+                    raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=state.node_id, port_id=port_id))
+                target_port = port_id
+            elif not state.ports:
                 target_port = ""
-                kind: Literal["delivered", "skipped", "rejected"] = "rejected"
+            elif len(state.ports) == 1:
+                target_port = state.ports[0].port_id
             else:
-                kind = "skipped" if skipped else "delivered"
-                declared_ids = {port.port_id for port in state.ports}
-                if port_id is not None:
-                    if port_id not in declared_ids:
-                        raise Rejected(
-                            Problem("not_found", "未找到指定出口结果", node_id=state.node_id, port_id=port_id)
-                        )
-                    target_port = port_id
-                elif not state.ports:
-                    target_port = ""
-                elif len(state.ports) == 1:
-                    target_port = state.ports[0].port_id
-                else:
-                    raise Rejected(
-                        Problem("invalid", "多出口节点查询成员须指定 port_id", node_id=state.node_id, field="port_id")
-                    )
+                raise Rejected(
+                    Problem("invalid", "多出口节点查询成员须指定 port_id", node_id=state.node_id, field="port_id")
+                )
             items, total = self.store.list_members_page(
                 tx, result_id, port_id=target_port, kind=kind, offset=offset, limit=limit
             )

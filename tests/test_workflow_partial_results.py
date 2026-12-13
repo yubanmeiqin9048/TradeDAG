@@ -15,15 +15,16 @@ from contracts.formulas import Dependencies
 from contracts.workflows import (
     Comparison,
     Edge,
-    FilterNode,
     FormulaCondition,
     Graph,
     Member,
+    RouteNode,
+    RouteRule,
     SetNode,
 )
 from factors.engine import evaluate
 from factors.validation import dependencies, select
-from scheduler.calculation import Evidence, calculate
+from scheduler.calculation import Evidence, calculate_route
 from scheduler.collections import combine
 from scheduler.store import dump
 from tests.market_fake import configure_batches
@@ -100,7 +101,7 @@ def test_partial_branch_merges_only_proven_members(workflow_setup, operation, va
         (*filters.nodes[:2], _n("join", SetNode("set", operation))),
         (
             filters.edges[0],
-            Edge("b-join", "first", "out", "join", "subtrahend" if operation == "difference" else "in", "data"),
+            Edge("b-join", "first", "rule-1", "join", "subtrahend" if operation == "difference" else "in", "data"),
             Edge("a-join", "src", "out", "join", "minuend" if operation == "difference" else "in", "data"),
         ),
     )
@@ -143,31 +144,39 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
         (
             *graph.edges,
             Edge("c", "src", "out", "difference", "minuend", "data"),
-            Edge("d", "again", "out", "difference", "subtrahend", "data"),
+            Edge("d", "again", "rule-1", "difference", "subtrahend", "data"),
         ),
     )
     wid, revision = _ready(svc, graph)
     run = svc.trigger(wid, "entry", revision, "difference")
     _finished(svc, run.run_id)
     states = {n.node_id: n for n in svc.results(run.run_id).items}
-    # 首次筛选有确定未通过者，第二次只有未知成员，因此阻断差集而不推导不存在。
-    assert states["first"].status == "partial" and states["first"].rejected_total == 1
-    assert states["again"].status == "not_computable" and states["difference"].status == "blocked"
-    assert svc.members(states["difference"].result_id).items == ()
+    # 首次分流中 SEC 明确不满足进入「其他」，BAD 不可计算留在 skipped；
+    # 第二次分流仅收到 BAD（不可计算）仍发布全部出口；差集保留确定存在的 SEC，绝不把未知的 BAD 当不存在。
+    assert states["first"].status == "partial" and states["first"].total == 1 and states["first"].skipped_total == 1
+    assert [(p.port_id, p.total, p.skipped_total) for p in states["first"].ports] == [
+        ("rule-1", 0, 1),
+        ("other", 1, 1),
+    ]
+    assert states["again"].status == "partial" and states["again"].total == 0 and states["again"].skipped_total == 1
+    assert states["difference"].status == "partial" and states["difference"].skipped_total == 1
+    assert [m.subject for m in svc.members(states["difference"].result_id).items] == [SEC]
+    assert [m.subject for m in svc.members(states["difference"].result_id, skipped=True).items] == [BAD]
 
     app = FastAPI()
     app.state.workflows = svc
     app.include_router(router)
     client = TestClient(app)
     url = f"/api/workbench/results/{states['first'].result_id}"
-    assert client.get(url + "/members").json()["items"] == []
-    assert client.get(url + "/rejected-members").json()["total"] == 1
-    skipped = client.get(url + "/skipped-members").json()
+    assert client.get(url + "/members", params={"port_id": "rule-1"}).json()["items"] == []
+    assert client.get(url + "/members", params={"port_id": "other"}).json()["total"] == 1
+    assert client.get(url + "/rejected-members").status_code == 404
+    skipped = client.get(url + "/skipped-members", params={"port_id": "rule-1"}).json()
     assert skipped["total"] == 1
     assert skipped["items"][0]["problem"]["message"] == "缺少现价"
     assert skipped["items"][0]["problem"]["node_id"] == "first"
     # 重新从持久化存储读取仍保留原因。
-    persisted = svc.members(states["first"].result_id, skipped=True)
+    persisted = svc.members(states["first"].result_id, port_id="rule-1", skipped=True)
     assert persisted.total == 1
     problem = persisted.items[0].problem
     assert problem is not None and problem.subject == BAD
@@ -306,10 +315,20 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
         return evaluate(snap, inputs)
 
     service.formulas.evaluate.side_effect = compute
-    config = FilterNode(
-        "filter",
-        (FormulaCondition(snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"),),
-        "all",
+    config = RouteNode(
+        "route",
+        (
+            RouteRule(
+                "rule-1",
+                "满足",
+                (
+                    FormulaCondition(
+                        snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"
+                    ),
+                ),
+                "all",
+            ),
+        ),
     )
     members = tuple(_member(s) for s in ((BAD, SEC) if missing_first else (SEC, BAD)))
 
@@ -317,9 +336,10 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
         if service.clock.now() >= evidence.deadline:
             raise Rejected(Problem("expired", "原期限已到"))
 
-    valid, skipped = calculate(
-        service, "filter", config, members, {dump(snapshot.use): snapshot}, {}, evidence, 60, check
-    )
+    routed = calculate_route(service, "route", config, members, {dump(snapshot.use): snapshot}, {}, evidence, 60, check)
+    (valid,) = routed.by_port["rule-1"]
+    (skipped,) = routed.skipped
+    assert routed.by_port["other"] == ()
     assert valid.subject == SEC and valid.outputs[snapshot.snapshot_id] == {"结果": 7}
     assert skipped.subject == BAD and skipped.problem is not None and skipped.problem.code == "missing_input"
     assert evidence.deadline == NOW + timedelta(seconds=119)
