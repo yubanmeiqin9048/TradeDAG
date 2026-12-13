@@ -2591,7 +2591,11 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   const rows = Array.from(rtCard.querySelectorAll("[data-rule-index]"));
   expect(rows.map((r) => r.getAttribute("data-route-row"))).toEqual(["r1", "r2"]);
   expect(rtCard.textContent).toContain("原第一档");
-  expect(rtCard).toHaveTextContent(independent ? "独立匹配 · 2 路" : "互斥匹配 · 2 路");
+  const modeBadge = rtCard.querySelector("[data-route-mode]") as HTMLElement | null;
+  expect(modeBadge).toHaveTextContent(independent ? "独立" : "互斥");
+  expect(modeBadge?.getAttribute("data-route-summary")).toBe(
+    independent ? "独立匹配 · 2 路" : "互斥匹配 · 2 路",
+  );
   expect(rtCard.textContent).toContain("原第二档");
   expect(rtCard.textContent).not.toContain("新调序二档");
   expect(rtCard.querySelector("[data-route-row='r1']")?.getAttribute("data-rule-summary")).not.toContain("新修改公式");

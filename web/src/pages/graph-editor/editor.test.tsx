@@ -468,7 +468,9 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
     (el) => !["n-trg", "n-src", "n-take-hit", "n-take-other"].includes(el.getAttribute("data-canvas-node") ?? ""),
   ) as HTMLElement;
   const routeId = routeNodeEl.getAttribute("data-canvas-node")!;
-  expect(routeNodeEl).toHaveTextContent("独立匹配 · 1 路");
+  const routeModeBadge = routeNodeEl.querySelector("[data-route-mode]") as HTMLElement;
+  expect(routeModeBadge).toHaveTextContent("独立");
+  expect(routeModeBadge).toHaveAttribute("data-route-summary", "独立匹配 · 1 路");
   const routeIn = container.querySelector(`[data-port-node='${routeId}'][data-port-id='in']`) as HTMLElement;
   const routeRule = container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`) as HTMLElement;
   const routeOther = container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`) as HTMLElement;
@@ -512,7 +514,8 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
     </TooltipProvider>,
   );
   expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`)).toBeInTheDocument();
-  expect(reopened.container.querySelector(`[data-canvas-node='${routeId}']`)).toHaveTextContent("独立匹配 · 1 路");
+  expect(reopened.container.querySelector(`[data-canvas-node='${routeId}'] [data-route-mode]`)).toHaveTextContent("独立");
+  expect(reopened.container.querySelector(`[data-canvas-node='${routeId}'] [data-route-mode]`)).toHaveAttribute("data-route-summary", "独立匹配 · 1 路");
   expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeInTheDocument();
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
 });
@@ -642,13 +645,15 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   const inspector = screen.getByLabelText("检查器");
   expect(inspector.querySelector("[data-panel-rule='tier-10'][data-rule-focused='true']")).toBeTruthy();
   const routeCard = container.querySelector("[data-canvas-node='n-route']")!;
-  expect(routeCard).toHaveTextContent("互斥匹配 · 2 路");
+  expect(routeCard.querySelector("[data-route-mode]")).toHaveTextContent("互斥");
+  expect(routeCard.querySelector("[data-route-mode]")).toHaveAttribute("data-route-summary", "互斥匹配 · 2 路");
   fireEvent.click(within(inspector).getByRole("radio", { name: "独立匹配" }));
-  expect(routeCard).toHaveTextContent("独立匹配 · 2 路");
+  expect(routeCard.querySelector("[data-route-mode]")).toHaveTextContent("独立");
+  expect(routeCard.querySelector("[data-route-mode]")).toHaveAttribute("data-route-summary", "独立匹配 · 2 路");
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
-  expect(routeCard).toHaveTextContent("互斥匹配 · 2 路");
+  expect(routeCard.querySelector("[data-route-mode]")).toHaveTextContent("互斥");
   fireEvent.keyDown(window, { key: "y", ctrlKey: true });
-  expect(routeCard).toHaveTextContent("独立匹配 · 2 路");
+  expect(routeCard.querySelector("[data-route-mode]")).toHaveTextContent("独立");
   expect(container.querySelector("[data-edge-id='e-20']")).toBeTruthy();
   expect(container.querySelector("[data-edge-id='e-10']")).toBeTruthy();
 
@@ -717,7 +722,8 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
     </TooltipProvider>,
   );
   expect(reopened.container.querySelector("[data-port-node='n-route'][data-port-id='tier-10']")).toBeTruthy();
-  expect(reopened.container.querySelector("[data-canvas-node='n-route']")).toHaveTextContent("独立匹配 · 1 路");
+  expect(reopened.container.querySelector("[data-canvas-node='n-route'] [data-route-mode]")).toHaveTextContent("独立");
+  expect(reopened.container.querySelector("[data-canvas-node='n-route'] [data-route-mode]")).toHaveAttribute("data-route-summary", "独立匹配 · 1 路");
   expect(reopened.container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
 });
 

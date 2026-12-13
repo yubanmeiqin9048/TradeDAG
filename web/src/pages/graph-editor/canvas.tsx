@@ -58,6 +58,7 @@ import { formatPortRatio, type Tone } from "@/lib/labels";
 import {
   isRouteIncomputableHidden,
   isRouteOtherHidden,
+  ROUTE_MODES,
   routeSummary,
   ruleSummary,
   visibleOutputPorts,
@@ -1358,7 +1359,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   />
                 );
               })}
-              {/* 外白卡承托顶栏（34px，无硬切横线）：清晰图标与节点类型名，下方由内嵌同心柔舱承载参数与分支 */}
+              {/* 外白卡承托顶栏（32px，单行对齐无硬切横线）：清晰图标与节点类型名，下方由内嵌同心柔舱承载参数与分支 */}
               <div
                 style={{ height: NODE_HEADER_H }}
                 className="flex flex-none items-center gap-2 px-2.5"
@@ -1369,14 +1370,39 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   iconClassName="size-3"
                 />
                 <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] leading-none font-semibold tracking-[-0.01em] text-foreground">
-                  <span className="min-w-0">
-                    <span className="block truncate">{kindName(kind)}</span>
-                    {n.config.kind === "route" && (
-                      <span className="mt-0.5 block truncate text-[10px] font-normal text-muted-foreground">
-                        {routeSummary(n.config)}
-                      </span>
-                    )}
-                  </span>
+                  <span className="truncate">{kindName(kind)}</span>
+                  {n.config.kind === "route" &&
+                    (() => {
+                      const routeCfg = n.config;
+                      const modeMeta = ROUTE_MODES.find((m) => m.value === routeCfg.match_mode);
+                      const isIndependent = routeCfg.match_mode === "independent";
+                      const summaryText = routeSummary(routeCfg);
+                      return (
+                        <Tip
+                          content={
+                            <span className="flex flex-col gap-0.5">
+                              <span className="font-medium text-popover-foreground">{summaryText}</span>
+                              {modeMeta && (
+                                <span className="text-muted-foreground">{modeMeta.description}</span>
+                              )}
+                            </span>
+                          }
+                        >
+                          <span
+                            data-route-mode={routeCfg.match_mode}
+                            data-route-summary={summaryText}
+                            className={cn(
+                              "flex-none rounded px-1.5 py-0.5 text-[9.5px] leading-none font-medium",
+                              isIndependent
+                                ? "bg-muted text-foreground"
+                                : "bg-inset text-muted-foreground",
+                            )}
+                          >
+                            {isIndependent ? "独立" : "互斥"}
+                          </span>
+                        </Tip>
+                      );
+                    })()}
                   {!n.enabled && (
                     <span className="flex-none rounded bg-inset px-1 py-0.5 text-[9.5px] leading-none font-normal text-faint">
                       已停用
