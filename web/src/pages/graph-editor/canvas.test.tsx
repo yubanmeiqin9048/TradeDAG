@@ -268,3 +268,206 @@ it("差集节点渲染被减数与减数独立输入端口，并按具体端口�
   fireEvent.pointerUp(minuendPort, { button: 0, clientX: 260, clientY: 64 });
   expect(onConnect).toHaveBeenLastCalledWith("src-a", "out", "diff", "minuend");
 });
+
+it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接线点，支持点击定位、双击改名、拖动调序与特殊出口显隐", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (cb(0), 0));
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+
+  const twoRulesGraph: Graph = {
+    nodes: [
+      {
+        node_id: "rt",
+        x: 120,
+        y: 80,
+        enabled: true,
+        config: {
+          kind: "route",
+          show_other: true,
+          show_incomputable: false,
+          rules: [
+            {
+              port_id: "tier-20",
+              name: "高收益",
+              custom_name: true,
+              combine: "all",
+              conditions: [
+                { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 20, upper: null } },
+              ],
+            },
+            {
+              port_id: "tier-10",
+              name: "次级档",
+              custom_name: false,
+              combine: "all",
+              conditions: [
+                { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 10, upper: null } },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+    edges: [],
+  };
+
+  const onSelect = vi.fn();
+  const onAddRouteRule = vi.fn();
+  const onReorderRouteRules = vi.fn();
+  const onRenameRouteRule = vi.fn();
+
+  const { container, rerender } = render(
+    <Canvas
+      graph={twoRulesGraph}
+      kindName={(k) => (k === "route" ? "条件分流" : k)}
+      summary={() => "2 条规则 + 其他"}
+      selection={undefined}
+      onSelect={onSelect}
+      onConnect={vi.fn()}
+      onAddRouteRule={onAddRouteRule}
+      onReorderRouteRules={onReorderRouteRules}
+      onRenameRouteRule={onRenameRouteRule}
+    />,
+  );
+
+  const card = container.querySelector("[data-canvas-node='rt']") as HTMLElement;
+  const height2 = Number.parseFloat(card.style.height);
+  expect(height2).toBeGreaterThan(100);
+
+  // 每路展示序号、名称、摘要与独立接线点，兜底固定在底部
+  const rows = [...card.querySelectorAll("[data-route-row]")].map((el) => el.getAttribute("data-route-row"));
+  expect(rows).toEqual(["tier-20", "tier-10", "other"]);
+  expect(screen.getByText("1")).toBeInTheDocument();
+  expect(screen.getByText("2")).toBeInTheDocument();
+  expect(screen.getByText("高收益")).toBeInTheDocument();
+  expect(screen.getByText("排序得分 ≥ 20")).toBeInTheDocument();
+  expect(screen.getByText("次级档")).toBeInTheDocument();
+  expect(screen.getByText("排序得分 ≥ 10")).toBeInTheDocument();
+  expect(container.querySelector("[data-port-node='rt'][data-port-id='tier-20']")).toBeTruthy();
+  expect(container.querySelector("[data-port-node='rt'][data-port-id='tier-10']")).toBeTruthy();
+  expect(container.querySelector("[data-port-node='rt'][data-port-id='other']")).toBeTruthy();
+
+  // 点击第二路出口行，触发 onSelect({ node: "rt", portId: "tier-10" })
+  const row2 = card.querySelector("[data-route-row='tier-10']") as HTMLElement;
+  fireEvent.pointerDown(row2, { button: 0, clientX: 200, clientY: 160 });
+  fireEvent.pointerUp(row2, { button: 0, clientX: 200, clientY: 160 });
+  expect(onSelect).toHaveBeenLastCalledWith({ node: "rt", portId: "tier-10" });
+
+  // 双击第一路规则名进入行内改名，按 Enter 提交
+  fireEvent.doubleClick(screen.getByText("高收益"));
+  const renameInput = screen.getByRole("textbox", { name: "重命名规则" });
+  fireEvent.change(renameInput, { target: { value: "核心止盈" } });
+  fireEvent.keyDown(renameInput, { key: "Enter" });
+  expect(onRenameRouteRule).toHaveBeenCalledWith("rt", "tier-20", "核心止盈");
+
+  // 拖动第二路手柄到第一路，触发 onReorderRouteRules("rt", 1, 0)
+  const dragHandle2 = card.querySelector("[data-rule-drag-handle='tier-10']") as HTMLElement;
+  const row1 = card.querySelector("[data-route-row='tier-20']") as HTMLElement;
+  fireEvent.dragStart(dragHandle2);
+  fireEvent.dragOver(row1);
+  fireEvent.drop(row1);
+  expect(onReorderRouteRules).toHaveBeenCalledWith("rt", 1, 0);
+
+  // 点击画布卡片头部「+」快捷新增规则
+  fireEvent.click(screen.getByRole("button", { name: "添加分流规则" }));
+  expect(onAddRouteRule).toHaveBeenCalledWith("rt");
+
+  // 增加第三路规则后卡片高度动态增大
+  const threeRulesGraph: Graph = {
+    ...twoRulesGraph,
+    nodes: [
+      {
+        ...twoRulesGraph.nodes[0]!,
+        config: {
+          kind: "route",
+          show_other: true,
+          show_incomputable: false,
+          rules: [
+            ...(twoRulesGraph.nodes[0]!.config.kind === "route" ? twoRulesGraph.nodes[0]!.config.rules : []),
+            {
+              port_id: "tier-5",
+              name: "兜底前",
+              custom_name: false,
+              combine: "all",
+              conditions: [
+                { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 5, upper: null } },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+  rerender(
+    <Canvas
+      graph={threeRulesGraph}
+      kindName={(k) => (k === "route" ? "条件分流" : k)}
+      summary={() => "3 条规则 + 其他"}
+      selection={undefined}
+      onSelect={onSelect}
+      onConnect={vi.fn()}
+    />,
+  );
+  const height3 = Number.parseFloat((container.querySelector("[data-canvas-node='rt']") as HTMLElement).style.height);
+  expect(height3).toBeGreaterThan(height2);
+
+  // 隐藏未连接的「其他」出口后，画布不渲染 other 行且卡片高度收缩；已连接时不可隐藏
+  const hiddenUnconnected: Graph = {
+    ...twoRulesGraph,
+    nodes: [
+      {
+        ...twoRulesGraph.nodes[0]!,
+        config: {
+          ...(twoRulesGraph.nodes[0]!.config as Extract<Graph["nodes"][number]["config"], { kind: "route" }>),
+          show_other: false,
+        },
+      },
+    ],
+    edges: [],
+  };
+  rerender(
+    <Canvas
+      graph={hiddenUnconnected}
+      kindName={(k) => (k === "route" ? "条件分流" : k)}
+      summary={() => "2 条规则"}
+      selection={undefined}
+      onSelect={onSelect}
+      onConnect={vi.fn()}
+    />,
+  );
+  expect(container.querySelector("[data-port-node='rt'][data-port-id='other']")).toBeNull();
+  const heightHidden = Number.parseFloat(
+    (container.querySelector("[data-canvas-node='rt']") as HTMLElement).style.height,
+  );
+  expect(heightHidden).toBeLessThan(height2);
+
+  const hiddenConnected: Graph = {
+    ...hiddenUnconnected,
+    nodes: [
+      ...hiddenUnconnected.nodes,
+      { node_id: "tk", x: 420, y: 120, enabled: true, config: { kind: "take", count: 3 } },
+    ],
+    edges: [
+      {
+        kind: "data",
+        edge_id: "e-other",
+        source_node_id: "rt",
+        source_port_id: "other",
+        target_node_id: "tk",
+        target_port_id: "in",
+      },
+    ],
+  };
+  rerender(
+    <Canvas
+      graph={hiddenConnected}
+      kindName={(k) => (k === "route" ? "条件分流" : k)}
+      summary={() => "2 条规则 + 其他"}
+      selection={undefined}
+      onSelect={onSelect}
+      onConnect={vi.fn()}
+    />,
+  );
+  expect(container.querySelector("[data-port-node='rt'][data-port-id='other']")).toBeTruthy();
+});

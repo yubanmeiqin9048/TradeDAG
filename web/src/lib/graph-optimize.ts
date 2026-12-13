@@ -484,6 +484,7 @@ function buildDeltaFilterConfig(
 
   return {
     kind: "route",
+    show_other: true,
     rules: [
       {
         port_id: template?.port_id ?? "rule-1",

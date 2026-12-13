@@ -77,6 +77,13 @@ import {
 } from "@/lib/graph";
 import { optimizeGraphWiring } from "@/lib/graph-optimize";
 import { nodeSummary } from "@/lib/node-summary";
+import {
+  addRouteRule,
+  connectedRuleImpact,
+  removeRouteRule,
+  renameRouteRule,
+  reorderRouteRules,
+} from "@/lib/route-rules";
 import { cn } from "@/lib/utils";
 
 import {
@@ -177,6 +184,11 @@ export function GraphEditor({
   const [checked, setChecked] = useState<string>();
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const [pendingRuleDelete, setPendingRuleDelete] = useState<{
+    nodeId: string;
+    portId: string;
+    ruleName: string;
+  } | null>(null);
   const strategies = usePoll((s) => api.strategies(s), []);
   const units = usePoll((s) => api.units({ limit: 100 }, s), [], { topics: ["account"] });
   const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), [], { topics: ["formulas"] });
@@ -569,6 +581,54 @@ export function GraphEditor({
     });
   };
 
+  const handleAddRouteRule = (nodeId: string) => {
+    const target = graph.nodes.find((n) => n.node_id === nodeId);
+    if (!target || target.config.kind !== "route") return;
+    const { config: nextConfig, portId } = addRouteRule(target.config, catalog.formulas);
+    putNode(nodeId, { config: nextConfig });
+    setSel({ node: nodeId, portId });
+  };
+
+  const handleReorderRouteRules = (nodeId: string, fromIndex: number, toIndex: number) => {
+    const target = graph.nodes.find((n) => n.node_id === nodeId);
+    if (!target || target.config.kind !== "route") return;
+    const nextConfig = reorderRouteRules(target.config, fromIndex, toIndex);
+    if (nextConfig !== target.config) {
+      putNode(nodeId, { config: nextConfig });
+    }
+  };
+
+  const handleRenameRouteRule = (nodeId: string, portId: string, name: string) => {
+    const target = graph.nodes.find((n) => n.node_id === nodeId);
+    if (!target || target.config.kind !== "route") return;
+    const result = renameRouteRule(target.config, portId, name);
+    if (!result.ok) {
+      toast.error("无法重命名规则", result.error);
+      return;
+    }
+    putNode(nodeId, { config: result.config });
+  };
+
+  const handleRequestDeleteRule = (nodeId: string, portId: string) => {
+    const target = graph.nodes.find((n) => n.node_id === nodeId);
+    if (!target || target.config.kind !== "route") return;
+    if (target.config.rules.length <= 1) return;
+    const rule = target.config.rules.find((r) => r.port_id === portId);
+    if (!rule) return;
+    const impact = connectedRuleImpact(graph, nodeId, portId);
+    if (impact.edges.length > 0) {
+      setPendingRuleDelete({ nodeId, portId, ruleName: rule.name });
+      return;
+    }
+    const next = removeRouteRule(graph, nodeId, portId);
+    if (!next) return;
+    update(next);
+    const remaining = target.config.rules.find((r) => r.port_id !== portId);
+    if (sel && "node" in sel && sel.node === nodeId && sel.portId === portId) {
+      setSel(remaining ? { node: nodeId, portId: remaining.port_id } : { node: nodeId });
+    }
+  };
+
   const removeSelected = () => {
     if (!sel) return;
     if ("edge" in sel) {
@@ -946,6 +1006,9 @@ export function GraphEditor({
             flagged={flagged}
             overlay={overlay}
             formulas={catalog.formulas}
+            onAddRouteRule={handleAddRouteRule}
+            onReorderRouteRules={handleReorderRouteRules}
+            onRenameRouteRule={handleRenameRouteRule}
             onSelect={(next) => {
               setSel(next);
               setQuickAdd(null);
@@ -1146,6 +1209,25 @@ export function GraphEditor({
                       )
                     }
                     onChange={(config) => putNode(node.node_id, { config })}
+                    routeContext={
+                      node.config.kind === "route"
+                        ? {
+                            focusedPortId:
+                              sel && "node" in sel && sel.node === node.node_id ? sel.portId : undefined,
+                            onFocusPort: (portId) => setSel({ node: node.node_id, portId }),
+                            outgoingCountByPort: (() => {
+                              const counts = new Map<string, number>();
+                              for (const e of graph.edges) {
+                                if (e.source_node_id === node.node_id) {
+                                  counts.set(e.source_port_id, (counts.get(e.source_port_id) ?? 0) + 1);
+                                }
+                              }
+                              return counts;
+                            })(),
+                            onDeleteRule: (portId) => handleRequestDeleteRule(node.node_id, portId),
+                          }
+                        : undefined
+                    }
                   />
                 </div>
               </>
@@ -1256,7 +1338,7 @@ export function GraphEditor({
                     className={cn("text-left text-2xs text-fail-fg", (i.node_id || i.edge_id) && "hover:underline")}
                     onClick={() => {
                       if (i.node_id) {
-                        setSel({ node: i.node_id });
+                        setSel(i.port_id ? { node: i.node_id, portId: i.port_id } : { node: i.node_id });
                         canvasRef.current?.focusNode(i.node_id);
                       } else if (i.edge_id) {
                         setSel({ edge: i.edge_id });
@@ -1467,6 +1549,67 @@ export function GraphEditor({
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!pendingRuleDelete}
+        onOpenChange={(open) => !open && setPendingRuleDelete(null)}
+        tone="danger"
+        title={pendingRuleDelete ? `删除规则「${pendingRuleDelete.ruleName}」？` : "删除规则？"}
+        description={
+          pendingRuleDelete
+            ? (() => {
+                const impact = connectedRuleImpact(
+                  graph,
+                  pendingRuleDelete.nodeId,
+                  pendingRuleDelete.portId,
+                );
+                return `该出口当前连接了 ${impact.edges.length} 条连线、涉及 ${impact.downstreamNodeIds.length} 个下游节点。确认后仅删除该规则及其连线，下游节点及其配置将被完整保留。`;
+              })()
+            : ""
+        }
+        details={
+          pendingRuleDelete ? (
+            (() => {
+              const impact = connectedRuleImpact(
+                graph,
+                pendingRuleDelete.nodeId,
+                pendingRuleDelete.portId,
+              );
+              return (
+                <div className="flex flex-col gap-1.5 text-2xs">
+                  <p className="font-medium text-foreground">受影响的连线与下游节点：</p>
+                  <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+                    {impact.edges.map((e) => {
+                      const tgtNode = graph.nodes.find((n) => n.node_id === e.target_node_id);
+                      const tgtPort = tgtNode ? findPort(tgtNode.config, e.target_port_id) : undefined;
+                      return (
+                        <li key={e.edge_id}>
+                          {pendingRuleDelete.ruleName} → {label(e.target_node_id)}
+                          {tgtPort ? ` · ${tgtPort.label}` : ""}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })()
+          ) : undefined
+        }
+        confirmLabel="确认删除规则"
+        cancelLabel="取消"
+        onConfirm={() => {
+          if (!pendingRuleDelete) return;
+          const { nodeId, portId } = pendingRuleDelete;
+          const next = removeRouteRule(graph, nodeId, portId);
+          setPendingRuleDelete(null);
+          if (!next) return;
+          update(next);
+          const updatedNode = next.nodes.find((n) => n.node_id === nodeId);
+          const firstPort =
+            updatedNode?.config.kind === "route" ? updatedNode.config.rules[0]?.port_id : undefined;
+          setSel(firstPort ? { node: nodeId, portId: firstPort } : { node: nodeId });
+        }}
+      />
 
       <ConfirmDialog
         open={!!pendingLeave}

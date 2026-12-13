@@ -5,7 +5,7 @@
 import json
 from collections import deque
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from typing import Literal, NoReturn
 
@@ -319,6 +319,8 @@ def analyze(graph: Graph, *, constant_uses: AbstractSet[str] = frozenset()) -> t
                     invalid("已连接的「不可计算」出口不可隐藏", "show_incomputable", k, port=ROUTE_INCOMPUTABLE_PORT_ID)
                 if not c.rules:
                     invalid("条件分流至少需要一条普通规则", "rules", k)
+                if not c.show_other and outgoing_by_port.get((k, ROUTE_OTHER_PORT_ID)):
+                    invalid("已连接的「其他」出口不可隐藏", "show_other", k, port=ROUTE_OTHER_PORT_ID)
                 seen_names: set[str] = {"其他", "不可计算"}
                 for rule in c.rules:
                     clean_name = rule.name.strip()
@@ -479,12 +481,14 @@ def entry_scopes(graph: Graph, ordered: tuple[Step, ...]) -> dict[str, tuple[Tri
 
 
 def _execution_basis(steps: tuple[Step, ...]) -> tuple:
-    # 画布坐标、连线标识和同端口连线次序不参与计算；端口角色与来源端口变化会影响执行。
+    # 画布坐标、连线标识、未连接特殊出口显隐和同端口连线次序不参与计算；端口角色与来源端口变化会影响执行。
     return tuple(
         (
             s.node.node_id,
             s.node.enabled,
-            s.node.config,
+            replace(s.node.config, show_other=True, show_incomputable=False)
+            if isinstance(s.node.config, RouteNode)
+            else s.node.config,
             tuple(sorted((inp.target_port_id, inp.source_node_id, inp.source_port_id) for inp in s.inputs)),
         )
         for s in steps

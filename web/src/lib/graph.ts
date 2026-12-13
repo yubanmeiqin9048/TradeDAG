@@ -133,6 +133,7 @@ export function defaultConfig(kind: NodeKind): NodeConfig {
       return {
         kind,
         rules: [defaultRouteRule()],
+        show_other: true,
         show_incomputable: false,
       };
     case "set":
@@ -386,22 +387,6 @@ export function inputPorts(config: NodeConfig): PortDescriptor[] {
 
 export function outputPorts(config: NodeConfig): PortDescriptor[] {
   return nodePorts(config).filter((p) => p.direction === "out");
-}
-
-/**
- * 返回节点在画布上应当展示的输出端口。
- * 条件分流的「不可计算」出口未连接时默认隐藏；隐藏仅影响画布展示，不改变契约声明与运行结果发布。
- */
-export function visibleOutputPorts(
-  config: NodeConfig,
-  connectedOutPorts?: ReadonlySet<string>,
-): PortDescriptor[] {
-  const outs = outputPorts(config);
-  if (config.kind !== "route") return outs;
-  if (config.show_incomputable || connectedOutPorts?.has(ROUTE_INCOMPUTABLE_PORT_ID)) {
-    return outs;
-  }
-  return outs.filter((p) => p.port_id !== ROUTE_INCOMPUTABLE_PORT_ID);
 }
 
 export function findPort(config: NodeConfig, portId: string): PortDescriptor | undefined {
@@ -1394,6 +1379,9 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       step = { ...prev, portEligibilities: new Map() };
       configIssues(n, prev, out, byFormula);
       if (c.kind === "route") {
+        if (c.show_other === false && (outgoingByPort.get(portKey(k, ROUTE_OTHER_PORT_ID))?.length ?? 0) > 0) {
+          at("已连接的「其他」出口不可隐藏", "show_other", ROUTE_OTHER_PORT_ID);
+        }
         if (!c.show_incomputable && (outgoingByPort.get(portKey(k, ROUTE_INCOMPUTABLE_PORT_ID))?.length ?? 0) > 0) {
           at("已连接的「不可计算」出口不可隐藏", "show_incomputable", ROUTE_INCOMPUTABLE_PORT_ID);
         }
@@ -1443,6 +1431,20 @@ const LAYOUT_COL_GAP = 224;
 const LAYOUT_ROW_GAP = 88;
 const LAYOUT_COMPONENT_GAP = 32;
 const LAYOUT_GRID = 8;
+
+function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
+  if (n.config.kind !== "route") return LAYOUT_ROW_GAP;
+  const otherConnected = edges.some(
+    (e) => e.source_node_id === n.node_id && e.source_port_id === ROUTE_OTHER_PORT_ID,
+  );
+  const incConnected = edges.some(
+    (e) => e.source_node_id === n.node_id && e.source_port_id === ROUTE_INCOMPUTABLE_PORT_ID,
+  );
+  const showOther = n.config.show_other !== false || otherConnected;
+  const showInc = Boolean(n.config.show_incomputable) || incConnected;
+  const cardH = 38 + n.config.rules.length * 40 + (showOther ? 28 : 0) + (showInc ? 28 : 0) + 6;
+  return Math.max(LAYOUT_ROW_GAP, snapGrid(cardH + 32));
+}
 
 function snapGrid(value: number): number {
   return Math.round(value / LAYOUT_GRID) * LAYOUT_GRID;
@@ -1753,14 +1755,27 @@ export function autoLayoutGraph(g: Graph): Graph {
     const minRow = Math.min(...realRows);
     const maxRow = Math.max(...realRows);
 
+    const rowHeight = new Map<number, number>();
+    for (const n of comp) {
+      const row = (rowOf.get(n.node_id) ?? 0) - minRow;
+      rowHeight.set(row, Math.max(rowHeight.get(row) ?? LAYOUT_ROW_GAP, estimatedNodeRowSpan(n, g.edges)));
+    }
+
+    const rowY = new Map<number, number>();
+    let curY = yOffset;
+    for (let r = 0; r <= maxRow - minRow; r += 1) {
+      rowY.set(r, snapGrid(curY));
+      curY += rowHeight.get(r) ?? LAYOUT_ROW_GAP;
+    }
+
     for (const n of comp) {
       const col = nodeCol.get(n.node_id) ?? 0;
       const row = (rowOf.get(n.node_id) ?? 0) - minRow;
       assignedX.set(n.node_id, snapGrid(LAYOUT_X0 + col * LAYOUT_COL_GAP));
-      assignedY.set(n.node_id, snapGrid(yOffset + row * LAYOUT_ROW_GAP));
+      assignedY.set(n.node_id, rowY.get(row) ?? snapGrid(yOffset + row * LAYOUT_ROW_GAP));
     }
 
-    yOffset = snapGrid(yOffset + (maxRow - minRow + 1) * LAYOUT_ROW_GAP + LAYOUT_COMPONENT_GAP);
+    yOffset = snapGrid(curY + LAYOUT_COMPONENT_GAP);
   }
 
   return {

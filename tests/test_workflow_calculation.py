@@ -760,3 +760,146 @@ def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_se
     assert (other.subject, other.shares) == (PositionKey("u2", SEC), 300)
     assert market.quote.call_count == 1
     assert formulas.evaluate.call_count == 2
+
+
+def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fallthrough(disk_workflow_setup):
+    """
+    验收 #246：依次判断收益率至少 20%、至少 10%，25%/15%/5% 分别归入第一、第二、其他；
+    调序后按新优先级命中且原连线随 port_id 保持；首路断线时不回落到第二路；
+    隐藏未连接「其他」出口不改变分流归属，且保存重开完整保留规则顺序、自定义名称与显隐设置。
+    """
+    svc, _, _, market, formulas, ledger, _, clock = disk_workflow_setup
+    now = clock.now()
+    s25 = Security("SH", "600025")
+    s15 = Security("SH", "600015")
+    s05 = Security("SH", "600005")
+    p25 = PositionKey("u1", s25)
+    p15 = PositionKey("u1", s15)
+    p05 = PositionKey("u1", s05)
+
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(p25, 100, 100, 0, Decimal("10.00")),
+        Position(p15, 200, 200, 0, Decimal("10.00")),
+        Position(p05, 300, 300, 0, Decimal("10.00")),
+    )
+    # 现价分别为 12.5 (+25%)、11.5 (+15%)、10.5 (+5%)
+    prices = {s25: Decimal("12.50"), s15: Decimal("11.50"), s05: Decimal("10.50")}
+    ledger.context.side_effect = lambda tx, p, d, last, *, need_held_days: PositionContext(
+        p,
+        Decimal("10.00"),
+        d,
+        None,
+        (last - Decimal("10.00")) / Decimal("10.00") * Decimal(100),
+    )
+    market.quote.side_effect = lambda sec, deadline: Quote(
+        sec,
+        Stamp(f"q-{sec.code}", now, None, now.date(), "行情"),
+        prices[sec],
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
+        (),
+        None,
+        high=None,
+        volume_shares=None,
+        amount=None,
+        low=None,
+        problems=(),
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), ("last",), ("return_pct",), 0)
+    formulas.evaluate.side_effect = lambda snap, i: {"out": float(i.position.return_pct)}
+
+    rule_20 = RouteRule(
+        "tier-20",
+        "高收益止盈",
+        (FormulaCondition(USE, {"out": Comparison("ge", 20.0)}, "all"),),
+        "all",
+        custom_name=True,
+    )
+    rule_10 = RouteRule(
+        "tier-10",
+        "收益率 ≥ 10",
+        (FormulaCondition(USE, {"out": Comparison("ge", 10.0)}, "all"),),
+        "all",
+        custom_name=False,
+    )
+
+    # 1. 顺序 [>=20%, >=10%]，隐藏未连接的「其他」出口
+    g1 = Graph(
+        (
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("route", RouteNode("route", (rule_20, rule_10), show_other=False)),
+            _n("take_20", TakeNode("take", 5)),
+            _n("take_10", TakeNode("take", 5)),
+        ),
+        (
+            Edge("e0", "pos", "out", "route", "in", "data"),
+            Edge("e1", "route", "tier-20", "take_20", "in", "data"),
+            Edge("e2", "route", "tier-10", "take_10", "in", "data"),
+        ),
+    )
+    wid, rev1 = _ready(svc, g1)
+    # 重开核对持久化内容：规则顺序、自定义名称、show_other 与连线端口身份完整保留
+    reopened = svc.get_revision(wid, rev1)
+    reopened_route = next(n.config for n in reopened.graph.nodes if n.node_id == "route")
+    assert isinstance(reopened_route, RouteNode)
+    assert reopened_route.show_other is False
+    assert [(r.port_id, r.name, r.custom_name) for r in reopened_route.rules] == [
+        ("tier-20", "高收益止盈", True),
+        ("tier-10", "收益率 ≥ 10", False),
+    ]
+
+    run1 = svc.trigger(wid, "entry", rev1, "multi-tier-order-1")
+    assert _finished(svc, run1.run_id).status == "succeeded"
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-20").items] == [p25]
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-10").items] == [p15]
+    # 即使隐藏「其他」出口，5% 持仓仍归入 other 且可查询
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "other").items] == [p05]
+    assert [m.subject for m in svc.port_members(run1.run_id, "take_20", "out").items] == [p25]
+    assert [m.subject for m in svc.port_members(run1.run_id, "take_10", "out").items] == [p15]
+
+    # 2. 拖动调序为 [>=10%, >=20%]，保持原有连线（take_20 仍连 tier-20，take_10 仍连 tier-10）
+    g2 = Graph(
+        (
+            reopened.graph.nodes[0],
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("route", RouteNode("route", (rule_10, rule_20), show_other=False)),
+            _n("take_20", TakeNode("take", 5)),
+            _n("take_10", TakeNode("take", 5)),
+        ),
+        reopened.graph.edges,
+    )
+    rev2 = svc.save(wid, rev1, g2).revision_id
+    run2 = svc.trigger(wid, "entry", rev2, "multi-tier-reordered")
+    assert _finished(svc, run2.run_id).status == "succeeded"
+    # 按新优先级：25% 与 15% 均先命中 tier-10（保留默认代码顺序），tier-20 为空，5% 仍入 other
+    assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-10").items] == [p15, p25]
+    assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-20").items] == []
+    assert [m.subject for m in svc.port_members(run2.run_id, "route", "other").items] == [p05]
+    assert [m.subject for m in svc.port_members(run2.run_id, "take_10", "out").items] == [p15, p25]
+    assert [m.subject for m in svc.port_members(run2.run_id, "take_20", "out").items] == []
+
+    # 3. 恢复顺序 [>=20%, >=10%] 并断开第一路 tier-20 的连线：25% 仍被 tier-20 截留，不回落到 tier-10
+    g3 = Graph(
+        (
+            reopened.graph.nodes[0],
+            _n("pos", PositionsNode("positions", ("u1",))),
+            _n("route", RouteNode("route", (rule_20, rule_10), show_other=True)),
+            _n("take_10", TakeNode("take", 5)),
+        ),
+        tuple(e for e in reopened.graph.edges if e.source_port_id != "tier-20"),
+    )
+    rev3 = svc.save(wid, rev2, g3).revision_id
+    run3 = svc.trigger(wid, "entry", rev3, "multi-tier-disconnected-first")
+    assert _finished(svc, run3.run_id).status == "succeeded"
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-20").items] == [p25]
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-10").items] == [p15]
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "other").items] == [p05]
+    assert [m.subject for m in svc.port_members(run3.run_id, "take_10", "out").items] == [p15]
