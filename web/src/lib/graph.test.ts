@@ -42,13 +42,13 @@ const edge = (
 const use = { ...emptyUse(), formula_id: "f", outputs: ["o"] };
 
 const route = (
-  conditions: Extract<NodeConfig, { kind: "route" }>["rules"][number]["conditions"],
+  items: Extract<NodeConfig, { kind: "route" }>["rules"][number]["condition"]["items"],
   combine: "all" | "any" = "all",
   port_id = "rule-1",
   name = "满足",
 ): NodeConfig => ({
   kind: "route",
-  rules: [{ port_id, name, conditions, combine, custom_name: false }],
+  rules: [{ port_id, name, condition: { kind: "group", combine, items }, custom_name: false }],
 });
 
 function chain(): Graph {
@@ -125,6 +125,46 @@ describe("图本地校验", () => {
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
     g.nodes[2] = node("flt", route([{ kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));
+  });
+
+  it("条件分流递归校验嵌套条件组，拒绝空子组与嵌套无效条件", () => {
+    const g = chain();
+    g.nodes[2] = node(
+      "flt",
+      route([
+        { kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } },
+        { kind: "group", combine: "any", items: [] },
+      ]),
+    );
+    expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "conditions" }));
+
+    g.nodes[2] = node(
+      "flt",
+      route([
+        {
+          kind: "group",
+          combine: "any",
+          items: [
+            { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+          ],
+        },
+      ]),
+    );
+    expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "value" }));
+
+    g.nodes[2] = node(
+      "flt",
+      route([
+        {
+          kind: "group",
+          combine: "any",
+          items: [
+            { kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } },
+          ],
+        },
+      ]),
+    );
+    expect(validate(g)).toEqual([]);
   });
 
   it("合法链路无问题", () => {

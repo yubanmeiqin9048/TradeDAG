@@ -14,11 +14,11 @@ const catalog: Catalog = {
 };
 
 const routeCfg = (
-  conditions: Extract<NodeConfig, { kind: "route" }>["rules"][number]["conditions"],
+  items: Extract<NodeConfig, { kind: "route" }>["rules"][number]["condition"]["items"],
   combine: "all" | "any" = "all",
 ): NodeConfig => ({
   kind: "route",
-  rules: [{ port_id: "rule-1", name: "满足", conditions, combine, custom_name: false }],
+  rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine, items }, custom_name: false }],
 });
 
 it("一个条件内各输出分别设置阈值和范围，保留参数及组合方式", () => {
@@ -43,17 +43,20 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   expect(saved!).toMatchObject({
     kind: "route",
     rules: [{
-      port_id: "rule-1", name: "满足", combine: "any", conditions: [{
-        kind: "formula", use: { formula_id: "macd", outputs: ["DIF", "DEA", "柱值"], parameters: { N: 15 } },
-        comparisons: { DIF: { operator: "between", threshold: -2, upper: 2 }, DEA: { operator: "le", threshold: 5, upper: null }, 柱值: { operator: "gt", threshold: 0, upper: null } }, combine: "any",
-      }],
+      port_id: "rule-1", name: "满足", condition: {
+        kind: "group", combine: "any", items: [{
+          kind: "formula", use: { formula_id: "macd", outputs: ["DIF", "DEA", "柱值"], parameters: { N: 15 } },
+          comparisons: { DIF: { operator: "between", threshold: -2, upper: 2 }, DEA: { operator: "le", threshold: 5, upper: null }, 柱值: { operator: "gt", threshold: 0, upper: null } }, combine: "any",
+        }],
+      },
     }],
   });
   expect(screen.getAllByRole("button", { name: "删除条件" })).toHaveLength(1);
   expect(screen.queryByText("追加为新条件")).not.toBeInTheDocument();
   fireEvent.click(screen.getByLabelText("DIF"));
-  expect(saved!.kind === "route" && saved!.rules[0]!.conditions[0]).toMatchObject({ use: { outputs: ["DEA", "柱值"] }, comparisons: { DEA: { threshold: 5 } } });
-  expect(saved!.kind === "route" && saved!.rules[0]!.conditions[0]!.kind === "formula" && saved!.rules[0]!.conditions[0]!.comparisons).not.toHaveProperty("DIF");
+  const firstItem = saved!.kind === "route" ? saved!.rules[0]!.condition.items[0] : undefined;
+  expect(firstItem).toMatchObject({ use: { outputs: ["DEA", "柱值"] }, comparisons: { DEA: { threshold: 5 } } });
+  expect(firstItem?.kind === "formula" && firstItem.comparisons).not.toHaveProperty("DIF");
   fireEvent.click(screen.getByLabelText("DIF"));
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
   expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
@@ -143,7 +146,7 @@ it("条件分流节点选择仅筛选公式时直接判断条件，不配置命�
   expect(screen.queryByRole("combobox", { name: /比较符/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("radiogroup", { name: "输出组合" })).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("STAR"), { target: { value: "0" } });
-  expect(saved!).toMatchObject({ rules: [{ conditions: [{ use: { outputs: [], parameters: { STAR: 0 } }, comparisons: {}, combine: "all" }] }] });
+  expect(saved!).toMatchObject({ rules: [{ condition: { items: [{ use: { outputs: [], parameters: { STAR: 0 } }, comparisons: {}, combine: "all" }] } }] });
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   expect(screen.getByText("板块排除(0) · 条件为真时通过")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
@@ -205,10 +208,10 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
   expect(screen.getByLabelText("DIF 下限")).toHaveValue("-2");
   expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "另一公式");
-  expect(saved).toMatchObject({ rules: [{ conditions: [{
+  expect(saved).toMatchObject({ rules: [{ condition: { items: [{
     use: { formula_id: "other", outputs: ["DIF"], parameters: { N: 12 } },
     comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },
-  }] }] });
+  }] } }] });
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
   expect(screen.queryByLabelText("DEA 阈值")).not.toBeInTheDocument();
 });
@@ -321,7 +324,7 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   expect(screen.queryByRole("option", { name: "MACD" })).not.toBeInTheDocument();
   expect(screen.getByRole("option", { name: "均线金叉" })).toBeInTheDocument();
   fireEvent.keyDown(combo, { key: "Enter" });
-  expect(saved!).toMatchObject({ rules: [{ conditions: [{ use: { formula_id: singleSignal.formula_id } }] }] });
+  expect(saved!).toMatchObject({ rules: [{ condition: { items: [{ use: { formula_id: singleSignal.formula_id } }] } }] });
   expect(combo).toHaveValue("均线金叉");
 
   // 再次点击弹出完整列表（未残留搜索词）并可手选其他公式；输入无匹配时提示且 Escape 还原显示
@@ -352,4 +355,104 @@ it("集合运算差集表单按显式端口展示被减数与减数，不提供�
   expect(screen.getByText("选股来源 · 候选输出 (A)")).toBeInTheDocument();
   expect(screen.getByText("减数")).toBeInTheDocument();
   expect(screen.getByText("选股来源 · 候选输出 (B)")).toBeInTheDocument();
+});
+
+it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于所属条件组", () => {
+  let saved: NodeConfig;
+  function Editor({ initial }: { initial: NodeConfig }) {
+    const [config, setConfig] = useState<NodeConfig>(initial);
+    saved = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  const start = routeCfg(
+    [
+      {
+        kind: "formula",
+        use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
+        comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },
+        combine: "all",
+      },
+    ],
+    "all",
+  );
+  render(<Editor initial={start} />);
+
+  // 顶层添加嵌套子组（默认与父组相反的 any），在子组内编辑多输出公式并保持输出组合为 all，独立于子组的 any
+  fireEvent.click(screen.getByRole("button", { name: "添加条件组" }));
+  const subGroup = screen.getByRole("region", { name: "条件组 2" });
+  expect(
+    within(within(subGroup).getByRole("radiogroup", { name: "条件组 2 组合" })).getByRole("radio", {
+      name: "任一满足（或）",
+    }),
+  ).toBeChecked();
+
+  // 在子组内展开第一条条件、选择 MACD 多输出（DIF + DEA）且保持输出组合为全部满足，再追加一条标量条件
+  fireEvent.click(within(subGroup).getByRole("button", { name: /条件 2\.1/ }));
+  selectRadixOption(within(subGroup).getByRole("combobox", { name: "公式" }), "MACD");
+  fireEvent.click(within(subGroup).getByLabelText("DEA"));
+  fireEvent.change(within(subGroup).getByLabelText("DEA 阈值"), { target: { value: "3" } });
+  fireEvent.click(within(subGroup).getByRole("button", { name: "添加条件" }));
+  fireEvent.click(
+    within(within(subGroup).getByRole("radiogroup", { name: "判断依据" })).getByRole("radio", { name: "排序名次" }),
+  );
+  fireEvent.change(within(subGroup).getByLabelText("排序名次 阈值"), { target: { value: "5" } });
+
+  // 验证嵌套结构与独立组合方式
+  expect(saved!).toMatchObject({
+    kind: "route",
+    rules: [
+      {
+        port_id: "rule-1",
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: [
+            { kind: "formula", use: { formula_id: "macd", outputs: ["DIF"] }, combine: "all" },
+            {
+              kind: "group",
+              combine: "any",
+              items: [
+                {
+                  kind: "formula",
+                  use: { formula_id: "macd", outputs: ["DIF", "DEA"] },
+                  comparisons: {
+                    DIF: { operator: "gt", threshold: 0, upper: null },
+                    DEA: { operator: "gt", threshold: 3, upper: null },
+                  },
+                  combine: "all",
+                },
+                { kind: "scalar", value: "rank", comparison: { operator: "gt", threshold: 5, upper: null } },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  // 模拟保存后重开：完整回显嵌套组、组合方式、独立多输出组合及阈值，且支持删除子组
+  const persisted = JSON.stringify(saved!);
+  cleanup();
+  render(<Editor initial={JSON.parse(persisted) as NodeConfig} />);
+  expect(
+    within(screen.getByRole("radiogroup", { name: "条件组合" })).getByRole("radio", { name: "全部满足（且）" }),
+  ).toBeChecked();
+  const reopenedGroup = screen.getByRole("region", { name: "条件组 2" });
+  expect(
+    within(within(reopenedGroup).getByRole("radiogroup", { name: "条件组 2 组合" })).getByRole("radio", {
+      name: "任一满足（或）",
+    }),
+  ).toBeChecked();
+  fireEvent.click(within(reopenedGroup).getByRole("button", { name: /条件 2\.1/ }));
+  expect(
+    within(within(reopenedGroup).getByRole("radiogroup", { name: "输出组合" })).getByRole("radio", {
+      name: "全部满足",
+    }),
+  ).toBeChecked();
+  expect(within(reopenedGroup).getByLabelText("DEA 阈值")).toHaveValue("3");
+
+  // 删除嵌套子组后仅剩顶层条件 1
+  fireEvent.click(within(reopenedGroup).getByRole("button", { name: "删除条件组" }));
+  expect(screen.queryByRole("region", { name: "条件组 2" })).not.toBeInTheDocument();
+  expect(saved!.kind === "route" && saved!.rules[0]!.condition.items).toHaveLength(1);
 });

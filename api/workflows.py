@@ -11,6 +11,7 @@ from api.http import Key
 from contracts.common import EntryImpact, Page
 from contracts.workflows import (
     BuyNode,
+    ConditionGroup,
     Entry,
     EntryOverview,
     Graph,
@@ -60,7 +61,7 @@ def node_types() -> tuple[NodeType, ...]:
         ("trigger", "触发入口", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
         ("source", "选股来源", (), SourceNode("source", "", "")),
         ("positions", "读取持仓", (), PositionsNode("positions", ())),
-        ("route", "条件分流", both, RouteNode("route", (RouteRule("rule-1", "满足", (), "all"),))),
+        ("route", "条件分流", both, RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),))),
         ("set", "集合运算", both, SetNode("set", "union")),
         ("sort", "排序", both, SortNode("sort", "single", ())),
         ("take", "截取", both, TakeNode("take", 5)),

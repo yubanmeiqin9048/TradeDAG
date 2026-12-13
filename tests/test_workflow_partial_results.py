@@ -14,6 +14,7 @@ from contracts.data import Quote, SourceResult, Stamp
 from contracts.formulas import Dependencies
 from contracts.workflows import (
     Comparison,
+    ConditionGroup,
     Edge,
     FormulaCondition,
     Graph,
@@ -321,12 +322,14 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
             RouteRule(
                 "rule-1",
                 "满足",
-                (
-                    FormulaCondition(
-                        snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"
+                ConditionGroup(
+                    "all",
+                    (
+                        FormulaCondition(
+                            snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"
+                        ),
                     ),
                 ),
-                "all",
             ),
         ),
     )

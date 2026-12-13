@@ -132,15 +132,18 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
                     {
                         "port_id": "rule-1",
                         "name": "满足",
-                        "combine": "all",
-                        "conditions": [
-                            {
-                                "kind": "formula",
-                                "use": use,
-                                "comparisons": {"值": {"operator": "ge", "threshold": 1}},
-                                "combine": "all",
-                            }
-                        ],
+                        "condition": {
+                            "kind": "group",
+                            "combine": "all",
+                            "items": [
+                                {
+                                    "kind": "formula",
+                                    "use": use,
+                                    "comparisons": {"值": {"operator": "ge", "threshold": 1}},
+                                    "combine": "all",
+                                }
+                            ],
+                        },
                     }
                 ],
             },
@@ -153,15 +156,18 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
                     {
                         "port_id": "rule-1",
                         "name": "满足",
-                        "combine": "all",
-                        "conditions": [
-                            {
-                                "kind": "formula",
-                                "use": use,
-                                "comparisons": {"值": {"operator": "gt", "threshold": 100}},
-                                "combine": "all",
-                            }
-                        ],
+                        "condition": {
+                            "kind": "group",
+                            "combine": "all",
+                            "items": [
+                                {
+                                    "kind": "formula",
+                                    "use": use,
+                                    "comparisons": {"值": {"operator": "gt", "threshold": 100}},
+                                    "combine": "all",
+                                }
+                            ],
+                        },
                     }
                 ],
             },

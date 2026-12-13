@@ -2,7 +2,8 @@
 P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关联不是 DAG 中的连线。
 """
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
@@ -154,6 +155,36 @@ class ScalarCondition:
 
 
 type Condition = Annotated[FormulaCondition | ScalarCondition, Field(discriminator="kind")]
+type ConditionNode = Annotated[FormulaCondition | ScalarCondition | "ConditionGroup", Field(discriminator="kind")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConditionGroup:
+    """
+    可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
+    """
+
+    combine: Annotated[Literal["all", "any"], Field(description="组内各项全部满足（且）或任一满足（或）")] = "all"
+    items: Annotated[
+        tuple[ConditionNode, ...],
+        Field(description="按配置顺序排列的条件项或子条件组，至少一项"),
+    ] = ()
+    kind: Literal["group"] = "group"
+
+
+def iter_conditions(group: ConditionGroup) -> Iterator[FormulaCondition | ScalarCondition]:
+    """
+    按配置深度优先顺序遍历条件组及其全部嵌套子组中的叶子条件。
+
+    :param group: 待遍历的条件组。
+    :return: 按配置顺序产出的公式条件或排序标量条件迭代器。
+    """
+    for item in group.items:
+        if isinstance(item, ConditionGroup):
+            yield from iter_conditions(item)
+        else:
+            yield item
 
 
 ROUTE_OTHER_PORT_ID = "other"
@@ -169,8 +200,7 @@ class RouteRule:
 
     port_id: Annotated[str, Field(description="本规则对应的稳定输出端口身份")]
     name: Annotated[str, Field(description="面向用户的规则展示名称，不承担端口身份")]
-    conditions: Annotated[tuple[Condition, ...], Field(description="本规则的条件列表，至少一条")]
-    combine: Annotated[Literal["all", "any"], Field(description="本规则内各条件全部或任一满足")] = "all"
+    condition: Annotated[ConditionGroup, Field(description="本规则的根条件组，支持嵌套全部或任一子条件组")]
     custom_name: Annotated[bool, Field(description="是否为手动自定义名称；为 True 时不随条件变更自动重写")] = False
 
 
@@ -549,10 +579,57 @@ class NodeResult:
     ] = ()
 
 
+type ConditionStatus = Literal["matched", "not_matched", "not_computable", "not_evaluated"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConditionEvaluation:
+    """
+    单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
+    """
+
+    kind: Annotated[Literal["group", "formula", "scalar"], Field(description="对应条件节点类型")]
+    status: Annotated[
+        ConditionStatus,
+        Field(
+            description="求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值）"
+        ),
+    ]
+    combine: Annotated[Literal["all", "any"] | None, Field(description="条件组或多输出公式的组合方式")] = None
+    items: Annotated[
+        tuple["ConditionEvaluation", ...],
+        Field(description="条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated"),
+    ] = ()
+    outputs: Annotated[
+        dict[str, ConditionStatus],
+        Field(description="多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated"),
+    ] = field(default_factory=dict)
+    problem: Annotated[
+        Problem | None,
+        Field(description="本项不可计算的原始原因；仅状态为 not_computable 时记录"),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class RuleEvaluation:
+    """
+    成员在条件分流单条规则上的判断快照，用于结果查询与路径追溯。
+    """
+
+    port_id: Annotated[str, Field(description="对应规则的稳定输出端口身份")]
+    status: Annotated[
+        ConditionStatus,
+        Field(description="本规则整体求值状态：matched/not_matched/not_computable/not_evaluated"),
+    ]
+    condition: Annotated[ConditionEvaluation, Field(description="本规则根条件组的完整求值树")]
+
+
 @dataclass(frozen=True)
 class Member:
     """
-    节点历史成员；保存来源、选定快照输出、条件结果和原名次，不重新抓行情。
+    节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
     """
 
     subject: Subject
@@ -561,7 +638,10 @@ class Member:
         dict[str, dict[str, float]],
         Field(description="按公式快照身份及输出名称保存数值，不按当前公式重算"),
     ]
-    conditions: tuple[bool, ...]
+    evaluations: Annotated[
+        tuple[RuleEvaluation, ...],
+        Field(description="条件分流各规则按优先级的三值求值记录；非条件分流节点为空"),
+    ]
     score: float | None
     rank: int | None
     sort_node_id: str | None

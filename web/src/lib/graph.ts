@@ -17,6 +17,11 @@ export type PortDescriptor = S["PortDescriptor"];
 export type FormulaUse = S["FormulaUse-Input"];
 export type Comparison = S["Comparison"];
 export type FormulaCondition = S["FormulaCondition-Input"];
+export type ConditionGroup = S["ConditionGroup-Input"];
+export type ConditionNode = S["ConditionNode-Input"];
+export type ConditionStatus = S["ConditionStatus"];
+export type ConditionEvaluation = S["ConditionEvaluation"];
+export type RuleEvaluation = S["RuleEvaluation"];
 export type RouteRule = S["RouteRule-Input"];
 export type InputSpec = S["InputSpec-Input"];
 export type TradeRule = S["TradeRule-Input"];
@@ -83,12 +88,22 @@ export function emptyCondition(): FormulaCondition {
   return { kind: "formula", use: emptyUse(), comparisons: {}, combine: "all" };
 }
 
+export function emptyConditionGroup(
+  combine: "all" | "any" = "all",
+  withItem = true,
+): ConditionGroup {
+  return {
+    kind: "group",
+    combine,
+    items: withItem ? [emptyCondition()] : [],
+  };
+}
+
 export function defaultRouteRule(portId = "rule-1", name = "满足"): RouteRule {
   return {
     port_id: portId,
     name,
-    conditions: [emptyCondition()],
-    combine: "all",
+    condition: emptyConditionGroup("all"),
     custom_name: false,
   };
 }
@@ -739,6 +754,52 @@ function formulaUseIssue(
   return null;
 }
 
+function validateConditionGroup(
+  group: ConditionGroup,
+  portId: string,
+  prev: Step,
+  at: (message: string, field: string, port_id?: string) => void,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+) {
+  if (!group.items.length) {
+    at("条件组至少需要一个条件或子条件组", "conditions", portId);
+    return;
+  }
+  for (const cond of group.items) {
+    if (cond.kind === "group") {
+      validateConditionGroup(cond, portId, prev, at, formulas);
+      continue;
+    }
+    if (cond.kind === "scalar") {
+      if ((cond.value === "score" && !prev.scored) || (cond.value === "rank" && !prev.ranked)) {
+        at("须有本路径可用的排序依据", "value", portId);
+      }
+    } else {
+      const useIssue = formulaUseIssue(cond.use, formulas, "route");
+      if (useIssue) at(useIssue, "use", portId);
+      const names = Object.keys(cond.comparisons);
+      if (names.length !== cond.use.outputs.length || names.some((name) => !cond.use.outputs.includes(name))) {
+        at("每个选定输出必须且只能配置一条比较规则", "comparisons", portId);
+      }
+      if (!useIssue && cond.use.outputs.length === 0 && cond.combine !== "all") {
+        at("仅筛选公式无需组合输出", "combine", portId);
+      }
+    }
+    const comparisons = cond.kind === "formula" ? Object.values(cond.comparisons) : [cond.comparison];
+    for (const comparison of comparisons) {
+      const upper = comparison.upper ?? null;
+      if (
+        !finite(comparison.threshold) ||
+        (comparison.operator === "between" &&
+          (upper === null || !finite(upper) || upper < comparison.threshold)) ||
+        (comparison.operator !== "between" && upper !== null)
+      ) {
+        at("阈值或闭区间无效", "comparisons", portId);
+      }
+    }
+  }
+}
+
 function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: ReadonlyMap<string, FormulaCatalogEntry>) {
   const c = n.config;
   const at = (message: string, field: string, port_id?: string) =>
@@ -761,36 +822,7 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
       } else {
         seenNames.add(cleanName);
       }
-      if (!rule.conditions.length) at("每条规则至少需要一个条件", "conditions", rule.port_id);
-      for (const cond of rule.conditions) {
-        if (cond.kind === "scalar") {
-          if ((cond.value === "score" && !prev.scored) || (cond.value === "rank" && !prev.ranked)) {
-            at("须有本路径可用的排序依据", "value", rule.port_id);
-          }
-        } else {
-          const useIssue = formulaUseIssue(cond.use, formulas, "route");
-          if (useIssue) at(useIssue, "use", rule.port_id);
-          const names = Object.keys(cond.comparisons);
-          if (names.length !== cond.use.outputs.length || names.some((name) => !cond.use.outputs.includes(name))) {
-            at("每个选定输出必须且只能配置一条比较规则", "comparisons", rule.port_id);
-          }
-          if (!useIssue && cond.use.outputs.length === 0 && cond.combine !== "all") {
-            at("仅筛选公式无需组合输出", "combine", rule.port_id);
-          }
-        }
-        const comparisons = cond.kind === "formula" ? Object.values(cond.comparisons) : [cond.comparison];
-        for (const comparison of comparisons) {
-          const upper = comparison.upper ?? null;
-          if (
-            !finite(comparison.threshold) ||
-            (comparison.operator === "between" &&
-              (upper === null || !finite(upper) || upper < comparison.threshold)) ||
-            (comparison.operator !== "between" && upper !== null)
-          ) {
-            at("阈值或闭区间无效", "comparisons", rule.port_id);
-          }
-        }
-      }
+      validateConditionGroup(rule.condition, rule.port_id, prev, at, formulas);
     }
   } else if (c.kind === "sort") {
     if (

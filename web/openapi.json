@@ -11374,39 +11374,176 @@
         "title": "Comparison",
         "description": "一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。"
       },
-      "Condition-Input": {
-        "oneOf": [
+      "ConditionEvaluation": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "group",
+              "formula",
+              "scalar"
+            ],
+            "title": "Kind",
+            "description": "对应条件节点类型"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConditionStatus",
+            "description": "求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值）"
+          },
+          "combine": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "any"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combine",
+            "description": "条件组或多输出公式的组合方式"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionEvaluation"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated",
+            "default": []
+          },
+          "outputs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ConditionStatus"
+            },
+            "type": "object",
+            "title": "Outputs",
+            "description": "多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本项不可计算的原始原因；仅状态为 not_computable 时记录"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "status"
+        ],
+        "title": "ConditionEvaluation",
+        "description": "单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。"
+      },
+      "ConditionGroup-Input": {
+        "properties": {
+          "combine": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Combine",
+            "description": "组内各项全部满足（且）或任一满足（或）",
+            "default": "all"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionNode-Input"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "按配置顺序排列的条件项或子条件组，至少一项",
+            "default": []
+          },
+          "kind": {
+            "type": "string",
+            "const": "group",
+            "title": "Kind",
+            "default": "group"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ConditionGroup",
+        "description": "可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。"
+      },
+      "ConditionGroup-Output": {
+        "properties": {
+          "combine": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Combine",
+            "description": "组内各项全部满足（且）或任一满足（或）",
+            "default": "all"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionNode-Output"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "按配置顺序排列的条件项或子条件组，至少一项",
+            "default": []
+          },
+          "kind": {
+            "type": "string",
+            "const": "group",
+            "title": "Kind",
+            "default": "group"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ConditionGroup",
+        "description": "可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。"
+      },
+      "ConditionNode-Input": {
+        "anyOf": [
           {
             "$ref": "#/components/schemas/FormulaCondition-Input"
           },
           {
             "$ref": "#/components/schemas/ScalarCondition"
+          },
+          {
+            "$ref": "#/components/schemas/ConditionGroup-Input"
           }
-        ],
-        "discriminator": {
-          "propertyName": "kind",
-          "mapping": {
-            "formula": "#/components/schemas/FormulaCondition-Input",
-            "scalar": "#/components/schemas/ScalarCondition"
-          }
-        }
+        ]
       },
-      "Condition-Output": {
-        "oneOf": [
+      "ConditionNode-Output": {
+        "anyOf": [
           {
             "$ref": "#/components/schemas/FormulaCondition-Output"
           },
           {
             "$ref": "#/components/schemas/ScalarCondition"
+          },
+          {
+            "$ref": "#/components/schemas/ConditionGroup-Output"
           }
-        ],
-        "discriminator": {
-          "propertyName": "kind",
-          "mapping": {
-            "formula": "#/components/schemas/FormulaCondition-Output",
-            "scalar": "#/components/schemas/ScalarCondition"
-          }
-        }
+        ]
+      },
+      "ConditionStatus": {
+        "type": "string",
+        "enum": [
+          "matched",
+          "not_matched",
+          "not_computable",
+          "not_evaluated"
+        ]
       },
       "DailySchedule": {
         "properties": {
@@ -12505,12 +12642,13 @@
             "title": "Outputs",
             "description": "按公式快照身份及输出名称保存数值，不按当前公式重算"
           },
-          "conditions": {
+          "evaluations": {
             "items": {
-              "type": "boolean"
+              "$ref": "#/components/schemas/RuleEvaluation"
             },
             "type": "array",
-            "title": "Conditions"
+            "title": "Evaluations",
+            "description": "条件分流各规则按优先级的三值求值记录；非条件分流节点为空"
           },
           "score": {
             "anyOf": [
@@ -12585,14 +12723,14 @@
           "subject",
           "source_ids",
           "outputs",
-          "conditions",
+          "evaluations",
           "score",
           "rank",
           "sort_node_id",
           "shares"
         ],
         "title": "Member",
-        "description": "节点历史成员；保存来源、选定快照输出、条件结果和原名次，不重新抓行情。"
+        "description": "节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。"
       },
       "MultipleCapabilitySelection": {
         "properties": {
@@ -15877,23 +16015,9 @@
             "title": "Name",
             "description": "面向用户的规则展示名称，不承担端口身份"
           },
-          "conditions": {
-            "items": {
-              "$ref": "#/components/schemas/Condition-Input"
-            },
-            "type": "array",
-            "title": "Conditions",
-            "description": "本规则的条件列表，至少一条"
-          },
-          "combine": {
-            "type": "string",
-            "enum": [
-              "all",
-              "any"
-            ],
-            "title": "Combine",
-            "description": "本规则内各条件全部或任一满足",
-            "default": "all"
+          "condition": {
+            "$ref": "#/components/schemas/ConditionGroup-Input",
+            "description": "本规则的根条件组，支持嵌套全部或任一子条件组"
           },
           "custom_name": {
             "type": "boolean",
@@ -15907,7 +16031,7 @@
         "required": [
           "port_id",
           "name",
-          "conditions"
+          "condition"
         ],
         "title": "RouteRule",
         "description": "条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。"
@@ -15924,23 +16048,9 @@
             "title": "Name",
             "description": "面向用户的规则展示名称，不承担端口身份"
           },
-          "conditions": {
-            "items": {
-              "$ref": "#/components/schemas/Condition-Output"
-            },
-            "type": "array",
-            "title": "Conditions",
-            "description": "本规则的条件列表，至少一条"
-          },
-          "combine": {
-            "type": "string",
-            "enum": [
-              "all",
-              "any"
-            ],
-            "title": "Combine",
-            "description": "本规则内各条件全部或任一满足",
-            "default": "all"
+          "condition": {
+            "$ref": "#/components/schemas/ConditionGroup-Output",
+            "description": "本规则的根条件组，支持嵌套全部或任一子条件组"
           },
           "custom_name": {
             "type": "boolean",
@@ -15954,10 +16064,36 @@
         "required": [
           "port_id",
           "name",
-          "conditions"
+          "condition"
         ],
         "title": "RouteRule",
         "description": "条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。"
+      },
+      "RuleEvaluation": {
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "title": "Port Id",
+            "description": "对应规则的稳定输出端口身份"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConditionStatus",
+            "description": "本规则整体求值状态：matched/not_matched/not_computable/not_evaluated"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/ConditionEvaluation",
+            "description": "本规则根条件组的完整求值树"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "port_id",
+          "status",
+          "condition"
+        ],
+        "title": "RuleEvaluation",
+        "description": "成员在条件分流单条规则上的判断快照，用于结果查询与路径追溯。"
       },
       "Run": {
         "properties": {
