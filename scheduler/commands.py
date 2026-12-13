@@ -17,6 +17,7 @@ from contracts.workflows import (
     Entry,
     EntryOverview,
     Graph,
+    GraphWarning,
     Member,
     NodeResult,
     PortResult,
@@ -28,7 +29,7 @@ from contracts.workflows import (
     TriggerNode,
     Workflow,
 )
-from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
+from scheduler.graph import Step, analyze, diagnose_graph, revision_impact, unit_ids, uses
 from scheduler.schedules import next_slot
 from scheduler.store import dump, identity
 from storage.workflows import WorkflowStore
@@ -135,14 +136,19 @@ class WorkflowCommands:
                 if (plugin_id, strategy) not in catalog:
                     raise Rejected(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))
 
-    def validate(self, wid: str, graph: Graph) -> None:
+    def validate(self, wid: str, graph: Graph) -> tuple[GraphWarning, ...]:
         """
-        仅验证草稿，不改变当前修订。
+        仅验证草稿，不改变当前修订；校验通过后返回非阻断的规则诊断警告。
+
+        :param wid: 工作流标识。
+        :param graph: 待校验的完整工作流草稿。
+        :return: 非阻断诊断警告元组（不阻止保存）。
         """
         self._validate_sources(wid, graph)
         with self.uow.read() as tx:
             self._require_workflow(tx, wid)
             self._validate(tx, wid, graph)
+        return diagnose_graph(graph)
 
     def _new(self, tx: WriteTx, name: str, graph: Graph) -> Workflow:
         w = Workflow(identity(), _named(name), identity(), True, False, False)
