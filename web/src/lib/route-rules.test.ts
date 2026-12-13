@@ -118,7 +118,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     );
     expect(sameAsCustom[0]!.name).toBe("持仓收益率(10) · 收益率 ≥ 30 (2)");
 
-    // 自定义名称（custom_name=true）修改条件后绝不被覆盖
+    // 自定义名称（custom_name=true）修改条件后不被覆盖
     const edited1 = {
       ...cfg.rules[1]!,
       condition: {

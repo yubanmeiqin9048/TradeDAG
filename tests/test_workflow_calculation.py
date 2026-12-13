@@ -1012,7 +1012,7 @@ def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_s
 
 def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluated(workflow_setup):
     """
-    验证短路求值按配置顺序延迟采集：FALSE AND 昂贵公式 / TRUE OR 昂贵公式 绝不为已短路成员请求后项行情或事实数据，
+    验证短路求值按配置顺序延迟采集：FALSE AND 昂贵公式 / TRUE OR 昂贵公式 不为已短路成员请求后项行情或事实数据，
     并在成员求值记录中明确标为 not_evaluated。
     """
     from contracts.data import Bar
@@ -1133,7 +1133,7 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
     assert [it.status for it in m_short.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
     assert len(m_short.outputs) == 1  # 仅含 cheap 的输出，不含 expensive
 
-    # 2) 部分短路场景：s_short 短路，s_need 进入 expensive；expensive 仅请求 s_need 的数据，绝不请求 s_short
+    # 2) 部分短路场景：s_short 短路，s_need 进入 expensive；expensive 仅请求 s_need 的数据，不请求 s_short
     sources.candidates.return_value = SourceResult(
         "niulai", "s", now.date(), "ready", (s_short, s_need), now, snapshot_id="snap-mixed"
     )
@@ -1271,7 +1271,7 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
     run = svc.trigger(wid, "entry", rev, "high-priority-unknown")
     assert _finished(svc, run.run_id).status == "partial"
 
-    # rule-2 的行情请求绝不包含已在 rule-1 未知停止的 s_unknown
+    # rule-2 的行情请求不包含已在 rule-1 未知停止的 s_unknown
     assert [call.args[0] for call in market.quote_many.call_args_list] == [(s_rule2, s_other)]
 
     assert svc.port_members(run.run_id, "route", "rule-1").items == ()
@@ -1301,7 +1301,7 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
 
 def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow_setup):
     """
-    验证多输出公式内部同样按输出顺序短路延迟拉取：甲明确为假且组合为 all 时，乙所需的历史与实时行情绝不被请求。
+    验证多输出公式内部同样按输出顺序短路延迟拉取：甲明确为假且组合为 all 时，乙所需的历史与实时行情不被请求。
     """
     from factors import FormulaService
 
@@ -1931,7 +1931,7 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
 def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_setup):
     """
     验证条件分流节点持久化准确的 input_total（含空输入与嵌套分流排除上游未知随带成员）、
-    每成员的 matched_port_id 与 stop_reason，且首个命中或不可计算后的后续规则绝不记录虚构实测值。
+    每成员的 matched_port_id 与 stop_reason，且首个命中或不可计算后的后续规则不记录虚构实测值。
     """
     from contracts.data import Bar
     from factors import FormulaService
@@ -2431,7 +2431,7 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
     e_high = Edge("e_h", "route", "r_high", "union", "in", "data")
     e_low = Edge("e_l", "route", "r_low", "union", "in", "data")
 
-    # 1. 交换连线次序、交换分流规则优先级，均按默认键输出，绝不把高优先级规则或首条连线暗定为买入顺序
+    # 1. 交换连线次序、交换分流规则优先级，均按默认键输出，不把高优先级规则或首条连线暗定为买入顺序
     assert run_variant((high_rule, low_rule), (e_high, e_low), resort=False) == ["000001", "000005"]
     assert run_variant((high_rule, low_rule), (e_low, e_high), resort=False) == ["000001", "000005"]
     assert run_variant((low_rule, high_rule), (e_low, e_high), resort=False) == ["000001", "000005"]
@@ -2804,7 +2804,7 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
     assert "q-1-600000" in r1_stamps and "q-1-600000" in r2_stamps and "q-1-600000" in sort_stamps
     assert "f-1-600000" in r1_stamps and "f-1-600000" in r2_stamps and "f-1-600000" in sort_stamps
 
-    # 第二轮：绝不跨轮复用（历史、报价、事实、持仓上下文、公式求值均重新执行）
+    # 第二轮：不跨轮复用（历史、报价、事实、持仓上下文、公式求值均重新执行）
     run2 = svc.trigger(wid, "entry", rev, "reuse-run-2")
     assert _finished(svc, run2.run_id).status == "succeeded"
     assert len(history_calls) == 2
@@ -2908,7 +2908,7 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         (5.0, 20, s1),
     ]
 
-    # 额外直接验证：不同数据依据（不同 history input_id）即使传入同一缓存也绝不串用
+    # 额外直接验证：不同数据依据（不同 history input_id）即使传入同一缓存也不串用
     snap = FormulaSnapshot(
         "snap-1", "run-x", Definition("ma", "均线", "ma:1;", (), (Output("ma", "number"),)), use_n5_w10
     )

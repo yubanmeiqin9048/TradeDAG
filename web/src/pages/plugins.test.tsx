@@ -919,7 +919,7 @@ it("零字段插件磁盘配置损坏（invalid_config）时展示修复提示�
   expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
 });
 
-it("在插件页内一站式完成终端会话连接核验与插件详情就地能力启用，无需跳往其他页面", async () => {
+it("在插件页验证终端连接并启用插件能力，无需切换页面", async () => {
   let terminalCap: CapabilitySummaryView = {
     capability_id: "terminal",
     name: "终端接入",

@@ -205,7 +205,7 @@ class PluginAdmin:
 
     def config_view(self, plugin_id: str) -> PluginConfigView:
         """
-        读取单个插件的配置字段、非敏感当前值与敏感项配置状态；绝不回显密文。
+        读取插件的配置字段和非敏感字段的当前值。敏感字段只显示是否已设置，不返回密文。
 
         :param plugin_id: 插件唯一标识。
         :return: 插件配置视图。

@@ -302,7 +302,7 @@ class WorkbenchTerminal:
 
             proof = self._session().send(self._request(plan, day), self._call(end, order_id, permit_send=permit))
             return self._send_evidence(order_id, day, proof)
-        except Exception:  # noqa: BLE001 — 插件异常不能证明未发送。
+        except Exception:  # noqa: BLE001  插件异常不能证明未发送。
             return self._e(order_id, day, None, "unknown", "未确认终端发送结果")
 
     def query(self, order: Order, deadline: datetime) -> OrderEvidence:

@@ -373,7 +373,7 @@ def test_multi_port_public_failure_after_partial_calculation_publishes_zero_cons
         assert port_res.status == expected_status and port_res.total == 0
         assert svc.port_members(run.run_id, "router", port_id).items == ()
 
-    # 所有下游全部受阻，绝不把失败当成空集继续计算。
+    # 所有下游全部受阻，不把失败当成空集继续计算。
     for downstream_id in ("high_a", "high_b", "low_consumer", "merged"):
         assert results[downstream_id].status == "blocked"
         assert svc.port_members(run.run_id, downstream_id, "out").items == ()

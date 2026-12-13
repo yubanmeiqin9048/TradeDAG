@@ -4065,7 +4065,7 @@ export interface components {
         };
         /**
          * PluginConfigView
-         * @description 单个插件的共享配置视图；敏感字段仅暴露是否已设置，绝不回显密文。
+         * @description 同一插件的各项能力共用这份配置。敏感字段只显示是否已设置，不返回密文。
          */
         PluginConfigView: {
             /**
@@ -4092,7 +4092,7 @@ export interface components {
             };
             /**
              * Secrets
-             * @description 各 secret 字段是否已设置的布尔状态；绝不回显密文
+             * @description 各 secret 字段是否已设置，不含密文
              */
             secrets: {
                 [key: string]: boolean;
@@ -4198,7 +4198,7 @@ export interface components {
             direction: components["schemas"]["PortDirection"];
             /**
              * Edge Kind
-             * @description 端口承载启动连线或数据连线
+             * @description 端口连接类型，分为启动连线和数据连线
              * @enum {string}
              */
             edge_kind: "start" | "data";
@@ -4209,7 +4209,7 @@ export interface components {
             label: string;
             /**
              * Data Types
-             * @description 端口允许承载的集合类型；启动端口为空
+             * @description 端口允许的集合类型，启动端口为空
              * @default []
              */
             data_types: components["schemas"]["PortDataType"][];
@@ -4939,7 +4939,7 @@ export interface components {
         };
         /**
          * ServiceStatus
-         * @description 各能力或内置服务分别展示最近证据，区分插件启动状态与外部读取状态，不以系统总门禁代替。
+         * @description 分别显示各项能力和内置服务的最新证据。插件启动状态和外部读取状态分开显示。
          */
         ServiceStatus: {
             /**

@@ -228,7 +228,7 @@ export function OrderDetail({
 
         {order.send_state === "possibly_sent" && (
           <Banner tone="warn" variant="strip" className="border-t border-b-0">
-            原单可能已发送、结果未知：系统绝不会重发。请按原身份查询终端，或依据券商凭证补录证据。
+            原单可能已发送，结果未知。系统不会重发。请按原身份查询终端，或依据券商凭证补录证据。
           </Banner>
         )}
         {order.send_state !== "possibly_sent" && order.reconciliation === "needs_evidence" && (

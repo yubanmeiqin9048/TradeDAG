@@ -1,5 +1,5 @@
 /**
- * 表单标签（基于 Radix Label）：防止双击误选文本并与复选框、开关等 Radix 控件无缝关联。
+ * 表单标签（基于 Radix Label）：防止双击误选文本并与复选框、开关等 Radix 控件关联。
  */
 import { Label as LabelPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";

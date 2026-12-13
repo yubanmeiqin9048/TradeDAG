@@ -729,7 +729,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
   fireEvent.pointerUp(unconnRow, { button: 0, clientX: 280, clientY: 200 });
   expect(onSelect).toHaveBeenLastCalledWith({ node: "rt", portId: "r_unconn" });
 
-  // 3) 空输入节点显示输入 0，绝不出现 NaN% 或 Infinity%
+  // 3) 空输入节点显示输入 0，不出现 NaN% 或 Infinity%
   const emptyCard = container.querySelector("[data-canvas-node='rt_empty']") as HTMLElement;
   expect(emptyCard.textContent).toContain("输入 0");
   expect(emptyCard.textContent).not.toContain("NaN");

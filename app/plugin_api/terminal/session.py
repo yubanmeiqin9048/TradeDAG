@@ -54,13 +54,13 @@ class ManagedSession:
                 try:
                     if isinstance(exc, AccountIdentityError) and call.identity_failed is not None:
                         call.identity_failed()
-                except (Exception, SystemExit) as failure:  # noqa: BLE001 — 将核验失败的保存错误交回宿主。
+                except (Exception, SystemExit) as failure:  # noqa: BLE001  将核验失败的保存错误交回宿主。
                     result.set_exception(
                         RuntimeError("终端核验失败记录异常退出") if isinstance(failure, SystemExit) else failure
                     )
                 else:
                     result.set_exception(TimeoutError("跨过发送点后不能证明未发") if ctx.dispatched else exc)
-            except (Exception, SystemExit) as exc:  # noqa: BLE001 — 驱动异常或 SystemExit 须交回调用者，不能丢失发送点认知或令等待方挂死。
+            except (Exception, SystemExit) as exc:  # noqa: BLE001  驱动异常或 SystemExit 须交回调用者，不能丢失发送点认知或令等待方挂死。
                 result.set_exception(RuntimeError("终端驱动异常退出") if isinstance(exc, SystemExit) else exc)
             finally:
                 if not result.done():
@@ -121,7 +121,7 @@ class ManagedSession:
             return SendEvidence(SendStatus.NOT_SENT, reference, "终端原账户或日期核验失败，未发送")
         except BeforeSendError:
             return SendEvidence(SendStatus.NOT_SENT, reference, "在发送点之前停止，未发送")
-        except Exception:  # noqa: BLE001 — 未知动作只能查询核对，不能回显驱动异常或补发。
+        except Exception:  # noqa: BLE001  未知动作只能查询核对，不能回显驱动异常或补发。
             return SendEvidence(SendStatus.UNKNOWN, reference, "未确认终端动作结果")
 
     def send(self, request: OrderRequest, call: TerminalCall) -> SendEvidence:

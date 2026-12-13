@@ -232,7 +232,7 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         take2_members = s.call("GET", f"runs/{run_a['run_id']}/nodes/take_2/ports/out/members")["items"]
         assert len(merged_members) == len(take1_members) == 2 and len(take2_members) == 1
 
-        # 入口乙旧轮次仅包含入口乙节点，绝不串用入口甲的节点或出口结果。
+        # 入口乙旧轮次仅包含入口乙节点，不串用入口甲的节点或出口结果。
         run_b_results = {item["node_id"]: item for item in s.call("GET", f"runs/{run_b['run_id']}/results")["items"]}
         assert set(run_b_results) == {"src_b", "take_b"}
         assert s.http.get(f"runs/{run_b['run_id']}/nodes/flt_hit/ports/rule-1").status_code == 404

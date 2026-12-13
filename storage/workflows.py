@@ -872,7 +872,7 @@ class WorkflowStore:
 
     def list_run_results(self, tx: ReadTx, run_id: str) -> tuple[NodeResult, ...]:
         """
-        读取指定轮次的全部节点结果及输出端口结果，用于轮次结束时统一收口等待与运行中节点。
+        读取指定轮次的所有节点和输出端口结果，供轮次结束时处理仍在等待或运行的节点。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param run_id: 轮次标识。

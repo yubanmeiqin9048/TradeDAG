@@ -471,7 +471,7 @@ export function OtherDetail({
         </div>
         <p className="mt-0.5 text-2xs text-faint">
           {isUnknown
-            ? "原单可能已发送，只按原身份向终端查询回执，绝不重发"
+            ? "原单可能已发送。系统只按原单身份查询终端回执，不会重发"
             : "已有成交但缺少成交明细，需在执行与核对页补录证据后入账"}
         </p>
       </div>

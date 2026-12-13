@@ -52,7 +52,7 @@ interface PollControl<T> {
   wake: () => Promise<boolean>;
   /** 推进请求纪元并解除旧在途请求的排队阻挡。 */
   invalidate: () => void;
-  /** 推进请求纪元并写入最新权威状态。 */
+  /** 更新请求代次并写入最新状态。 */
   commit: (next: T | ((prev: T | undefined) => T | undefined)) => void;
   /** SSE 变为可用：上次失败则立即补读，否则取消已排期的兜底定时器。 */
   onConnected: () => void;

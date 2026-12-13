@@ -198,7 +198,7 @@ def open_workbench(
                         state, reason = "limited", "数据库暂时被锁，下周期读取最新状态"
                     else:
                         state, reason = "failed", "数据库异常，后台任务已停止，请检查现场"
-                except Exception:  # noqa: BLE001 — 后台边界公开故障并停止，不重试不明异常或回显账户信息。
+                except Exception:  # noqa: BLE001  后台边界公开故障并停止，不重试不明异常或回显账户信息。
                     state, reason = "failed", "后台任务异常停止，请检查现场"
                 next_status = ServiceStatus(
                     service=name,

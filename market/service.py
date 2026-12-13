@@ -108,7 +108,7 @@ class MarketService(XshgCalendar):
             except Rejected as exc:
                 self._record_observation(False)
                 done.set_exception(exc)
-            except (Exception, SystemExit):  # noqa: BLE001 — 隔离读取实现异常与 SystemExit，避免泄漏细节或令等待方挂死。
+            except (Exception, SystemExit):  # noqa: BLE001  隔离读取实现异常与 SystemExit，避免泄漏细节或令等待方挂死。
                 self._record_observation(False)
                 done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
             else:

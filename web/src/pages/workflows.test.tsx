@@ -2314,7 +2314,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   expect(tracePanel.getByText(/命中规则后停止/)).toBeInTheDocument();
   expect(tracePanel.getByText(/25 vs 20/)).toBeInTheDocument();
   expect(tracePanel.getByText("均线历史不足")).toBeInTheDocument();
-  // 后项规则标记为未求值，绝不展示虚构的 99 比较实测值
+  // 后项规则标记为未求值，不展示虚构的 99 比较实测值
   const secondRuleCard = tracePanel.getByTestId("trace-rule-r_zero");
   expect(secondRuleCard.textContent).toContain("未求值");
   expect(secondRuleCard.textContent).not.toContain("实测");
@@ -2568,7 +2568,7 @@ it("修改公式名称、规则名与优先级后回看旧轮次，画布与成�
 
   const { container } = render(<WorkflowsPage workflowId="wf-1" runId="run-old" />);
 
-  // 画布呈现原修订规则名、原优先级顺序及原冻结公式名称，绝不显示新修订或新修改公式名称
+  // 画布呈现原修订规则名、原优先级顺序及原冻结公式名称，不显示新修订或新修改公式名称
   const rtCard = await waitFor(() => {
     const el = container.querySelector("[data-canvas-node='rt']") as HTMLElement | null;
     expect(el?.textContent).toContain("原冻结公式");

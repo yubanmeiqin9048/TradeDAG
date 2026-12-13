@@ -78,7 +78,7 @@ export function newCommandKey(): string {
 type Method = "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
- * 发送不带命令身份的写请求；后端直接写入或按资源身份天然幂等。
+ * 发送不带命令身份的写请求；后端直接写入或按资源标识去重。
  * 网络中断时抛出 read_failed，调用方按需核对或重试。
  */
 export function write<T>(method: Method, path: string, body?: unknown): Promise<T> {

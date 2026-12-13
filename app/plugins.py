@@ -281,7 +281,7 @@ def _extract_dependencies_from_ast(tree: ast.Module, class_name: str) -> tuple[s
 def _parse_ast(path: Path) -> ast.Module | None:
     try:
         return ast.parse(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 — 静态解析失败时静默回退，绝不泄露源码细节。
+    except Exception:  # noqa: BLE001  静态解析失败时静默回退，绝不泄露源码细节。
         return None
 
 
@@ -408,7 +408,7 @@ class PluginManager:
                     continue
                 try:
                     plugin_cls = load_plugin_class(path)
-                except (Exception, SystemExit):  # noqa: BLE001 — 导入、导出异常或 sys.exit 可能含凭据细节，仅返回脱敏原因。
+                except (Exception, SystemExit):  # noqa: BLE001  导入、导出异常或 sys.exit 可能含凭据细节，仅返回脱敏原因。
                     self._records[path.name] = PluginRecord(
                         plugin_id=path.name,
                         name=path.name,
@@ -460,7 +460,7 @@ class PluginManager:
             return
         try:
             fields = validate_config_fields(plugin_cls.config_fields())
-        except (Exception, SystemExit):  # noqa: BLE001 — 字段声明错误或 sys.exit 隔离到该插件，不回显原始异常。
+        except (Exception, SystemExit):  # noqa: BLE001  字段声明错误或 sys.exit 隔离到该插件，不回显原始异常。
             self._records[identity] = PluginRecord(
                 plugin_id=identity,
                 name=plugin_cls.name,
@@ -635,7 +635,7 @@ class PluginManager:
         self._active_configs[plugin_id] = copy.deepcopy(saved)
         try:
             normalized = normalize_config(plugin_cls, saved)
-        except (Exception, SystemExit):  # noqa: BLE001 — 启动复核配置失败不得回显配置值或密钥。
+        except (Exception, SystemExit):  # noqa: BLE001  启动复核配置失败不得回显配置值或密钥。
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
@@ -655,7 +655,7 @@ class PluginManager:
 
         try:
             instance = plugin_cls(dict(normalized), PluginContext(clock=self.clock))
-        except (Exception, SystemExit):  # noqa: BLE001 — 插件构造异常隔离为启动失败且不泄露细节。
+        except (Exception, SystemExit):  # noqa: BLE001  插件构造异常隔离为启动失败且不泄露细节。
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
@@ -673,7 +673,7 @@ class PluginManager:
 
         try:
             instance.start()
-        except (Exception, SystemExit):  # noqa: BLE001 — start() 失败须清理已构造实例并隔离异常。
+        except (Exception, SystemExit):  # noqa: BLE001  start() 失败须清理已构造实例并隔离异常。
             closed_ok = self._close_instance(plugin_id, instance)
             cap_reason = "插件启动失败" if closed_ok else "插件启动失败且清理关闭失败"
             for cap_id in eligible:
@@ -702,7 +702,7 @@ class PluginManager:
             assert spec is not None
             try:
                 cap_obj = instance.capability(cap_id)
-            except (Exception, SystemExit):  # noqa: BLE001 — 获取能力对象失败须排空并关闭插件实例。
+            except (Exception, SystemExit):  # noqa: BLE001  获取能力对象失败须排空并关闭插件实例。
                 fatal = True
                 break
             if cap_obj is None or not isinstance(cap_obj, spec.interface):
@@ -715,7 +715,7 @@ class PluginManager:
                 continue
             try:
                 wrapped = spec.wrap(plugin_id, cap_obj, self.clock)
-            except (Exception, SystemExit):  # noqa: BLE001 — 包装初始化失败按启动失败处理并清理实例。
+            except (Exception, SystemExit):  # noqa: BLE001  包装初始化失败按启动失败处理并清理实例。
                 fatal = True
                 break
             created.append((cap_id, wrapped))
@@ -782,7 +782,7 @@ class PluginManager:
         self._drained_wrappers.add(token)
         try:
             wrapper.drain()
-        except Exception:  # noqa: BLE001 — 单个包装排空异常不得阻断其余包装排空或插件关闭。
+        except Exception:  # noqa: BLE001  单个包装排空异常不得阻断其余包装排空或插件关闭。
             return
 
     def _close_instance(self, plugin_id: str, instance: Plugin) -> bool:
@@ -791,7 +791,7 @@ class PluginManager:
         self._closed_ids.add(plugin_id)
         try:
             instance.close()
-        except (Exception, SystemExit):  # noqa: BLE001 — 关闭失败的实例必须继续由管理器持有。
+        except (Exception, SystemExit):  # noqa: BLE001  关闭失败的实例必须继续由管理器持有。
             self._held_close_failed[plugin_id] = instance
             return False
         return True
@@ -933,7 +933,7 @@ class PluginManager:
 
     def plugin_config_view(self, plugin_id: str) -> tuple[dict[str, ConfigValue], dict[str, bool]]:
         """
-        返回插件已保存配置的公开字段值及敏感字段是否已设置状态，绝不回显敏感项值。
+        返回已保存的公开字段值。敏感字段只返回是否已设置。
 
         :param plugin_id: 插件标识。
         :return: `(非敏感字段值字典, 敏感字段键到是否已设置的字典)`。

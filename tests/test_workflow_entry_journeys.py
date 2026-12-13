@@ -1206,7 +1206,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
     """
     离线宿主端到端验证 #251：
     1. 同一分流不同出口接入同一并集与同一差集（minuend/subtrahend）、出口扇出、嵌套分流与空集汇合可保存、重开并无阻塞完成；
-    2. 混合并集保留独立正常路径且运行时拦截纯常量受限成员；差集减数未知成员绝不被误选生成买入计划；
+    2. 混合并集保留独立正常路径且运行时拦截纯常量受限成员；差集减数未知成员不被误选生成买入计划；
     3. 交易批次继续负责跨路径同目标合并、同轮买卖方向冲突裁决与交易单元资源规划。
     """
     from contracts.common import Rejected
@@ -1399,7 +1399,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                 # 同一 r1 的两个出口连到同一并集与同一差集（minuend/subtrahend）
                 node("u_same", {"kind": "set", "operation": "union"}),
                 node("d_same", {"kind": "set", "operation": "difference"}),
-                # 差集反例：src_main \ r1.rule-a，600003 在减数中未知，绝不得被误选买入
+                # 差集反例：src_main \ r1.rule-a，600003 在减数中未知，不得被误选买入
                 node("d_sub_unknown", {"kind": "set", "operation": "difference"}),
                 # 混合并集（含空集 + 正常路径 + 纯常量受限路径）
                 node("u_mixed", {"kind": "set", "operation": "union"}),

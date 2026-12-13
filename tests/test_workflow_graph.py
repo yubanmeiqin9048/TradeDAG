@@ -1334,7 +1334,7 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
 def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_outputs_or_complex_formulas():
     """
     验证静态诊断防误报底线：同公式但参数、输入周期或输出不同，或因子间比较、宽松条件附加额外且项、
-    以及严格不等号在前时，绝不误报遮蔽或区间矛盾。
+    以及严格不等号在前时，不误报遮蔽或区间矛盾。
     """
     ma5 = FormulaUse("ma", ("MA",), {"period": 5.0}, InputSpec("day", "none", False, 30))
     ma20 = FormulaUse("ma", ("MA",), {"period": 20.0}, InputSpec("day", "none", False, 30))

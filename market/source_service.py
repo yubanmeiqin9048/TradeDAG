@@ -98,7 +98,7 @@ class SourcePublicationService:
                     raise ValueError("插件策略标识或名称格式无效。")
                 strategies.append(Strategy(self.plugin_id, strategy_id, name))
             return tuple(strategies)
-        except (Exception, SystemExit):  # noqa: BLE001 — 读取插件目录的边界隔离任意插件异常及退出信号并隐藏原始错误。
+        except (Exception, SystemExit):  # noqa: BLE001  读取插件目录的边界隔离任意插件异常及退出信号并隐藏原始错误。
             raise Rejected(Problem("read_failed", "读取插件策略目录失败")) from None
 
     def strategy_groups(self) -> tuple[StrategyGroup, ...]:
@@ -258,7 +258,7 @@ class SourcePublicationService:
                     self._observation = (now, health)
                 self._active = None
                 future.set_result((state, source_end))
-        except (Exception, SystemExit):  # noqa: BLE001 — 后台边界隔离存储、读取异常与 SystemExit，脱敏唤醒全部等待方。
+        except (Exception, SystemExit):  # noqa: BLE001  后台边界隔离存储、读取异常与 SystemExit，脱敏唤醒全部等待方。
             with self._lock:
                 self._observation = (self.clock.now(), False)
                 self._active = None

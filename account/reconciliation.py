@@ -671,7 +671,7 @@ class AccountCollection:
         self._reset_round()
         try:
             return self._collect(full=full, deadline=deadline, generation=generation)
-        except Exception as exc:  # noqa: BLE001 — 采集失败留水位，公开脱敏原因并等待下一轮。
+        except Exception as exc:  # noqa: BLE001  采集失败留水位，公开脱敏原因并等待下一轮。
             reason = exc.problem.message if isinstance(exc, Rejected) else "账户活动采集失败或历史能力不可用，等待核对"
             tracking_read_failed = (
                 full is None

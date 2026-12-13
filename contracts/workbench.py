@@ -79,7 +79,7 @@ class Unassigned(Form):
 
 class ServiceStatus(Form):
     """
-    各能力或内置服务分别展示最近证据，区分插件启动状态与外部读取状态，不以系统总门禁代替。
+    分别显示各项能力和内置服务的最新证据。插件启动状态和外部读取状态分开显示。
     """
 
     service: Literal["sources", "market", "terminal", "calendar", "scheduler", "reconciliation"] = Field(
@@ -185,7 +185,7 @@ class PluginConfigFieldView(Form):
 
 class PluginConfigView(Form):
     """
-    单个插件的共享配置视图；敏感字段仅暴露是否已设置，绝不回显密文。
+    同一插件的各项能力共用这份配置。敏感字段只显示是否已设置，不返回密文。
     """
 
     plugin_id: str = Field(description="插件唯一标识")
@@ -194,7 +194,7 @@ class PluginConfigView(Form):
     values: dict[str, StrictStr | StrictInt | StrictBool] = Field(
         description="已保存的非敏感字段当前值，已补全声明的默认值；不含 secret 字段"
     )
-    secrets: dict[str, bool] = Field(description="各 secret 字段是否已设置的布尔状态；绝不回显密文")
+    secrets: dict[str, bool] = Field(description="各 secret 字段是否已设置，不含密文")
     restart_required: bool = Field(description="该插件配置或选用状态相对启动时是否已变更，需要重启后生效")
 
 

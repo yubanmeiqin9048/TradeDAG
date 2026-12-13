@@ -74,7 +74,7 @@ export function BackupsPanel() {
             {poll.data && <CountBadge value={poll.data.total} />}
           </>
         }
-        hint="恢复只写入指定的未用空目录，绝不覆盖当前正在运行的工作台数据"
+        hint="恢复时只写入指定的空目录，不覆盖当前工作台数据"
         aside={
           <div className="flex items-center gap-1.5">
             <RefreshButton
@@ -307,7 +307,7 @@ function RestoreBackupDialog({
         <DialogHeader>
           <DialogTitle>隔离恢复备份</DialogTitle>
           <DialogDescription>
-            备份内容将恢复到指定的空目录，绝不覆盖或改动当前正在运行的工作台数据。
+            工作台将备份写入指定的空目录，当前工作台数据保持不变。
           </DialogDescription>
         </DialogHeader>
 

@@ -494,7 +494,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         observed.clear()
         checked_tx_read_only.clear()
 
-        # 编辑或删除预设均发通知且绝不回写已保存工作流节点。
+        # 编辑或删除预设均发通知且不回写已保存工作流节点。
         edited_preset = preset.model_copy(update={"parameters": {"K": 5.0}})
         formulas.save_preset(edited_preset)
         assert len(observed) == 1

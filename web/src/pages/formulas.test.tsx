@@ -422,7 +422,7 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
   fireEvent.change(fastInput, { target: { value: "8" } });
   fireEvent.change(within(dialog).getByLabelText("预设参数 SLOW"), { target: { value: "30" } });
 
-  // 第一次保存失败，重试沿用同一 preset_id（PUT 按资源 id 天然幂等）
+  // 第一次保存失败，重试沿用同一 preset_id（PUT 按资源 id 幂等）
   fireEvent.click(within(dialog).getByRole("button", { name: "保存预设" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("数据库写入失败");
   fireEvent.click(within(dialog).getByRole("button", { name: "重试" }));

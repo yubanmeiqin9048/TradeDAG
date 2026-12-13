@@ -1,6 +1,6 @@
 ---
 name: TradeDAG
-description: 面向个人 A 股单账户操作者的瑞士清算白纸桌面执行台（Swiss Clearing Sheet）
+description: 供个人管理单个 A 股账户的桌面交易工作台
 colors:
   primary: "#222226"
   primary-hover: "#34343a"
@@ -205,9 +205,9 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 ### Named Rules
 **The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，交互激活态（开关、复选框、聚焦环）与关键可操作数值采用单一克制靛蓝强调色；健康/完成状态以中性底色 + 细腻圆点克制呈现，把高饱和色彩严格留给 A 股买卖方向与真正的警示/失败状态。
 
-**The Semantic Token Only Rule.** 组件层只引用语义令牌，严禁硬编码十六进制色值或 `white/`、`black/` 透明叠加。
+**The Semantic Token Only Rule.** 组件层只引用语义令牌，不得硬编码十六进制色值或 `white/`、`black/` 透明叠加。
 
-**The Honest Unknown Rule.** 「未知」（`commit_unknown`、缺值、未读）绝不伪装成 `0` 或成功，必须使用 `warn` / `mute` 语义并持久内联可见。
+**The Honest Unknown Rule.** 「未知」（`commit_unknown`、缺值、未读）不伪装成 `0` 或成功，必须使用 `warn` / `mute` 语义并持久内联可见。
 
 ## Typography
 
@@ -223,12 +223,12 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **Title** (`600`, `13px`, line-height `1.375`, tracking `-0.01em`): 面板与卡片标题、侧栏品牌名。
 - **Body** (`400`, `13px`, line-height `1.5`): 默认正文、说明与队列主行。
 - **Label** (`500`, `11px` / `--text-2xs`, line-height `1.45`): 徽标、辅助时间、表头与表单提示。
-- **Mono** (`500–600`, `12px–14px`, `tabular-nums`): 证券代码、计划/原单/轮次编号、十进制金额、倒计时（`14px`）与公式代码。
+- **Mono** (`500 至 600`, `12px–14px`, `tabular-nums`): 证券代码、计划/原单/轮次编号、十进制金额、倒计时（`14px`）与公式代码。
 
 ### Named Rules
 **The Tabular Lock Rule.** 所有价格、金额、股数、百分比、编号与倒计时均采用等宽数字，秒级更新零横向抖动。
 
-**The Readable Read-Only Rule.** 只读字段以清晰纯文本或键值行呈现，严禁塞入低对比度的禁用输入框。
+**The Readable Read-Only Rule.** 只读字段以清晰纯文本或键值行呈现，不得塞入低对比度的禁用输入框。
 
 ## Layout
 
@@ -258,7 +258,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **Panel Up / Danger Panel Shadow** (`--panel-up-shadow` / `--danger-panel-shadow`): 用于底部吸底操作栏与高危确认底栏的向上柔和阴影。
 
 ### Named Rules
-**The Quiet Elevation Rule.** 绝不在静态圆角卡片或节点一侧贴彩色竖条或顶条（不使用单侧色条装饰），层次统一由面差、发丝边框与细腻微阴影表达。
+**The Quiet Elevation Rule.** 不在静态圆角卡片或节点一侧贴彩色竖条或顶条（不使用单侧色条装饰），层次统一由面差、发丝边框与细腻微阴影表达。
 
 ## Shapes
 
@@ -279,7 +279,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 克制触感、带按压微缩放（`active:scale-[0.98]`）与细腻微阴影，基于 Radix `Slot` 支持 `asChild`，内置 `pending` 加载态（自动禁用、标注 `aria-busy` 与旋转指示器）。四档高度：`lg`（`36px`）、`md`（`32px`，默认）、`sm`（`28px`）、`icon`（`28×28px`）。
 - **Primary:** 墨黑实底（深色为柔白）+ 反色文字 + `--control-shadow`，悬停切 `--primary-hover`。
 - **Secondary:** 纯白卡面（深色为靛灰卡面）+ 发丝边框 + `--control-shadow`，悬停切 `--accent`。
-- **Ghost:** 透明无边框，悬停浮现 `--accent` 柔和底与高对比文字，绝不常驻边框。
+- **Ghost:** 透明无边框，悬停浮现 `--accent` 柔和底与高对比文字，不常驻边框。
 - **Danger:** 危险红实底 + 纯白文字（`--destructive-foreground`），仅用于高危确认动作。
 
 ### Badges & Status Dots

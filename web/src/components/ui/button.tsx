@@ -1,5 +1,5 @@
 /**
- * 按钮原语：支持 primary / secondary / ghost / danger 变体、按压阻尼反馈（:active）、
+ * 按钮支持 primary / secondary / ghost / danger 变体、按压阻尼反馈（:active）、
  * 统一加载中状态（pending）与 Radix Slot（asChild）多态组合。
  */
 import { cva, type VariantProps } from "class-variance-authority";

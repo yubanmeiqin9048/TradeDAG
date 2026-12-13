@@ -559,7 +559,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("25");
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(false);
 
-  // 自定义改名后，再改条件阈值绝不覆盖自定义名
+  // 自定义改名后，再改条件阈值不覆盖自定义名
   fireEvent.change(screen.getByLabelText("规则名称"), { target: { value: "高收益档" } });
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(true);
   fireEvent.change(screen.getByLabelText("DIF 阈值"), { target: { value: "30" } });

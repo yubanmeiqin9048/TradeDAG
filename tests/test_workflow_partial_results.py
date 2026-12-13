@@ -162,7 +162,7 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     _finished(svc, run.run_id)
     states = {n.node_id: n for n in svc.results(run.run_id).items}
     # 首次分流中 SEC 明确不满足进入「其他」，BAD 不可计算留在 skipped；
-    # 第二次分流仅收到 BAD（不可计算）仍发布全部出口；差集保留确定存在的 SEC，绝不把未知的 BAD 当不存在。
+    # 第二次分流仅收到 BAD（不可计算）仍发布全部出口；差集保留确定存在的 SEC，不把未知的 BAD 当不存在。
     assert states["first"].status == "partial" and states["first"].total == 1 and states["first"].skipped_total == 1
     assert [(p.port_id, p.total, p.skipped_total) for p in states["first"].ports] == [
         ("rule-1", 0, 1),
@@ -487,7 +487,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
     assert all(m.trade_restricted is False for m in svc.port_members(run.run_id, "r_held", "rule-1").items)
     assert all(m.trade_restricted is False for m in svc.port_members(run.run_id, "r_held", "other").items)
 
-    # 仅 5 + 3 = 8 份明确重判持仓生成卖出意图，后 2 份再次未知绝不生成意图。
+    # 仅 5 + 3 = 8 份明确重判持仓生成卖出意图，后 2 份再次未知不生成意图。
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
     sold_by_node = {
@@ -859,7 +859,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
     _finished(svc, run.run_id)
 
     # p_ok 通过 r1 但在 r2 不可计算：进入 r2.incomputable 并在 r3 经持有天数重判卖出；
-    # p_bad 在 r1 就已不可计算（未确认通过 r1.rule-1），只能留在 r2.incomputable 的 skipped 中，绝不经 r3 卖出。
+    # p_bad 在 r1 就已不可计算（未确认通过 r1.rule-1），只能留在 r2.incomputable 的 skipped 中，不经 r3 卖出。
     assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable").items] == [p_ok]
     assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable", skipped=True).items] == [p_bad]
     trace = svc.member_trace(run.run_id, p_bad)
@@ -964,7 +964,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
 
 def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_trade_intent(workflow_setup) -> None:
     """
-    差集减数存在未知成员时，保留被减数持仓元数据与减数未知原因，不把未知当作不存在，绝不生成交易意图。
+    差集减数存在未知成员时，保留被减数持仓元数据与减数未知原因，不把未知当作不存在，不生成交易意图。
     """
     svc, _, _, formulas, ledger, execution, _clock, _ = _position_setup(workflow_setup, 0)
     p1 = PositionKey("u1", Security("SH", "600001"))

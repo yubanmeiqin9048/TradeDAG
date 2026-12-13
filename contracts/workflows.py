@@ -29,11 +29,11 @@ class PortDescriptor:
 
     port_id: Annotated[str, Field(description="节点内稳定的端口身份，不随显示名、位置或优先级变化")]
     direction: Annotated[PortDirection, Field(description="端口方向：输入或输出")]
-    edge_kind: Annotated[Literal["start", "data"], Field(description="端口承载启动连线或数据连线")]
+    edge_kind: Annotated[Literal["start", "data"], Field(description="端口连接类型，分为启动连线和数据连线")]
     label: Annotated[str, Field(description="面向用户的端口展示名称，不承担身份")]
     data_types: Annotated[
         tuple[PortDataType, ...],
-        Field(description="端口允许承载的集合类型；启动端口为空"),
+        Field(description="端口允许的集合类型，启动端口为空"),
     ] = ()
     min_edges: Annotated[int, Field(ge=0, description="合法保存所需的最小连线数")] = 0
     max_edges: Annotated[int | None, Field(ge=1, description="允许连接的最大连线数；为空表示不限")] = None

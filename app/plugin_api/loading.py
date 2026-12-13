@@ -106,7 +106,7 @@ def _validate_value_type(field: ConfigField, value: Any) -> None:
 
 def validate_config_fields(fields: Sequence[ConfigField]) -> tuple[ConfigField, ...]:
     """
-    校验插件声明的配置字段元数据，确保键名唯一、类型合法且默认值与字段类型匹配。
+    检查插件配置字段的键名是否唯一、类型是否合法、默认值是否与类型匹配。
 
     :param fields: 插件类返回的字段序列。
     :return: 校验通过的字段元组。
@@ -369,13 +369,13 @@ def check_plugin(
             return False, _LOAD_DIAGNOSTICS.get(
                 str(exc), "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
             )
-        except (Exception, SystemExit):  # noqa: BLE001 — 离线检查不得暴露导入异常、sys.exit 或环境细节。
+        except (Exception, SystemExit):  # noqa: BLE001  离线检查不得暴露导入异常、sys.exit 或环境细节。
             return False, "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
 
         expected_capabilities = KNOWN_CAPABILITY_VERSIONS if capability_versions is None else capability_versions
         try:
             declared = dict(plugin.capabilities)
-        except (Exception, SystemExit):  # noqa: BLE001 — 禁止暴露插件自定义映射异常或 sys.exit。
+        except (Exception, SystemExit):  # noqa: BLE001  禁止暴露插件自定义映射异常或 sys.exit。
             return False, "检查失败：插件能力声明格式无效。"
         if any(cap_id not in expected_capabilities for cap_id in declared):
             return False, "检查失败：存在宿主未注册的能力声明。"
@@ -399,7 +399,7 @@ def check_plugin(
                 return False, _LOAD_DIAGNOSTICS.get(str(exc), "检查失败：插件配置字段声明无效。")
             except PluginConfigError as exc:
                 return False, _CONFIG_DIAGNOSTICS.get(str(exc), "检查失败：配置文件未通过插件配置校验。")
-            except (Exception, SystemExit):  # noqa: BLE001 — 配置校验失败禁止回显配置值或敏感凭据。
+            except (Exception, SystemExit):  # noqa: BLE001  配置校验失败禁止回显配置值或敏感凭据。
                 return False, "检查失败：配置文件未通过插件配置校验。"
 
         caps_summary = ", ".join(f"{cap_id}:v{ver}" for cap_id, ver in sorted(declared.items()))

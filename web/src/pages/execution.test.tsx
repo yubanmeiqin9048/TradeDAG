@@ -229,7 +229,7 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
   expect(screen.getByRole("tab", { name: /全部/ })).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByText("#00991")).toBeInTheDocument();
   expect(screen.getByText("#00882")).toBeInTheDocument();
-  expect(await screen.findByText(/原单可能已发送、结果未知：系统绝不会重发/)).toBeInTheDocument();
+  expect(await screen.findByText(/原单可能已发送，结果未知。系统不会重发/)).toBeInTheDocument();
   expect(await screen.findByText("动量主仓")).toBeInTheDocument();
   expect(screen.getByText("SH600519")).toBeInTheDocument();
 
@@ -357,7 +357,7 @@ it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿�
 
   render(<ExecutionPage />);
 
-  expect(await screen.findByText(/原单可能已发送、结果未知/)).toBeInTheDocument();
+  expect(await screen.findByText(/原单可能已发送，结果未知/)).toBeInTheDocument();
 
   // 打开右侧补录证据抽屉（操作按钮统一位于详情卡右上角，不在下方横幅重复）
   expect(screen.getAllByRole("button", { name: "补录证据" })).toHaveLength(1);

@@ -1,5 +1,5 @@
 /**
- * 执行与核对域常量、状态映射与骨架屏原语。
+ * 执行与核对页面共用的常量、状态映射和加载占位组件。
  */
 import { CheckCircle2, FileSearch, Layers, Send, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";

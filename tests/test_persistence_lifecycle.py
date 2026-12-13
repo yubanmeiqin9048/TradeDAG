@@ -133,7 +133,7 @@ def test_incompatible_tampered_mismatched_or_corrupted_directory_is_rejected_wit
 ) -> None:
     """
     验证不兼容格式、身份失配、结构篡改、损坏文件和核心种子缺失在数据库与工作台正式入口均明确报 FormatError，
-    不修改任何源文件，也绝不回退为空账户重新初始化。
+    不修改任何源文件，也不回退为空账户重新初始化。
     """
     case_dir = tmp_path / case_name
     WorkbenchDatabase.initialize(case_dir)

@@ -8,4 +8,4 @@ status: accepted
 
 每轮按节点计算一次，按出口保留结果，全部出口一起发布或一起失败。相比拆成多个筛选节点，这保证各路共享判断依据，不因下游数量重复计算。接受未连接出口也需保存结果的开销，换取按原修订追溯和独立接线的能力。
 
-允许破坏性更新，直接替换筛选节点、节点级连线和单结果契约。工作流只实现新契约，不增加旧格式检测、拒绝启动、兼容读写或自动转换分支。数据迁移由使用者在应用外自行处理，项目不交付迁移脚本。持久化遵守 [ADR-0004](0004-atomic-trading-state.md) 与 [ADR-0013](0013-centralized-storage-with-explicit-transactions.md)。见[功能规格](../conditional-routing.md)。
+允许破坏性更新，直接替换筛选节点、节点级连线和单结果契约。工作流只实现新契约，不增加旧格式检测、拒绝启动、兼容读写或自动转换分支。数据迁移由使用者在应用外自行处理，项目不交付迁移脚本。持久化遵守 [ADR-0004](0004-atomic-trading-state.md) 与 [ADR-0013](0013-centralized-storage-with-explicit-transactions.md)。

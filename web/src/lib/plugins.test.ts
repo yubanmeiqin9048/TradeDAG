@@ -50,7 +50,7 @@ const ALL_FIELDS_CONFIG: PluginConfigView = {
 };
 
 describe("插件配置草稿与提交组装", () => {
-  it("初始化草稿补全默认值且绝不将敏感项回填进输入值", () => {
+  it("初始化草稿补全默认值且不将敏感项回填进输入值", () => {
     const draft = createPluginConfigDraft(ALL_FIELDS_CONFIG);
     expect(draft.values).toEqual({
       endpoint: "https://source.example.invalid",

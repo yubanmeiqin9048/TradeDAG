@@ -369,7 +369,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
     """
     离线宿主端到端验收（覆盖场景 2、3、9）：
     1. 三值逻辑短路：UNKNOWN AND FALSE -> not_matched，UNKNOWN OR TRUE -> matched，
-       FALSE AND expensive -> not_matched 且绝不请求 expensive 所需历史行情，明细标为 not_evaluated；
+       FALSE AND expensive -> not_matched 且不请求 expensive 所需历史行情，明细标为 not_evaluated；
     2. 高优先级规则整体 UNKNOWN 时立即停止后续规则（即便低优先级可命中），嵌套组与多输出遵守同一三值规则；
     3. 部分成员已算完后发生公共行情故障，整节点以 read_failed 失败，无任何可消费出口结果，不转为全员未知且零交易意图泄漏。
     """
@@ -416,12 +416,12 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
             window=5,
         )
 
-        # 规则 1：嵌套 (UNKNOWN OR TRUE) 校验 —— 000001(现价10): (MA5>=0 OR 现价>=10) => UNKNOWN OR TRUE => matched!
+        # 规则 1：嵌套 (UNKNOWN OR TRUE) 校验，000001(现价10): (MA5>=0 OR 现价>=10) => UNKNOWN OR TRUE => matched!
         #         000002(现价11): 改为在规则 1 下 (MA5>=0 AND 现价<10) => UNKNOWN AND FALSE => not_matched!
         #         000003(现价12): (现价<10 AND 昂贵MA20>=0) => FALSE AND expensive => not_matched 且零 MA20 请求!
         # 为清晰分别断言三类行为，用两个独立分流节点挂在同一入口下，共享本轮输入：
         # - rt_kleene：测试 UNKNOWN AND FALSE、UNKNOWN OR TRUE、FALSE AND expensive
-        # - rt_stop：测试高优先级 UNKNOWN（嵌套组+多输出）立即拦截，绝不评价可命中的低优先级规则
+        # - rt_stop：测试高优先级 UNKNOWN（嵌套组+多输出）立即拦截，不评价可命中的低优先级规则
         wf = s.call("POST", "workflows", {"name": "短路与公共故障验收"})
         wf_path = f"workflows/{wf['workflow_id']}"
 
@@ -492,7 +492,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
                             }
                         ],
                     ),
-                    # 规则 2：现价>=10，对全部成员本可命中，但高优先级未知成员绝不能评价到此处
+                    # 规则 2：现价>=10，对全部成员本可命中，但高优先级未知成员不能评价到此处
                     _route_rule(
                         "r_lo_match",
                         "低优可命中",
@@ -563,7 +563,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
         assert [it["status"] for it in f_exp_eval] == ["not_matched", "not_evaluated"]
         assert f_exp_eval[1]["measurement"] is None
 
-        # 验证 rt_stop：000001/000002 高优多输出 UNKNOWN 立即隔离，绝不评价 r_lo_match；000003 命中 r_hi_unknown
+        # 验证 rt_stop：000001/000002 高优多输出 UNKNOWN 立即隔离，不评价 r_lo_match；000003 命中 r_hi_unknown
         stop_ports = {p["port_id"]: p["total"] for p in res1["rt_stop"]["ports"]}
         assert stop_ports == {"r_hi_unknown": 1, "r_lo_match": 0, "other": 0, "incomputable": 2}
         sh2 = next(h for h in tr2["hops"] if h["node_id"] == "rt_stop")
@@ -623,9 +623,9 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
     离线宿主端到端验收（覆盖场景 4、5、6、7、11 及无旧契约核查）：
     1. 节点目录无独立「筛选」节点，/rejected-members 接口返回 404；
     2. 绕过界面直接提交非法端口、无排序能力引用名次、循环、跨入口缺输入及非法异常交易路径，均被 422 拒绝；
-    3. 不可计算出口的四种替代判断结局（明确满足、明确兜底、再次未知、纯常量）仅前两者恢复交易资格，后两者绝不泄漏交易意图；
+    3. 不可计算出口的四种替代判断结局（明确满足、明确兜底、再次未知、纯常量）仅前两者恢复交易资格，后两者不泄漏交易意图；
     4. 空输入/零命中无悬挂等待，同一分流多出口连同一并集与扇出多消费者在同轮不重复请求相同外部依据；
-       同股混合正常+受限并集保留正常资格，差集减数未知绝不误选生成买入计划。
+       同股混合正常+受限并集保留正常资格，差集减数未知不误选生成买入计划。
     """
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001", "000002", "000003", "000004"]
@@ -780,10 +780,10 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         # - u_mixed：合并 rt_main.r_hit(000001 正常) + rt_normal_002(000002 正常) + rt_main.r_zero(零命中)
         #            + src_empty(空输入) + rt_const.c_ok(000002/000003/000004 受限)
         #   -> buy_mixed：000001 与同股另有正常路径的 000002 放行，仅受限路径的 000003/000004 被运行时拦截！
-        # - buy_alt_hit（接 rt_alt.alt_hit）：000003 明确满足恢复资格 -> 生成买入计划！
-        # - buy_alt_other（接 rt_alt.other）：000002 明确兜底恢复资格 -> 生成买入计划！
+        # - buy_alt_hit（接 rt_alt.alt_hit）：000003 明确满足恢复资格 -> 生成买入计划。
+        # - buy_alt_other（接 rt_alt.other）：000002 明确兜底恢复资格 -> 生成买入计划。
         # - diff_unk：minuend=src_main（全部 4 只），subtrahend=rt_main.r_hit（000001 有效，000002/000003/000004 在减数中为未知）
-        #   -> buy_diff：减数未知成员绝不被误选，零买入计划！
+        #   -> buy_diff：减数未知成员不被误选，零买入计划。
         # - 扇出：rt_main.r_hit 同时连向 u_mixed、take_fan1、take_fan2，验证不重复拉取行情
         valid_graph = {
             "nodes": [
@@ -909,7 +909,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         buy_diff_members = s.call("GET", f"results/{results['buy_diff']['result_id']}/members")["items"]
         assert buy_diff_members == []
 
-        # 替代判断四结局：000003（明确满足）与 000002（明确兜底）恢复资格；000004（再次未知）留在 incomputable 绝不交易
+        # 替代判断四结局：000003（明确满足）与 000002（明确兜底）恢复资格；000004（再次未知）留在 incomputable 不交易
         assert [
             m["subject"]["code"]
             for m in s.call("GET", f"results/{results['buy_alt_hit']['result_id']}/members")["items"]
@@ -924,8 +924,8 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         constant_hits = s.call("GET", f"runs/{run_id}/nodes/rt_const/ports/c_ok/members")["items"]
         assert [member["trade_restricted"] for member in constant_hits] == [True, True, True]
 
-        # 最终计划核对：000004（再次未知/纯常量/差集减数未知）绝不出现在任何计划中！
-        # 单元 max_holdings=2，按优先级的买卖批次规划出 000001 与 000003（或受名额限制的合格目标），绝不含 000004
+        # 最终计划核对：000004（再次未知/纯常量/差集减数未知）不出现在任何计划中。
+        # 单元 max_holdings=2，按优先级的买卖批次规划出 000001 与 000003（或受名额限制的合格目标），不含 000004
         plans = s.call("GET", "plans")["items"]
         planned_codes = {p["position"]["security"]["code"] for p in plans}
         assert "000004" not in planned_codes

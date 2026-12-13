@@ -125,13 +125,13 @@ class OfflineTerminal(TerminalCapability):
             activity = self.activity(start_date, end_date, context)
         except BeforeSendError:
             raise
-        except Exception:  # noqa: BLE001 — 活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
+        except Exception:  # noqa: BLE001  活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
             activity = None
         try:
             account = self.account(context)
         except BeforeSendError:
             raise
-        except Exception:  # noqa: BLE001 — 资产失败时保留有效活动证据，不记录原生异常中的账户数据。
+        except Exception:  # noqa: BLE001  资产失败时保留有效活动证据，不记录原生异常中的账户数据。
             account = None
         return ReconciliationEvidence(activity, account)
 
@@ -262,13 +262,13 @@ class OfflinePlugin(Plugin):
             activity = self.activity(start_date, end_date, context)
         except BeforeSendError:
             raise
-        except Exception:  # noqa: BLE001 — 活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
+        except Exception:  # noqa: BLE001  活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
             activity = None
         try:
             account = self.account(context)
         except BeforeSendError:
             raise
-        except Exception:  # noqa: BLE001 — 资产失败时保留有效活动证据，不记录原生异常中的账户数据。
+        except Exception:  # noqa: BLE001  资产失败时保留有效活动证据，不记录原生异常中的账户数据。
             account = None
         return ReconciliationEvidence(activity, account)
 

@@ -179,7 +179,7 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
 
 def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(tmp_path: Path) -> None:
     """
-    验证待处理页在并发写事务（撤权并同时失效未发计划）进行期间共享同一只读事务句柄与快照，绝不返回撕裂视图。
+    验证待处理页在并发写事务（撤权并同时失效未发计划）进行期间共享同一只读事务句柄与快照，不返回撕裂视图。
     """
     scene = Scene(tmp_path / "pending_snapshot")
     scene.auction_codes = ["000001"]
@@ -250,7 +250,7 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
             workflows.workflows_in_tx = orig_workflows_in_tx
             execution.invalidate_unsent = orig_invalidate_unsent
 
-        # 全部参与方共享同一个 ReadTx 句柄，快照呈现一致的变更前状态（绝不出现“计划仍待确认但工作流已撤权”的撕裂）。
+        # 全部参与方共享同一个 ReadTx 句柄，快照呈现一致的变更前状态（不出现“计划仍待确认但工作流已撤权”的撕裂）。
         assert set(seen_tx_ids) == {"execution", "runs", "ledger", "workflows"}
         assert len(set(seen_tx_ids.values())) == 1
         assert [p["plan_id"] for p in snapshot["pending_plans"]] == [plan["plan_id"]]
@@ -267,7 +267,7 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
 
 def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurrent_mutation(tmp_path: Path) -> None:
     """
-    验证计划资源与未分配资产在并发资金/预占变动期间共享同一只读事务句柄与快照，绝不返回撕裂视图且不触发外部采集。
+    验证计划资源与未分配资产在并发资金/预占变动期间共享同一只读事务句柄与快照，不返回撕裂视图且不触发外部采集。
     """
     scene = Scene(tmp_path / "account_snapshot")
     scene.auction_codes = ["000001"]
