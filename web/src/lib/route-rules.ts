@@ -366,3 +366,45 @@ export function visibleOutputPorts(
       !(hideInc && p.port_id === ROUTE_INCOMPUTABLE_PORT_ID),
   );
 }
+
+/** 递归收集条件树中当前上游路径不支持的排序标量类型（名次/得分），按固定顺序去重返回。 */
+export function unavailableScalarsInCondition(
+  node: ConditionNode,
+  ranked: boolean,
+  scored: boolean,
+): ("rank" | "score")[] {
+  const missing = new Set<"rank" | "score">();
+  const checkOp = (op: NumericOperand | null | undefined) => {
+    if (!op || op.kind !== "scalar") return;
+    if (op.value === "rank" && !ranked) missing.add("rank");
+    if (op.value === "score" && !scored) missing.add("score");
+  };
+  const checkComparison = (cmp: Comparison) => {
+    checkOp(cmp.threshold);
+    if (cmp.operator === "between") checkOp(cmp.upper);
+  };
+  const walk = (cur: ConditionNode) => {
+    if (cur.kind === "group") {
+      for (const item of cur.items) walk(item);
+      return;
+    }
+    if (cur.kind === "compare") {
+      checkOp(cur.left);
+      checkComparison(cur.comparison);
+      return;
+    }
+    for (const cmp of Object.values(cur.comparisons)) {
+      checkComparison(cmp);
+    }
+  };
+  walk(node);
+  const ordered: ("rank" | "score")[] = [];
+  if (missing.has("rank")) ordered.push("rank");
+  if (missing.has("score")) ordered.push("score");
+  return ordered;
+}
+
+/** 将缺失的排序标量能力列表格式化为面向用户的中文标签。 */
+export function unavailableScalarsLabel(missing: readonly ("rank" | "score")[]): string {
+  return missing.map((kind) => (kind === "rank" ? "排序名次" : "排序得分")).join("、");
+}
