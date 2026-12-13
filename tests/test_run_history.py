@@ -139,7 +139,9 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
                                 {
                                     "kind": "formula",
                                     "use": use,
-                                    "comparisons": {"值": {"operator": "ge", "threshold": 1}},
+                                    "comparisons": {
+                                        "值": {"operator": "ge", "threshold": {"kind": "constant", "value": 1}}
+                                    },
                                     "combine": "all",
                                 }
                             ],
@@ -163,7 +165,9 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
                                 {
                                     "kind": "formula",
                                     "use": use,
-                                    "comparisons": {"值": {"operator": "gt", "threshold": 100}},
+                                    "comparisons": {
+                                        "值": {"operator": "gt", "threshold": {"kind": "constant", "value": 100}}
+                                    },
                                     "combine": "all",
                                 }
                             ],

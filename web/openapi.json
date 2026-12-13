@@ -11331,7 +11331,59 @@
         "title": "CashSync",
         "description": "以终端实测总现金同步未分配现金的核对记录；差额不直接认定为手续费、结息或其他单一原因。"
       },
-      "Comparison": {
+      "CompareCondition-Input": {
+        "properties": {
+          "left": {
+            "$ref": "#/components/schemas/NumericOperand-Input",
+            "description": "左侧数值操作数"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/Comparison-Input",
+            "description": "比较运算符与右侧（及闭区间上限）数值操作数"
+          },
+          "kind": {
+            "type": "string",
+            "const": "compare",
+            "title": "Kind",
+            "default": "compare"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left",
+          "comparison"
+        ],
+        "title": "CompareCondition",
+        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。"
+      },
+      "CompareCondition-Output": {
+        "properties": {
+          "left": {
+            "$ref": "#/components/schemas/NumericOperand-Output",
+            "description": "左侧数值操作数"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/Comparison-Output",
+            "description": "比较运算符与右侧（及闭区间上限）数值操作数"
+          },
+          "kind": {
+            "type": "string",
+            "const": "compare",
+            "title": "Kind",
+            "default": "compare"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left",
+          "comparison"
+        ],
+        "title": "CompareCondition",
+        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。"
+      },
+      "Comparison-Input": {
         "properties": {
           "operator": {
             "type": "string",
@@ -11348,21 +11400,19 @@
             "description": "比较运算符"
           },
           "threshold": {
-            "type": "number",
-            "title": "Threshold",
-            "description": "阈值，或闭区间下限；单位与对应输出一致"
+            "$ref": "#/components/schemas/NumericOperand-Input",
+            "description": "右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"
           },
           "upper": {
             "anyOf": [
               {
-                "type": "number"
+                "$ref": "#/components/schemas/NumericOperand-Input"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Upper",
-            "description": "闭区间上限；其他运算符必须为空"
+            "description": "闭区间上限操作数；仅 between 运算符允许非空"
           }
         },
         "additionalProperties": false,
@@ -11372,7 +11422,92 @@
           "threshold"
         ],
         "title": "Comparison",
-        "description": "一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。"
+        "description": "一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。"
+      },
+      "Comparison-Output": {
+        "properties": {
+          "operator": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "gt",
+              "ge",
+              "lt",
+              "le",
+              "between"
+            ],
+            "title": "Operator",
+            "description": "比较运算符"
+          },
+          "threshold": {
+            "$ref": "#/components/schemas/NumericOperand-Output",
+            "description": "右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"
+          },
+          "upper": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumericOperand-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "闭区间上限操作数；仅 between 运算符允许非空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operator",
+          "threshold"
+        ],
+        "title": "Comparison",
+        "description": "一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。"
+      },
+      "ComparisonMeasurement": {
+        "properties": {
+          "left_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Value",
+            "description": "左侧操作数实测值；缺失或未求值时为空"
+          },
+          "right_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right Value",
+            "description": "右侧操作数（或闭区间下限）实测值；缺失或未求值时为空"
+          },
+          "upper_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper Value",
+            "description": "闭区间上限实测值；非 between 或未求值时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ComparisonMeasurement",
+        "description": "单次数值比较在轮次求值时观测到的两侧实测值快照，供历史复盘核对。"
       },
       "ConditionEvaluation": {
         "properties": {
@@ -11381,7 +11516,7 @@
             "enum": [
               "group",
               "formula",
-              "scalar"
+              "compare"
             ],
             "title": "Kind",
             "description": "对应条件节点类型"
@@ -11433,6 +11568,25 @@
               }
             ],
             "description": "本项不可计算的原始原因；仅状态为 not_computable 时记录"
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonMeasurement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "数值比较条件的两侧实测值快照；未求值或非 compare 节点为空"
+          },
+          "output_measurements": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ComparisonMeasurement"
+            },
+            "type": "object",
+            "title": "Output Measurements",
+            "description": "多输出公式各已求值输出的两侧实测值快照；被短路输出不记录"
           }
         },
         "additionalProperties": false,
@@ -11516,7 +11670,7 @@
             "$ref": "#/components/schemas/FormulaCondition-Input"
           },
           {
-            "$ref": "#/components/schemas/ScalarCondition"
+            "$ref": "#/components/schemas/CompareCondition-Input"
           },
           {
             "$ref": "#/components/schemas/ConditionGroup-Input"
@@ -11529,7 +11683,7 @@
             "$ref": "#/components/schemas/FormulaCondition-Output"
           },
           {
-            "$ref": "#/components/schemas/ScalarCondition"
+            "$ref": "#/components/schemas/CompareCondition-Output"
           },
           {
             "$ref": "#/components/schemas/ConditionGroup-Output"
@@ -11544,6 +11698,28 @@
           "not_computable",
           "not_evaluated"
         ]
+      },
+      "ConstantOperand": {
+        "properties": {
+          "value": {
+            "type": "number",
+            "title": "Value",
+            "description": "有限常量数值"
+          },
+          "kind": {
+            "type": "string",
+            "const": "constant",
+            "title": "Kind",
+            "default": "constant"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "ConstantOperand",
+        "description": "固定数值常量操作数。"
       },
       "DailySchedule": {
         "properties": {
@@ -12157,7 +12333,7 @@
           },
           "comparisons": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/Comparison"
+              "$ref": "#/components/schemas/Comparison-Input"
             },
             "type": "object",
             "title": "Comparisons",
@@ -12197,7 +12373,7 @@
           },
           "comparisons": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/Comparison"
+              "$ref": "#/components/schemas/Comparison-Output"
             },
             "type": "object",
             "title": "Comparisons",
@@ -12228,6 +12404,60 @@
         ],
         "title": "FormulaCondition",
         "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
+      },
+      "FormulaOperand-Input": {
+        "properties": {
+          "use": {
+            "$ref": "#/components/schemas/FormulaUse-Input",
+            "description": "包含唯一所选输出、参数与输入的公式引用"
+          },
+          "output": {
+            "type": "string",
+            "title": "Output",
+            "description": "所选命名输出名称，必须与 use.outputs 中唯一输出一致"
+          },
+          "kind": {
+            "type": "string",
+            "const": "formula",
+            "title": "Kind",
+            "default": "formula"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "use",
+          "output"
+        ],
+        "title": "FormulaOperand",
+        "description": "单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。"
+      },
+      "FormulaOperand-Output": {
+        "properties": {
+          "use": {
+            "$ref": "#/components/schemas/FormulaUse-Output",
+            "description": "包含唯一所选输出、参数与输入的公式引用"
+          },
+          "output": {
+            "type": "string",
+            "title": "Output",
+            "description": "所选命名输出名称，必须与 use.outputs 中唯一输出一致"
+          },
+          "kind": {
+            "type": "string",
+            "const": "formula",
+            "title": "Kind",
+            "default": "formula"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "use",
+          "output"
+        ],
+        "title": "FormulaOperand",
+        "description": "单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。"
       },
       "FormulaSnapshot": {
         "properties": {
@@ -13035,6 +13265,48 @@
         ],
         "title": "NodeType",
         "description": "节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
+      },
+      "NumericOperand-Input": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ConstantOperand"
+          },
+          {
+            "$ref": "#/components/schemas/FormulaOperand-Input"
+          },
+          {
+            "$ref": "#/components/schemas/ScalarOperand"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "constant": "#/components/schemas/ConstantOperand",
+            "formula": "#/components/schemas/FormulaOperand-Input",
+            "scalar": "#/components/schemas/ScalarOperand"
+          }
+        }
+      },
+      "NumericOperand-Output": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ConstantOperand"
+          },
+          {
+            "$ref": "#/components/schemas/FormulaOperand-Output"
+          },
+          {
+            "$ref": "#/components/schemas/ScalarOperand"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "constant": "#/components/schemas/ConstantOperand",
+            "formula": "#/components/schemas/FormulaOperand-Output",
+            "scalar": "#/components/schemas/ScalarOperand"
+          }
+        }
       },
       "Order": {
         "properties": {
@@ -16315,7 +16587,7 @@
         "title": "SavedRevision",
         "description": "保存命令的回执，记录相对预期修订发生变化的入口。"
       },
-      "ScalarCondition": {
+      "ScalarOperand": {
         "properties": {
           "value": {
             "type": "string",
@@ -16325,10 +16597,6 @@
             ],
             "title": "Value",
             "description": "本路径可用的排序得分或名次"
-          },
-          "comparison": {
-            "$ref": "#/components/schemas/Comparison",
-            "description": "对得分或名次的比较规则"
           },
           "kind": {
             "type": "string",
@@ -16340,11 +16608,10 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "value",
-          "comparison"
+          "value"
         ],
-        "title": "ScalarCondition",
-        "description": "对本路径最近一次排序的原分数或原名次作数值判断。"
+        "title": "ScalarOperand",
+        "description": "本路径上游排序生成的原得分或原名次操作数。"
       },
       "ScheduleSkip": {
         "properties": {

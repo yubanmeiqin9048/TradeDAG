@@ -106,7 +106,10 @@ import {
   nodePorts,
   reachableNodes,
   type Comparison,
+  type ComparisonMeasurement,
+  type ConditionEvaluation,
   type FormulaUse,
+  type NumericOperand,
   type RunBranch,
 } from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
@@ -1702,10 +1705,16 @@ function formulaLabel(use: FormulaUse, snaps?: FormulaSnapshot[]): string {
   return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
 }
 
-function comparisonLabel(c: Comparison): string {
+function operandLabel(op: NumericOperand, snaps?: FormulaSnapshot[]): string {
+  if (op.kind === "constant") return String(op.value);
+  if (op.kind === "scalar") return op.value === "score" ? "排序得分" : "排序名次";
+  return formulaLabel(op.use, snaps);
+}
+
+function comparisonLabel(c: Comparison, snaps?: FormulaSnapshot[]): string {
   const rhs = c.operator === "between"
-    ? `[${c.threshold}, ${c.upper ?? c.threshold}]`
-    : String(c.threshold);
+    ? `[${operandLabel(c.threshold, snaps)}, ${operandLabel(c.upper ?? c.threshold, snaps)}]`
+    : operandLabel(c.threshold, snaps);
   return `${OP_SIGN[c.operator]} ${rhs}`;
 }
 
@@ -1735,8 +1744,8 @@ function conditionLabel(
     );
     return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
   }
-  if (cond.kind === "scalar") {
-    return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonLabel(cond.comparison)}`;
+  if (cond.kind === "compare") {
+    return `${operandLabel(cond.left, snaps)} ${comparisonLabel(cond.comparison, snaps)}`;
   }
   const def = snaps?.find(sn => sn.use.formula_id === cond.use.formula_id)?.definition;
   const baseName = def ? (def.name.split(" · ").pop() || def.name) : shortId(cond.use.formula_id, "F-");
@@ -1745,9 +1754,34 @@ function conditionLabel(
   if (cond.use.outputs.length === 0) return `${head} · 条件为真时通过`;
   const multi = (def ? def.outputs.length > 1 : cond.use.outputs.length > 1) || cond.use.outputs.length > 1;
   const rules = cond.use.outputs.map((out) =>
-    `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out])}`,
+    `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out]!, snaps)}`,
   );
   return `${head} ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
+}
+
+function formatMeasurement(m?: ComparisonMeasurement | null): string | null {
+  if (!m) return null;
+  const fmt = (v: number | null | undefined) => (v == null ? "缺失" : num(v));
+  if (m.left_value == null && m.right_value == null && m.upper_value == null) return null;
+  if (m.upper_value != null) {
+    return `${fmt(m.left_value)} vs [${fmt(m.right_value)}, ${fmt(m.upper_value)}]`;
+  }
+  return `${fmt(m.left_value)} vs ${fmt(m.right_value)}`;
+}
+
+function evaluationMeasurementText(ev: ConditionEvaluation): string | null {
+  if (ev.measurement) return formatMeasurement(ev.measurement);
+  const outEntries = Object.entries(ev.output_measurements ?? {});
+  if (outEntries.length > 0) {
+    const parts = outEntries
+      .map(([name, m]) => {
+        const text = formatMeasurement(m);
+        return text ? (outEntries.length > 1 ? `${name}: ${text}` : text) : null;
+      })
+      .filter((x): x is string => x !== null);
+    return parts.length ? parts.join("；") : null;
+  }
+  return null;
 }
 
 const EVAL_STATUS_LABEL = {
@@ -1775,22 +1809,49 @@ function sameUse(a: FormulaUse, b: FormulaUse): boolean {
   );
 }
 
-function compareValue(c: Comparison, value: number): boolean {
+function resolveOperandValue(
+  op: NumericOperand,
+  member: Member,
+  snaps?: FormulaSnapshot[],
+): number | undefined {
+  if (op.kind === "constant") return op.value;
+  if (op.kind === "scalar") {
+    const v = op.value === "rank" ? member.rank : member.score;
+    return v == null ? undefined : v;
+  }
+  const snap = snaps?.find((sn) => sameUse(sn.use, op.use));
+  if (!snap) return undefined;
+  const v = member.outputs[snap.snapshot_id]?.[op.output];
+  return typeof v === "number" ? v : undefined;
+}
+
+function compareValue(
+  c: Comparison,
+  value: number,
+  member: Member,
+  snaps?: FormulaSnapshot[],
+): boolean | undefined {
+  const right = resolveOperandValue(c.threshold, member, snaps);
+  if (right === undefined) return undefined;
   switch (c.operator) {
     case "eq":
-      return value === c.threshold;
+      return value === right;
     case "ne":
-      return value !== c.threshold;
+      return value !== right;
     case "gt":
-      return value > c.threshold;
+      return value > right;
     case "ge":
-      return value >= c.threshold;
+      return value >= right;
     case "lt":
-      return value < c.threshold;
+      return value < right;
     case "le":
-      return value <= c.threshold;
-    case "between":
-      return c.upper != null && value >= c.threshold && value <= c.upper;
+      return value <= right;
+    case "between": {
+      if (c.upper == null) return undefined;
+      const upper = resolveOperandValue(c.upper, member, snaps);
+      if (upper === undefined) return undefined;
+      return value >= right && value <= upper;
+    }
   }
 }
 
@@ -3068,6 +3129,9 @@ function Members({
       if (cond.kind === "formula" && sameUse(cond.use, sn.use)) {
         return cond.comparisons[output];
       }
+      if (cond.kind === "compare" && cond.left.kind === "formula" && cond.left.output === output && sameUse(cond.left.use, sn.use)) {
+        return cond.comparison;
+      }
     }
     return undefined;
   };
@@ -3085,8 +3149,11 @@ function Members({
   const scalarHint = (field: "rank" | "score"): string | undefined => {
     if (!activeRouteRule) return undefined;
     const rules = activeLeafConditions
-      .filter((c): c is Extract<RouteLeafCondition, { kind: "scalar" }> => c.kind === "scalar" && c.value === field)
-      .map((c) => comparisonLabel(c.comparison));
+      .filter(
+        (c): c is Extract<RouteLeafCondition, { kind: "compare" }> =>
+          c.kind === "compare" && c.left.kind === "scalar" && c.left.value === field,
+      )
+      .map((c) => comparisonLabel(c.comparison, snaps.data));
     return rules.length ? rules.join(" · ") : undefined;
   };
   const rankHint = scalarHint("rank");
@@ -3298,7 +3365,7 @@ function Members({
                 {outputs.map((o) => {
                   const cmp = outputComparison(o.id, o.name);
                   const sortMeta = outputSortMeta(o.id, o.name);
-                  const hint = cmp ? comparisonLabel(cmp) : sortMeta;
+                  const hint = cmp ? comparisonLabel(cmp, snaps.data) : sortMeta;
                   const label = colName(o.id, o.name);
                   return (
                     <th key={`${o.id}:${o.name}`} className="max-w-56 truncate">
@@ -3348,46 +3415,56 @@ function Members({
                             ? m.evaluations.find((ev) => ev.port_id === activeRouteRule.port_id)
                             : undefined) ?? m.evaluations[0]!;
                         const items = activeEval.condition.items;
+                        const inlineMeasurements = items
+                          .map((item) => evaluationMeasurementText(item))
+                          .filter((x): x is string => x !== null);
                         return (
                           <Tip
                             content={
                               <div className="space-y-0.5 whitespace-pre-line">
                                 {items
-                                  .map(
-                                    (item, idx) =>
-                                      `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${EVAL_STATUS_LABEL[item.status]}`,
-                                  )
+                                  .map((item, idx) => {
+                                    const meas = evaluationMeasurementText(item);
+                                    return `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${EVAL_STATUS_LABEL[item.status]}${meas ? `（实测 ${meas}）` : ""}`;
+                                  })
                                   .join("\n")}
                               </div>
                             }
                           >
-                            <span className="inline-flex items-center justify-center gap-1">
-                              {items.map((item, idx) => (
-                                <span
-                                  key={idx}
-                                  aria-label={EVAL_STATUS_LABEL[item.status]}
-                                  className={cn(
-                                    "inline-grid size-5 place-items-center rounded-md border text-[10px] font-medium",
-                                    item.status === "matched"
-                                      ? "border-border-soft bg-inset text-body"
-                                      : item.status === "not_matched"
-                                        ? "border-destructive/25 bg-destructive/8 text-fail-fg"
-                                        : item.status === "not_computable"
-                                          ? "border-warn-border bg-warn-bg text-warn-fg"
-                                          : "border-border-soft bg-inset/40 text-faint",
-                                  )}
-                                >
-                                  {item.status === "matched" ? (
-                                    <Check aria-hidden className="size-3" strokeWidth={2.25} />
-                                  ) : item.status === "not_matched" ? (
-                                    <X aria-hidden className="size-3" strokeWidth={2.25} />
-                                  ) : item.status === "not_computable" ? (
-                                    <AlertTriangle aria-hidden className="size-3" strokeWidth={2.25} />
-                                  ) : (
-                                    <span aria-hidden>—</span>
-                                  )}
+                            <span className="inline-flex flex-col items-center justify-center gap-0.5">
+                              <span className="inline-flex items-center justify-center gap-1">
+                                {items.map((item, idx) => (
+                                  <span
+                                    key={idx}
+                                    aria-label={EVAL_STATUS_LABEL[item.status]}
+                                    className={cn(
+                                      "inline-grid size-5 place-items-center rounded-md border text-[10px] font-medium",
+                                      item.status === "matched"
+                                        ? "border-border-soft bg-inset text-body"
+                                        : item.status === "not_matched"
+                                          ? "border-destructive/25 bg-destructive/8 text-fail-fg"
+                                          : item.status === "not_computable"
+                                            ? "border-warn-border bg-warn-bg text-warn-fg"
+                                            : "border-border-soft bg-inset/40 text-faint",
+                                    )}
+                                  >
+                                    {item.status === "matched" ? (
+                                      <Check aria-hidden className="size-3" strokeWidth={2.25} />
+                                    ) : item.status === "not_matched" ? (
+                                      <X aria-hidden className="size-3" strokeWidth={2.25} />
+                                    ) : item.status === "not_computable" ? (
+                                      <AlertTriangle aria-hidden className="size-3" strokeWidth={2.25} />
+                                    ) : (
+                                      <span aria-hidden>—</span>
+                                    )}
+                                  </span>
+                                ))}
+                              </span>
+                              {inlineMeasurements.length > 0 && (
+                                <span className="font-mono text-2xs text-muted-foreground">
+                                  {inlineMeasurements.join(" · ")}
                                 </span>
-                              ))}
+                              )}
                             </span>
                           </Tip>
                         );
@@ -3413,14 +3490,14 @@ function Members({
                     const signal = isSignalOutput(o.id, o.name);
                     const cmp = outputComparison(o.id, o.name);
                     const matched =
-                      cmp && typeof v === "number" ? compareValue(cmp, v) : undefined;
+                      cmp && typeof v === "number" ? compareValue(cmp, v, m, snaps.data) : undefined;
                     const isBoolSignal = signal && typeof v === "number";
                     const text = isBoolSignal ? (v !== 0 ? "是" : "否") : num(v);
                     const tip =
                       v == null
                         ? undefined
                         : cmp && matched !== undefined
-                          ? `${v}（${comparisonLabel(cmp)}：${matched ? "满足" : "不满足"}）`
+                          ? `${v}（${comparisonLabel(cmp, snaps.data)}：${matched ? "满足" : "不满足"}）`
                           : String(v);
                     return (
                       <td

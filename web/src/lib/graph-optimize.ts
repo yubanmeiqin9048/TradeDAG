@@ -8,6 +8,7 @@
  */
 import {
   autoLayoutGraph,
+  constantOperand,
   newId,
   type Comparison,
   type DraftNode,
@@ -16,6 +17,7 @@ import {
   type FormulaUse,
   type Graph,
   type NodeConfig,
+  type ScalarOperand,
 } from "./graph";
 
 type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
@@ -23,7 +25,6 @@ type RouteRule = RouteConfig["rules"][number];
 type ConditionGroup = RouteRule["condition"];
 type ConditionNode = ConditionGroup["items"][number];
 type FilterCondition = Exclude<ConditionNode, { kind: "group" }>;
-type ScalarCondition = Exclude<FilterCondition, FormulaCondition>;
 
 export interface OptimizeWiringResult {
   graph: Graph;
@@ -66,7 +67,7 @@ function canonicalConditionNode(c: ConditionNode): string {
       items: c.items.map(canonicalConditionNode).sort(),
     });
   }
-  if (c.kind === "scalar") return canonicalJson(c);
+  if (c.kind === "compare") return canonicalJson(c);
   return canonicalJson({
     kind: "formula",
     combine: c.combine,
@@ -192,7 +193,8 @@ function intersectDomain(a: NumericDomain, b: NumericDomain): NumericDomain {
 }
 
 function comparisonToDomain(c: Comparison): NumericDomain | null {
-  const t = c.threshold;
+  if (c.threshold.kind !== "constant") return null;
+  const t = c.threshold.value;
   if (!Number.isFinite(t)) return null;
   const normT = Object.is(t, -0) ? 0 : t;
   switch (c.operator) {
@@ -209,8 +211,10 @@ function comparisonToDomain(c: Comparison): NumericDomain | null {
     case "le":
       return normalizeExcluded({ lo: -Infinity, loInc: false, hi: normT, hiInc: true, excluded: [], empty: false });
     case "between": {
-      const u = c.upper ?? null;
-      if (u === null || !Number.isFinite(u) || u < normT) return null;
+      const upperOp = c.upper ?? null;
+      if (upperOp === null || upperOp.kind !== "constant") return null;
+      const u = upperOp.value;
+      if (!Number.isFinite(u) || u < normT) return null;
       const normU = Object.is(u, -0) ? 0 : u;
       return normalizeExcluded({ lo: normT, loInc: true, hi: normU, hiInc: true, excluded: [], empty: false });
     }
@@ -251,26 +255,26 @@ function domainDelta(parent: NumericDomain, child: NumericDomain): Comparison[] 
   if (domainsEqual(parent, child)) return [];
   const out: Comparison[] = [];
   if (child.lo === child.hi && child.loInc && child.hiInc) {
-    out.push({ operator: "eq", threshold: child.lo, upper: null });
+    out.push({ operator: "eq", threshold: constantOperand(child.lo), upper: null });
     return out;
   }
   const needLo = child.lo > parent.lo || (child.lo === parent.lo && !child.loInc && parent.loInc);
   const needHi = child.hi < parent.hi || (child.hi === parent.hi && !child.hiInc && parent.hiInc);
 
   if (needLo && needHi && child.loInc && child.hiInc) {
-    out.push({ operator: "between", threshold: child.lo, upper: child.hi });
+    out.push({ operator: "between", threshold: constantOperand(child.lo), upper: constantOperand(child.hi) });
   } else {
     if (needLo) {
-      out.push({ operator: child.loInc ? "ge" : "gt", threshold: child.lo, upper: null });
+      out.push({ operator: child.loInc ? "ge" : "gt", threshold: constantOperand(child.lo), upper: null });
     }
     if (needHi) {
-      out.push({ operator: child.hiInc ? "le" : "lt", threshold: child.hi, upper: null });
+      out.push({ operator: child.hiInc ? "le" : "lt", threshold: constantOperand(child.hi), upper: null });
     }
   }
   const parentEx = new Set(parent.excluded);
   for (const ex of child.excluded) {
     if (!parentEx.has(ex)) {
-      out.push({ operator: "ne", threshold: ex, upper: null });
+      out.push({ operator: "ne", threshold: constantOperand(ex), upper: null });
     }
   }
   return out;
@@ -282,7 +286,7 @@ function domainDelta(parent: NumericDomain, child: NumericDomain): Comparison[] 
 
 type NumericVarDescriptor =
   | { kind: "formula"; useBase: FormulaUse; output: string }
-  | { kind: "scalar"; value: ScalarCondition["value"] };
+  | { kind: "scalar"; value: ScalarOperand["value"] };
 
 interface FilterState {
   domains: Map<string, NumericDomain>;
@@ -319,8 +323,8 @@ function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readon
   if (rule.condition.combine !== "all" || rule.condition.items.length === 0) return false;
   for (const cond of rule.condition.items) {
     if (cond.kind === "group") return false;
-    if (cond.kind === "scalar") {
-      if (!comparisonToDomain(cond.comparison)) return false;
+    if (cond.kind === "compare") {
+      if (cond.left.kind !== "scalar" || !comparisonToDomain(cond.comparison)) return false;
     } else {
       if (!cond.use.formula_id.trim()) return false;
       const names = Object.keys(cond.comparisons);
@@ -344,10 +348,11 @@ function applyFilterToState(
   const next = cloneState(base);
   for (const cond of config.rules[0]!.condition.items) {
     if (cond.kind === "group") return null;
-    if (cond.kind === "scalar") {
-      const varKey = `scalar:${cond.value}`;
+    if (cond.kind === "compare") {
+      if (cond.left.kind !== "scalar") return null;
+      const varKey = `scalar:${cond.left.value}`;
       if (!catalog.vars.has(varKey)) {
-        catalog.vars.set(varKey, { kind: "scalar", value: cond.value });
+        catalog.vars.set(varKey, { kind: "scalar", value: cond.left.value });
       }
       const dom = comparisonToDomain(cond.comparison);
       if (!dom) return null;
@@ -444,7 +449,7 @@ function buildDeltaFilterConfig(
     const desc = catalog.vars.get(varKey)!;
     if (desc.kind === "scalar") {
       for (const cmp of cmps) {
-        conditions.push({ kind: "scalar", value: desc.value, comparison: cmp });
+        conditions.push({ kind: "compare", left: { kind: "scalar", value: desc.value }, comparison: cmp });
       }
     } else {
       const groupKey = canonicalUseBase(desc.useBase);
@@ -512,7 +517,7 @@ function countFilterConditions(config: RouteConfig): number {
   let total = 0;
   for (const c of config.rules[0]!.condition.items) {
     if (c.kind === "group") total += 1;
-    else if (c.kind === "scalar") total += 1;
+    else if (c.kind === "compare") total += 1;
     else if (c.use.outputs.length === 0 || (c.use.outputs.length > 1 && c.combine === "any")) total += 1;
     else total += c.use.outputs.length;
   }

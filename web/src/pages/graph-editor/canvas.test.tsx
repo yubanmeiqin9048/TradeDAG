@@ -295,7 +295,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
                 kind: "group",
                 combine: "all",
                 items: [
-                  { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 20, upper: null } },
+                  { kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null } },
                 ],
               },
             },
@@ -307,7 +307,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
                 kind: "group",
                 combine: "all",
                 items: [
-                  { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 10, upper: null } },
+                  { kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null } },
                 ],
               },
             },
@@ -399,7 +399,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
                 kind: "group",
                 combine: "all",
                 items: [
-                  { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 5, upper: null } },
+                  { kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 5 }, upper: null } },
                 ],
               },
             },
@@ -503,7 +503,7 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 20, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null } }],
               },
             },
             {
@@ -513,7 +513,7 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 10, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null } }],
               },
             },
           ],
