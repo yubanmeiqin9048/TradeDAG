@@ -178,6 +178,7 @@ def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
         tuple(sorted({f for d in deps for f in d.fact_fields})),
         event_days=max(d.event_days for d in deps),
         board_days=max(d.board_days for d in deps),
+        needs_sealed=any(d.needs_sealed for d in deps),
         constant_only=all(d.constant_only for d in deps),
         constant_outputs=tuple(
             sorted(name for name, plan in plans.items() if name is not None and plan.deps.constant_only)
@@ -255,6 +256,7 @@ def _select(
         tuple(sorted(facts)),
         event_days=event_days,
         board_days=board_days,
+        needs_sealed="sealed" in event_fields,
         constant_only=is_constant,
         constant_outputs=(name,) if (is_constant and name is not None) else (),
     )

@@ -123,6 +123,53 @@ class MarketService(XshgCalendar):
             complete_days=result.complete_days.intersection(days),
         )
 
+    def supplement_limit_events(
+        self, security: Security, events: LimitEvents, as_of: datetime, deadline: datetime
+    ) -> LimitEvents:
+        """
+        全市场原始事件优先。仅对单股未知日期读取已收盘的补充依据，不扩大完整名单覆盖。
+        """
+        native = tuple(event for event in events.events if event.security == security)
+        known = events.complete_days.union(event.trading_date for event in native)
+        days = tuple(day for day in events.requested_days if day not in known)
+        if not days:
+            return events
+        sessions = self.previous_trading_days(events.requested_days[-1], len(events.requested_days) + 5)
+        if sessions[5:] != events.requested_days:
+            raise Rejected(Problem("read_failed", "涨停事件日期与交易日历不一致。"))
+        result = self._call(
+            deadline, lambda reader, stop: reader.closing_limits(security, days, sessions, as_of, deadline, stop=stop)
+        )
+        if result is None:
+            return events
+        basis = {item.trading_date: item for item in result.stamp.limit_basis}
+        if len(basis) != len(result.stamp.limit_basis) or len(basis) != len(result.events):
+            raise Rejected(Problem("read_failed", "补充收盘状态与推算依据数量不符。"))
+        cutoff = min(as_of, self.clock.now()).astimezone(BEIJING)
+        previous_dates = dict(zip(sessions[1:], sessions[:-1], strict=True))
+        missing = set(days)
+        for event in result.events:
+            day = event.trading_date
+            item = basis.get(day)
+            if (
+                event.security != security
+                or day not in missing
+                or datetime.combine(day, time(15), BEIJING) > cutoff
+                or item is None
+                or item.security != security
+                or item.previous_date != previous_dates[day]
+                or not all(value.is_finite() for value in (item.reference, item.upper_limit, item.close))
+                or not 0 < item.close <= item.upper_limit
+                or item.reference <= 0
+                or item.ratio_pct <= 0
+                or event.status != ("sealed" if item.close == item.upper_limit else "unsealed")
+                or event.seal_amount is not None
+                or event.broken_count is not None
+            ):
+                raise Rejected(Problem("read_failed", "补充收盘状态与请求或价格依据不一致。"))
+            missing.remove(day)
+        return replace(events, stamp=_retag_stamp(result.stamp, self._source), events=native + result.events)
+
     def dragon_boards(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> tuple[DragonBoard, ...]:
         """
         同一来源按日复用榜单。未公布不缓存，历史时点不得使用此后获得的当日榜单。

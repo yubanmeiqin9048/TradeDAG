@@ -23,6 +23,17 @@ class MarketReader(Protocol):
         self, days: tuple[date, ...], as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
     ) -> LimitEvents: ...
 
+    def closing_limits(
+        self,
+        security: Security,
+        days: tuple[date, ...],
+        sessions: tuple[date, ...],
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> LimitEvents | None: ...
+
     def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
         """
         读取单只证券的实时报价与盘口，价格单位元、数量单位股，缺失不补零。

@@ -69,6 +69,22 @@ class InputSpec:
 
 
 @dataclass(frozen=True)
+class LimitBasis:
+    """
+    收盘封板推算依据。价格为未复权元价，比例用百分数，参考价已处理当日权益变动。
+    """
+
+    security: Security
+    trading_date: date
+    previous_date: date
+    reference: Decimal
+    ratio_pct: int
+    upper_limit: Decimal
+    close: Decimal
+    adjusted: bool
+
+
+@dataclass(frozen=True)
 class Stamp:
     """
     固定输入身份和采集依据；无源时点不补造。received_at 是成功接收时点。
@@ -79,6 +95,7 @@ class Stamp:
     source_time: datetime | None
     trading_date: date
     source: str
+    limit_basis: tuple[LimitBasis, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -186,12 +203,12 @@ class DragonBoard:
 @dataclass(frozen=True)
 class LimitEvent:
     """
-    证券逐日涨停事件。封单额单位为元，缺值表示未知。
+    证券逐日涨停事件。unsealed 仅证明收盘未封板，盘中触板情况未知。封单额单位为元，缺值表示未知。
     """
 
     security: Security
     trading_date: date
-    status: Literal["sealed", "broken"]
+    status: Literal["sealed", "broken", "unsealed"]
     seal_amount: Decimal | None = None
     broken_count: int | None = None
 
@@ -233,6 +250,14 @@ class MarketData(Protocol):
     def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
         """
         按升序请求已收盘交易日，只有完整名单才能证明未命中。
+        """
+        ...
+
+    def supplement_limit_events(
+        self, security: Security, events: LimitEvents, as_of: datetime, deadline: datetime
+    ) -> LimitEvents:
+        """
+        仅为名单覆盖未知且无原始事件的日期补充指定证券的收盘状态。
         """
         ...
 

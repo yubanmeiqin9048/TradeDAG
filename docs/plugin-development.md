@@ -124,6 +124,7 @@
   - 证券身份与请求完全一致；价格单位为 **元**，数量单位为 **股**；
   - 缺失字段用 `None` 或 `Problem` 表达，不补零；
   - `limit_events` 只交付截至 `as_of` 已收盘的逐日事件；`complete_days` 仅含能证明全名单完整的日期。未声明完整的日期只能采信明确返回的事件。
+  - 可选 `closing_limits(security, days, sessions, as_of, deadline, *, stop)` 补充单只证券的收盘封板状态。`days` 只含未覆盖日期，`sessions` 为原窗口及之前五个交易日（升序）。返回 `LimitEvents` 或 `None`。每个补算的 `sealed` / `unsealed` 对应 `stamp.limit_basis` 中一条 `app.plugin_api.market.LimitBasis`，包括证券、交易日、前一交易日、有效参考价、涨幅限制百分数、涨停价、收盘价和权益调整标志。依据不足时省略该日，不能补造开板次数、封单额或声明全市场覆盖。公共故障按原契约拒绝。
   - 可选 `dragon_board(day, as_of, deadline, *, stop)` 返回 `app.plugin_api.market.DragonBoard`。`members` 为指定交易日去重后的沪深名单；未公布或覆盖无法确认返回 `None`，日期错位或公共读取失败须拒绝。宿主按日缓存有效名单。`flow_stamp` 独立记录当日资金流采集依据。
   - 报价、盘口、K 线与辅助事实各自保留采集依据（接收时点、来源时点、交易日），上游无来源时点时不补造；`Stamp.source` 记录提供数据的 `plugin_id`；
   - `quote_many` / `facts_many` 批量读取时，单个成员缺失逐项返回 `Problem`，公共读取失败整体抛出 `Rejected`；`history` 根数不足时抛出 `Rejected(Problem("history_short", ...))`。

@@ -62,6 +62,7 @@ class RoundCache:
     formula_keys: dict[str, tuple[str, tuple[tuple[str, float], ...]]] = field(default_factory=dict)
     names: dict[Security, str] = field(default_factory=dict)
     limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
+    closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = field(default_factory=dict)
     boards: dict[date, DragonBoard] = field(default_factory=dict)
 
 
@@ -357,6 +358,14 @@ class _BatchEvaluator:
                 events = self.service.market.limit_events(days, self.now, self.evidence.deadline)
                 self.round_cache.limit_events[days] = events
             proof.add(events.stamp)
+            if dep.needs_sealed:
+                key = (sec, days)
+                if key not in self.round_cache.closing_events:
+                    self.round_cache.closing_events[key] = self.service.market.supplement_limit_events(
+                        sec, events, self.now, self.evidence.deadline
+                    )
+                events = self.round_cache.closing_events[key]
+                proof.add(events.stamp)
         boards = ()
         if dep.board_days:
             cutoff = closed_session_cutoff(self.now.astimezone(BEIJING))

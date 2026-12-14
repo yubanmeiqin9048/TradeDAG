@@ -27,6 +27,7 @@ from app.plugins import CapabilityRegistry, PluginManager
 from contracts.common import Clock, Rejected
 from contracts.workbench import ServiceStatus
 from execution_rules.terminal import WorkbenchTerminal
+from factors.builtin_formulas import LIMIT_STATUS
 from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
 from storage.backups import Backups
@@ -143,6 +144,9 @@ def open_workbench(
             services.orchestrator,
         )
         stack.callback(workflows.close)
+        with db.write() as tx:
+            if formulas.store.get_definition(tx, LIMIT_STATUS.formula_id) is None:
+                formulas.store.save_definition(tx, LIMIT_STATUS)
         workflows.recover()
         execution.recover()
         stop = Event()

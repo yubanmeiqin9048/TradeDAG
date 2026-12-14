@@ -1,8 +1,10 @@
 import time
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event, Thread
 from typing import ClassVar
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -18,7 +20,7 @@ from app.plugin_api.sources import (
     StopSignal,
 )
 from contracts.data import Sources
-from factors.builtin_formulas import BUILTIN_FORMULAS
+from factors.builtin_formulas import BUILTIN_FORMULAS, LIMIT_STATUS
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
 
@@ -38,6 +40,18 @@ def test_official_assembly_has_builtin_formulas_but_no_account_evidence(tmp_path
         result = http.get("/api/workbench/account")
         assert result.status_code == 503
         assert result.json()["code"] == "read_failed"
+
+
+def test_upgrade_installs_missing_limit_status_once_and_preserves_user_edit(tmp_path: Path) -> None:
+    previous = tuple(item for item in BUILTIN_FORMULAS if item != LIMIT_STATUS)
+    with patch("factors.builtin_formulas.BUILTIN_FORMULAS", previous):
+        WorkbenchDatabase.initialize(tmp_path)
+    edited = replace(LIMIT_STATUS, name="自定义涨停判断", archived=True)
+    with open_workbench(tmp_path, port=9001, plugins=(), synchronous="OFF") as app:
+        assert app.state.formulas.get_formula(LIMIT_STATUS.formula_id) == LIMIT_STATUS
+        app.state.formulas.save_formula(edited)
+    with open_workbench(tmp_path, port=9001, plugins=(), synchronous="OFF") as app:
+        assert app.state.formulas.get_formula(LIMIT_STATUS.formula_id) == edited
 
 
 def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> None:

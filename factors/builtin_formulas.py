@@ -27,7 +27,19 @@ def _formula(
     )
 
 
+LIMIT_STATUS = _formula(
+    "builtin-limit-status",
+    "行情技术 · 涨停状态",
+    "{收盘状态取最近已收盘交易日，盘中为上一交易日。开盘和当前状态使用当日涨停价。}\n"
+    "收盘涨停:收盘封板;\n收盘未涨停:收盘封板=0;\n"
+    "开盘涨停:DYNAINFO(4)=DYNAINFO(26);\n开盘未涨停:DYNAINFO(4)<DYNAINFO(26);\n"
+    "当前涨停:DYNAINFO(7)=DYNAINFO(26);\n当前未涨停:DYNAINFO(7)<DYNAINFO(26);",
+    signals=("收盘涨停", "收盘未涨停", "开盘涨停", "开盘未涨停", "当前涨停", "当前未涨停"),
+)
+
+
 BUILTIN_FORMULAS = (
+    LIMIT_STATUS,
     _formula(
         "builtin-dragon-board",
         "行情指标 · 近期龙虎榜",

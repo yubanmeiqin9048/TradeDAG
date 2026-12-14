@@ -73,6 +73,7 @@ def trial_formula(
         if isinstance(current, Problem):
             raise Rejected(current)
         limit_events = None
+        native_evidence = ()
         boards = ()
         if deps.board_days:
             days = market.previous_trading_days(
@@ -84,6 +85,11 @@ def trial_formula(
                 closed_session_cutoff(now.astimezone(ZoneInfo("Asia/Shanghai"))), deps.event_days
             )
             limit_events = market.limit_events(trading_days, now, deadline)
+            if deps.needs_sealed:
+                native = limit_events
+                limit_events = market.supplement_limit_events(sec, native, now, deadline)
+                if limit_events.stamp != native.stamp:
+                    native_evidence = (native.stamp,)
         position = None
         as_of = clock.now().astimezone(ZoneInfo("Asia/Shanghai")).date()
         if deps.position_fields and isinstance(subject, PositionKey):
@@ -106,6 +112,7 @@ def trial_formula(
             matched=None if use.outputs else service.matches(snapshot, inputs),
             use=use,
             inputs=tuple(data.stamp for data in (history, current, facts, limit_events) if data is not None)
+            + native_evidence
             + tuple(board.stamp for board in boards)
             + peak_evidence
             + ((facts.finance_stamp,) if facts and facts.finance_stamp else ())

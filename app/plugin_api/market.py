@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from datetime import date, datetime
 
 from contracts.common import Problem, Rejected, Security
-from contracts.data import DragonBoard, History, InputSpec, LimitEvent, LimitEvents, Quote, SecurityFacts
+from contracts.data import DragonBoard, History, InputSpec, LimitBasis, LimitEvent, LimitEvents, Quote, SecurityFacts
 
 from .plugin import StopSignal
 
@@ -39,6 +39,21 @@ class MarketCapability(ABC):
         批量读取市场逐日事件。仅声明有完整性依据的交易日；无法读取时整体拒绝。
         """
         raise Rejected(Problem("read_failed", "行情来源未提供逐日涨停事件。"))
+
+    def closing_limits(
+        self,
+        security: Security,
+        days: tuple[date, ...],
+        sessions: tuple[date, ...],
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> LimitEvents | None:
+        """
+        可选。仅返回指定证券缺失日期的收盘状态及推算依据。sessions 为含前五个交易日的连续日历。
+        """
+        return None
 
     @abstractmethod
     def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
@@ -144,6 +159,7 @@ __all__ = [
     "MARKET_API_VERSION",
     "MARKET_CAPABILITY_ID",
     "DragonBoard",
+    "LimitBasis",
     "LimitEvent",
     "LimitEvents",
     "MarketCapability",

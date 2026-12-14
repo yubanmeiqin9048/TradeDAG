@@ -15,7 +15,19 @@ import pytest
 
 from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import Problem, Rejected, Security
-from contracts.data import Bar, BookLevel, DragonBoard, History, InputSpec, Quote, SecurityFacts, Stamp
+from contracts.data import (
+    Bar,
+    BookLevel,
+    DragonBoard,
+    History,
+    InputSpec,
+    LimitBasis,
+    LimitEvent,
+    LimitEvents,
+    Quote,
+    SecurityFacts,
+    Stamp,
+)
 from market.service import MarketService
 from market.source_service import BEIJING
 from tests.test_strategy_catalog import END, START, STOCK, Clock
@@ -116,6 +128,33 @@ def test_board_cache_reuses_published_days_and_retries_unknown() -> None:
     assert service.dragon_boards((first, second), START, END)[1].members == {STOCK}
     assert service.dragon_boards((second,), START, END)[0].stamp.source == "sample"
     assert reader.dragon_board.call_count == 3
+
+
+def test_only_uncovered_security_days_are_supplemented_and_checked():
+    clock = Clock()
+    reader = Mock(spec=MarketCapability)
+    market = MarketService(clock, reader, source="sample")
+    days = market.previous_trading_days(START.date() - timedelta(days=1), 4)
+    sealed = LimitEvent(STOCK, days[0], "sealed", Decimal(500), 2)
+    broken = LimitEvent(STOCK, days[1], "broken", None, 1)
+    other = LimitEvent(Security("SH", "600000"), days[3], "sealed")
+    original = LimitEvents(_stamp(clock), frozenset({days[2]}), (sealed, broken, other), days)
+    basis = LimitBasis(STOCK, days[3], days[2], Decimal(10), 10, Decimal(11), Decimal(10), False)
+    supplement = LimitEvent(STOCK, days[3], "unsealed")
+    extra = LimitEvents(replace(_stamp(clock), limit_basis=(basis,)), frozenset(), (supplement,))
+    reader.closing_limits.return_value = extra
+    result = market.supplement_limit_events(STOCK, original, START, END)
+    assert reader.closing_limits.call_args.args[1] == (days[3],)
+    assert reader.closing_limits.call_args.args[2][5:] == days
+    assert result.events == (sealed, broken, supplement)
+    assert result.stamp.source == "sample" and result.stamp.limit_basis == (basis,)
+    assert result.complete_days == original.complete_days
+    assert market.supplement_limit_events(STOCK, result, START, END) is result
+    reader.closing_limits.assert_called_once()
+    for invalid in [other, replace(supplement, status="sealed"), replace(supplement, broken_count=0), sealed]:
+        reader.closing_limits.return_value = replace(extra, events=(invalid,))
+        with pytest.raises(Rejected, match="补充收盘状态"):
+            market.supplement_limit_events(STOCK, original, START, END)
 
 
 class FakeReader(MarketCapability):

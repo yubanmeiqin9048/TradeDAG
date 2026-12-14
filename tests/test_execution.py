@@ -68,6 +68,11 @@ class Market(MarketData):
     def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
         return LimitEvents(self.stamp("事件"), frozenset(days), (), days)
 
+    def supplement_limit_events(
+        self, security: Security, events: LimitEvents, as_of: datetime, deadline: datetime
+    ) -> LimitEvents:
+        return events
+
     def cached_name(self, security: Security) -> str | None:
         return None
 

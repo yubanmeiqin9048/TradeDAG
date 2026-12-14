@@ -150,6 +150,7 @@ class Dependencies:
     ] = ()
     event_days: int = 0
     board_days: int = 0
+    needs_sealed: bool = False
 
 
 class References(Protocol):

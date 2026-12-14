@@ -12,7 +12,7 @@ import pytest
 
 from api.forms import Trial
 from contracts.common import PositionKey, Rejected
-from contracts.data import DragonBoard, InputSpec, LimitEvent, LimitEvents, MarketData, Quote, SecurityFacts
+from contracts.data import DragonBoard, InputSpec, LimitBasis, LimitEvent, LimitEvents, MarketData, Quote, SecurityFacts
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workbench import Preset
 from contracts.workflows import (
@@ -83,7 +83,7 @@ def prepared(key: str, output: str | None):
     if key.startswith("position-"):
         subject = PositionKey("unit", SECURITY)
         inputs = replace(inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D(20), D(15)))
-    if key in {"limit-up-events", "seal", "seal-ratio"}:
+    if key in {"limit-up-events", "limit-status", "seal", "seal-ratio"}:
         dates = tuple(NOW.date() - timedelta(days=offset) for offset in (4, 3, 2, 1, 0))
         spec = InputSpec("day", "none", False, len(dates))
         history = replace(
@@ -114,6 +114,71 @@ def test_dragon_board_counts_only_aligned_complete_days():
     for wrong in [replace(first, members=None), replace(first, trading_date=NOW.date())]:
         with pytest.raises(Rejected):
             evaluate(snapshot, replace(inputs, dragon_boards=(wrong, *remaining)))
+
+
+@pytest.mark.parametrize("status,port", [("sealed", "hold"), ("unsealed", "other"), (None, "incomputable")])
+def test_closing_limit_trial_and_exclusive_route_use_same_security_evidence(status, port):
+    from api.factors import trial_formula
+
+    snapshot, inputs = prepared("limit-status", "收盘涨停")
+    day = NOW.date()
+    original = LimitEvents(STAMP, frozenset(), (), (day,))
+    basis = LimitBasis(
+        SECURITY, day, day - timedelta(days=1), D(10), 10, D(11), D(11 if status == "sealed" else 10), False
+    )
+    supplement = (
+        replace(
+            original,
+            stamp=replace(STAMP, input_id="derived", limit_basis=(basis,)),
+            events=(LimitEvent(SECURITY, day, status),),
+        )
+        if status
+        else original
+    )
+    service = Mock(spec=WorkflowCommands, clock=Mock(), formulas=Mock())
+    service.clock.now.return_value = NOW
+    service.formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
+    service.formulas.evaluate.side_effect = evaluate
+    market = service.market = Mock(spec_set=MarketData)
+    market.history.return_value = inputs.history
+    market.previous_trading_days.return_value = (day,)
+    market.limit_events.return_value = original
+    market.supplement_limit_events.return_value = supplement
+    condition = FormulaCondition(snapshot.use, {"收盘涨停": Comparison("ge", ConstantOperand(1), None)}, "all")
+    config = RouteNode(
+        "route", (RouteRule("hold", "延期", ConditionGroup("all", (condition,))),), match_mode="exclusive"
+    )
+    member = Member(PositionKey("unit", SECURITY), (), {}, (), None, None, None, None)
+    evidence = Evidence(NOW + timedelta(minutes=1))
+    cache = RoundCache()
+    for _ in range(2):
+        routed = calculate_route(
+            service, "node", config, (member,), {dump(snapshot.use): snapshot}, cache, evidence, 5, lambda: None
+        )
+        members = routed.incomputable if status is None else routed.by_port[port]
+        assert members[0].subject == member.subject
+    market.supplement_limit_events.assert_called_once_with(SECURITY, original, NOW, evidence.deadline)
+    trial = Trial(definition=snapshot.definition, use=snapshot.use, subject=SECURITY)
+    if status is None:
+        with pytest.raises(Rejected) as error:
+            trial_formula(service.formulas, market, Mock(), service.clock, trial)
+        assert error.value.problem.code == "missing_input"
+    else:
+        result = trial_formula(service.formulas, market, Mock(), service.clock, trial)
+        assert result.outputs == {"收盘涨停": float(status == "sealed")}
+        assert supplement.stamp in result.inputs and original.stamp in result.inputs
+        assert evidence.stamps["derived"].limit_basis == (basis,)
+
+
+def test_price_comparison_does_not_fill_seal_amount_or_break_count():
+    for key, output in [("limit-up-events", "炸板次数"), ("seal", "封单额")]:
+        snapshot, inputs = prepared(key, output)
+        window = inputs.limit_events
+        event = LimitEvent(SECURITY, NOW.date(), "unsealed")
+        with pytest.raises(Rejected) as error:
+            evaluate(snapshot, replace(inputs, limit_events=replace(window, events=(*window.events[:-1], event))))
+        assert error.value.problem.code == "missing_input"
+        assert not dependencies(select(snapshot.definition, snapshot.use)).needs_sealed
 
 
 def test_resealed_days_contribute_breaks_and_missing_counts_are_unknown():
