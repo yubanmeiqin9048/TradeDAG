@@ -16,9 +16,17 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
+import { formulaInputRequirement, type InputRequirementMode } from "@/lib/formula-language";
 import { cn } from "@/lib/utils";
 
 import { ADJUST, Field, FormulaErrorBanner, PERIOD } from "./presets-and-refs";
+
+const DEFAULT_TRIAL_INPUTS: InputSpec = {
+  period: "day",
+  adjustment: "none",
+  include_in_progress: false,
+  window: 120,
+};
 
 export interface TrialCardHandle {
   runTrialIfValid: () => void;
@@ -42,18 +50,16 @@ export function TrialCard({
   const [selectedOutputs, setSelectedOutputs] = useState<string[]>(() => def.outputs.map((o) => o.name));
   const [market, setMarket] = useState<"SH" | "SZ">("SH");
   const [code, setCode] = useState("");
-  const [inputs, setInputs] = useState<InputSpec>({
-    period: "day",
-    adjustment: "none",
-    include_in_progress: false,
-    window: 120,
-  });
+  const [inputs, setInputs] = useState<InputSpec>(DEFAULT_TRIAL_INPUTS);
   const [params, setParams] = useState<Record<string, number>>({});
   const [result, setResult] = useState<{
     subject: string;
+    inputMode: InputRequirementMode;
+    usesHistory: boolean;
     period: InputSpec["period"];
     adjustment: InputSpec["adjustment"];
     window: number;
+    includeInProgress: boolean;
     value: TrialValue;
   }>();
   const trial = useAction(api.trialFormula);
@@ -69,10 +75,26 @@ export function TrialCard({
     return kept.length > 0 ? kept : allOutputNames;
   }, [allOutputNames, selectedOutputs]);
 
+  const inputReq = useMemo(
+    () => formulaInputRequirement(def.text, def.outputs.length > 0 ? activeOutputs : undefined),
+    [def.text, def.outputs.length, activeOutputs],
+  );
+  const effectiveInputs: InputSpec =
+    inputReq.mode === "none"
+      ? DEFAULT_TRIAL_INPUTS
+      : inputReq.mode === "closed_day"
+        ? {
+            ...inputs,
+            period: "day",
+            adjustment: inputReq.usesHistory ? inputs.adjustment : "none",
+            include_in_progress: false,
+          }
+        : inputs;
+
   const hasCustomParams = Object.keys(params).length > 0;
   const trialDisabledReason = !/^\d{6}$/.test(code)
     ? "填写 6 位证券代码后试算（Ctrl+Enter）"
-    : outputIssue ?? (inputs.window < 1 ? "窗口根数需不少于 1" : null);
+    : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null);
   const valid = trialDisabledReason === null;
 
   const executeTrial = async () => {
@@ -80,15 +102,18 @@ export function TrialCard({
     const parameters = Object.fromEntries(def.parameters.map((p) => [p.name, params[p.name] ?? p.default]));
     const r = await trial.run({
       definition: def,
-      use: { formula_id: def.formula_id, outputs: activeOutputs, parameters, inputs },
+      use: { formula_id: def.formula_id, outputs: activeOutputs, parameters, inputs: effectiveInputs },
       subject: { market, code },
     });
     if (r) {
       setResult({
         subject: `${market}${code}`,
-        period: inputs.period,
-        adjustment: inputs.adjustment,
-        window: inputs.window,
+        inputMode: inputReq.mode,
+        usesHistory: inputReq.usesHistory,
+        period: effectiveInputs.period,
+        adjustment: effectiveInputs.adjustment,
+        window: effectiveInputs.window,
+        includeInProgress: effectiveInputs.include_in_progress,
         value: r,
       });
     }
@@ -144,62 +169,82 @@ export function TrialCard({
                 />
               </span>
             </Field>
-            <Field label="周期">
-              <Select
-                value={inputs.period}
-                onValueChange={(next) => setInputs({ ...inputs, period: next as InputSpec["period"] })}
-              >
-                <SelectTrigger aria-label="试算周期" className="w-24">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {(Object.keys(PERIOD) as InputSpec["period"][]).map((k) => (
-                      <SelectItem key={k} value={k}>
-                        {PERIOD[k]}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="复权">
-              <Select
-                value={inputs.adjustment}
-                onValueChange={(next) => setInputs({ ...inputs, adjustment: next as InputSpec["adjustment"] })}
-              >
-                <SelectTrigger aria-label="试算复权" className="w-24">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {(Object.keys(ADJUST) as InputSpec["adjustment"][]).map((k) => (
-                      <SelectItem key={k} value={k}>
-                        {ADJUST[k]}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="窗口（根）">
-              <span className="w-20">
-                <NumberInput
-                  aria-label="试算窗口"
-                  integer
-                  value={inputs.window}
-                  onChange={(v) => setInputs({ ...inputs, window: v })}
-                />
+            {inputReq.mode === "none" ? (
+              <span className="flex h-8 items-center text-2xs text-faint">
+                当前输出不依赖 K 线，仅按实时行情、证券资料或持仓数据试算
               </span>
-            </Field>
-            <FormLabel className="flex h-8 cursor-pointer items-center gap-2 text-2xs font-normal text-muted-foreground">
-              <Checkbox
-                className="size-3.5"
-                checked={inputs.include_in_progress}
-                onCheckedChange={(v) => setInputs({ ...inputs, include_in_progress: v === true })}
-              />
-              含未完成的当前 K 线
-            </FormLabel>
+            ) : (
+              <>
+                <Field label="周期">
+                  <Select
+                    value={inputReq.mode === "closed_day" ? "day" : inputs.period}
+                    disabled={inputReq.mode === "closed_day"}
+                    onValueChange={(next) => setInputs({ ...inputs, period: next as InputSpec["period"] })}
+                  >
+                    <SelectTrigger aria-label="试算周期" className="w-24">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {(inputReq.mode === "closed_day"
+                          ? (["day"] as InputSpec["period"][])
+                          : (Object.keys(PERIOD) as InputSpec["period"][])
+                        ).map((k) => (
+                          <SelectItem key={k} value={k}>
+                            {PERIOD[k]}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                {(inputReq.mode === "kline" || inputReq.usesHistory) && (
+                  <Field label="复权">
+                    <Select
+                      value={inputs.adjustment}
+                      onValueChange={(next) => setInputs({ ...inputs, adjustment: next as InputSpec["adjustment"] })}
+                    >
+                      <SelectTrigger aria-label="试算复权" className="w-24">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {(Object.keys(ADJUST) as InputSpec["adjustment"][]).map((k) => (
+                            <SelectItem key={k} value={k}>
+                              {ADJUST[k]}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+                <Field label="窗口（根）">
+                  <span className="w-20">
+                    <NumberInput
+                      aria-label="试算窗口"
+                      integer
+                      value={inputs.window}
+                      onChange={(v) => setInputs({ ...inputs, window: v })}
+                    />
+                  </span>
+                </Field>
+                {inputReq.mode === "kline" ? (
+                  <FormLabel className="flex h-8 cursor-pointer items-center gap-2 text-2xs font-normal text-muted-foreground">
+                    <Checkbox
+                      className="size-3.5"
+                      checked={inputs.include_in_progress}
+                      onCheckedChange={(v) => setInputs({ ...inputs, include_in_progress: v === true })}
+                    />
+                    含未完成的当前 K 线
+                  </FormLabel>
+                ) : (
+                  <span className="flex h-8 items-center text-2xs text-faint">
+                    已收盘日线（不含未完成当前 K 线{inputReq.usesDragonBoard ? " · 龙虎榜最多 60 日" : ""}）
+                  </span>
+                )}
+              </>
+            )}
           </div>
 
           {allOutputNames.length > 0 && (
@@ -319,9 +364,17 @@ export function TrialCard({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2 text-2xs text-faint">
                   <span className="font-mono font-semibold text-foreground">{result.subject}</span>
-                  <span>
-                    {PERIOD[result.period]} · {ADJUST[result.adjustment]} · {result.window} 根
-                  </span>
+                  {result.inputMode === "kline" && (
+                    <span>
+                      {PERIOD[result.period]} · {ADJUST[result.adjustment]} · {result.window} 根
+                      {result.includeInProgress ? " · 含当前" : ""}
+                    </span>
+                  )}
+                  {result.inputMode === "closed_day" && (
+                    <span>
+                      已收盘日线{result.usesHistory ? ` · ${ADJUST[result.adjustment]}` : ""} · {result.window} 根
+                    </span>
+                  )}
                   {result.value.inputs.length > 0 && (
                     <span className="truncate font-mono">
                       来源 {result.value.inputs.map((s) => `${s.source} ${s.trading_date}`).join("；")}

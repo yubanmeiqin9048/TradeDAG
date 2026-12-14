@@ -954,3 +954,133 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
   expect(diffParams.container.querySelector("[data-rule-warning]")).toBeNull();
   diffParams.unmount();
 });
+
+it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日事件为已收盘日线", () => {
+  const turnover: Definition = {
+    formula_id: "builtin-turnover-range",
+    name: "行情技术 · 换手率",
+    text: "实时换手:DYNAINFO(8)/CAPITAL*100;\n末根换手:V/CAPITAL*100;",
+    parameters: [],
+    outputs: [
+      { name: "实时换手", kind: "number" },
+      { name: "末根换手", kind: "number" },
+    ],
+    archived: false,
+  };
+  const dragon: Definition = {
+    formula_id: "builtin-dragon-board",
+    name: "行情指标 · 近期龙虎榜",
+    text: "上榜次数:COUNT(上榜,DAYS);",
+    parameters: [{ name: "DAYS", kind: "integer", default: 10, minimum: 1, maximum: 60 }],
+    outputs: [{ name: "上榜次数", kind: "number" }],
+    archived: false,
+  };
+  const sealRatio: Definition = {
+    formula_id: "builtin-seal-ratio",
+    name: "行情技术 · 封成比",
+    text: "封成比:收盘封单额/AMOUNT;",
+    parameters: [],
+    outputs: [{ name: "封成比", kind: "number" }],
+    archived: false,
+  };
+
+  let saved: NodeConfig;
+  const customCatalog: Catalog = {
+    ...catalog,
+    formulas: [turnover, dragon, sealRatio],
+  };
+  function Editor({ initial }: { initial: NodeConfig }) {
+    const [config, setConfig] = useState<NodeConfig>(initial);
+    saved = config;
+    return <NodeForm config={config} catalog={customCatalog} inputs={[]} onChange={setConfig} />;
+  }
+
+  // 1. 仅选「实时换手」时隐藏 K 线输入；勾选「末根换手」后动态出现
+  render(
+    <Editor
+      initial={routeCfg([
+        {
+          kind: "formula",
+          combine: "all",
+          use: {
+            formula_id: turnover.formula_id,
+            outputs: ["实时换手"],
+            parameters: {},
+            inputs: { period: "5m", adjustment: "forward", include_in_progress: true, window: 60 },
+          },
+          comparisons: { 实时换手: { operator: "gt", threshold: constantOperand(1), upper: null } },
+        },
+      ])}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  expect(screen.queryByRole("button", { name: /K 线输入/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /已收盘日线输入/ })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByLabelText("末根换手"));
+  expect(screen.getByRole("button", { name: /K 线输入/ })).toBeInTheDocument();
+
+  // 2. 切到纯事件公式「近期龙虎榜」时自动归一为已收盘日线，锁定周期且隐藏复权与含当前开关
+  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /近期龙虎榜/);
+  expect(saved!).toMatchObject({
+    rules: [
+      {
+        condition: {
+          items: [
+            {
+              use: {
+                formula_id: dragon.formula_id,
+                inputs: { period: "day", include_in_progress: false, window: 60 },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const closedDayTrigger = screen.getByRole("button", { name: /已收盘日线输入/ });
+  fireEvent.click(closedDayTrigger);
+  expect(screen.getByRole("combobox", { name: "周期" })).toBeDisabled();
+  expect(screen.getByLabelText("窗口根数")).toHaveValue("60");
+  expect(screen.queryByRole("radiogroup", { name: "复权" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("包含未完成的当前 K 线")).not.toBeInTheDocument();
+  expect(screen.getByText(/龙虎榜最多回看 60 个交易日/)).toBeInTheDocument();
+
+  // 3. 切到同时引用 AMOUNT 的事件公式「封成比」时保留复权选择，仍锁定已收盘日线
+  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /封成比/);
+  expect(screen.getByRole("radiogroup", { name: "复权" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("包含未完成的当前 K 线")).not.toBeInTheDocument();
+  cleanup();
+
+  // 4. 历史草稿中若存在非法的已收盘日线配置，展示一键修复按钮
+  render(
+    <Editor
+      initial={routeCfg([
+        {
+          kind: "formula",
+          combine: "all",
+          use: {
+            formula_id: dragon.formula_id,
+            outputs: ["上榜次数"],
+            parameters: { DAYS: 10 },
+            inputs: { period: "5m", adjustment: "none", include_in_progress: true, window: 30 },
+          },
+          comparisons: { 上榜次数: { operator: "ge", threshold: constantOperand(1), upper: null } },
+        },
+      ])}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  fireEvent.click(screen.getByRole("button", { name: /已收盘日线输入/ }));
+  expect(screen.getByText(/逐日事件仅支持已收盘日线，当前配置保存时会被拒绝/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "改为已收盘日线" }));
+  expect(saved!).toMatchObject({
+    rules: [
+      {
+        condition: {
+          items: [{ use: { inputs: { period: "day", include_in_progress: false, window: 30 } } }],
+        },
+      },
+    ],
+  });
+});

@@ -571,3 +571,119 @@ it("语法速查支持点击直接插入编辑器光标，且支持 Ctrl+S 保�
   expect(await screen.findByText("12.34")).toBeInTheDocument();
 });
 
+it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期复权窗口，逐日事件锁定已收盘日线", async () => {
+  const turnoverDef: Definition = {
+    formula_id: "builtin-turnover-range",
+    name: "行情技术 · 换手率",
+    text: "实时换手:DYNAINFO(8)/CAPITAL*100;\n末根换手:V/CAPITAL*100;",
+    parameters: [],
+    outputs: [
+      { name: "实时换手", kind: "number" },
+      { name: "末根换手", kind: "number" },
+    ],
+    archived: false,
+  };
+  const dragonDef: Definition = {
+    formula_id: "builtin-dragon-board",
+    name: "行情指标 · 近期龙虎榜",
+    text: "上榜次数:COUNT(上榜,DAYS);",
+    parameters: [{ name: "DAYS", kind: "integer", default: 10, minimum: 1, maximum: 60 }],
+    outputs: [{ name: "上榜次数", kind: "number" }],
+    archived: false,
+  };
+
+  vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter, turnoverDef, dragonDef]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(
+    page([{ workflow_id: "wf-1", name: "早盘策略", active_revision_id: "rev-1", authorized: false } as never]),
+  );
+  vi.spyOn(api, "references").mockImplementation(async (fid) => {
+    if (fid === boardFilter.formula_id) {
+      return page([
+        {
+          workflow_id: "wf-1",
+          revision_id: "rev-1",
+          node_id: "n-board",
+          context: "candidate",
+          use: {
+            formula_id: boardFilter.formula_id,
+            outputs: [],
+            parameters: { STAR: 1 },
+            inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+          },
+          entries: [],
+        },
+      ]);
+    }
+    if (fid === dragonDef.formula_id) {
+      return page([
+        {
+          workflow_id: "wf-1",
+          revision_id: "rev-1",
+          node_id: "n-dragon",
+          context: "candidate",
+          use: {
+            formula_id: dragonDef.formula_id,
+            outputs: ["上榜次数"],
+            parameters: { DAYS: 10 },
+            inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+          },
+          entries: [],
+        },
+      ]);
+    }
+    return page([]);
+  });
+  const trialSpy = vi.spyOn(api, "trialFormula").mockImplementation(async ({ use }) => ({
+    outputs: use.outputs.length ? Object.fromEntries(use.outputs.map((o) => [o, 2])) : {},
+    matched: use.outputs.length ? null : true,
+    use,
+    inputs: [{ input_id: "facts", source: "eltdx", trading_date: "2026-11-20", received_at: NOW, source_time: null }],
+  }));
+
+  render(<FormulasPage />);
+
+  // 1. 不依赖 K 线的「板块排除」：试算区隐藏 K 线控件、结果不显示日线/复权/窗口，引用不拼接「· 日线」
+  expect(await screen.findByRole("heading", { name: boardFilter.name })).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "试算周期" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "试算复权" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("试算窗口")).not.toBeInTheDocument();
+  expect(screen.getByText(/当前输出不依赖 K 线/)).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600000" } });
+  fireEvent.click(screen.getByRole("button", { name: "试算" }));
+  expect(await screen.findByText("通过", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText(/日线 · 不复权/)).not.toBeInTheDocument();
+  expect(await screen.findByText("早盘策略")).toBeInTheDocument();
+  expect(screen.queryByText("仅筛选 · 日线")).not.toBeInTheDocument();
+
+  // 2. 混合公式「换手率」：默认全选含「末根换手」显示 K 线控件，取消「末根换手」只留「实时换手」时自动隐藏
+  fireEvent.click(screen.getByRole("button", { name: /换手率/ }));
+  expect(await screen.findByRole("combobox", { name: "试算周期" })).toBeInTheDocument();
+  const outputBar = screen.getByRole("toolbar", { name: "试算输出选择" });
+  fireEvent.click(within(outputBar).getByRole("button", { name: /末根换手/ }));
+  expect(screen.queryByRole("combobox", { name: "试算周期" })).not.toBeInTheDocument();
+  expect(screen.getByText(/当前输出不依赖 K 线/)).toBeInTheDocument();
+
+  // 3. 逐日事件公式「近期龙虎榜」：锁定日线、隐藏复权与含当前开关，结果与引用展示「已收盘日线」
+  fireEvent.click(screen.getByRole("button", { name: /近期龙虎榜/ }));
+  expect(await screen.findByRole("heading", { name: dragonDef.name })).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "试算周期" })).toBeDisabled();
+  expect(screen.queryByRole("combobox", { name: "试算复权" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("含未完成的当前 K 线")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("试算窗口")).toBeInTheDocument();
+  expect(screen.getByText(/龙虎榜最多 60 日/)).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600519" } });
+  fireEvent.click(screen.getByRole("button", { name: "试算" }));
+  expect(await screen.findByText("已收盘日线 · 120 根")).toBeInTheDocument();
+  expect(trialSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      use: expect.objectContaining({
+        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+      }),
+    }),
+  );
+  expect(await screen.findByText("上榜次数 · 已收盘日线")).toBeInTheDocument();
+});
+

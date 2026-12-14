@@ -46,6 +46,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tip } from "@/components/ui/tooltip";
 import { yuan } from "@/lib/format";
+import { formulaInputRequirement } from "@/lib/formula-language";
 import {
   ENTRY_DURATIONS,
   ROUTE_INCOMPUTABLE_PORT_ID,
@@ -2289,21 +2290,43 @@ function FormulaPicker({
       });
     return () => ctrl.abort();
   }, [def?.formula_id, def?.parameters.length]);
+  const inputReq = useMemo(
+    () =>
+      def
+        ? formulaInputRequirement(
+            def.text,
+            def.outputs.length > 0 && use.outputs.length > 0 ? use.outputs : undefined,
+          )
+        : { mode: "kline" as const, usesHistory: true, usesDragonBoard: false },
+    [def, use.outputs],
+  );
+  const inputsFor = (d: Definition | undefined, outputs: readonly string[]): InputSpec => {
+    if (!d) return use.inputs;
+    const req = formulaInputRequirement(d.text, d.outputs.length > 0 && outputs.length > 0 ? outputs : undefined);
+    if (req.mode === "closed_day") {
+      return { ...use.inputs, period: "day", include_in_progress: false };
+    }
+    return use.inputs;
+  };
   const pick = (id: string) => {
     const d = selectable.find((f) => f.formula_id === id);
     if (!d) return;
     const output = (forFilter ? uniqueSignalOutput(d) : undefined) ?? d.outputs[0];
+    const nextOutputs = output ? [output.name] : [];
     setPicked([]);
     onChange({
       ...use,
       formula_id: id,
-      outputs: output ? [output.name] : [],
+      outputs: nextOutputs,
       parameters: Object.fromEntries(d.parameters.map((p) => [p.name, p.default])),
+      inputs: inputsFor(d, nextOutputs),
     });
   };
   const inputs = use.inputs;
   const setInputs = (patch: Partial<InputSpec>) =>
     onChange({ ...use, inputs: { ...inputs, ...patch } });
+  const closedDayMismatch =
+    inputReq.mode === "closed_day" && (inputs.period !== "day" || inputs.include_in_progress);
   const multiOut = (def?.outputs.length ?? 0) > 1;
   const otherOutputs = (def?.outputs ?? []).filter(
     (o) => !use.outputs.includes(o.name),
@@ -2349,7 +2372,9 @@ function FormulaPicker({
                 o.name,
                 o.kind === "signal" ? `${o.name} · 信号` : o.name,
               ])}
-              onChange={(output) => onChange({ ...use, outputs: [output] })}
+              onChange={(output) =>
+                onChange({ ...use, outputs: [output], inputs: inputsFor(def, [output]) })
+              }
             />
           </Field>
         )}
@@ -2359,7 +2384,18 @@ function FormulaPicker({
         <p className="text-2xs text-muted-foreground">末尾未命名表达式为真时通过，无需选择输出或设置比较规则。</p>
       )}
       {forFilter && def && !filterOnly && (
-        <Field label="选择输出" hint="在当前条件内比较所选输出，共用参数和 K 线输入。">
+        <Field
+          label="选择输出"
+          hint={
+            inputReq.mode === "none"
+              ? def.parameters.length > 0
+                ? "在当前条件内比较所选输出，共用参数。"
+                : "在当前条件内比较所选输出。"
+              : inputReq.mode === "closed_day"
+                ? "在当前条件内比较所选输出，共用参数和已收盘日线窗口。"
+                : "在当前条件内比较所选输出，共用参数和 K 线输入。"
+          }
+        >
           <div className="flex flex-wrap gap-1.5">
             {def.outputs.map((o) => (
               <Check
@@ -2367,16 +2403,18 @@ function FormulaPicker({
                 chip
                 label={o.kind === "signal" ? `${o.name} · 信号` : o.name}
                 checked={use.outputs.includes(o.name)}
-                onChange={(checked) =>
+                onChange={(checked) => {
+                  const nextOutputs = def.outputs
+                    .map((item) => item.name)
+                    .filter((name) =>
+                      name === o.name ? checked : use.outputs.includes(name),
+                    );
                   onChange({
                     ...use,
-                    outputs: def.outputs
-                      .map((item) => item.name)
-                      .filter((name) =>
-                        name === o.name ? checked : use.outputs.includes(name),
-                      ),
-                  })
-                }
+                    outputs: nextOutputs,
+                    inputs: inputsFor(def, nextOutputs),
+                  });
+                }}
               />
             ))}
           </div>
@@ -2474,58 +2512,113 @@ function FormulaPicker({
         </div>
       )}
 
-      <Collapsible className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
-        <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground"
-          >
-            <ChevronRight className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
-            <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
-            <span className="font-medium">K 线输入</span>
-            <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
-              <span className="rounded bg-card px-1 py-0.5">{nameOf(PERIODS, inputs.period)}</span>
-              <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
-              <span className="rounded bg-card px-1 py-0.5">
-                {inputs.window} 根{inputs.include_in_progress ? " · 含当前" : ""}
+      {inputReq.mode !== "none" && (
+        <Collapsible className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground"
+            >
+              <ChevronRight className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
+              <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
+              <span className="font-medium">
+                {inputReq.mode === "closed_day" ? "已收盘日线输入" : "K 线输入"}
               </span>
-            </span>
-          </button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="周期">
-              <Select
-                ariaLabel="周期"
-                value={inputs.period}
-                options={PERIODS}
-                onChange={(period) => setInputs({ period })}
+              <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
+                {inputReq.mode === "closed_day" ? (
+                  <>
+                    <span
+                      className={cn(
+                        "rounded px-1 py-0.5",
+                        closedDayMismatch ? "bg-warn/15 text-warn-fg" : "bg-card",
+                      )}
+                    >
+                      {closedDayMismatch
+                        ? `${nameOf(PERIODS, inputs.period)}${inputs.include_in_progress ? " · 含当前" : ""}`
+                        : "已收盘日线"}
+                    </span>
+                    {inputReq.usesHistory && (
+                      <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
+                    )}
+                    <span className="rounded bg-card px-1 py-0.5">{inputs.window} 根</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="rounded bg-card px-1 py-0.5">{nameOf(PERIODS, inputs.period)}</span>
+                    <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
+                    <span className="rounded bg-card px-1 py-0.5">
+                      {inputs.window} 根{inputs.include_in_progress ? " · 含当前" : ""}
+                    </span>
+                  </>
+                )}
+              </span>
+            </button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
+            {closedDayMismatch && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-warn/35 bg-warn/10 px-2.5 py-1.5 text-2xs text-warn-fg">
+                <span>逐日事件仅支持已收盘日线，当前配置保存时会被拒绝。</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 flex-none px-2 text-2xs"
+                  onClick={() => setInputs({ period: "day", include_in_progress: false })}
+                >
+                  改为已收盘日线
+                </Button>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="周期">
+                <Select
+                  ariaLabel="周期"
+                  value={inputs.period}
+                  options={inputReq.mode === "closed_day" ? [["day", "日线"]] : PERIODS}
+                  disabled={inputReq.mode === "closed_day" && !closedDayMismatch}
+                  onChange={(period) =>
+                    setInputs(
+                      inputReq.mode === "closed_day"
+                        ? { period, include_in_progress: false }
+                        : { period },
+                    )
+                  }
+                />
+              </Field>
+              <Field label="窗口根数">
+                <NumberInput
+                  aria-label="窗口根数"
+                  integer
+                  value={inputs.window}
+                  onChange={(window) => setInputs({ window })}
+                />
+              </Field>
+            </div>
+            {(inputReq.mode === "kline" || inputReq.usesHistory) && (
+              <Field label="复权">
+                <Segmented
+                  label="复权"
+                  value={inputs.adjustment}
+                  options={ADJUST}
+                  onChange={(adjustment) => setInputs({ adjustment })}
+                />
+              </Field>
+            )}
+            {inputReq.mode === "kline" ? (
+              <Check
+                label="包含未完成的当前 K 线"
+                checked={inputs.include_in_progress}
+                onChange={(include_in_progress) => setInputs({ include_in_progress })}
               />
-            </Field>
-            <Field label="窗口根数">
-              <NumberInput
-                aria-label="窗口根数"
-                integer
-                value={inputs.window}
-                onChange={(window) => setInputs({ window })}
-              />
-            </Field>
-          </div>
-          <Field label="复权">
-            <Segmented
-              label="复权"
-              value={inputs.adjustment}
-              options={ADJUST}
-              onChange={(adjustment) => setInputs({ adjustment })}
-            />
-          </Field>
-          <Check
-            label="包含未完成的当前 K 线"
-            checked={inputs.include_in_progress}
-            onChange={(include_in_progress) => setInputs({ include_in_progress })}
-          />
-        </CollapsibleContent>
-      </Collapsible>
+            ) : (
+              <p className="text-2xs text-faint">
+                逐日事件仅支持已收盘日线，不含未完成的当前 K 线
+                {inputReq.usesDragonBoard ? "；龙虎榜最多回看 60 个交易日" : ""}。
+              </p>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
     </div>
   );
 }

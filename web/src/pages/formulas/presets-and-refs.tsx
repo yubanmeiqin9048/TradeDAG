@@ -31,6 +31,7 @@ import { useAction } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { shortId } from "@/lib/format";
+import { formulaInputRequirement } from "@/lib/formula-language";
 import { cn } from "@/lib/utils";
 
 export const PERIOD: Record<InputSpec["period"], string> = {
@@ -372,7 +373,7 @@ function AddPresetDialog({
   );
 }
 
-export function ReferencesCard({ formulaId }: { formulaId: string }) {
+export function ReferencesCard({ formulaId, formulaText }: { formulaId: string; formulaText?: string }) {
   const { ref, visible } = useVisibleOnce<HTMLElement>();
   const refs = usePoll((s) => api.references(formulaId, { limit: 100 }, s), [formulaId], {
     enabled: visible,
@@ -417,33 +418,45 @@ export function ReferencesCard({ formulaId }: { formulaId: string }) {
           />
         ) : list.length > 0 ? (
           <ul>
-            {list.map((r, i) => (
-              <li
-                key={`${r.workflow_id}-${r.revision_id}-${r.node_id}-${i}`}
-                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border-soft px-4 py-2.5 text-xs last:border-b-0"
-              >
-                <a
-                  href={`#/workflows/${r.workflow_id}`}
-                  className="inline-flex items-center gap-0.5 font-medium text-info-fg hover:underline"
+            {list.map((r, i) => {
+              const req = formulaText
+                ? formulaInputRequirement(formulaText, r.use.outputs.length > 0 ? r.use.outputs : undefined)
+                : undefined;
+              const periodLabel =
+                req?.mode === "none"
+                  ? null
+                  : req?.mode === "closed_day" && r.use.inputs.period === "day" && !r.use.inputs.include_in_progress
+                    ? "已收盘日线"
+                    : PERIOD[r.use.inputs.period];
+              return (
+                <li
+                  key={`${r.workflow_id}-${r.revision_id}-${r.node_id}-${i}`}
+                  className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border-soft px-4 py-2.5 text-xs last:border-b-0"
                 >
-                  {wfName(r.workflow_id)}
-                  <ArrowUpRight className="size-3" />
-                </a>
-                <Tip content={`修订 ${r.revision_id} · 节点 ${r.node_id}`}>
-                  <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">
-                    {shortId(r.revision_id, "r-")} · {r.node_id}
-                  </span>
-                </Tip>
-                <div className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
-                  <Badge>
-                    {r.context === "candidate" ? "候选" : "持仓"}
-                  </Badge>
-                  <span className="font-mono">
-                    {r.use.outputs.join("、") || "仅筛选"} · {PERIOD[r.use.inputs.period]}
-                  </span>
-                </div>
-              </li>
-            ))}
+                  <a
+                    href={`#/workflows/${r.workflow_id}`}
+                    className="inline-flex items-center gap-0.5 font-medium text-info-fg hover:underline"
+                  >
+                    {wfName(r.workflow_id)}
+                    <ArrowUpRight className="size-3" />
+                  </a>
+                  <Tip content={`修订 ${r.revision_id} · 节点 ${r.node_id}`}>
+                    <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">
+                      {shortId(r.revision_id, "r-")} · {r.node_id}
+                    </span>
+                  </Tip>
+                  <div className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
+                    <Badge>
+                      {r.context === "candidate" ? "候选" : "持仓"}
+                    </Badge>
+                    <span className="font-mono">
+                      {r.use.outputs.join("、") || "仅筛选"}
+                      {periodLabel ? ` · ${periodLabel}` : ""}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <EmptyState

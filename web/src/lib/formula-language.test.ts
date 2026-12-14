@@ -1,5 +1,13 @@
 // @vitest-environment node
-import { analyzeFormula, completionContext, completionsFor, lineColumnAt, offsetAt, signatureAt } from "./formula-language";
+import {
+  analyzeFormula,
+  completionContext,
+  completionsFor,
+  formulaInputRequirement,
+  lineColumnAt,
+  offsetAt,
+  signatureAt,
+} from "./formula-language";
 import { syncOutputs, syncParameters } from "../pages/formulas";
 
 const kinds = (text: string) =>
@@ -134,5 +142,106 @@ describe("签名与行列", () => {
     expect(offsetAt(text, 2, 3)).toBe(7);
     expect(lineColumnAt(text, 7)).toEqual({ line: 2, column: 3 });
     expect(offsetAt(text, 9, 1)).toBe(text.length);
+  });
+});
+
+describe("推导公式 K 线输入需求", () => {
+  it("不依赖 K 线的即时、资料、持仓与仅筛选公式返回 none", () => {
+    expect(formulaInputRequirement("现价:DYNAINFO(7);\n流通市值:DYNAINFO(7)*CAPITAL*100/100000000;")).toEqual({
+      mode: "none",
+      usesHistory: false,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement("NOT(NAMELIKE('ST') OR CODELIKE('688') OR INBLOCK('HY.云服务'));")).toEqual({
+      mode: "none",
+      usesHistory: false,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement("回撤率:(1-DYNAINFO(7)/买入以来最高价)*100;")).toEqual({
+      mode: "none",
+      usesHistory: false,
+      usesDragonBoard: false,
+    });
+    // 未被引用的 K 线中间变量不影响所选输出
+    expect(formulaInputRequirement("均线:=MA(C,5);\n现价:DYNAINFO(7);", ["现价"])).toEqual({
+      mode: "none",
+      usesHistory: false,
+      usesDragonBoard: false,
+    });
+  });
+
+  it("多输出混合公式按所选输出动态判定是否需要 K 线", () => {
+    const turnover =
+      "实时换手:DYNAINFO(8)/CAPITAL*100;\n末根换手:V/CAPITAL*100;\n前期均值:REF(MA(V,N),1)/CAPITAL*100;";
+    expect(formulaInputRequirement(turnover, ["实时换手"])).toEqual({
+      mode: "none",
+      usesHistory: false,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement(turnover, ["末根换手"])).toEqual({
+      mode: "kline",
+      usesHistory: true,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement(turnover, ["实时换手", "前期均值"])).toEqual({
+      mode: "kline",
+      usesHistory: true,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement(turnover)).toEqual({
+      mode: "kline",
+      usesHistory: true,
+      usesDragonBoard: false,
+    });
+  });
+
+  it("沿输出和中间变量链传递 K 线与事件依赖", () => {
+    const belowMa =
+      "均线:CONST(MA(C,N));\n偏离:(DYNAINFO(7)/均线-1)*100;\n低于:DYNAINFO(7)<均线*(1-BUFFER/100);";
+    expect(formulaInputRequirement(belowMa, ["偏离"])).toEqual({
+      mode: "kline",
+      usesHistory: true,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement("上榜次数:COUNT(上榜,DAYS);", ["上榜次数"])).toEqual({
+      mode: "closed_day",
+      usesHistory: false,
+      usesDragonBoard: true,
+    });
+    expect(formulaInputRequirement("封成比:收盘封单额/AMOUNT;", ["封成比"])).toEqual({
+      mode: "closed_day",
+      usesHistory: true,
+      usesDragonBoard: false,
+    });
+    expect(
+      formulaInputRequirement("涨停次数:COUNT(收盘封板,DAYS);\n连板数:BARSLASTCOUNT(收盘封板);", ["连板数"]),
+    ).toEqual({
+      mode: "closed_day",
+      usesHistory: false,
+      usesDragonBoard: false,
+    });
+  });
+
+  it("纯序列窗口函数返回 kline，语法未完成或异常时保守回退为 kline", () => {
+    expect(formulaInputRequirement("值:MA(1,5);")).toEqual({
+      mode: "kline",
+      usesHistory: false,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement("均线:")).toEqual({
+      mode: "kline",
+      usesHistory: true,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement("值:FOO(1);")).toEqual({
+      mode: "kline",
+      usesHistory: true,
+      usesDragonBoard: false,
+    });
+    expect(formulaInputRequirement("现价:DYNAINFO(7);", ["不存在的输出"])).toEqual({
+      mode: "kline",
+      usesHistory: true,
+      usesDragonBoard: false,
+    });
   });
 });

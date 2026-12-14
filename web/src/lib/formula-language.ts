@@ -94,6 +94,23 @@ const FUNCTION_MAP = new Map(FUNCTIONS.map((spec) => [spec.name, spec]));
 const FIELD_MAP = new Map(FIELDS.map((spec) => [up(spec.name), spec]));
 const KEYWORD_MAP = new Map(KEYWORDS.map((keyword) => [keyword.name, keyword]));
 const RESERVED = new Set([...FUNCTION_MAP.keys(), ...FIELD_MAP.keys(), ...KEYWORD_MAP.keys()]);
+const HISTORY_FIELD_NAMES = new Set(FIELDS.filter((spec) => spec.group === "history").map((spec) => up(spec.name)));
+const EVENT_FIELD_NAMES = new Set(FIELDS.filter((spec) => spec.group === "extension").map((spec) => up(spec.name)));
+const SERIES_FUNCTIONS = new Set([
+  "REF",
+  "MA",
+  "SUM",
+  "COUNT",
+  "HHV",
+  "LLV",
+  "EMA",
+  "SMA",
+  "STD",
+  "CROSS",
+  "LONGCROSS",
+  "BARSCOUNT",
+  "BARSLASTCOUNT",
+]);
 
 // 与服务端 TOKEN 同序；注释与文本未闭合时延伸到行尾或文末，便于着色并单独报告。
 const IDENT_SOURCE = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
@@ -456,4 +473,130 @@ export function lineColumnAt(text: string, offset: number): { line: number; colu
   const before = text.slice(0, offset);
   const line = before.split("\n").length;
   return { line, column: offset - (before.lastIndexOf("\n") + 1) + 1 };
+}
+
+export type InputRequirementMode = "none" | "closed_day" | "kline";
+
+export interface FormulaInputRequirement {
+  /** none：不依赖 K 线；closed_day：逐日事件仅支持已收盘日线；kline：通用 K 线输入 */
+  mode: InputRequirementMode;
+  /** 是否直接或间接引用了 K 线历史字段（C/O/H/L/V/AMOUNT） */
+  usesHistory: boolean;
+  /** 是否引用了龙虎榜字段「上榜」（最多回看 60 个交易日） */
+  usesDragonBoard: boolean;
+}
+
+const FALLBACK_INPUT_REQUIREMENT: FormulaInputRequirement = {
+  mode: "kline",
+  usesHistory: true,
+  usesDragonBoard: false,
+};
+
+interface ExprDepFlags {
+  usesHistory: boolean;
+  usesEvent: boolean;
+  usesDragonBoard: boolean;
+  usesSeriesFn: boolean;
+}
+
+/**
+ * 结合公式文本与选定输出推导 K 线输入需求，与后端 factors/validation.py 的依赖规则保持一致。
+ * 文本为空、存在前端诊断或无法解析时保守回退为常规 K 线输入，不拦截服务端校验。
+ */
+export function formulaInputRequirement(
+  text: string,
+  selectedOutputs?: readonly string[],
+): FormulaInputRequirement {
+  const analysis = analyzeFormula(text);
+  const sig = analysis.tokens.filter((token) => token.kind !== "space" && token.kind !== "comment");
+  if (sig.length === 0 || analysis.diagnostics.length > 0) return FALLBACK_INPUT_REQUIREMENT;
+
+  const statements: Token[][] = [];
+  let current: Token[] = [];
+  for (const token of sig) {
+    if (token.text === ";") {
+      if (current.length > 0) {
+        statements.push(current);
+        current = [];
+      }
+    } else {
+      current.push(token);
+    }
+  }
+  if (current.length > 0) statements.push(current);
+  if (statements.length === 0) return FALLBACK_INPUT_REQUIREMENT;
+
+  const declaredDeps = new Map<string, ExprDepFlags>();
+  const outputDeps = new Map<string, ExprDepFlags>();
+  let bareDep: ExprDepFlags | null = null;
+
+  for (const stmt of statements) {
+    const first = stmt[0]!;
+    const second = stmt[1];
+    const isNamed = (first.kind === "output" || first.kind === "variable") && (second?.text === ":" || second?.text === ":=");
+    const rhs = isNamed ? stmt.slice(2) : stmt;
+    if (rhs.length === 0) return FALLBACK_INPUT_REQUIREMENT;
+
+    const flags: ExprDepFlags = {
+      usesHistory: false,
+      usesEvent: false,
+      usesDragonBoard: false,
+      usesSeriesFn: false,
+    };
+    for (const token of rhs) {
+      if (token.kind === "unknown") return FALLBACK_INPUT_REQUIREMENT;
+      const key = up(token.text);
+      if (token.kind === "field") {
+        if (HISTORY_FIELD_NAMES.has(key)) flags.usesHistory = true;
+        if (EVENT_FIELD_NAMES.has(key)) flags.usesEvent = true;
+        if (key === "上榜") flags.usesDragonBoard = true;
+      } else if (token.kind === "function") {
+        if (SERIES_FUNCTIONS.has(key)) flags.usesSeriesFn = true;
+      } else if (token.kind === "variable" || token.kind === "output") {
+        const ref = declaredDeps.get(key);
+        if (ref) {
+          flags.usesHistory ||= ref.usesHistory;
+          flags.usesEvent ||= ref.usesEvent;
+          flags.usesDragonBoard ||= ref.usesDragonBoard;
+          flags.usesSeriesFn ||= ref.usesSeriesFn;
+        }
+      }
+    }
+
+    if (isNamed) {
+      const nameKey = up(first.text);
+      declaredDeps.set(nameKey, flags);
+      if (second?.text === ":") outputDeps.set(nameKey, flags);
+    } else {
+      bareDep = flags;
+    }
+  }
+
+  let targets: ExprDepFlags[] = [];
+  if (selectedOutputs && selectedOutputs.length > 0) {
+    if (outputDeps.size === 0 && bareDep) {
+      targets = [bareDep];
+    } else {
+      for (const name of selectedOutputs) {
+        const dep = outputDeps.get(up(name));
+        if (!dep) return FALLBACK_INPUT_REQUIREMENT;
+        targets.push(dep);
+      }
+    }
+  } else if (outputDeps.size > 0) {
+    targets = [...outputDeps.values()];
+  } else if (bareDep) {
+    targets = [bareDep];
+  } else {
+    return FALLBACK_INPUT_REQUIREMENT;
+  }
+
+  const usesHistory = targets.some((dep) => dep.usesHistory);
+  const usesEvent = targets.some((dep) => dep.usesEvent);
+  const usesDragonBoard = targets.some((dep) => dep.usesDragonBoard);
+  const usesSeriesFn = targets.some((dep) => dep.usesSeriesFn);
+
+  if (usesEvent) return { mode: "closed_day", usesHistory, usesDragonBoard };
+  if (usesHistory || usesSeriesFn) return { mode: "kline", usesHistory, usesDragonBoard: false };
+  return { mode: "none", usesHistory: false, usesDragonBoard: false };
 }

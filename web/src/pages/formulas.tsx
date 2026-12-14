@@ -974,7 +974,7 @@ function FormulaDetail({
                 presets={presets}
                 onApplyPreset={handleApplyPresetToTrial}
               />
-              <ReferencesCard formulaId={def.formula_id} />
+              <ReferencesCard formulaId={def.formula_id} formulaText={def.text} />
             </div>
           )}
         </div>
