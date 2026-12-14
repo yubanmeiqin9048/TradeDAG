@@ -2,14 +2,17 @@
 当前公式定义、命名预设与轮次公式快照的服务层；持久化访问全部经类型化 FormulaStore 完成，并与整图保存共享外层短事务。
 """
 
+from collections import OrderedDict
 from dataclasses import replace
+from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
-from contracts.common import EntryImpact, Problem, Rejected
+from contracts.common import EntryImpact, Problem, Rejected, Security
 from contracts.formulas import (
     Definition,
     Dependencies,
+    FormulaInputs,
     FormulaSnapshot,
     FormulaUse,
     Reference,
@@ -51,13 +54,74 @@ class FormulaService:
     实现 Formulas；由装配方注入同库工作单元、类型化公式存储及已保存图的引用视图。
     """
 
-    evaluate = staticmethod(evaluate)
-    matches = staticmethod(matches)
-
     def __init__(self, uow: UnitOfWork, references: References, store: FormulaStore | None = None):
         self.uow = uow
         self.references_view = references
         self.store = store if store is not None else FormulaStore()
+        self._history_values: OrderedDict[tuple, dict[str, float] | bool] = OrderedDict()
+        self._history_lock = Lock()
+
+    def _history_key(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> tuple | None:
+        history = inputs.history
+        use = snapshot.use
+        if (
+            history is None
+            or not isinstance(inputs.subject, Security)
+            or history.security != inputs.subject
+            or use.inputs.include_in_progress
+            or history.spec != use.inputs
+            or inputs.current is not None
+            or inputs.position is not None
+            or inputs.facts is not None
+            or inputs.limit_events is not None
+            or inputs.dragon_boards
+            or not history.bars
+            or not all(bar.complete for bar in history.bars)
+        ):
+            return None
+        return (
+            snapshot.definition,
+            use.formula_id,
+            use.outputs,
+            tuple(sorted(use.parameters.items())),
+            use.inputs,
+            inputs.subject,
+            history.stamp,
+        )
+
+    def _compute(self, snapshot: FormulaSnapshot, inputs: FormulaInputs, *, signal: bool) -> dict[str, float] | bool:
+        key = self._history_key(snapshot, inputs)
+        if key is not None:
+            key = (signal, key)
+            with self._history_lock:
+                cached = self._history_values.get(key)
+                if cached is not None:
+                    self._history_values.move_to_end(key)
+                    return cached.copy() if isinstance(cached, dict) else cached
+        result = matches(snapshot, inputs) if signal else evaluate(snapshot, inputs)
+        if key is not None:
+            with self._history_lock:
+                self._history_values[key] = result.copy() if isinstance(result, dict) else result
+                self._history_values.move_to_end(key)
+                if len(self._history_values) > 4096:
+                    self._history_values.popitem(last=False)
+        return result
+
+    def evaluate(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float]:
+        """
+        仅相同已完成历史依据和公式定义复用成功数值，返回本次调用独立的输出映射。
+        """
+        result = self._compute(snapshot, inputs, signal=False)
+        assert isinstance(result, dict)
+        return result
+
+    def matches(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> bool:
+        """
+        按相同历史依据复用筛选公式布尔值，不共享分流归属或交易资格。
+        """
+        result = self._compute(snapshot, inputs, signal=True)
+        assert isinstance(result, bool)
+        return result
 
     def _require_definition(self, tx: ReadTx, formula_id: str) -> Definition:
         definition = self.store.get_definition(tx, formula_id)

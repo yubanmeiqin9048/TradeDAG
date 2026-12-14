@@ -2,18 +2,20 @@
 宿主行情服务：实现 MarketData 协议，统一管理缓存、新鲜度、总截止、来源标记、在途排空与本地 XSHG 日历。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
+from time import monotonic
 
 from contracts.common import Clock, Problem, Rejected, Security
 from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 
 from .calendar import XshgCalendar
-from .history import HistoryCache
+from .history import HistoryCache, cutoff_bucket
 from .reader import MarketReader, StopSignal
 from .source_service import BEIJING
 from .values import Cache, fresh, stamp, symbol
@@ -73,6 +75,7 @@ class MarketService(XshgCalendar):
         self._named_facts = Cache[Security, SecurityFacts](2048)
         self._fixed = Cache[tuple[Security, date], Prices]()
         self._condition = Condition()
+        self._pending: dict[tuple, Event] = {}
         self._boards = Cache[date, DragonBoard](64)
         self._board_lock = Lock()
         self._stop = Event()
@@ -86,6 +89,27 @@ class MarketService(XshgCalendar):
         if left <= 0:
             raise Rejected(Problem("timeout", "数据读取已截止。"))
         return left
+
+    @contextmanager
+    def _reading(self, key: tuple, deadline: datetime) -> Generator[None, None, None]:
+        """
+        同一请求只允许一个读取者填充缓存。等待者按自己的期限复查缓存，不继承前次失败。
+        """
+        end = monotonic() + self._remaining(deadline)
+        while True:
+            with self._condition:
+                pending = self._pending.get(key)
+                if pending is None:
+                    self._pending[key] = Event()
+                    break
+            if not pending.wait(min(TIMEOUT_MAX, self._remaining(deadline), end - monotonic())):
+                raise Rejected(Problem("timeout", "等待相同行情请求已截止。"))
+        try:
+            self._remaining(deadline)
+            yield
+        finally:
+            with self._condition:
+                self._pending.pop(key).set()
 
     def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
         """
@@ -291,7 +315,12 @@ class MarketService(XshgCalendar):
             symbol(security)
         if not securities:
             return {}
-        self._remaining(deadline)
+        with self._reading(("quotes", frozenset(securities), frozenset(fields)), deadline):
+            return self._read_quotes(securities, deadline, fields)
+
+    def _read_quotes(
+        self, securities: tuple[Security, ...], deadline: datetime, fields: tuple[str, ...]
+    ) -> dict[Security, Quote | Problem]:
         requested_fields = frozenset(fields)
         result, needed = self._cached_quotes(securities, requested_fields)
         if not needed:
@@ -384,7 +413,12 @@ class MarketService(XshgCalendar):
             symbol(security)
         if not securities:
             return {}
-        self._remaining(deadline)
+        with self._reading(("facts", frozenset(securities), frozenset(fields)), deadline):
+            return self._read_facts(securities, deadline, fields)
+
+    def _read_facts(
+        self, securities: tuple[Security, ...], deadline: datetime, fields: tuple[str, ...]
+    ) -> dict[Security, SecurityFacts | Problem]:
         requested_fin = frozenset(f for f in fields if f in _FINANCE_FIELDS)
         financial = bool(requested_fin)
         need_name = "name" in fields
@@ -535,7 +569,14 @@ class MarketService(XshgCalendar):
         按宿主缓存与增量复用规则读取实际 K 线窗口；refresh 强制绕过缓存重读。
         """
         symbol(security)
-        self._remaining(deadline)
+        local = as_of.astimezone(BEIJING)
+        key = ("history", security, spec, local.date(), cutoff_bucket(local, spec))
+        with self._reading(key, deadline):
+            return self._read_history(security, spec, as_of, deadline, refresh)
+
+    def _read_history(
+        self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, refresh: bool
+    ) -> History:
         if not refresh and (cached := self._history.cached(security, spec, as_of)) is not None:
             return cached
         plan = self._history.plan(security, spec, as_of, refresh=refresh)
