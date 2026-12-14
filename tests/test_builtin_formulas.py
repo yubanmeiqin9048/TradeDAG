@@ -270,8 +270,8 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
         ("boll-position", "位置", (1.9 + 2 * sqrt(0.2)) / (4 * sqrt(0.2)) * 100),
         ("signal-ma-breakout", "突破", 1),
         ("position-return", "收益率", 20),
-        ("position-held-days", "达标", 1),
-        ("below-ma", "低于", 0),
+        ("position-held-days", "天数", 3),
+        ("below-ma", "偏离", (12 / 10.4 - 1) * 100),
         ("intraday-drawdown", "回撤", 20),
         ("position-intraday-drawdown", "高点浮盈", 50),
     ],
@@ -360,28 +360,26 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
 
 
 def test_held_days_use_position_without_quote_and_missing_days_are_not_zero():
-    snapshot, inputs = prepared("position-held-days", "达标")
+    snapshot, inputs = prepared("position-held-days", "天数")
     inputs = replace(inputs, history=None, current=None)
-    for days, expected in ((0, 0), (2, 0), (3, 1)):
+    for days in (0, 2, 3):
         assert (
             next(iter(evaluate(snapshot, replace(inputs, position=replace(inputs.position, held_days=days))).values()))
-            == expected
+            == days
         )
     with pytest.raises(Rejected):
         evaluate(snapshot, replace(inputs, position=replace(inputs.position, held_days=None)))
 
 
-def test_below_ma_requires_strict_price_gap():
-    snapshot, inputs = prepared("below-ma", "低于")
-    snapshot = replace(snapshot, use=replace(snapshot.use, parameters={**snapshot.use.parameters, "BUFFER": 1}))
+def test_below_ma_deviation_compares_live_price_against_last_window_ma():
+    snapshot, inputs = prepared("below-ma", "偏离")
     inputs = replace(
         inputs, history=replace(inputs.history, bars=tuple(replace(b, close=D(12)) for b in inputs.history.bars))
     )
-    for price, expected in (("11.88", 0), ("11.87", 1)):
-        assert (
-            next(iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D(price)))).values()))
-            == expected
-        )
+    for price, expected_pct in (("11.88", -1.0), ("11.87", (11.87 / 12 - 1) * 100)):
+        assert next(
+            iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D(price)))).values())
+        ) == pytest.approx(expected_pct)
     # 比较实际现价和选定窗口末根均线，不把已完成 K 线收盘当作现价。
     assert inputs.history.bars[-1].close == 12
 
@@ -436,16 +434,24 @@ def test_intraday_drawdown_workflow_can_limit_or_trigger_at_threshold(price, exp
     )
 
 
-def test_position_intraday_drawdown_includes_peak_profit_gate():
-    snapshot, inputs = prepared("position-intraday-drawdown", "达标")
-    for high, price, expected in (("10.20", "9.89", 1), ("10.19", "9.8", 0), ("10.20", "9.90", 0)):
+def test_position_intraday_drawdown_workflow_combines_peak_profit_and_drawdown():
+    snapshot, inputs = prepared("position-intraday-drawdown", "高点浮盈")
+    use = replace(snapshot.use, outputs=("高点浮盈", "回撤"))
+    snapshot = replace(snapshot, use=use)
+    condition = FormulaCondition(
+        use,
+        {
+            "高点浮盈": Comparison("ge", ConstantOperand(2), None),
+            "回撤": Comparison("ge", ConstantOperand(3), None),
+        },
+        "all",
+    )
+    for high, price, expected in (("10.20", "9.89", (True,)), ("10.19", "9.8", (False,)), ("10.20", "9.90", (False,))):
         assert (
-            next(
-                iter(
-                    evaluate(
-                        snapshot, replace(inputs, current=replace(inputs.current, high=D(high), last=D(price)))
-                    ).values()
-                )
+            _conditions(
+                snapshot,
+                replace(inputs, current=replace(inputs.current, high=D(high), last=D(price))),
+                (condition,),
             )
             == expected
         )
@@ -456,8 +462,8 @@ def test_position_dependencies_and_context_validation(tmp_path):
     library = FormulaService(db, ReferencesView())
     for key, output in (
         ("position-return", "收益率"),
-        ("position-held-days", "达标"),
-        ("position-intraday-drawdown", "达标"),
+        ("position-held-days", "天数"),
+        ("position-intraday-drawdown", "高点浮盈"),
     ):
         snapshot, _ = prepared(key, output)
         deps = dependencies(select(snapshot.definition, snapshot.use))
@@ -562,12 +568,13 @@ def test_zero_volume_flat_prices_and_signal_boundaries():
     with pytest.raises(Rejected) as caught:
         evaluate(snapshot, replace(inputs, current=replace(inputs.current, volume_shares=D(0))))
     assert caught.value.problem.code == "division_by_zero"
-    snapshot, inputs = prepared("not-limit-up", "允许")
-    inputs = replace(inputs, current=replace(inputs.current, last=D("10.95")))
-    assert next(iter(evaluate(snapshot, inputs).values())) == 0
-    assert (
-        next(iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D("10.94")))).values())) == 1
-    )
+    snapshot, inputs = prepared("not-limit-up", "距涨停")
+    assert next(
+        iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D("10.95")))).values())
+    ) == pytest.approx(0.5)
+    assert next(
+        iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D("10.94")))).values())
+    ) == pytest.approx(0.6)
     for key, output, expected in (("rsi", "RSI", 50), ("boll-position", "位置", None)):
         snapshot, inputs = prepared(key, output)
         inputs = replace(

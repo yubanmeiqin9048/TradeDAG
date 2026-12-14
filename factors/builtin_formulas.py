@@ -117,22 +117,16 @@ BUILTIN_FORMULAS = (
     ),
     _formula(
         "builtin-not-limit-up",
-        "基础筛选 · 未涨停",
-        "{距涨停按昨收计算百分点；「允许」要求距离严格大于 BUFFER，等于 BUFFER 时不通过。"
-        "当日涨停价未知时不可计算。}\n"
-        "距涨停:(DYNAINFO(26)-DYNAINFO(7))/DYNAINFO(3)*100;\n"
-        "允许:DYNAINFO(7)<DYNAINFO(26)-DYNAINFO(3)*BUFFER/100;",
+        "基础筛选 · 距涨停",
+        "{距涨停按昨收计算百分点，未涨停为正、涨停为 0；筛选方向和阈值由工作流设置，当日涨停价未知时不可计算。}\n"
+        "距涨停:(DYNAINFO(26)-DYNAINFO(7))/DYNAINFO(3)*100;",
         ("距涨停",),
-        ("允许",),
-        (Parameter("BUFFER", "number", 0.5, 0, 100),),
     ),
     _formula(
         "builtin-min-amount",
         "基础筛选 · 流动性",
-        "{当日累计成交额，单位亿元。}\n成交额:DYNAINFO(10)/100000000;\n达标:成交额>=MIN_YI;",
+        "{当日累计成交额，单位亿元；筛选方向和阈值由工作流设置。}\n成交额:DYNAINFO(10)/100000000;",
         ("成交额",),
-        ("达标",),
-        (Parameter("MIN_YI", "number", 1, 0, 1000000),),
     ),
     _formula(
         "builtin-turnover-range",
@@ -246,11 +240,9 @@ BUILTIN_FORMULAS = (
         "builtin-position-held-days",
         "持仓条件 · 持有交易日数",
         "{仅持仓上下文；「天数」按交易日计，不是自然日。按最早剩余批次计算，买入当天为 0。"
-        "需要到点检查时设置工作流调度。}\n"
-        "天数:持有交易日数;\n达标:天数>=N;",
+        "筛选方向和阈值由工作流设置，需要到点检查时设置工作流调度。}\n"
+        "天数:持有交易日数;",
         ("天数",),
-        ("达标",),
-        (_period("N", 3),),
     ),
     _formula(
         "builtin-vwap-deviation",
@@ -262,12 +254,11 @@ BUILTIN_FORMULAS = (
     ),
     _formula(
         "builtin-below-ma",
-        "行情技术 · 低于均线",
-        "{日均线请选择日线、不复权；现价低于窗口末根均线超过 BUFFER 才触发，不要求刚发生下穿。}\n"
-        "均线:CONST(MA(C,N));\n偏离:(DYNAINFO(7)/均线-1)*100;\n低于:DYNAINFO(7)<均线*(1-BUFFER/100);",
+        "行情技术 · 均线偏离",
+        "{日均线请选择日线、不复权；偏离为相对窗口末根均线的百分数，高于为正、低于为负；筛选方向和阈值由工作流设置。}\n"
+        "均线:CONST(MA(C,N));\n偏离:(DYNAINFO(7)/均线-1)*100;",
         ("均线", "偏离"),
-        ("低于",),
-        (_period("N", 5), Parameter("BUFFER", "number", 0, 0, 100)),
+        parameters=(_period("N", 5),),
     ),
     _formula(
         "builtin-intraday-drawdown",
@@ -278,12 +269,9 @@ BUILTIN_FORMULAS = (
     _formula(
         "builtin-position-intraday-drawdown",
         "持仓条件 · 日内浮盈回撤",
-        "{仅持仓上下文；当天最高价相对当前成本浮盈达到 MIN_PROFIT，且回撤达到 PCT，均含等号。"
-        "当天高点可能在买入之前，不代表买入以来最高价。}\n"
-        "高点浮盈:(DYNAINFO(5)/持仓成本价-1)*100;\n回撤:(1-DYNAINFO(7)/DYNAINFO(5))*100;\n"
-        "达标:DYNAINFO(5)>=持仓成本价*(1+MIN_PROFIT/100) AND DYNAINFO(7)<=DYNAINFO(5)*(1-PCT/100);",
+        "{仅持仓上下文；高点浮盈为当天最高价相对当前成本的百分数，回撤为相对当天最高价的百分数；"
+        "筛选方向、阈值与组合由工作流设置。当天高点可能在买入之前，不代表买入以来最高价。}\n"
+        "高点浮盈:(DYNAINFO(5)/持仓成本价-1)*100;\n回撤:(1-DYNAINFO(7)/DYNAINFO(5))*100;",
         ("高点浮盈", "回撤"),
-        ("达标",),
-        (Parameter("PCT", "number", 3, 0.01, 100), Parameter("MIN_PROFIT", "number", 2, 0, 10000)),
     ),
 )
