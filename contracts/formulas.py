@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import ConfigDict, Field, with_config
 
 from .common import EntryImpact, PositionKey, Subject
-from .data import History, InputSpec, LimitEvents, Quote, SecurityFacts
+from .data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts
 from .runtime import ReadTx, WriteTx
 
 
@@ -126,6 +126,7 @@ class FormulaInputs:
     position: PositionContext | None
     facts: SecurityFacts | None = None
     limit_events: LimitEvents | None = None
+    dragon_boards: tuple[DragonBoard, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,7 @@ class Dependencies:
         Field(description="在所选命名输出中，仅依赖常量或参数的输出名称"),
     ] = ()
     event_days: int = 0
+    board_days: int = 0
 
 
 class References(Protocol):

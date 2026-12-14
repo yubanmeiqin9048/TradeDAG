@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import cast
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Subject, deadline_after
-from contracts.data import History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
+from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
@@ -62,6 +62,7 @@ class RoundCache:
     definition_keys: dict[str, str] = field(default_factory=dict)
     names: dict[Security, str] = field(default_factory=dict)
     limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
+    boards: dict[date, DragonBoard] = field(default_factory=dict)
 
 
 def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
@@ -198,6 +199,7 @@ class _BatchEvaluator:
             inputs.position,
             inputs.facts,
             inputs.limit_events.stamp.input_id if inputs.limit_events else None,
+            tuple(board.stamp.input_id for board in inputs.dragon_boards),
         )
 
     def _lookup_facts(self, sec: Security, need: frozenset[str]) -> SecurityFacts | Problem | None:
@@ -356,7 +358,20 @@ class _BatchEvaluator:
                 events = self.service.market.limit_events(days, self.now, self.evidence.deadline)
                 self.round_cache.limit_events[days] = events
             proof.add(events.stamp)
-        return FormulaInputs(sub, h, None, None, f, events)
+        boards = ()
+        if dep.board_days:
+            cutoff = closed_session_cutoff(self.now.astimezone(BEIJING))
+            days = self.service.market.previous_trading_days(cutoff, dep.board_days)
+            needed = tuple(day for day in days if day not in self.round_cache.boards)
+            if needed:
+                batch = self.service.market.dragon_boards(needed, self.now, self.evidence.deadline)
+                if tuple(board.trading_date for board in batch) != needed:
+                    raise Rejected(Problem("read_failed", "龙虎榜交易日不完整。"))
+                self.round_cache.boards.update(zip(needed, batch, strict=True))
+            boards = tuple(self.round_cache.boards[day] for day in days)
+            for board in boards:
+                proof.add(board.stamp)
+        return FormulaInputs(sub, h, None, None, f, events, boards)
 
     def _fetch_quotes_batch(self, rows: Iterable[Member], current_fields: tuple[str, ...], formula_id: str) -> None:
         if not current_fields:

@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from datetime import date, datetime
 
 from contracts.common import Problem, Rejected, Security
-from contracts.data import History, InputSpec, LimitEvent, LimitEvents, Quote, SecurityFacts
+from contracts.data import DragonBoard, History, InputSpec, LimitEvent, LimitEvents, Quote, SecurityFacts
 
 from .plugin import StopSignal
 
@@ -23,6 +23,14 @@ class MarketCapability(ABC):
     仅承担原生读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
     """
+
+    def dragon_board(
+        self, day: date, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
+    ) -> DragonBoard:
+        """
+        可选能力：读取指定交易日的全市场龙虎榜，不得以最新榜单代替。
+        """
+        raise Rejected(Problem("read_failed", "行情来源未提供逐日龙虎榜。"))
 
     def limit_events(
         self, days: tuple[date, ...], as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
@@ -135,6 +143,7 @@ class MarketCapability(ABC):
 __all__ = [
     "MARKET_API_VERSION",
     "MARKET_CAPABILITY_ID",
+    "DragonBoard",
     "LimitEvent",
     "LimitEvents",
     "MarketCapability",

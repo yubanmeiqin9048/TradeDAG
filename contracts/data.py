@@ -170,9 +170,17 @@ class SecurityFacts:
     finance_stamp: Stamp | None = None
     listing_date: date | None = None
     industry: str | None = None
-    dragon_dates: frozenset[date] = frozenset()
-    dragon_complete_from: date | None = None
-    dragon_stamp: Stamp | None = None
+
+
+@dataclass(frozen=True)
+class DragonBoard:
+    """
+    单个交易日的龙虎榜；名单未公布或覆盖无法确认时 members 为 None。
+    """
+
+    stamp: Stamp
+    trading_date: date
+    members: frozenset[Security] | None
 
 
 @dataclass(frozen=True)
@@ -216,6 +224,12 @@ class MarketData(Protocol):
     """
 
     def quote(self, security: Security, deadline: datetime) -> Quote: ...
+    def dragon_boards(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> tuple[DragonBoard, ...]:
+        """
+        按请求日期顺序返回已收盘交易日的龙虎榜。
+        """
+        ...
+
     def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
         """
         按升序请求已收盘交易日，只有完整名单才能证明未命中。

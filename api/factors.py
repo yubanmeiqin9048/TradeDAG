@@ -73,6 +73,12 @@ def trial_formula(
         if isinstance(current, Problem):
             raise Rejected(current)
         limit_events = None
+        boards = ()
+        if deps.board_days:
+            days = market.previous_trading_days(
+                closed_session_cutoff(now.astimezone(ZoneInfo("Asia/Shanghai"))), deps.board_days
+            )
+            boards = market.dragon_boards(days, now, deadline)
         if deps.event_days:
             trading_days = market.previous_trading_days(
                 closed_session_cutoff(now.astimezone(ZoneInfo("Asia/Shanghai"))), deps.event_days
@@ -94,12 +100,13 @@ def trial_formula(
             position, peak_stamp = holding_peak(market, position, now, deadline)
             peak_evidence = (peak_stamp,)
         snapshot = FormulaSnapshot("", "", trial.definition, use)
-        inputs = FormulaInputs(subject, history, current, position, facts, limit_events)
+        inputs = FormulaInputs(subject, history, current, position, facts, limit_events, boards)
         return TrialValue(
             outputs=service.evaluate(snapshot, inputs) if use.outputs else {},
             matched=None if use.outputs else service.matches(snapshot, inputs),
             use=use,
             inputs=tuple(data.stamp for data in (history, current, facts, limit_events) if data is not None)
+            + tuple(board.stamp for board in boards)
             + peak_evidence
             + ((facts.finance_stamp,) if facts and facts.finance_stamp else ())
             + ((current.flow_stamp,) if current and current.flow_stamp else ()),

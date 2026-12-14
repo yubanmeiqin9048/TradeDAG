@@ -11,7 +11,7 @@ from typing import Literal
 import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
-from contracts.data import BookLevel, LimitEvents, MarketData, Quote, SecurityFacts, Stamp
+from contracts.data import BookLevel, DragonBoard, LimitEvents, MarketData, Quote, SecurityFacts, Stamp
 from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan
 from contracts.ledger import (
     AccountResources,
@@ -61,6 +61,9 @@ class Market(MarketData):
 
     def previous_trading_days(self, as_of: date, count: int) -> tuple[date, ...]:
         return tuple(as_of - timedelta(days=offset) for offset in reversed(range(count)))
+
+    def dragon_boards(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> tuple[DragonBoard, ...]:
+        return tuple(DragonBoard(self.stamp("龙虎榜"), day, None) for day in days)
 
     def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
         return LimitEvents(self.stamp("事件"), frozenset(days), (), days)

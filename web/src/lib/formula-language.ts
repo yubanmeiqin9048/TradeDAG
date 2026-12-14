@@ -51,6 +51,7 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
 ];
 
 export const FIELDS: readonly FieldSpec[] = [
+  { name: "上榜", group: "extension", summary: "已收盘日线是否上龙虎榜，最多 60 日，榜单未公布时不可计算" },
   { name: "收盘封板", group: "extension", summary: "已收盘交易日是否封板，覆盖未知时不可计算" },
   { name: "开板次数", group: "extension", summary: "已收盘交易日开板次数，包含回封" },
   { name: "收盘封单额", group: "extension", summary: "已收盘交易日封单额（元）" },

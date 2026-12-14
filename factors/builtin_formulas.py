@@ -29,6 +29,13 @@ def _formula(
 
 BUILTIN_FORMULAS = (
     _formula(
+        "builtin-dragon-board",
+        "行情指标 · 近期龙虎榜",
+        "{按已收盘日线统计，同日多次上榜只计一次。}\n上榜次数:COUNT(上榜,DAYS);",
+        numbers=("上榜次数",),
+        parameters=(Parameter("DAYS", "integer", 10, 1, 60),),
+    ),
+    _formula(
         "builtin-position-drawdown",
         "持仓条件 · 自买入高点回撤",
         "{包含最早剩余批次的买入日，按不复权价格计算百分数。}\n回撤率:(1-DYNAINFO(7)/买入以来最高价)*100;",

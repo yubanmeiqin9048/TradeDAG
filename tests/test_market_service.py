@@ -15,7 +15,7 @@ import pytest
 
 from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import Problem, Rejected, Security
-from contracts.data import Bar, BookLevel, History, InputSpec, Quote, SecurityFacts, Stamp
+from contracts.data import Bar, BookLevel, DragonBoard, History, InputSpec, Quote, SecurityFacts, Stamp
 from market.service import MarketService
 from market.source_service import BEIJING
 from tests.test_strategy_catalog import END, START, STOCK, Clock
@@ -99,6 +99,23 @@ def _bar(start: datetime, minutes: int | None = None, *, close: Decimal = Decima
         s = start
         e = start + timedelta(minutes=minutes)
     return Bar(s, e, complete, Decimal(10), Decimal(15), Decimal(6), close, Decimal(100), Decimal(1000))
+
+
+def test_board_cache_reuses_published_days_and_retries_unknown() -> None:
+    clock = Clock()
+    reader = Mock(spec=MarketCapability)
+    service = MarketService(clock, reader, source="sample")
+    first = START.date() - timedelta(days=2)
+    second = START.date() - timedelta(days=1)
+    reader.dragon_board.side_effect = [
+        DragonBoard(_stamp(clock), first, frozenset({STOCK})),
+        DragonBoard(_stamp(clock), second, None),
+        DragonBoard(_stamp(clock), second, frozenset({STOCK})),
+    ]
+    assert service.dragon_boards((first, second), START, END)[1].members is None
+    assert service.dragon_boards((first, second), START, END)[1].members == {STOCK}
+    assert service.dragon_boards((second,), START, END)[0].stamp.source == "sample"
+    assert reader.dragon_board.call_count == 3
 
 
 class FakeReader(MarketCapability):

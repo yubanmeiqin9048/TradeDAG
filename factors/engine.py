@@ -347,7 +347,21 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
             column=node.token.column,
             function=node.op,
         )
-        if node.op in EVENT_FIELDS:
+        if node.op == "上榜":
+            boards = inputs.dragon_boards
+            missing_board = replace(where, field="dragon_board")
+            board_dates = tuple(board.trading_date for board in boards)
+            dates = tuple(bar.start.astimezone(ZoneInfo("Asia/Shanghai")).date() for bar in bars)
+            count = max(selected.deps.board_days for selected in plans.values())
+            if len(boards) < count or dates[-count:] != board_dates[-count:]:
+                raise Rejected(missing_board)
+            board_column: list[Cell] = [missing_board] * (len(dates) - count)
+            board_column.extend(
+                float(security in board.members) if board.members is not None else missing_board
+                for board in boards[-count:]
+            )
+            values: Sequence[Cell] = board_column
+        elif node.op in EVENT_FIELDS:
             events = inputs.limit_events
             if events is None:
                 raise Rejected(replace(where, field=EVENT_FIELDS[node.op]))
@@ -372,7 +386,7 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
                     event_column.append(
                         float(amount) if amount is not None and math.isfinite(amount) and amount >= 0 else missing
                     )
-            values: Sequence[Cell] = event_column
+            values = event_column
         elif node.op in HISTORY:
             field = HISTORY[node.op]
             if field not in fields:

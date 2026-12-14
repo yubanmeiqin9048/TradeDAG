@@ -12,7 +12,7 @@ import pytest
 
 from api.forms import Trial
 from contracts.common import PositionKey, Rejected
-from contracts.data import InputSpec, LimitEvent, LimitEvents, MarketData, Quote, SecurityFacts
+from contracts.data import DragonBoard, InputSpec, LimitEvent, LimitEvents, MarketData, Quote, SecurityFacts
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workbench import Preset
 from contracts.workflows import (
@@ -61,6 +61,25 @@ def prepared(key: str, output: str | None):
     facts = SecurityFacts(
         SECURITY, STAMP, "普通股", True, False, False, D(10000000), D(20000000), STAMP, industry="云服务"
     )
+    if key == "dragon-board":
+        dates = tuple(NOW.date() - timedelta(days=offset) for offset in reversed(range(10)))
+        spec = InputSpec("day", "none", False, 10)
+        history = replace(
+            history,
+            spec=spec,
+            bars=tuple(
+                replace(bar, start=NOW - timedelta(days=offset), end=NOW - timedelta(days=offset) + timedelta(hours=1))
+                for bar, offset in zip(history.bars[-10:], reversed(range(10)), strict=True)
+            ),
+        )
+        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=spec))
+        inputs = replace(
+            inputs,
+            dragon_boards=tuple(
+                DragonBoard(STAMP, day, frozenset({SECURITY}) if index % 2 else frozenset())
+                for index, day in enumerate(dates)
+            ),
+        )
     if key.startswith("position-"):
         subject = PositionKey("unit", SECURITY)
         inputs = replace(inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D(20), D(15)))
@@ -86,6 +105,15 @@ def prepared(key: str, output: str | None):
         )
         inputs = replace(inputs, limit_events=LimitEvents(STAMP, frozenset(dates), events, dates))
     return snapshot, replace(inputs, history=history, current=quote, facts=facts)
+
+
+def test_dragon_board_counts_only_aligned_complete_days():
+    snapshot, inputs = prepared("dragon-board", "上榜次数")
+    assert evaluate(snapshot, inputs) == {"上榜次数": 5}
+    first, *remaining = inputs.dragon_boards
+    for wrong in [replace(first, members=None), replace(first, trading_date=NOW.date())]:
+        with pytest.raises(Rejected):
+            evaluate(snapshot, replace(inputs, dragon_boards=(wrong, *remaining)))
 
 
 def test_resealed_days_contribute_breaks_and_missing_counts_are_unknown():

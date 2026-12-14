@@ -10,7 +10,7 @@ from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
 
 from contracts.common import Clock, Problem, Rejected, Security
-from contracts.data import History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
+from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 
 from .calendar import XshgCalendar
 from .history import HistoryCache
@@ -73,6 +73,8 @@ class MarketService(XshgCalendar):
         self._named_facts = Cache[Security, SecurityFacts](2048)
         self._fixed = Cache[tuple[Security, date], Prices]()
         self._condition = Condition()
+        self._boards = Cache[date, DragonBoard](64)
+        self._board_lock = Lock()
         self._stop = Event()
         self._closed = False
         self._in_flight = 0
@@ -96,6 +98,39 @@ class MarketService(XshgCalendar):
             stamp=_retag_stamp(result.stamp, self._source),
             complete_days=result.complete_days.intersection(days),
         )
+
+    def dragon_boards(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> tuple[DragonBoard, ...]:
+        """
+        同一来源按日复用榜单。未公布不缓存，历史时点不得使用此后获得的当日榜单。
+        """
+        cutoff = min(self.clock.now(), as_of).astimezone(BEIJING)
+
+        def collect(reader: MarketReader, stop: StopSignal) -> tuple[DragonBoard, ...]:
+            boards = []
+            for day in days:
+                if not self._board_lock.acquire(timeout=min(TIMEOUT_MAX, self._remaining(deadline))):
+                    raise Rejected(Problem("timeout", "等待龙虎榜读取超时。"))
+                try:
+                    self._remaining(deadline)
+                    board = self._boards.get(day)
+                    if day > cutoff.date() or (
+                        day == cutoff.date()
+                        and (cutoff.time() < time(15) or cutoff.date() < self.clock.now().astimezone(BEIJING).date())
+                    ):
+                        board = DragonBoard(stamp(self.clock, source=self._source), day, None)
+                    elif board is None or (day == cutoff.date() and board.stamp.received_at > as_of):
+                        board = reader.dragon_board(day, as_of, deadline, stop=stop)
+                        if board.trading_date != day:
+                            raise Rejected(Problem("read_failed", "龙虎榜日期与请求不符。"))
+                        board = replace(board, stamp=_retag_stamp(board.stamp, self._source))
+                        if board.members:
+                            self._boards.put(day, board)
+                    boards.append(board)
+                finally:
+                    self._board_lock.release()
+            return tuple(boards)
+
+        return self._call(deadline, collect)
 
     def _record_observation(self, ok: bool) -> None:
         with self._obs_lock:

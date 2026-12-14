@@ -54,7 +54,7 @@ POSITION = {
     "持有交易日数": "held_days",
     "买入以来最高价": "holding_high",
 }
-EVENT_FIELDS = {"收盘封板": "sealed", "开板次数": "broken_count", "收盘封单额": "seal_amount"}
+EVENT_FIELDS = {"收盘封板": "sealed", "开板次数": "broken_count", "收盘封单额": "seal_amount", "上榜": "dragon_board"}
 ARITY = {
     "MA": 2,
     "CROSS": 2,

@@ -7,13 +7,17 @@ from typing import Protocol
 
 from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import Problem, Security
-from contracts.data import History, InputSpec, LimitEvents, Quote, SecurityFacts
+from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts
 
 
 class MarketReader(Protocol):
     """
     行情能力原生读取契约；不包含交易日历、缓存或宿主新鲜度策略。
     """
+
+    def dragon_board(
+        self, day: date, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
+    ) -> DragonBoard: ...
 
     def limit_events(
         self, days: tuple[date, ...], as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None

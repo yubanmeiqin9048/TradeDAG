@@ -177,6 +177,7 @@ def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
         max(d.minimum_bars for d in deps),
         tuple(sorted({f for d in deps for f in d.fact_fields})),
         event_days=max(d.event_days for d in deps),
+        board_days=max(d.board_days for d in deps),
         constant_only=all(d.constant_only for d in deps),
         constant_outputs=tuple(
             sorted(name for name, plan in plans.items() if name is not None and plan.deps.constant_only)
@@ -238,11 +239,14 @@ def _select(
     if "return_pct" in pos:
         cur.add("last")
     min_bars = spec.window if recursive else bars
-    event_days = min_bars if event_fields else 0
+    board_days = min_bars if "dragon_board" in event_fields else 0
+    if board_days > 60:
+        raise Rejected(replace(where, message="龙虎榜最多回看 60 个交易日", field="inputs"))
+    event_days = min_bars if event_fields - {"dragon_board"} else 0
     has_member_data = bool(hist or cur or pos or facts or event_days or ops & {"BARSCOUNT", "BARSLASTCOUNT"}) or any(
         op.startswith("CODELIKE:") for op in ops
     )
-    is_constant = not has_member_data
+    is_constant = not (has_member_data or board_days)
     deps = Dependencies(
         tuple(sorted(hist)),
         tuple(sorted(cur)),
@@ -250,6 +254,7 @@ def _select(
         min_bars,
         tuple(sorted(facts)),
         event_days=event_days,
+        board_days=board_days,
         constant_only=is_constant,
         constant_outputs=(name,) if (is_constant and name is not None) else (),
     )
