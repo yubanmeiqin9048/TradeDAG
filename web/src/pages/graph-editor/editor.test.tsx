@@ -197,7 +197,7 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
   expect(pastedTop).toBeGreaterThan(300);
 });
 
-it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async () => {
+it("自动排版保留重复分支及其连线", async () => {
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -274,8 +274,8 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
 
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "优化连线" }));
-  expect(screen.getByText(/4 节点 · 3 连线/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "自动排版" }));
+  expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
   expect(screen.getByText("未保存")).toBeInTheDocument();
 
   // Ctrl+Z 撤销恢复原 5 节点 4 连线

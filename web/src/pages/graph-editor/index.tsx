@@ -12,7 +12,6 @@ import {
   ClipboardPaste,
   Copy,
   GitBranch,
-  GitMerge,
   LayoutGrid,
   Maximize,
   Network,
@@ -75,7 +74,6 @@ import {
   type NodeConfig,
   type NodeKind,
 } from "@/lib/graph";
-import { optimizeGraphWiring } from "@/lib/graph-optimize";
 import { nodeSummary } from "@/lib/node-summary";
 import {
   ROUTE_MODES,
@@ -284,23 +282,6 @@ export function GraphEditor({
     pushHistory(graph);
     setGraph(next);
     toast.info("已按数据流向自动排版", "可按 Ctrl+Z 撤销恢复原位置");
-  };
-
-  const handleOptimizeWiring = () => {
-    if (graph.nodes.length === 0) return;
-    const res = optimizeGraphWiring(graph);
-    if (!res.changed) {
-      toast.info("未发现可安全优化的连线");
-      return;
-    }
-    update(res.graph);
-    setSel(undefined);
-    const details: string[] = [];
-    if (res.nodesRemoved > 0) details.push(`合并了 ${res.nodesRemoved} 个冗余节点`);
-    if (res.sharedFiltersCreated > 0) details.push(`抽取了 ${res.sharedFiltersCreated} 个共享筛选`);
-    if (res.conditionsReduced > 0) details.push(`减少 ${res.conditionsReduced} 条重复条件`);
-    if (details.length === 0 && res.edgesChanged > 0) details.push(`优化了 ${res.edgesChanged} 条连线`);
-    toast.success("已优化连线并自动排版", `${details.join(" · ")}，可按 Ctrl+Z 撤销`);
   };
 
   const summary = (id: string): string => {
@@ -897,17 +878,6 @@ export function GraphEditor({
             >
               <LayoutGrid />
               自动排版
-            </Button>
-          </Tip>
-          <Tip content="合并重复分支、复用公共条件并重新排版（可 Ctrl+Z 撤销）">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={graph.nodes.length === 0}
-              onClick={handleOptimizeWiring}
-            >
-              <GitMerge />
-              优化连线
             </Button>
           </Tip>
         </div>
