@@ -221,7 +221,8 @@ it("总览按全部入口分页显示提交许可，部分允许时可批量允�
   }));
   render(<WorkflowsPage />);
   expect(await screen.findByText("提交：部分允许")).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "第二页入口" })).toHaveTextContent("允许提交");
+  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  expect(await screen.findByRole("region", { name: "第二页入口" })).toHaveTextContent("允许提交");
   expect(screen.getByRole("region", { name: "首页入口" })).toHaveTextContent("禁止提交");
   const batchBtn = screen.getByRole("button", { name: "提交许可" });
   expect(batchBtn).toBeEnabled();
@@ -246,7 +247,6 @@ it("批量允许需确认，两种批量操作都会立即同步入口开关与�
   const authorizeEntry = vi.spyOn(api, "authorizeEntry");
   render(<WorkflowsPage />);
   await screen.findByText("提交：部分允许");
-  const switches = screen.getAllByRole("switch", { name: "允许提交" });
   const batchBtn = screen.getByRole("button", { name: "提交许可" });
   fireEvent.keyDown(batchBtn, { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许提交" }));
@@ -263,13 +263,16 @@ it("批量允许需确认，两种批量操作都会立即同步入口开关与�
   expect(await screen.findByText("提交：全允许")).toBeInTheDocument();
   expect(authorize).toHaveBeenCalledWith("wf-1", true);
   expect(vi.mocked(api.workflows).mock.calls.length).toBeGreaterThan(workflowReads);
-  switches.forEach((permission) => expect(permission).toBeChecked());
+  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  (await screen.findAllByRole("switch", { name: "允许提交" })).forEach((permission) => expect(permission).toBeChecked());
+  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
 
   fireEvent.click(screen.getByRole("button", { name: "全部禁止提交" }));
   expect(await screen.findByText("提交：全禁止")).toBeInTheDocument();
   expect(authorize).toHaveBeenCalledWith("wf-1", false);
   expect(authorizeEntry).not.toHaveBeenCalled();
-  switches.forEach((permission) => expect(permission).not.toBeChecked());
+  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  (await screen.findAllByRole("switch", { name: "允许提交" })).forEach((permission) => expect(permission).not.toBeChecked());
 });
 
 it("空图显示全禁止，但不能批量变更提交许可", async () => {
@@ -293,6 +296,7 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
     .mockRejectedValueOnce(new ApiError(503, {code: "commit_unknown", message: "回应丢失"}))
     .mockResolvedValue(RUN);
   const first = render(<WorkflowsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const a = within(await screen.findByRole("region", {name: "甲"}));
   fireEvent.click(a.getByRole("button", {name: "立即运行"}));
   expect(await a.findByRole("button", {name: "按原身份重试"})).toBeEnabled();
@@ -304,11 +308,14 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
   first.unmount();
   revision = "r2";
   render(<WorkflowsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const again = within(await screen.findByRole("region", {name: "甲"}));
   fireEvent.click(again.getByRole("button", {name: "按原身份重试"}));
   await waitFor(() => expect(trigger.mock.calls[2]).toEqual(original));
   expect(original.slice(1)).toEqual(["wf-1", "甲", "r1"]);
-  fireEvent.click(await again.findByRole("button", {name: "立即运行"}));
+  fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
+  const reopened = within(await screen.findByRole("region", { name: "甲" }));
+  fireEvent.click(await reopened.findByRole("button", {name: "立即运行"}));
   await waitFor(() => expect(trigger.mock.calls[3].slice(1)).toEqual(["wf-1", "甲", "r2"]));
   expect(trigger.mock.calls[3][0]).not.toBe(original[0]);
 });
@@ -322,13 +329,15 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
   expect(oldCanvas.getByText("未参与本轮")).toBeInTheDocument();
   expect(await oldCanvas.findByText("候选 3")).toBeInTheDocument();
   expect(screen.queryByText("新版入口")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
   await waitFor(() => expect(screen.queryByText("原始入口")).not.toBeInTheDocument());
   const recentCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
   expect(await recentCanvas.findByText("候选 7")).toBeInTheDocument();
   expect(recentCanvas.getByText("新版入口")).toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
   await screen.findByText("原始入口");
   fireEvent.click(screen.getByRole("button", { name: "编辑图" }));
   await screen.findByText("新版入口");
@@ -361,7 +370,7 @@ it("直接打开编辑图只读取一份目录，运行视图切回后恢复读�
   expect(api.entries).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "返回运行" }));
-  await screen.findByRole("region", { name: "轮次原修订画布" });
+  await screen.findByRole("region", { name: "当前修订画布" });
   expect(api.strategies).toHaveBeenCalledTimes(2);
   expect(api.units).toHaveBeenCalledTimes(3);
   expect(api.workflowRuns).toHaveBeenCalledTimes(1);
@@ -386,7 +395,8 @@ it("原修订读取失败时指出轮次与修订，切换到可读轮次才显�
   expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
   expect(screen.queryByText("新版入口")).not.toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
   const canvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
   expect(await canvas.findByText("候选 7")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -856,6 +866,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const entryId=control[0].entry_id;
   expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
   fireEvent.click(screen.getByRole("button",{name:"返回运行"}));
+  fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const row = within(await screen.findByRole("region",{name:"开盘检查"}));
   expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
   expect(row.getByText(/13:01:05/)).toBeInTheDocument();
@@ -1346,7 +1357,7 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });
 
-it("多个触发入口统一收纳在右侧停靠面板内，支持纵向浏览与折叠收起", async () => {
+it("预览页默认全宽展示当前修订画布，触发入口与轮次记录均通过顶栏浮层按需展开", async () => {
   const wf = {
     workflow_id: "w-multi",
     name: "多入口策略",
@@ -1386,26 +1397,24 @@ it("多个触发入口统一收纳在右侧停靠面板内，支持纵向浏览�
   });
 
   render(<WorkflowsPage />);
+  const entryTrigger = await screen.findByRole("button", { name: "触发入口" });
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "触发入口" })).not.toBeInTheDocument();
+
+  fireEvent.click(entryTrigger);
   const panel = within(await screen.findByRole("region", { name: "触发入口" }));
   expect(await panel.findByRole("region", { name: "入口1" })).toBeInTheDocument();
   expect(panel.getByRole("region", { name: "入口2" })).toBeInTheDocument();
   expect(panel.getByRole("region", { name: "入口3" })).toBeInTheDocument();
+  fireEvent.click(entryTrigger);
+  expect(screen.queryByRole("region", { name: "触发入口" })).not.toBeInTheDocument();
 
-  // 折叠触发入口区，把整个右栏留给轮次记录；再点击展开恢复
-  const toggle = panel.getByRole("button", { name: /触发入口/ });
-  fireEvent.click(toggle);
-  expect(panel.queryByRole("region", { name: "入口1" })).not.toBeInTheDocument();
-  fireEvent.click(toggle);
-  expect(panel.getByRole("region", { name: "入口3" })).toBeInTheDocument();
-
-  // 超过 2 个入口时支持铺满右栏集中查看，点轮次记录标题可一键恢复分栏
-  fireEvent.click(panel.getByRole("button", { name: "展开全部入口" }));
-  expect(panel.getByRole("button", { name: "恢复分栏视图" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /轮次记录/ }));
-  expect(panel.getByRole("button", { name: "展开全部入口" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
+  expect(runsPanel.getByRole("button", { name: /当前修订（不选轮次）/ })).toHaveAttribute("aria-current", "true");
 });
 
-it("多入口场景下支持按名称筛选入口，并在轮次标题栏通过下拉选择器按入口筛选轮次", async () => {
+it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次浮层通过下拉选择器按入口筛选轮次", async () => {
   const wf = {
     workflow_id: "w-many",
     name: "多入口策略",
@@ -1446,6 +1455,7 @@ it("多入口场景下支持按名称筛选入口，并在轮次标题栏通过�
   });
 
   render(<WorkflowsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const entryPanel = within(await screen.findByRole("region", { name: "触发入口" }));
   expect(entryPanel.getByText(/1 允许 · 1 暂停/)).toBeInTheDocument();
 
@@ -1457,13 +1467,63 @@ it("多入口场景下支持按名称筛选入口，并在轮次标题栏通过�
   fireEvent.click(entryPanel.getByRole("button", { name: "清空入口筛选" }));
   expect(entryPanel.getByRole("region", { name: "早盘竞价买入" })).toBeInTheDocument();
 
-  // 轮次记录使用下拉选择器按入口筛选，避免多入口横向溢出
-  const runsPanel = within(screen.getByRole("region", { name: "轮次时间轴" }));
+  // 轮次记录浮层使用下拉选择器按入口筛选，筛选后浮层保持展开
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
   expect(runsPanel.getByRole("button", { name: /早盘竞价买入/ })).toBeInTheDocument();
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
   selectRadixOption(runsPanel.getByRole("combobox", { name: "按入口筛选轮次" }), "尾盘止盈卖出");
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
   expect(runsPanel.queryByRole("button", { name: /早盘竞价买入/ })).not.toBeInTheDocument();
+});
+
+it("无深链时默认展示未选轮次的当前修订画布，选中轮次后支持再次点击反选、浮层切换或上下文条退出", async () => {
+  historyPage();
+  window.location.hash = "#/workflows/wf-1";
+  render(<WorkflowsPage />);
+
+  // 当前修订已有最近轮次 run-0002，但无深链时默认展示纯净当前修订画布
+  const currentCanvas = within(await screen.findByRole("region", { name: "当前修订画布" }));
+  expect(currentCanvas.getByText("新版入口")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /查看轮次 #/ })).toBeInTheDocument();
+
+  // 从轮次浮层选中当前修订轮次 run-0002，再点击同一轮次可反选回到当前修订画布
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
+  expect(runsPanel.getByRole("button", { name: /当前修订（不选轮次）/ })).toHaveAttribute("aria-current", "true");
+  fireEvent.click(runsPanel.getByRole("button", { name: /beta/ }));
+  const runCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(await runCanvas.findByText("候选 7")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  const reopenedRuns = within(await screen.findByRole("region", { name: "轮次时间轴" }));
+  const selectedBtn = reopenedRuns.getByRole("button", { name: /beta/ });
+  expect(selectedBtn).toHaveAttribute("aria-current", "true");
+  fireEvent.click(selectedBtn);
+  await screen.findByRole("region", { name: "当前修订画布" });
+  expect(window.location.hash).toBe("#/workflows/wf-1");
+
+  // 通过上下文条快捷按钮进入当前修订轮次后，可点「退出轮次」返回纯净画布
+  fireEvent.click(await screen.findByRole("button", { name: /查看轮次 #/ }));
+  await screen.findByRole("region", { name: "轮次原修订画布" });
+  fireEvent.click(screen.getByRole("button", { name: "退出轮次" }));
+  await screen.findByRole("region", { name: "当前修订画布" });
+
+  // 选中旧修订轮次 run-0001 后，点「回到当前修订」直接回到未选轮次的当前修订画布
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
+  await screen.findByRole("region", { name: "轮次原修订画布" });
+  fireEvent.click(screen.getByRole("button", { name: "回到当前修订" }));
+  await screen.findByRole("region", { name: "当前修订画布" });
+
+  // 再次选中轮次后，也可通过浮层顶部「当前修订（不选轮次）」回到纯净画布
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
+  await screen.findByRole("region", { name: "轮次原修订画布" });
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /当前修订（不选轮次）/ }));
+  await screen.findByRole("region", { name: "当前修订画布" });
 });
 
 it("旧修订轮次上下文条采用可换行自适应布局，避免期限说明遮挡修订标签与返回按钮", async () => {
@@ -1883,7 +1943,8 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
   expect(await screen.findByText("旧入口标的")).toBeInTheDocument();
 
   // 切换到另一入口的轮次 run-0002（入口 beta，当前修订 rev-2，输出 7 只），重置选择状态且不串用旧入口结果。
-  fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
   const nextPipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
   expect(await nextPipeline.findByRole("button", { name: /候选 7/ })).toBeInTheDocument();
   expect(screen.queryByText("旧入口标的")).not.toBeInTheDocument();

@@ -1,7 +1,8 @@
 /**
  * 工作流工作室：以图为中心，运行预览与图编辑共用单层 48px 顶栏，切换时无缝变形。
- * - 运行模式：左侧主区为轻量修订/轮次上下文条 → 全出血画布 → 底部管线结果条（支持汇总表与右侧宽屏抽屉）；
- *   右侧 320px 停靠栏统一收口「触发入口」与「轮次记录」，避免在画布上方叠放多层工具条。
+ * - 运行模式：主区 100% 全宽展示轻量修订/轮次上下文条 → 全出血画布 → 底部管线结果条（支持汇总表与右侧宽屏抽屉）；
+ *   默认呈现纯净「当前修订」画布（不选轮次），「触发入口」与「轮次记录」收敛为顶栏下拉浮层，
+ *   按需展开且随时可取消选中轮次回到当前修订预览。
  * - 编辑模式：单层顶栏切换为编辑态操作条（返回运行 / 撤销重做 / 自动排版 / 后端校验 / 保存为新修订），
  *   主区为无遮挡三栏停靠图编辑器（节点面板 | 画布 | 检查器）。
  * 深链：#/workflows/{workflow_id}/runs/{run_id}、#/workflows/{workflow_id}/edit。
@@ -24,7 +25,6 @@ import {
   Layers,
   Maximize2,
   Minimize2,
-  PanelRightClose,
   PanelRightOpen,
   Pause,
   Pencil,
@@ -303,36 +303,21 @@ function Studio({ children }: { children: ReactNode }) {
   );
 }
 
-/** 工作流首屏加载骨架：模拟中央画布与右侧控制及轮次停靠栏。 */
+/** 工作流首屏加载骨架：模拟全宽上下文条与中央画布。 */
 function StudioBodySkeleton() {
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="flex flex-col">
-        <div className="flex h-9 flex-none items-center gap-3 border-b border-border-soft bg-background px-4">
-          <Skeleton className="h-3.5 w-32" />
-          <Skeleton className="h-3.5 w-24" />
-        </div>
-        <div className="flex flex-1 items-center justify-center gap-6 p-8">
-          <Skeleton className="h-14 w-44 rounded-xl" />
-          <Skeleton className="h-0.5 w-10" />
-          <Skeleton className="h-14 w-44 rounded-xl" />
-          <Skeleton className="h-0.5 w-10" />
-          <Skeleton className="h-14 w-44 rounded-xl" />
-        </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-9 flex-none items-center gap-3 border-b border-border-soft bg-background px-4">
+        <Skeleton className="h-3.5 w-32" />
+        <Skeleton className="h-3.5 w-24" />
       </div>
-      <aside className="hidden flex-col border-l border-border-soft bg-background md:flex">
-        <div className="space-y-2.5 border-b border-border-soft p-3.5">
-          <Skeleton className="h-4 w-20" />
-          <Skeleton className="h-16 w-full rounded-lg" />
-          <Skeleton className="h-16 w-full rounded-lg" />
-        </div>
-        <div className="flex flex-1 flex-col gap-2.5 p-3.5">
-          <Skeleton className="h-4 w-24" />
-          <Skeleton className="h-11 w-full rounded-lg" />
-          <Skeleton className="h-11 w-full rounded-lg" />
-          <Skeleton className="h-11 w-full rounded-lg" />
-        </div>
-      </aside>
+      <div className="flex flex-1 items-center justify-center gap-6 p-8">
+        <Skeleton className="h-14 w-44 rounded-xl" />
+        <Skeleton className="h-0.5 w-10" />
+        <Skeleton className="h-14 w-44 rounded-xl" />
+        <Skeleton className="h-0.5 w-10" />
+        <Skeleton className="h-14 w-44 rounded-xl" />
+      </div>
     </div>
   );
 }
@@ -614,9 +599,9 @@ function WorkflowStudio({
   const [form, setForm] = useState<"rename" | "copy">();
   const [confirmState, setConfirmState] = useState<"archive" | "authorize-all" | EntryOverview>();
   const [entryFilter, setEntryFilter] = useState<string>();
-  const [entriesOpen, setEntriesOpen] = useState(true);
-  const [entriesExpanded, setEntriesExpanded] = useState(false);
-  const [railOpen, setRailOpen] = useState(true);
+  const [entriesOpen, setEntriesOpen] = useState(false);
+  const [runsOpen, setRunsOpen] = useState(false);
+  const [skipDrawerEntryId, setSkipDrawerEntryId] = useState<string>();
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
   const catalog: NodeCatalog = {
@@ -624,7 +609,6 @@ function WorkflowStudio({
     units: units.data?.items ?? [],
   };
   const runList = runs.data?.items ?? [];
-  // 无深链时默认看最新一轮（列表按开始时间倒序）。
   const listedRun = runList.find((r) => r.run_id === runId);
   const selectedRun = usePoll(
     (s) => (runId && !listedRun ? api.run(runId, s) : Promise.resolve(undefined)),
@@ -632,17 +616,16 @@ function WorkflowStudio({
     { enabled: !isEditing, topics: ["runs"] },
   );
   const fetchedRun = selectedRun.data;
-  // 无深链时只在最近一轮使用当前修订时默认展示它；图已改过则展示当前修订画布，
-  // 让「运行」与「编辑图」看到的是同一份图，旧修订轮次需从右侧列表明确选择。
+  // 无深链时默认展示当前修订纯净画布（不选中任何轮次）；仅在指定 runId 深链或主动点选轮次后进入轮次视图。
   const latest = runList[0];
-  const staleLatest = !runId && latest && latest.revision_id !== wf.revision_id ? latest : undefined;
   const currentRun = runId
     ? listedRun ?? (fetchedRun?.run_id === runId && fetchedRun.workflow_id === id ? fetchedRun : undefined)
-    : staleLatest
-      ? undefined
-      : latest;
+    : undefined;
   const [sched, schedTone] = scheduleState(wf);
   const entryList = entries.data?.items ?? [];
+  const skipDrawerEntry = skipDrawerEntryId
+    ? entryList.find((e) => e.entry_id === skipDrawerEntryId)
+    : undefined;
   const hasAllowedEntry = entryList.some((entry) => entry.authorized);
   const hasBlockedEntry = entryList.some((entry) => !entry.authorized);
   const permissionKnown = !!entries.data && !entries.error;
@@ -654,7 +637,6 @@ function WorkflowStudio({
   // 轮次列表用入口名称代替内部身份；已从当前修订删除的入口回退显示原身份。
   const entryNames = new Map(entries.data?.items.map((e) => [e.entry_id, e.name]));
   const shownRuns = entryFilter ? runList.filter((r) => r.entry_id === entryFilter) : runList;
-  const entriesFullHeight = entriesOpen && entriesExpanded && entryList.length > 2;
   const hasEntryFilter = (entries.data?.total ?? 0) > 1 || Boolean(entryFilter);
   const orphanFilter = entryFilter && !entryList.some((e) => e.entry_id === entryFilter) ? entryFilter : undefined;
 
@@ -784,24 +766,65 @@ function WorkflowStudio({
           ]}
         />
         <span className="mx-0.5 h-4 w-px bg-border-soft" aria-hidden />
+        <EntryPopover
+          wf={wf}
+          entries={entries}
+          entryList={entryList}
+          open={entriesOpen}
+          onOpenChange={setEntriesOpen}
+          lockOpen={Boolean(confirmState)}
+          canChangeSubmission={canChangeSubmission}
+          onSubmissionChange={(entry, next) => {
+            if (next) setConfirmState(entry);
+            else void runAuthorize(false, entry);
+          }}
+          onOpenEdit={() => {
+            setEntriesOpen(false);
+            go(id, undefined, true);
+          }}
+          onOpenSkipDrawer={(entry) => {
+            setEntriesOpen(false);
+            setSkipDrawerEntryId(entry.entry_id);
+          }}
+          onNavigateRun={(targetRunId) => {
+            setEntriesOpen(false);
+            go(id, targetRunId);
+          }}
+          onRun={(run) => {
+            setEntriesOpen(false);
+            runs.refresh();
+            go(id, run.run_id);
+          }}
+        />
+        <RunHistoryPopover
+          wf={wf}
+          runs={runs}
+          runList={runList}
+          shownRuns={shownRuns}
+          currentRun={currentRun}
+          runId={runId}
+          entryList={entryList}
+          entryNames={entryNames}
+          entryFilter={entryFilter}
+          hasEntryFilter={hasEntryFilter}
+          orphanFilter={orphanFilter}
+          onEntryFilterChange={setEntryFilter}
+          open={runsOpen}
+          onOpenChange={setRunsOpen}
+          onSelect={(targetRunId) => {
+            setRunsOpen(false);
+            go(id, targetRunId);
+          }}
+        />
         {!wf.archived && (
-          <Button size="sm" variant="primary" onClick={() => go(id, undefined, true)}>
-            <Pencil />
-            编辑图
-          </Button>
+          <>
+            <span className="mx-0.5 h-4 w-px bg-border-soft" aria-hidden />
+            <Button size="sm" variant="primary" onClick={() => go(id, undefined, true)}>
+              <Pencil />
+              编辑图
+            </Button>
+          </>
         )}
-        <Tip content={railOpen ? "收起右侧控制与轮次栏" : "展开右侧控制与轮次栏"}>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={railOpen ? "收起侧栏" : "展开侧栏"}
-            aria-pressed={railOpen}
-            onClick={() => setRailOpen((v) => !v)}
-            className={cn(railOpen && "bg-accent/70 text-foreground")}
-          >
-            {railOpen ? <PanelRightClose /> : <PanelRightOpen />}
-          </Button>
-        </Tip>
       </div>
     </header>
   );
@@ -887,6 +910,31 @@ function WorkflowStudio({
         pending={authorization.pending}
         onConfirm={() => runAuthorize(true, confirmEntry)}
       />
+      <Sheet open={!!skipDrawerEntry} onOpenChange={(open) => !open && setSkipDrawerEntryId(undefined)}>
+        <SheetContent className="w-[min(560px,85vw)]">
+          {skipDrawerEntry && (
+            <>
+              <SheetHeader>
+                <SheetTitle>跳过记录 · {skipDrawerEntry.name}</SheetTitle>
+                <SheetDescription>
+                  按预定检查时刻倒序展示；因入口忙被跳过时可直接跳转查看当时正在执行的轮次。
+                </SheetDescription>
+              </SheetHeader>
+              <SheetBody className="p-4">
+                <SkipHistory
+                  id={id}
+                  entry={skipDrawerEntry}
+                  pageSize={30}
+                  onNavigateRun={(targetRunId) => {
+                    setSkipDrawerEntryId(undefined);
+                    go(id, targetRunId);
+                  }}
+                />
+              </SheetBody>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
     </>
   );
 
@@ -908,158 +956,46 @@ function WorkflowStudio({
         {topBar}
         {banners}
 
-        <div className={cn("grid min-h-0 flex-1", railOpen ? "grid-cols-1 md:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_320px]" : "grid-cols-1")}>
-          <div className="flex min-h-0 min-w-0 flex-col">
-            {currentRun ? (
-              <RunHistory key={currentRun.run_id} run={currentRun} kindName={kindName} catalog={catalog}
-                currentRevisionId={wf.revision_id} />
-            ) : runId ? (
-              <div className="grid flex-1 place-items-center p-6">
-                {selectedRun.loading ? (
-                  <RunSkeleton />
-                ) : (
-                  <EmptyState
-                    icon={History}
-                    tone={selectedRun.error ? "warn" : "mute"}
-                    title={selectedRun.error ? "轮次读取失败" : "未找到此工作流的轮次"}
-                    description={selectedRun.error?.problem.message ?? `轮次 ${runId} 不存在或不属于当前工作流。`}
-                    action={
-                      <Button size="sm" onClick={() => go(id)}>
-                        回到当前修订
-                      </Button>
-                    }
-                  />
-                )}
-              </div>
-            ) : runs.loading ? (
-              <RunSkeleton />
-            ) : (
-              <CurrentGraph wf={wf} editing={false} nodeTypes={nodeTypes.data} kindName={kindName}
-                catalog={catalog} onSaved={onChanged} leaveGuard={leaveGuard} staleLatest={staleLatest} />
-            )}
-          </div>
-
-          {railOpen && (
-            <aside aria-label="运行控制与轮次" className="flex min-h-0 flex-col border-t border-border bg-background md:border-t-0 md:border-l">
-              <EntryPanel
-                wf={wf}
-                entries={entries}
-                entryList={entryList}
-                open={entriesOpen}
-                expanded={entriesFullHeight}
-                onOpenChange={(next) => {
-                  setEntriesOpen(next);
-                  if (!next) setEntriesExpanded(false);
-                }}
-                onExpandedChange={setEntriesExpanded}
-                canChangeSubmission={canChangeSubmission}
-                onSubmissionChange={(entry, next) => {
-                  if (next) setConfirmState(entry);
-                  else void runAuthorize(false, entry);
-                }}
-                onOpenEdit={() => go(id, undefined, true)}
-                onRun={(run) => {
-                  runs.refresh();
-                  go(id, run.run_id);
-                }}
-              />
-
-              <section
-                aria-label="轮次时间轴"
-                className={cn("flex flex-col border-t border-border", entriesFullHeight ? "flex-none" : "min-h-0 flex-1")}
-              >
-                <PanelHeader
-                  title="轮次记录"
-                  count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
-                  collapsed={entriesFullHeight}
-                  onExpand={entriesFullHeight ? () => setEntriesExpanded(false) : undefined}
-                  aside={
-                    !entriesFullHeight ? (
-                      <>
-                        {hasEntryFilter && (
-                          <Select
-                            value={entryFilter ?? "__all__"}
-                            onValueChange={(next) => setEntryFilter(next === "__all__" ? undefined : next)}
-                          >
-                            <SelectTrigger
-                              size="sm"
-                              aria-label="按入口筛选轮次"
-                              className={cn(
-                                "h-6 w-auto max-w-[128px] gap-1 px-2 text-2xs shadow-none",
-                                entryFilter
-                                  ? "border-info/45 bg-info/[.07] font-medium text-foreground"
-                                  : "border-border-soft bg-card text-body",
-                              )}
-                            >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent align="end" className="min-w-[180px] max-w-[260px]">
-                              <SelectItem value="__all__">全部入口</SelectItem>
-                              {entryList.map((e) => (
-                                <SelectItem key={e.entry_id} value={e.entry_id}>
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    <StatusDot tone={e.paused ? "warn" : "ok"} />
-                                    <span className="truncate">{e.name}</span>
-                                  </span>
-                                </SelectItem>
-                              ))}
-                              {orphanFilter && (
-                                <SelectItem value={orphanFilter}>
-                                  <span className="font-mono">{orphanFilter}</span>
-                                </SelectItem>
-                              )}
-                            </SelectContent>
-                          </Select>
-                        )}
-                        <RefreshButton
-                          tip="刷新轮次记录"
-                          aria-label="刷新轮次时间轴"
-                          refreshing={runs.refreshing}
-                          onRefresh={() => runs.reload()}
-                        />
-                      </>
-                    ) : entryFilter ? (
-                      <span className="max-w-[140px] truncate text-2xs text-info-fg">
-                        已筛选：{entryNames.get(entryFilter) ?? entryFilter}
-                      </span>
-                    ) : undefined
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {currentRun ? (
+            <RunHistory
+              key={currentRun.run_id}
+              run={currentRun}
+              kindName={kindName}
+              catalog={catalog}
+              currentRevisionId={wf.revision_id}
+              onClearRun={() => go(id)}
+            />
+          ) : runId ? (
+            <div className="grid flex-1 place-items-center p-6">
+              {selectedRun.loading ? (
+                <RunSkeleton />
+              ) : (
+                <EmptyState
+                  icon={History}
+                  tone={selectedRun.error ? "warn" : "mute"}
+                  title={selectedRun.error ? "轮次读取失败" : "未找到此工作流的轮次"}
+                  description={selectedRun.error?.problem.message ?? `轮次 ${runId} 不存在或不属于当前工作流。`}
+                  action={
+                    <Button size="sm" onClick={() => go(id)}>
+                      回到当前修订
+                    </Button>
                   }
                 />
-                {!entriesFullHeight && (
-                  runs.loading && !runs.data ? (
-                    <div className="space-y-2 px-3.5 py-3">
-                      <Skeleton className="h-5 w-16" />
-                      <Skeleton className="h-11 w-full rounded-lg" />
-                      <Skeleton className="h-11 w-full rounded-lg" />
-                      <Skeleton className="h-11 w-full rounded-lg" />
-                    </div>
-                  ) : (
-                    <>
-                      <RunList
-                        runs={shownRuns}
-                        currentId={currentRun?.run_id}
-                        revisionId={wf.revision_id}
-                        entryNames={entryNames}
-                        onSelect={(r) => go(id, r)}
-                      />
-                      <PollStatus
-                        poll={runs}
-                        compact
-                        empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无轮次"}
-                        emptyHint={
-                          entryFilter && runList.length
-                            ? "当前筛选入口在最近轮次中没有执行记录"
-                            : wf.paused || wf.archived
-                              ? undefined
-                              : "在上方触发入口点「立即运行」发起第一轮"
-                        }
-                        count={shownRuns.length}
-                      />
-                    </>
-                  )
-                )}
-              </section>
-            </aside>
+              )}
+            </div>
+          ) : (
+            <CurrentGraph
+              wf={wf}
+              editing={false}
+              nodeTypes={nodeTypes.data}
+              kindName={kindName}
+              catalog={catalog}
+              onSaved={onChanged}
+              leaveGuard={leaveGuard}
+              latestRun={latest}
+              runsLoading={runs.loading}
+            />
           )}
         </div>
       </Studio>
@@ -1072,44 +1008,21 @@ function PanelHeader({
   title,
   count,
   aside,
-  collapsed,
-  onExpand,
 }: {
   title: string;
   count?: ReactNode;
   aside?: ReactNode;
-  collapsed?: boolean;
-  onExpand?: () => void;
 }) {
-  const heading = (
-    <>
-      {collapsed && <ChevronRight aria-hidden className="size-3.5 flex-none text-faint" />}
-      <h2 className="flex-none text-xs font-semibold text-body">{title}</h2>
-      {count !== undefined && count !== 0 && (
-        typeof count === "number" || typeof count === "string"
-          ? <CountBadge value={count} />
-          : <span className="font-mono text-2xs text-faint">{count}</span>
-      )}
-    </>
-  );
   return (
-    <header
-      className={cn(
-        "flex h-9 flex-none items-center gap-2 bg-inset px-3",
-        !collapsed && "border-b border-border-soft",
-      )}
-    >
-      {onExpand ? (
-        <button
-          type="button"
-          onClick={onExpand}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors hover:text-foreground"
-        >
-          {heading}
-        </button>
-      ) : (
-        <div className="flex min-w-0 items-center gap-2">{heading}</div>
-      )}
+    <header className="flex h-10 flex-none items-center gap-2 border-b border-border-soft bg-inset px-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <h2 className="flex-none text-xs font-semibold text-body">{title}</h2>
+        {count !== undefined && count !== 0 && (
+          typeof count === "number" || typeof count === "string"
+            ? <CountBadge value={count} />
+            : <span className="font-mono text-2xs text-faint">{count}</span>
+        )}
+      </div>
       {aside && <div className="ml-auto flex flex-none items-center gap-1 text-2xs text-faint">{aside}</div>}
     </header>
   );
@@ -1120,11 +1033,13 @@ function SkipHistory({
   entry,
   pageSize = 10,
   onOpenDrawer,
+  onNavigateRun,
 }: {
   id: string;
   entry: EntryOverview;
   pageSize?: number;
   onOpenDrawer?: () => void;
+  onNavigateRun?: (runId: string) => void;
 }) {
   const [offset, setOffset] = useState(0);
   const history = usePoll(
@@ -1132,6 +1047,10 @@ function SkipHistory({
     [id, entry.entry_id, offset, pageSize, entry.skip_count],
     { topics: ["runs"] },
   );
+  const openRun = (targetRunId: string) => {
+    if (onNavigateRun) onNavigateRun(targetRunId);
+    else go(id, targetRunId);
+  };
   return (
     <div className="rounded-md border bg-inset/70 text-2xs">
       {history.loading && !history.data ? (
@@ -1148,7 +1067,7 @@ function SkipHistory({
             <span className="font-mono text-body tabular-nums">{beijingDateTime(item.scheduled_at)}</span>
             <span className="text-muted-foreground">{skipReason(item)}</span>
             {item.current_run_id && (
-              <Button size="sm" variant="ghost" className="ml-auto h-6" onClick={() => go(id, item.current_run_id!)}>
+              <Button size="sm" variant="ghost" className="ml-auto h-6" onClick={() => openRun(item.current_run_id!)}>
                 查看当时轮次 {shortId(item.current_run_id)}
               </Button>
             )}
@@ -1188,32 +1107,35 @@ function SkipHistory({
 }
 
 /**
- * 右栏顶部的触发入口面板：采用紧凑发丝分隔列表替代卡片堆叠，按右栏高度比例自适应（默认不挤占下方轮次记录）；
- * 多入口（>2）支持一键铺满右栏集中管理，6 个以上自动出现名称筛选，并支持折叠把整栏留给轮次记录。
+ * 顶栏右侧的触发入口下拉浮层（Radix Popover）：不常驻占用画布宽度，按需展开管理入口、
+ * 立即运行、提交许可与跳过记录；6 个以上入口自动提供名称筛选。
  */
-function EntryPanel({
+function EntryPopover({
   wf,
   entries,
   entryList,
   open,
-  expanded,
   onOpenChange,
-  onExpandedChange,
+  lockOpen,
   canChangeSubmission,
   onSubmissionChange,
   onOpenEdit,
+  onOpenSkipDrawer,
+  onNavigateRun,
   onRun,
 }: {
   wf: Workflow;
   entries: ReturnType<typeof usePoll<Page<EntryOverview>>>;
   entryList: EntryOverview[];
   open: boolean;
-  expanded: boolean;
   onOpenChange: (open: boolean) => void;
-  onExpandedChange: (expanded: boolean) => void;
+  /** 存在模态确认弹窗时阻止外部点击误关浮层。 */
+  lockOpen: boolean;
   canChangeSubmission: boolean;
   onSubmissionChange: (entry: EntryOverview, next: boolean) => void;
   onOpenEdit: () => void;
+  onOpenSkipDrawer: (entry: EntryOverview) => void;
+  onNavigateRun: (runId: string) => void;
   onRun: (run: Run) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -1228,62 +1150,64 @@ function EntryPanel({
   const pausedCount = entryList.filter((e) => e.paused).length;
   const summaryParts: string[] = [];
   if (runningCount > 0) summaryParts.push(`${runningCount} 运行中`);
-  else if (!open || entryList.length > 2) {
+  else {
     if (allowedCount > 0) summaryParts.push(`${allowedCount} 允许`);
     if (pausedCount > 0) summaryParts.push(`${pausedCount} 暂停`);
   }
 
   return (
-    <section
-      aria-label="触发入口"
-      className={cn(
-        "flex flex-col overflow-hidden",
-        expanded ? "min-h-0 flex-1" : "flex-none",
-        open && !expanded && "max-h-[260px] md:max-h-[45%]",
-      )}
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setQuery("");
+      }}
     >
-      <div className="flex h-9 flex-none items-center gap-1 bg-inset pr-2 pl-3">
+      <PopoverTrigger asChild>
         <button
           type="button"
-          aria-expanded={open}
-          onClick={() => onOpenChange(!open)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left transition-colors hover:text-foreground"
-        >
-          <ChevronRight
-            aria-hidden
-            className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-90")}
-          />
-          <span className="flex-none text-xs font-semibold text-body">触发入口</span>
-          {entries.data && <CountBadge value={entries.data.total} />}
-          {summaryParts.length > 0 && (
-            <span
-              className={cn(
-                "ml-1 truncate text-2xs font-normal",
-                runningCount > 0 ? "text-info-fg" : "text-faint",
-              )}
-            >
-              {summaryParts.join(" · ")}
-            </span>
+          aria-label="触发入口"
+          className={cn(
+            "inline-flex h-7 flex-none items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            open
+              ? "border-border bg-accent/80 text-foreground"
+              : runningCount > 0
+                ? "border-info/45 bg-info/[.07] text-foreground hover:bg-info/[.12]"
+                : "border-border-soft bg-inset/75 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
           )}
+        >
+          {runningCount > 0 ? (
+            <StatusDot tone="live" pulse />
+          ) : (
+            <Play aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+          )}
+          <span>触发入口</span>
+          {entries.data && <CountBadge value={entries.data.total} />}
+          <ChevronDown aria-hidden className={cn("size-3 flex-none text-faint transition-transform", open && "rotate-180")} />
         </button>
-        {open && entryList.length > 2 && (
-          <Tip content={expanded ? "恢复分栏视图" : "铺满右栏查看全部入口"}>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={expanded ? "恢复分栏视图" : "展开全部入口"}
-              aria-pressed={expanded}
-              onClick={() => onExpandedChange(!expanded)}
-              className="size-6 flex-none text-faint hover:text-foreground"
-            >
-              {expanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
-            </Button>
-          </Tip>
-        )}
-      </div>
-
-      {open && (
-        <div className="flex min-h-0 flex-1 flex-col border-t border-border-soft bg-card">
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        onInteractOutside={(e) => {
+          if (lockOpen) e.preventDefault();
+        }}
+        onFocusOutside={(e) => {
+          if (lockOpen) e.preventDefault();
+        }}
+        className="flex max-h-[min(560px,calc(100vh-112px))] w-[min(360px,calc(100vw-24px))] flex-col p-0"
+      >
+        <section aria-label="触发入口" className="flex min-h-0 flex-1 flex-col bg-card">
+          <PanelHeader
+            title="触发入口"
+            count={entries.data?.total}
+            aside={
+              summaryParts.length > 0 ? (
+                <span className={cn("truncate text-2xs font-normal", runningCount > 0 ? "text-info-fg" : "text-faint")}>
+                  {summaryParts.join(" · ")}
+                </span>
+              ) : undefined
+            }
+          />
           {entries.loading && !entries.data ? (
             <div className="space-y-2 p-3">
               <Skeleton className="h-16 w-full rounded-md" />
@@ -1323,6 +1247,8 @@ function EntryPanel({
                       refresh={entries.refresh}
                       canChangeSubmission={canChangeSubmission}
                       onSubmissionChange={(next) => onSubmissionChange(entry, next)}
+                      onOpenSkipDrawer={() => onOpenSkipDrawer(entry)}
+                      onNavigateRun={onNavigateRun}
                       onRun={onRun}
                     />
                   ))}
@@ -1344,9 +1270,203 @@ function EntryPanel({
               )}
             </div>
           )}
-        </div>
-      )}
-    </section>
+        </section>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * 顶栏右侧的轮次记录下拉浮层（Radix Popover）：不占用画布空间，顶部固定提供「当前修订（不选轮次）」选项，
+ * 并支持按入口筛选、刷新及点击已选轮次再次反选回到纯净当前修订画布。
+ */
+function RunHistoryPopover({
+  wf,
+  runs,
+  runList,
+  shownRuns,
+  currentRun,
+  runId,
+  entryList,
+  entryNames,
+  entryFilter,
+  hasEntryFilter,
+  orphanFilter,
+  onEntryFilterChange,
+  open,
+  onOpenChange,
+  onSelect,
+}: {
+  wf: Workflow;
+  runs: ReturnType<typeof usePoll<Page<Run>>>;
+  runList: Run[];
+  shownRuns: Run[];
+  currentRun?: Run;
+  runId?: string;
+  entryList: EntryOverview[];
+  entryNames: Map<string, string>;
+  entryFilter?: string;
+  hasEntryFilter: boolean;
+  orphanFilter?: string;
+  onEntryFilterChange: (next: string | undefined) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSelect: (runId: string | undefined) => void;
+}) {
+  const [filterOpen, setFilterOpen] = useState(false);
+  const unselected = !currentRun && !runId;
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setFilterOpen(false);
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="轮次记录"
+          className={cn(
+            "inline-flex h-7 flex-none items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            open
+              ? "border-border bg-accent/80 text-foreground"
+              : currentRun
+                ? "border-info/45 bg-info/[.07] text-foreground hover:bg-info/[.12]"
+                : "border-border-soft bg-inset/75 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
+          )}
+        >
+          {currentRun ? (
+            <StatusDot tone={RUN_STATUS[currentRun.status][1]} pulse={currentRun.status === "running"} />
+          ) : (
+            <History aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+          )}
+          <span>轮次记录</span>
+          {currentRun ? (
+            <span className="rounded bg-card/90 px-1 py-0.5 font-mono text-[10.5px] leading-none text-foreground tabular-nums">
+              {shortId(currentRun.run_id, "#")}
+            </span>
+          ) : (
+            runs.data && runs.data.total > 0 && <CountBadge value={runs.data.total} />
+          )}
+          <ChevronDown aria-hidden className={cn("size-3 flex-none text-faint transition-transform", open && "rotate-180")} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        onInteractOutside={(e) => {
+          if (filterOpen) e.preventDefault();
+        }}
+        onFocusOutside={(e) => {
+          if (filterOpen) e.preventDefault();
+        }}
+        className="flex max-h-[min(560px,calc(100vh-112px))] w-[min(360px,calc(100vw-24px))] flex-col p-0"
+      >
+        <section aria-label="轮次时间轴" className="flex min-h-0 flex-1 flex-col bg-background">
+          <PanelHeader
+            title="轮次记录"
+            count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
+            aside={
+              <>
+                {hasEntryFilter && (
+                  <Select
+                    open={filterOpen}
+                    onOpenChange={setFilterOpen}
+                    value={entryFilter ?? "__all__"}
+                    onValueChange={(next) => onEntryFilterChange(next === "__all__" ? undefined : next)}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="按入口筛选轮次"
+                      className={cn(
+                        "h-6 w-auto max-w-[136px] gap-1 px-2 text-2xs shadow-none",
+                        entryFilter
+                          ? "border-info/45 bg-info/[.07] font-medium text-foreground"
+                          : "border-border-soft bg-card text-body",
+                      )}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="end" className="min-w-[180px] max-w-[260px]">
+                      <SelectItem value="__all__">全部入口</SelectItem>
+                      {entryList.map((e) => (
+                        <SelectItem key={e.entry_id} value={e.entry_id}>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <StatusDot tone={e.paused ? "warn" : "ok"} />
+                            <span className="truncate">{e.name}</span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                      {orphanFilter && (
+                        <SelectItem value={orphanFilter}>
+                          <span className="font-mono">{orphanFilter}</span>
+                        </SelectItem>
+                      )}
+                    </SelectContent>
+                  </Select>
+                )}
+                <RefreshButton
+                  tip="刷新轮次记录"
+                  aria-label="刷新轮次时间轴"
+                  refreshing={runs.refreshing}
+                  onRefresh={() => runs.reload()}
+                />
+              </>
+            }
+          />
+          <button
+            type="button"
+            aria-current={unselected || undefined}
+            onClick={() => onSelect(undefined)}
+            className={cn(
+              "flex flex-none items-center gap-2 border-b border-border-soft px-3 py-2 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+              unselected && "bg-muted/75",
+            )}
+          >
+            <GitBranch aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-medium text-foreground">当前修订（不选轮次）</span>
+              <span className="block font-mono text-2xs text-faint">
+                {shortId(wf.revision_id, "r-")} · 仅预览当前图
+              </span>
+            </span>
+            {unselected && <Check aria-hidden className="size-3.5 flex-none text-foreground" />}
+          </button>
+          {runs.loading && !runs.data ? (
+            <div className="space-y-2 px-3.5 py-3">
+              <Skeleton className="h-5 w-16" />
+              <Skeleton className="h-11 w-full rounded-lg" />
+              <Skeleton className="h-11 w-full rounded-lg" />
+              <Skeleton className="h-11 w-full rounded-lg" />
+            </div>
+          ) : (
+            <>
+              <RunList
+                runs={shownRuns}
+                currentId={currentRun?.run_id}
+                revisionId={wf.revision_id}
+                entryNames={entryNames}
+                onSelect={(r) => onSelect(r === currentRun?.run_id ? undefined : r)}
+              />
+              <PollStatus
+                poll={runs}
+                compact
+                empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无轮次"}
+                emptyHint={
+                  entryFilter && runList.length
+                    ? "当前筛选入口在最近轮次中没有执行记录"
+                    : wf.paused || wf.archived
+                      ? undefined
+                      : "在「触发入口」浮层点「立即运行」发起第一轮"
+                }
+                count={shownRuns.length}
+              />
+            </>
+          )}
+        </section>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -1357,6 +1477,8 @@ function EntryRow({
   refresh,
   canChangeSubmission,
   onSubmissionChange,
+  onOpenSkipDrawer,
+  onNavigateRun,
   onRun,
 }: {
   wf: Workflow;
@@ -1364,6 +1486,8 @@ function EntryRow({
   refresh: () => void;
   canChangeSubmission: boolean;
   onSubmissionChange: (next: boolean) => void;
+  onOpenSkipDrawer: () => void;
+  onNavigateRun: (runId: string) => void;
   onRun: (run: Run) => void;
 }) {
   const id = wf.workflow_id;
@@ -1393,7 +1517,6 @@ function EntryRow({
   });
   const busyRunId = trigger.error?.problem.current_run_id;
   const [expanded, setExpanded] = useState(false);
-  const [skipDrawerOpen, setSkipDrawerOpen] = useState(false);
 
   const canRun = !trigger.pending && (!!original || (!wf.archived && !wf.paused && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
@@ -1450,7 +1573,7 @@ function EntryRow({
               {entry.current_run_id && (
                 <button
                   type="button"
-                  onClick={() => go(id, entry.current_run_id!)}
+                  onClick={() => onNavigateRun(entry.current_run_id!)}
                   className="inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-info hover:underline"
                 >
                   <StatusDot tone="live" pulse />
@@ -1515,26 +1638,21 @@ function EntryRow({
         </div>
 
         <CollapsibleContent className="mt-2">
-          <SkipHistory id={id} entry={entry} onOpenDrawer={() => setSkipDrawerOpen(true)} />
+          <SkipHistory
+            id={id}
+            entry={entry}
+            onOpenDrawer={onOpenSkipDrawer}
+            onNavigateRun={onNavigateRun}
+          />
         </CollapsibleContent>
       </Collapsible>
       {original && !trigger.pending && <p className="mt-1.5 pl-3 text-2xs text-faint">原修订 {original.revision}</p>}
-      {busyRunId && <Button size="sm" className="mt-1.5 ml-3" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
+      {busyRunId && (
+        <Button size="sm" className="mt-1.5 ml-3" onClick={() => onNavigateRun(busyRunId)}>
+          查看活动轮次
+        </Button>
+      )}
       <ErrorBanner error={action.error ?? trigger.error} className="mt-2" />
-
-      <Sheet open={skipDrawerOpen} onOpenChange={setSkipDrawerOpen}>
-        <SheetContent className="w-[min(560px,85vw)]">
-          <SheetHeader>
-            <SheetTitle>跳过记录 · {entry.name}</SheetTitle>
-            <SheetDescription>
-              按预定检查时刻倒序展示；因入口忙被跳过时可直接跳转查看当时正在执行的轮次。
-            </SheetDescription>
-          </SheetHeader>
-          <SheetBody className="p-4">
-            <SkipHistory id={id} entry={entry} pageSize={30} />
-          </SheetBody>
-        </SheetContent>
-      </Sheet>
     </section>
   );
 }
@@ -1574,7 +1692,7 @@ function RunSkeleton() {
 }
 
 /** 当前修订：编辑模式下进入图编辑器；运行模式下只读展示当前修订画布与未接入口的节点。 */
-function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leaveGuard, staleLatest }: {
+function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leaveGuard, latestRun, runsLoading }: {
   wf: Workflow;
   editing: boolean;
   nodeTypes?: NodeType[];
@@ -1582,8 +1700,9 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
   catalog: NodeCatalog;
   onSaved: () => void;
   leaveGuard: RefObject<LeaveGuard | null>;
-  /** 最近一轮使用的是旧修订时传入，用于说明当前修订尚无轮次并提供跳转。 */
-  staleLatest?: Run;
+  /** 最近一轮（无论当前修订或旧修订），用于在上下文条提供快捷跳转。 */
+  latestRun?: Run;
+  runsLoading?: boolean;
 }) {
   const revision = usePoll((s) => api.revision(wf.workflow_id, wf.revision_id, s), [wf.workflow_id, wf.revision_id]);
   if (editing && revision.data && nodeTypes) {
@@ -1655,16 +1774,25 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
         </span>
         <span className="h-3 w-px flex-none bg-border" aria-hidden />
         <span className="flex-none text-2xs text-muted-foreground">{graph.nodes.length} 个节点 · {graph.edges.length} 条连线</span>
-        {staleLatest ? (
-          <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
-            当前修订尚无轮次 · 最近一轮使用旧修订 {shortId(staleLatest.revision_id, "r-")}
-            <button type="button" className="font-medium text-info-fg hover:underline" onClick={() => go(wf.workflow_id, staleLatest.run_id)}>
-              查看轮次 {shortId(staleLatest.run_id, "#")}
-            </button>
-          </span>
-        ) : (
+        {latestRun ? (
+          latestRun.revision_id !== wf.revision_id ? (
+            <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
+              当前修订尚无轮次 · 最近一轮使用旧修订 {shortId(latestRun.revision_id, "r-")}
+              <button type="button" className="font-medium text-info-fg hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
+                查看轮次 {shortId(latestRun.run_id, "#")}
+              </button>
+            </span>
+          ) : (
+            <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
+              最近一轮 {beijingTime(latestRun.started_at)}（{RUN_STATUS[latestRun.status][0]}）
+              <button type="button" className="font-medium text-info-fg hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
+                查看轮次 {shortId(latestRun.run_id, "#")}
+              </button>
+            </span>
+          )
+        ) : !runsLoading ? (
           <span className="ml-auto flex-none text-2xs text-faint">尚无轮次 · 运行后在这里查看每个节点的结果</span>
-        )}
+        ) : null}
       </ContextStrip>
       {graph.nodes.length ? (
         <section aria-label="当前修订画布" className="relative min-h-0 flex-1">
@@ -2327,8 +2455,9 @@ function RunList({
               const calmStatus = r.status === "succeeded";
               return (
                 <li key={r.run_id} className="relative">
-                  <Tip side="left" content={`入口 ${r.entry_id} · ${current ? "当前修订" : "旧修订"} ${r.revision_id}`}>
+                  <Tip side="left" content={`入口 ${r.entry_id} · ${current ? "当前修订" : "旧修订"} ${r.revision_id}${on ? " · 再次点击取消选择" : ""}`}>
                     <button
+                      type="button"
                       onClick={() => onSelect(r.run_id)}
                       aria-current={on || undefined}
                       className={cn(
@@ -2416,6 +2545,8 @@ interface RunViewProps {
   catalog: NodeCatalog;
   /** 工作流当前修订；与轮次原修订不同时在上下文条标出，并提供回到当前修订的入口。 */
   currentRevisionId?: string;
+  /** 退出轮次视图、回到未选轮次的当前修订画布。 */
+  onClearRun?: () => void;
 }
 
 function RunHistory(props: RunViewProps) {
@@ -2472,7 +2603,7 @@ function BranchSelect({
   );
 }
 
-export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: RunViewProps & { graph: Revision["graph"] }) {
+export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, onClearRun }: RunViewProps & { graph: Revision["graph"] }) {
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
   const nodes = graph.nodes;
   const results = usePoll(
@@ -2846,17 +2977,34 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                 旧修订 {shortId(run.revision_id, "r-")}
               </span>
             </Tip>
-            <button type="button" className="font-medium text-info-fg hover:underline" onClick={() => go(run.workflow_id)}>
+            <button
+              type="button"
+              className="font-medium text-info-fg hover:underline"
+              onClick={() => (onClearRun ? onClearRun() : go(run.workflow_id))}
+            >
               回到当前修订
             </button>
           </span>
         ) : (
-          <CopyableId
-            value={run.revision_id}
-            label="原修订编号"
-            display={`原修订 ${shortId(run.revision_id, "r-")}`}
-            className="ml-auto flex-none whitespace-nowrap @6xl:order-3"
-          />
+          <span className="ml-auto flex flex-none items-center gap-2 text-2xs whitespace-nowrap @6xl:order-3 @6xl:pl-2">
+            <CopyableId
+              value={run.revision_id}
+              label="原修订编号"
+              display={`原修订 ${shortId(run.revision_id, "r-")}`}
+            />
+            {onClearRun && (
+              <Tip content="取消选择轮次，返回当前修订纯净画布">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-0.5 font-medium text-info-fg hover:underline"
+                  onClick={onClearRun}
+                >
+                  <X aria-hidden className="size-3" />
+                  退出轮次
+                </button>
+              </Tip>
+            )}
+          </span>
         )}
         <p className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground @6xl:order-2 @6xl:basis-auto [&>span]:whitespace-nowrap [&>span+span]:border-l [&>span+span]:border-border-soft [&>span+span]:pl-2.5">
           <span className="font-mono tabular-nums">{beijingTime(run.started_at)} 开始</span>
