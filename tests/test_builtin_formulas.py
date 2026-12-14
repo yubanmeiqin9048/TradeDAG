@@ -144,7 +144,7 @@ def test_closing_limit_trial_and_exclusive_route_use_same_security_evidence(stat
     market.previous_trading_days.return_value = (day,)
     market.limit_events.return_value = original
     market.supplement_limit_events.return_value = supplement
-    condition = FormulaCondition(snapshot.use, {"收盘涨停": Comparison("ge", ConstantOperand(1), None)}, "all")
+    condition = FormulaCondition(snapshot.use, {"收盘涨停": Comparison("eq", ConstantOperand(1), None)}, "all")
     config = RouteNode(
         "route", (RouteRule("hold", "延期", ConditionGroup("all", (condition,))),), match_mode="exclusive"
     )

@@ -222,7 +222,7 @@ export function GraphEditor({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const issues = useMemo(() => validate(graphRef.current, formulaDefinitions), [structure, formulaDefinitions]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const warnings = useMemo(() => diagnoseGraph(graphRef.current), [structure]);
+  const warnings = useMemo(() => diagnoseGraph(graphRef.current, formulaDefinitions), [structure, formulaDefinitions]);
   const problem = (save.error ?? check.error)?.problem;
   const flagged = new Set(
     [

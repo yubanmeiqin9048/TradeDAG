@@ -110,6 +110,50 @@ export function defaultComparison(): Comparison {
   return { operator: "gt", threshold: constantOperand(0), upper: null };
 }
 
+export function signalComparison(expected = true): Comparison {
+  return { operator: "eq", threshold: constantOperand(expected ? 1 : 0), upper: null };
+}
+
+/** 若比较规则符合信号输出的是/否判断（= 1 或 = 0），返回对应布尔值，否则返回 null。 */
+export function signalComparisonValue(comparison: Comparison): boolean | null {
+  if (comparison.operator !== "eq" || comparison.upper != null || comparison.threshold.kind !== "constant") {
+    return null;
+  }
+  if (comparison.threshold.value === 1) return true;
+  if (comparison.threshold.value === 0) return false;
+  return null;
+}
+
+export function isSignalOutput(
+  def: Pick<Definition, "outputs"> | undefined,
+  output: string,
+): boolean {
+  return def?.outputs.some((o) => o.name === output && o.kind === "signal") ?? false;
+}
+
+export function isSignalFormulaOutput(
+  formulaId: string,
+  output: string,
+  formulas:
+    | readonly Pick<Definition, "formula_id" | "outputs">[]
+    | ReadonlyMap<string, Pick<Definition, "outputs">>,
+): boolean {
+  if (!formulaId || !output) return false;
+  const def = Array.isArray(formulas)
+    ? formulas.find((f) => f.formula_id === formulaId)
+    : (formulas as ReadonlyMap<string, Pick<Definition, "outputs">>).get(formulaId);
+  return isSignalOutput(def, output);
+}
+
+export function isSignalOperand(
+  op: NumericOperand,
+  formulas:
+    | readonly Pick<Definition, "formula_id" | "outputs">[]
+    | ReadonlyMap<string, Pick<Definition, "outputs">>,
+): boolean {
+  return op.kind === "formula" && isSignalFormulaOutput(op.use.formula_id, op.output, formulas);
+}
+
 export function emptyCondition(): FormulaCondition {
   return { kind: "formula", use: emptyUse(), comparisons: {}, combine: "all" };
 }
@@ -1074,12 +1118,23 @@ function formulaUseIssue(
   return null;
 }
 
+function validateSignalComparison(
+  comparison: Comparison,
+  portId: string,
+  at: (message: string, field: string, port_id?: string) => void,
+) {
+  if (signalComparisonValue(comparison) === null) {
+    at("信号输出仅支持判断是或否", "comparisons", portId);
+  }
+}
+
 function validateOperand(
   op: NumericOperand,
   portId: string,
   prev: Step,
   at: (message: string, field: string, port_id?: string) => void,
   formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+  allowSignal = true,
 ) {
   if (op.kind === "constant") {
     if (!finite(op.value)) at("常量数值无效", "comparisons", portId);
@@ -1106,6 +1161,10 @@ function validateOperand(
   }
   if (def && def.outputs.length > 0 && !def.outputs.some((o) => o.name === op.output)) {
     at("所选公式输出不存在", "comparisons", portId);
+    return;
+  }
+  if (!allowSignal && isSignalOutput(def, op.output)) {
+    at("信号输出不能作为数值比较的右操作数或区间端点", "comparisons", portId);
   }
 }
 
@@ -1116,14 +1175,14 @@ function validateComparison(
   at: (message: string, field: string, port_id?: string) => void,
   formulas: ReadonlyMap<string, FormulaCatalogEntry>,
 ) {
-  validateOperand(comparison.threshold, portId, prev, at, formulas);
+  validateOperand(comparison.threshold, portId, prev, at, formulas, false);
   const upper = comparison.upper ?? null;
   if (comparison.operator === "between") {
     if (upper === null) {
       at("闭区间须配置上限操作数", "comparisons", portId);
       return;
     }
-    validateOperand(upper, portId, prev, at, formulas);
+    validateOperand(upper, portId, prev, at, formulas, false);
     if (
       comparison.threshold.kind === "constant" &&
       upper.kind === "constant" &&
@@ -1155,8 +1214,12 @@ function validateConditionGroup(
       continue;
     }
     if (cond.kind === "compare") {
-      validateOperand(cond.left, portId, prev, at, formulas);
-      validateComparison(cond.comparison, portId, prev, at, formulas);
+      validateOperand(cond.left, portId, prev, at, formulas, true);
+      if (isSignalOperand(cond.left, formulas)) {
+        validateSignalComparison(cond.comparison, portId, at);
+      } else {
+        validateComparison(cond.comparison, portId, prev, at, formulas);
+      }
       continue;
     }
     const useIssue = formulaUseIssue(cond.use, formulas, "route");
@@ -1168,8 +1231,12 @@ function validateConditionGroup(
     if (!useIssue && cond.use.outputs.length === 0 && cond.combine !== "all") {
       at("仅筛选公式无需组合输出", "combine", portId);
     }
-    for (const comparison of Object.values(cond.comparisons)) {
-      validateComparison(comparison, portId, prev, at, formulas);
+    for (const [outName, comparison] of Object.entries(cond.comparisons)) {
+      if (isSignalFormulaOutput(cond.use.formula_id, outName, formulas)) {
+        validateSignalComparison(comparison, portId, at);
+      } else {
+        validateComparison(comparison, portId, prev, at, formulas);
+      }
     }
   }
 }

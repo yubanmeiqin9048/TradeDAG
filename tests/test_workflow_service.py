@@ -348,3 +348,67 @@ def test_trigger_revalidates_port_wiring_before_starting_run(workflow_setup):
         "missing",
         "source_port_id",
     )
+
+
+def test_validate_enforces_signal_comparisons_and_discrete_diagnostics(workflow_setup):
+    from contracts.data import InputSpec
+    from contracts.formulas import Definition, FormulaUse, Output
+    from contracts.workflows import Comparison, ConditionGroup, ConstantOperand, FormulaCondition, RouteNode, RouteRule
+    from factors.validation import dependencies, select
+
+    service, *_ = workflow_setup
+    definition = Definition("sig-check", "信号测试", "涨停:C>O;", (), (Output("涨停", "signal"),))
+    use = FormulaUse("sig-check", ("涨停",), {}, InputSpec("day", "none", False, 5))
+    deps = dependencies(select(definition, use))
+    assert deps.signal_outputs == ("涨停",)
+    service.formulas.validate_use.return_value = deps
+    workflow = service.create("信号校验")
+
+    def build(rules: tuple[RouteRule, ...]) -> Graph:
+        return _entry_graph(
+            Graph(
+                (
+                    Node("src", 0, 0, True, SourceNode("source", "niulai", "a")),
+                    Node("rt", 100, 0, True, RouteNode("route", rules, match_mode="exclusive")),
+                ),
+                (Edge("e1", "src", "out", "rt", "in", "data"),),
+            )
+        )
+
+    # 非是/否比较（> 0）在 validate 阶段即被拒绝
+    bad_graph = build(
+        (
+            RouteRule(
+                "r1",
+                "涨停",
+                ConditionGroup(
+                    "all", (FormulaCondition(use, {"涨停": Comparison("gt", ConstantOperand(0.0))}, "all"),)
+                ),
+            ),
+        )
+    )
+    with pytest.raises(Rejected) as err:
+        service.validate(workflow.workflow_id, bad_graph)
+    assert (err.value.problem.code, err.value.problem.node_id, err.value.problem.field) == (
+        "invalid",
+        "rt",
+        "comparisons",
+    )
+
+    # 合法的是/否比较通过校验，且 (是 或 否) 会被诊断出确定遮蔽后续规则
+    yes_cond = FormulaCondition(use, {"涨停": Comparison("eq", ConstantOperand(1.0))}, "all")
+    no_cond = FormulaCondition(use, {"涨停": Comparison("eq", ConstantOperand(0.0))}, "all")
+    shadow_graph = build(
+        (
+            RouteRule("r1", "全部", ConditionGroup("any", (yes_cond, no_cond))),
+            RouteRule("r2", "涨停", ConditionGroup("all", (yes_cond,))),
+        )
+    )
+    warnings = service.validate(workflow.workflow_id, shadow_graph)
+    assert len(warnings) == 1
+    assert (warnings[0].kind, warnings[0].node_id, warnings[0].port_id, warnings[0].related_port_id) == (
+        "shadowed",
+        "rt",
+        "r2",
+        "r1",
+    )

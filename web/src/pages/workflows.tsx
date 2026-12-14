@@ -108,8 +108,10 @@ import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   extractRunBranches,
+  isSignalOutput as isSignalDefOutput,
   nodePorts,
   reachableNodes,
+  signalComparisonValue,
   type Comparison,
   type ComparisonMeasurement,
   type ConditionEvaluation,
@@ -1853,7 +1855,17 @@ function operandLabel(op: NumericOperand, snaps?: FormulaSnapshot[]): string {
   return formulaLabel(op.use, snaps);
 }
 
-function comparisonLabel(c: Comparison, snaps?: FormulaSnapshot[]): string {
+function isSignalSnapOperand(op: NumericOperand, snaps?: FormulaSnapshot[]): boolean {
+  if (op.kind !== "formula" || !op.use.formula_id || !op.output) return false;
+  const def = snaps?.find((sn) => sn.use.formula_id === op.use.formula_id)?.definition;
+  return isSignalDefOutput(def, op.output);
+}
+
+function comparisonLabel(c: Comparison, snaps?: FormulaSnapshot[], isSignal = false): string {
+  if (isSignal) {
+    const expected = signalComparisonValue(c);
+    if (expected !== null) return `= ${expected ? "是" : "否"}`;
+  }
   const rhs = c.operator === "between"
     ? `[${operandLabel(c.threshold, snaps)}, ${operandLabel(c.upper ?? c.threshold, snaps)}]`
     : operandLabel(c.threshold, snaps);
@@ -1887,7 +1899,7 @@ function conditionLabel(
     return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
   }
   if (cond.kind === "compare") {
-    return `${operandLabel(cond.left, snaps)} ${comparisonLabel(cond.comparison, snaps)}`;
+    return `${operandLabel(cond.left, snaps)} ${comparisonLabel(cond.comparison, snaps, isSignalSnapOperand(cond.left, snaps))}`;
   }
   const def = snaps?.find(sn => sn.use.formula_id === cond.use.formula_id)?.definition;
   const baseName = def ? (def.name.split(" · ").pop() || def.name) : shortId(cond.use.formula_id, "F-");
@@ -1896,28 +1908,42 @@ function conditionLabel(
   if (cond.use.outputs.length === 0) return `${head} · 条件为真时通过`;
   const multi = (def ? def.outputs.length > 1 : cond.use.outputs.length > 1) || cond.use.outputs.length > 1;
   const rules = cond.use.outputs.map((out) =>
-    `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out]!, snaps)}`,
+    `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out]!, snaps, isSignalDefOutput(def, out))}`,
   );
   return `${head} ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
 
-function formatMeasurement(m?: ComparisonMeasurement | null): string | null {
+function formatMeasurement(m?: ComparisonMeasurement | null, isSignal = false): string | null {
   if (!m) return null;
-  const fmt = (v: number | null | undefined) => (v == null ? "缺失" : num(v));
   if (m.left_value == null && m.right_value == null && m.upper_value == null) return null;
+  if (isSignal) {
+    return m.left_value == null ? "缺失" : m.left_value !== 0 ? "是" : "否";
+  }
+  const fmt = (v: number | null | undefined) => (v == null ? "缺失" : num(v));
   if (m.upper_value != null) {
     return `${fmt(m.left_value)} vs [${fmt(m.right_value)}, ${fmt(m.upper_value)}]`;
   }
   return `${fmt(m.left_value)} vs ${fmt(m.right_value)}`;
 }
 
-function evaluationMeasurementText(ev: ConditionEvaluation): string | null {
-  if (ev.measurement) return formatMeasurement(ev.measurement);
+function evaluationMeasurementText(
+  ev: ConditionEvaluation,
+  node?: RouteConditionNode,
+  snaps?: FormulaSnapshot[],
+): string | null {
+  if (ev.measurement) {
+    const isSignal = node?.kind === "compare" && isSignalSnapOperand(node.left, snaps);
+    return formatMeasurement(ev.measurement, isSignal);
+  }
   const outEntries = Object.entries(ev.output_measurements ?? {});
   if (outEntries.length > 0) {
+    const def =
+      node?.kind === "formula"
+        ? snaps?.find((sn) => sn.use.formula_id === node.use.formula_id)?.definition
+        : undefined;
     const parts = outEntries
       .map(([name, m]) => {
-        const text = formatMeasurement(m);
+        const text = formatMeasurement(m, isSignalDefOutput(def, name));
         return text ? (outEntries.length > 1 ? `${name}: ${text}` : text) : null;
       })
       .filter((x): x is string => x !== null);
@@ -1997,6 +2023,7 @@ function ConditionEvalTree({
 
   if (node.kind === "formula") {
     const label = conditionLabel(node, snaps);
+    const def = snaps?.find((sn) => sn.use.formula_id === node.use.formula_id)?.definition;
     const outNames = node.use.outputs;
     return (
       <div
@@ -2020,7 +2047,7 @@ function ConditionEvalTree({
               const outStatus = evalNode?.outputs?.[out] ?? "not_evaluated";
               const meas =
                 outStatus !== "not_evaluated"
-                  ? formatMeasurement(evalNode?.output_measurements?.[out])
+                  ? formatMeasurement(evalNode?.output_measurements?.[out], isSignalDefOutput(def, out))
                   : null;
               return (
                 <div key={out} className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
@@ -2047,7 +2074,10 @@ function ConditionEvalTree({
 
   // compare 条件：未求值时绝不展示虚构实测值
   const label = conditionLabel(node, snaps);
-  const meas = status !== "not_evaluated" ? formatMeasurement(evalNode?.measurement) : null;
+  const meas =
+    status !== "not_evaluated"
+      ? formatMeasurement(evalNode?.measurement, isSignalSnapOperand(node.left, snaps))
+      : null;
   return (
     <div
       className={cn(
@@ -4353,8 +4383,9 @@ function Members({
                 )}
                 {outputs.map((o) => {
                   const cmp = outputComparison(o.id, o.name)?.comparison;
+                  const signal = isSignalOutput(o.id, o.name);
                   const sortMeta = outputSortMeta(o.id, o.name);
-                  const hint = cmp ? comparisonLabel(cmp, snaps.data) : sortMeta;
+                  const hint = cmp ? comparisonLabel(cmp, resolvedSnaps, signal) : sortMeta;
                   const label = colName(o.id, o.name);
                   return (
                     <th key={`${o.id}:${o.name}`} className="max-w-56 truncate">
@@ -4419,8 +4450,9 @@ function Members({
                             ? m.evaluations.find((ev) => ev.port_id === activeRouteRule.port_id)
                             : undefined) ?? m.evaluations[0]!;
                         const items = activeEval.condition.items;
+                        const condNodes = activeRouteRule?.condition.items ?? [];
                         const inlineMeasurements = items
-                          .map((item) => evaluationMeasurementText(item))
+                          .map((item, idx) => evaluationMeasurementText(item, condNodes[idx], resolvedSnaps))
                           .filter((x): x is string => x !== null);
                         return (
                           <Tip
@@ -4428,7 +4460,7 @@ function Members({
                               <div className="space-y-0.5 whitespace-pre-line">
                                 {items
                                   .map((item, idx) => {
-                                    const meas = evaluationMeasurementText(item);
+                                    const meas = evaluationMeasurementText(item, condNodes[idx], resolvedSnaps);
                                     return `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${EVAL_STATUS_LABEL[item.status]}${meas ? `（实测 ${meas}）` : ""}`;
                                   })
                                   .join("\n")}
@@ -4498,12 +4530,13 @@ function Members({
                     const matched = status === "matched" ? true : status === "not_matched" ? false : undefined;
                     const isBoolSignal = signal && typeof v === "number";
                     const text = isBoolSignal ? (v !== 0 ? "是" : "否") : num(v);
+                    const tipValue = isBoolSignal ? text : String(v);
                     const tip =
                       v == null
                         ? undefined
                         : reference && status
-                          ? `${v}（${comparisonLabel(reference.comparison, snaps.data)}：${EVAL_STATUS_LABEL[status]}）`
-                          : String(v);
+                          ? `${tipValue}（${comparisonLabel(reference.comparison, resolvedSnaps, signal)}：${EVAL_STATUS_LABEL[status]}）`
+                          : tipValue;
                     return (
                       <td
                         key={`${o.id}:${o.name}`}

@@ -183,6 +183,7 @@ def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
         constant_outputs=tuple(
             sorted(name for name, plan in plans.items() if name is not None and plan.deps.constant_only)
         ),
+        signal_outputs=tuple(sorted({name for d in deps for name in d.signal_outputs})),
     )
 
 
@@ -248,6 +249,7 @@ def _select(
         op.startswith("CODELIKE:") for op in ops
     )
     is_constant = not (has_member_data or board_days)
+    is_signal = name is not None and any(o.name == name and o.kind == "signal" for o in definition.outputs)
     deps = Dependencies(
         tuple(sorted(hist)),
         tuple(sorted(cur)),
@@ -259,6 +261,7 @@ def _select(
         needs_sealed="sealed" in event_fields,
         constant_only=is_constant,
         constant_outputs=(name,) if (is_constant and name is not None) else (),
+        signal_outputs=(name,) if (is_signal and name is not None) else (),
     )
     return Selection(root, deps, bars)
 

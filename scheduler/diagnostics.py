@@ -3,8 +3,11 @@
 """
 
 import json
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from math import inf, isfinite
+from types import MappingProxyType
 from typing import Literal
 
 from contracts.formulas import FormulaUse
@@ -39,6 +42,13 @@ class _Interval:
     lo_inc: bool
     hi: float
     hi_inc: bool
+
+
+_EMPTY_SIGNAL_OUTPUTS: Mapping[str, AbstractSet[str]] = MappingProxyType({})
+_SIGNAL_DOMAIN: tuple[_Interval, ...] = (
+    _Interval(0.0, True, 0.0, True),
+    _Interval(1.0, True, 1.0, True),
+)
 
 
 @dataclass(frozen=True)
@@ -178,7 +188,15 @@ def _canonical_operand_key(op: NumericOperand) -> str | None:
     return _canonical_formula_operand_key(op.use, op.output)
 
 
-def _normalize_single_comparison(left: NumericOperand, comparison: Comparison) -> _NormNode | None:
+def _is_signal_operand(op: NumericOperand, signal_outputs: Mapping[str, AbstractSet[str]]) -> bool:
+    return isinstance(op, FormulaOperand) and op.output in signal_outputs.get(op.use.formula_id, ())
+
+
+def _normalize_single_comparison(
+    left: NumericOperand,
+    comparison: Comparison,
+    signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_SIGNAL_OUTPUTS,
+) -> _NormNode | None:
     if (
         not isinstance(left, ConstantOperand)
         and isinstance(comparison.threshold, ConstantOperand)
@@ -191,6 +209,8 @@ def _normalize_single_comparison(left: NumericOperand, comparison: Comparison) -
         intervals = _intervals_from_constant_comparison(comparison.operator, comparison.threshold.value, upper_val)
         if intervals is None:
             return None
+        if _is_signal_operand(left, signal_outputs):
+            intervals = _intersect_intervals(intervals, _SIGNAL_DOMAIN)
         return _IntervalAtom(op_key, intervals)
     if (
         isinstance(left, ConstantOperand)
@@ -204,6 +224,8 @@ def _normalize_single_comparison(left: NumericOperand, comparison: Comparison) -
         intervals = _intervals_from_constant_comparison(flipped, left.value, None)
         if intervals is None:
             return None
+        if _is_signal_operand(comparison.threshold, signal_outputs):
+            intervals = _intersect_intervals(intervals, _SIGNAL_DOMAIN)
         return _IntervalAtom(op_key, intervals)
 
     lk = _canonical_operand_key(left)
@@ -273,9 +295,13 @@ def _combine_nodes(
     return _GroupNode(combine, tuple(merged_items))
 
 
-def _normalize_condition_node(node: ConditionNode, contradictions: list[str]) -> _NormNode | None:
+def _normalize_condition_node(
+    node: ConditionNode,
+    contradictions: list[str],
+    signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_SIGNAL_OUTPUTS,
+) -> _NormNode | None:
     if isinstance(node, CompareCondition):
-        return _normalize_single_comparison(node.left, node.comparison)
+        return _normalize_single_comparison(node.left, node.comparison, signal_outputs)
     if isinstance(node, FormulaCondition):
         if not node.use.formula_id.strip():
             return None
@@ -295,7 +321,7 @@ def _normalize_condition_node(node: ConditionNode, contradictions: list[str]) ->
             if comparison is None:
                 return None
             single_use = replace(node.use, outputs=(out_name,))
-            part = _normalize_single_comparison(FormulaOperand(single_use, out_name), comparison)
+            part = _normalize_single_comparison(FormulaOperand(single_use, out_name), comparison, signal_outputs)
             if part is None:
                 return None
             parts.append(part)
@@ -308,7 +334,7 @@ def _normalize_condition_node(node: ConditionNode, contradictions: list[str]) ->
         return None
     children: list[_NormNode] = []
     for item in node.items:
-        norm = _normalize_condition_node(item, contradictions)
+        norm = _normalize_condition_node(item, contradictions, signal_outputs)
         if norm is None:
             return None
         children.append(norm)
@@ -359,23 +385,29 @@ def _implies(sub: _NormNode, sup: _NormNode) -> bool:
     return _norm_canonical_key(sub) == _norm_canonical_key(sup)
 
 
-def diagnose_route_rules(node_id: str, config: RouteNode) -> tuple[GraphWarning, ...]:
+def diagnose_route_rules(
+    node_id: str,
+    config: RouteNode,
+    *,
+    signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_SIGNAL_OUTPUTS,
+) -> tuple[GraphWarning, ...]:
     """
     对单个条件分流节点的规则列表执行确定性静态诊断，仅返回非阻断警告：
-    1. 简单区间矛盾（同一规范操作数在且组内区间交集为空）；
+    1. 简单区间矛盾（同一规范操作数在且组内区间交集为空，信号输出按离散值域 {0, 1} 投影）；
     2. 重复规则（与先前规则规范条件完全相同）；
     3. 仅互斥匹配检查同因子同参数确定遮蔽（先前规则在语义上确定包含后续规则）。
     不同参数、不同输入规范、不同输出以及因子间复杂比较均不做推测。
 
     :param node_id: 条件分流节点标识。
     :param config: 条件分流节点配置。
+    :param signal_outputs: 公式标识到信号类命名输出集合的映射。
     :return: 按规则先后顺序排列的非阻断警告元组。
     """
     warnings: list[GraphWarning] = []
     analyzed: list[tuple[RouteRule, _NormNode, str]] = []
     for rule in config.rules:
         contradictions: list[str] = []
-        norm = _normalize_condition_node(rule.condition, contradictions)
+        norm = _normalize_condition_node(rule.condition, contradictions, signal_outputs)
         if norm is None:
             continue
         unsat = _is_unsatisfiable(norm)
@@ -429,15 +461,20 @@ def diagnose_route_rules(node_id: str, config: RouteNode) -> tuple[GraphWarning,
     return tuple(warnings)
 
 
-def diagnose_graph(graph: Graph) -> tuple[GraphWarning, ...]:
+def diagnose_graph(
+    graph: Graph,
+    *,
+    signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_SIGNAL_OUTPUTS,
+) -> tuple[GraphWarning, ...]:
     """
     收集整张工作流图中所有条件分流节点的非阻断规则诊断警告；不影响图校验与保存。
 
     :param graph: 工作流图配置。
+    :param signal_outputs: 公式标识到信号类命名输出集合的映射。
     :return: 非阻断诊断警告元组。
     """
     result: list[GraphWarning] = []
     for node in graph.nodes:
         if isinstance(node.config, RouteNode):
-            result.extend(diagnose_route_rules(node.node_id, node.config))
+            result.extend(diagnose_route_rules(node.node_id, node.config, signal_outputs=signal_outputs))
     return tuple(result)

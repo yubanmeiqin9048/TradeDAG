@@ -290,7 +290,36 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     return (config.unit_id,) if isinstance(config, BuyNode) else ()
 
 
-def _validate_operand(op: NumericOperand, node_id: str, port_id: str, *, ranked: bool, scored: bool) -> None:
+def _is_signal_output(
+    formula_id: str,
+    output: str,
+    signal_outputs: Mapping[str, AbstractSet[str]],
+) -> bool:
+    return output in signal_outputs.get(formula_id, ())
+
+
+def _validate_signal_comparison(comparison: Comparison, node_id: str, port_id: str) -> None:
+    if (
+        comparison.operator != "eq"
+        or comparison.upper is not None
+        or not isinstance(comparison.threshold, ConstantOperand)
+        or isinstance(comparison.threshold.value, bool)
+        or not isfinite(comparison.threshold.value)
+        or comparison.threshold.value not in (0, 1)
+    ):
+        invalid("信号输出仅支持判断是或否", "comparisons", node_id, port=port_id)
+
+
+def _validate_operand(
+    op: NumericOperand,
+    node_id: str,
+    port_id: str,
+    *,
+    ranked: bool,
+    scored: bool,
+    signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+    allow_signal: bool = True,
+) -> None:
     if isinstance(op, ConstantOperand):
         if not isfinite(op.value):
             invalid("常量数值无效", "comparisons", node_id, port=port_id)
@@ -303,14 +332,40 @@ def _validate_operand(op: NumericOperand, node_id: str, port_id: str, *, ranked:
         invalid("公式操作数须选择公式", "comparisons", node_id, port=port_id)
     if not op.output.strip() or op.use.outputs != (op.output,):
         invalid("公式操作数须选择单个命名输出且与引用一致", "comparisons", node_id, port=port_id)
+    if not allow_signal and _is_signal_output(op.use.formula_id, op.output, signal_outputs):
+        invalid("信号输出不能作为数值比较的右操作数或区间端点", "comparisons", node_id, port=port_id)
 
 
-def _validate_comparison(comparison: Comparison, node_id: str, port_id: str, *, ranked: bool, scored: bool) -> None:
-    _validate_operand(comparison.threshold, node_id, port_id, ranked=ranked, scored=scored)
+def _validate_comparison(
+    comparison: Comparison,
+    node_id: str,
+    port_id: str,
+    *,
+    ranked: bool,
+    scored: bool,
+    signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+) -> None:
+    _validate_operand(
+        comparison.threshold,
+        node_id,
+        port_id,
+        ranked=ranked,
+        scored=scored,
+        signal_outputs=signal_outputs,
+        allow_signal=False,
+    )
     if comparison.operator == "between":
         if comparison.upper is None:
             invalid("闭区间须配置上限操作数", "comparisons", node_id, port=port_id)
-        _validate_operand(comparison.upper, node_id, port_id, ranked=ranked, scored=scored)
+        _validate_operand(
+            comparison.upper,
+            node_id,
+            port_id,
+            ranked=ranked,
+            scored=scored,
+            signal_outputs=signal_outputs,
+            allow_signal=False,
+        )
         if (
             isinstance(comparison.threshold, ConstantOperand)
             and isinstance(comparison.upper, ConstantOperand)
@@ -321,12 +376,27 @@ def _validate_comparison(comparison: Comparison, node_id: str, port_id: str, *, 
         invalid("仅闭区间运算符支持上限", "comparisons", node_id, port=port_id)
 
 
-def _validate_condition_group(group: ConditionGroup, node_id: str, port_id: str, *, ranked: bool, scored: bool) -> None:
+def _validate_condition_group(
+    group: ConditionGroup,
+    node_id: str,
+    port_id: str,
+    *,
+    ranked: bool,
+    scored: bool,
+    signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+) -> None:
     if not group.items:
         invalid("条件组至少需要一个条件或子条件组", "conditions", node_id, port=port_id)
     for cond in group.items:
         if isinstance(cond, ConditionGroup):
-            _validate_condition_group(cond, node_id, port_id, ranked=ranked, scored=scored)
+            _validate_condition_group(
+                cond,
+                node_id,
+                port_id,
+                ranked=ranked,
+                scored=scored,
+                signal_outputs=signal_outputs,
+            )
             continue
         if isinstance(cond, FormulaCondition):
             if len(set(cond.use.outputs)) != len(cond.use.outputs):
@@ -335,11 +405,41 @@ def _validate_condition_group(group: ConditionGroup, node_id: str, port_id: str,
                 invalid("每个选定输出必须且只能配置一条比较规则", "comparisons", node_id, port=port_id)
             if not cond.use.outputs and cond.combine != "all":
                 invalid("仅筛选公式无需组合输出", "combine", node_id, port=port_id)
-            for comparison in cond.comparisons.values():
-                _validate_comparison(comparison, node_id, port_id, ranked=ranked, scored=scored)
+            for out_name, comparison in cond.comparisons.items():
+                if _is_signal_output(cond.use.formula_id, out_name, signal_outputs):
+                    _validate_signal_comparison(comparison, node_id, port_id)
+                else:
+                    _validate_comparison(
+                        comparison,
+                        node_id,
+                        port_id,
+                        ranked=ranked,
+                        scored=scored,
+                        signal_outputs=signal_outputs,
+                    )
         elif isinstance(cond, CompareCondition):
-            _validate_operand(cond.left, node_id, port_id, ranked=ranked, scored=scored)
-            _validate_comparison(cond.comparison, node_id, port_id, ranked=ranked, scored=scored)
+            _validate_operand(
+                cond.left,
+                node_id,
+                port_id,
+                ranked=ranked,
+                scored=scored,
+                signal_outputs=signal_outputs,
+                allow_signal=True,
+            )
+            if isinstance(cond.left, FormulaOperand) and _is_signal_output(
+                cond.left.use.formula_id, cond.left.output, signal_outputs
+            ):
+                _validate_signal_comparison(cond.comparison, node_id, port_id)
+            else:
+                _validate_comparison(
+                    cond.comparison,
+                    node_id,
+                    port_id,
+                    ranked=ranked,
+                    scored=scored,
+                    signal_outputs=signal_outputs,
+                )
 
 
 def _ports_by_id(node: Node) -> dict[str, PortDescriptor]:
@@ -360,6 +460,7 @@ def analyze(
     *,
     constant_uses: AbstractSet[str] = frozenset(),
     constant_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+    signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
 ) -> tuple[Step, ...]:
     """
     按拓扑次序返回可独立执行的节点；校验端口身份、方向、类型、容量、交易资格限制、无环与入口覆盖，
@@ -368,6 +469,7 @@ def analyze(
     :param graph: 待校验的工作流图。
     :param constant_uses: 已知仅依赖常量或参数的公式引用规范键集合，用于阻止纯常量条件解除不可计算交易限制。
     :param constant_outputs: 公式引用规范键到纯常量命名输出集合的映射，用于多输出条件按输出粒度校验交易资格解除。
+    :param signal_outputs: 公式标识到信号类命名输出集合的映射，用于约束信号输出仅允许按是/否判断且不得作数值右操作数。
     :return: 按拓扑次序排列的已验证数据节点步骤元组。
     """
     nodes: dict[str, Node] = {}
@@ -534,7 +636,14 @@ def analyze(
                     if clean_name in seen_names:
                         invalid("同一节点内的规则名称不能重复或与固定出口重名", "rules", k, port=rule.port_id)
                     seen_names.add(clean_name)
-                    _validate_condition_group(rule.condition, k, rule.port_id, ranked=ranked, scored=scored)
+                    _validate_condition_group(
+                        rule.condition,
+                        k,
+                        rule.port_id,
+                        ranked=ranked,
+                        scored=scored,
+                        signal_outputs=signal_outputs,
+                    )
                     lifts_match = _rule_lifts_match(rule, rank_data_backed, constant_uses, constant_outputs)
                     port_eligibilities[rule.port_id] = (
                         "eligible" if (trade_eligibility == "eligible" or lifts_match) else trade_eligibility

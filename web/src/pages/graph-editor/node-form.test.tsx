@@ -115,7 +115,7 @@ it.each([
         comparisons: { [output]: { operator, threshold: constantOperand(threshold), upper: null } },
       }],
       "all",
-      `${formula.name}.${output} · ${output} ${operator === "eq" ? "=" : ">"} ${threshold}`,
+      `${formula.name}.${output} · ${output} ${operator === "eq" ? "= 是" : `> ${threshold}`}`,
     ),
   );
 });
@@ -1083,4 +1083,102 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
       },
     ],
   });
+});
+
+it("信号类输出统一使用「是 / 否」判断，多信号与追加信号均默认「是」，数值比较也同步切换", () => {
+  const limitStatus: Definition = {
+    formula_id: "builtin-limit-status",
+    name: "行情技术 · 涨停状态",
+    text: "收盘涨停:收盘封板;\n开盘涨停:DYNAINFO(4)=DYNAINFO(26);\n当前涨停:DYNAINFO(7)=DYNAINFO(26);",
+    parameters: [],
+    outputs: [
+      { name: "收盘涨停", kind: "signal" },
+      { name: "开盘涨停", kind: "signal" },
+      { name: "当前涨停", kind: "signal" },
+    ],
+    archived: false,
+  };
+  let saved: NodeConfig;
+  function Editor() {
+    const [config, setConfig] = useState<NodeConfig>(
+      routeCfg([
+        {
+          kind: "formula",
+          combine: "all",
+          use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
+          comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
+        },
+      ]),
+    );
+    saved = config;
+    return (
+      <NodeForm
+        config={config}
+        catalog={{ ...catalog, formulas: [...catalog.formulas, limitStatus] }}
+        inputs={[]}
+        onChange={setConfig}
+      />
+    );
+  }
+  render(<Editor />);
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+
+  // 切换到多信号公式「涨停状态」：默认选中首个信号「收盘涨停」且默认判断为「是」（= 1），不显示数值比较符
+  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /涨停状态/);
+  expect(screen.queryByRole("combobox", { name: "收盘涨停 比较符" })).not.toBeInTheDocument();
+  const closeGroup = screen.getByRole("radiogroup", { name: "收盘涨停 信号判断" });
+  expect(within(closeGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
+
+  // 同一公式追加第二个信号「开盘涨停」，也默认「是」，并切换为「否」（= 0）
+  fireEvent.click(screen.getByLabelText("开盘涨停 · 信号"));
+  const openGroup = screen.getByRole("radiogroup", { name: "开盘涨停 信号判断" });
+  expect(within(openGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(within(openGroup).getByRole("radio", { name: "否" }));
+
+  expect(saved!).toMatchObject({
+    rules: [
+      {
+        name: "涨停状态.收盘涨停、开盘涨停 · 收盘涨停 = 是 且 开盘涨停 = 否",
+        condition: {
+          items: [
+            {
+              kind: "formula",
+              use: { formula_id: "builtin-limit-status", outputs: ["收盘涨停", "开盘涨停"] },
+              comparisons: {
+                收盘涨停: { operator: "eq", threshold: { kind: "constant", value: 1 }, upper: null },
+                开盘涨停: { operator: "eq", threshold: { kind: "constant", value: 0 }, upper: null },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  // 切换为「数值比较」形式：左侧为信号输出时同样只展示「是 / 否」判断
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }));
+  expect(screen.queryByRole("combobox", { name: "比较 比较符" })).not.toBeInTheDocument();
+  const compareSignalGroup = screen.getByRole("radiogroup", { name: "比较 信号判断" });
+  fireEvent.click(within(compareSignalGroup).getByRole("radio", { name: "否" }));
+  expect(saved!).toMatchObject({
+    rules: [
+      {
+        name: "涨停状态.收盘涨停 = 否",
+        condition: {
+          items: [
+            {
+              kind: "compare",
+              left: { kind: "formula", output: "收盘涨停" },
+              comparison: { operator: "eq", threshold: { kind: "constant", value: 0 }, upper: null },
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  // 左侧切回数值公式「MACD」：恢复数值比较符且自动重置默认数值比较
+  selectRadixOption(screen.getByRole("combobox", { name: "左侧 公式" }), "MACD");
+  expect(screen.getByRole("combobox", { name: "比较 比较符" })).toBeInTheDocument();
+  expect(screen.queryByRole("radiogroup", { name: "比较 信号判断" })).not.toBeInTheDocument();
 });

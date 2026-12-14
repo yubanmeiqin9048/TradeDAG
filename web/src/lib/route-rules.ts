@@ -7,11 +7,14 @@
 import type { Definition } from "@/api/resources";
 import {
   emptyConditionGroup,
+  isSignalOperand,
+  isSignalOutput,
   newId,
   outputPorts,
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   ROUTE_RESERVED_PORT_IDS,
+  signalComparisonValue,
   type Comparison,
   type ConditionGroup,
   type ConditionNode,
@@ -71,8 +74,16 @@ export function operandText(op: NumericOperand, formulas: readonly Definition[] 
   return formulaText(op.use, formulas);
 }
 
-/** 比较运算符与右操作数（或闭区间）摘要。 */
-export function comparisonText(comparison: Comparison, formulas: readonly Definition[] = []): string {
+/** 比较运算符与右操作数（或闭区间）摘要；信号输出优先以 `= 是` / `= 否` 表达。 */
+export function comparisonText(
+  comparison: Comparison,
+  formulas: readonly Definition[] = [],
+  isSignal = false,
+): string {
+  if (isSignal) {
+    const expected = signalComparisonValue(comparison);
+    if (expected !== null) return `= ${expected ? "是" : "否"}`;
+  }
   const rhs =
     comparison.operator === "between"
       ? `[${operandText(comparison.threshold, formulas)}, ${operandText(comparison.upper ?? comparison.threshold, formulas)}]`
@@ -90,17 +101,17 @@ export function conditionSummary(cond: RouteCondition, formulas: readonly Defini
     return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
   }
   if (cond.kind === "compare") {
-    return `${operandText(cond.left, formulas)} ${comparisonText(cond.comparison, formulas)}`;
+    return `${operandText(cond.left, formulas)} ${comparisonText(cond.comparison, formulas, isSignalOperand(cond.left, formulas))}`;
   }
   const formula = formulaText(cond.use, formulas);
   if (!cond.use.formula_id) return formula;
+  const def = formulas.find((f) => f.formula_id === cond.use.formula_id);
   if (cond.use.outputs.length === 0) {
-    const def = formulas.find((f) => f.formula_id === cond.use.formula_id);
     return `${formula} · ${def?.outputs.length ? "未选输出" : "条件为真时通过"}`;
   }
   const rules = cond.use.outputs.map((name) => {
     const cmp = cond.comparisons[name];
-    return cmp ? `${name} ${comparisonText(cmp, formulas)}` : name;
+    return cmp ? `${name} ${comparisonText(cmp, formulas, isSignalOutput(def, name))}` : name;
   });
   return `${formula} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
@@ -555,18 +566,38 @@ function canonicalOperandKey(op: NumericOperand): string | null {
   return canonicalFormulaOperandKey(op.use, op.output);
 }
 
-function normalizeSingleComparison(left: NumericOperand, comparison: Comparison): NormNode | null {
+type FormulaOutputsRef = Pick<Definition, "formula_id" | "outputs">;
+
+const SIGNAL_DOMAIN: Interval[] = [
+  { lo: 0, loInc: true, hi: 0, hiInc: true },
+  { lo: 1, loInc: true, hi: 1, hiInc: true },
+];
+
+function buildFormulaOutputsMap(
+  formulas: readonly FormulaOutputsRef[],
+): ReadonlyMap<string, FormulaOutputsRef> {
+  return new Map(formulas.map((f) => [f.formula_id, f]));
+}
+
+function normalizeSingleComparison(
+  left: NumericOperand,
+  comparison: Comparison,
+  formulaMap: ReadonlyMap<string, FormulaOutputsRef>,
+): NormNode | null {
   if (left.kind !== "constant" && comparison.threshold.kind === "constant") {
     if (comparison.operator !== "between" || comparison.upper?.kind === "constant") {
       const opKey = canonicalOperandKey(left);
       if (!opKey) return null;
       const upperVal = comparison.upper?.kind === "constant" ? comparison.upper.value : null;
-      const intervals = intervalsFromConstantComparison(
+      let intervals = intervalsFromConstantComparison(
         comparison.operator,
         comparison.threshold.value,
         upperVal,
       );
       if (!intervals) return null;
+      if (isSignalOperand(left, formulaMap)) {
+        intervals = intersectIntervals(intervals, SIGNAL_DOMAIN);
+      }
       return { kind: "interval", operandKey: opKey, intervals };
     }
   }
@@ -579,8 +610,11 @@ function normalizeSingleComparison(left: NumericOperand, comparison: Comparison)
     if (!opKey) return null;
     const flipped = FLIP_OP[comparison.operator];
     if (!flipped) return null;
-    const intervals = intervalsFromConstantComparison(flipped, left.value, null);
+    let intervals = intervalsFromConstantComparison(flipped, left.value, null);
     if (!intervals) return null;
+    if (isSignalOperand(comparison.threshold, formulaMap)) {
+      intervals = intersectIntervals(intervals, SIGNAL_DOMAIN);
+    }
     return { kind: "interval", operandKey: opKey, intervals };
   }
 
@@ -679,9 +713,13 @@ function combineNodes(
   return { kind: "group", combine, items: mergedItems };
 }
 
-function normalizeConditionNode(node: ConditionNode, contradictions: string[]): NormNode | null {
+function normalizeConditionNode(
+  node: ConditionNode,
+  contradictions: string[],
+  formulaMap: ReadonlyMap<string, FormulaOutputsRef>,
+): NormNode | null {
   if (node.kind === "compare") {
-    return normalizeSingleComparison(node.left, node.comparison);
+    return normalizeSingleComparison(node.left, node.comparison, formulaMap);
   }
   if (node.kind === "formula") {
     if (!node.use.formula_id.trim()) return null;
@@ -708,6 +746,7 @@ function normalizeConditionNode(node: ConditionNode, contradictions: string[]): 
       const part = normalizeSingleComparison(
         { kind: "formula", use: singleUse, output: outName },
         comparison,
+        formulaMap,
       );
       if (!part) return null;
       parts.push(part);
@@ -719,7 +758,7 @@ function normalizeConditionNode(node: ConditionNode, contradictions: string[]): 
   if (node.items.length === 0) return null;
   const children: NormNode[] = [];
   for (const item of node.items) {
-    const norm = normalizeConditionNode(item, contradictions);
+    const norm = normalizeConditionNode(item, contradictions, formulaMap);
     if (!norm) return null;
     children.push(norm);
   }
@@ -762,12 +801,14 @@ function implies(sub: NormNode, sup: NormNode): boolean {
 export function diagnoseRouteRules(
   rules: readonly RouteRule[],
   mode: RouteConfig["match_mode"],
+  formulas: readonly FormulaOutputsRef[] = [],
 ): RouteRuleDiagnostic[] {
+  const formulaMap = buildFormulaOutputsMap(formulas);
   const warnings: RouteRuleDiagnostic[] = [];
   const analyzed: Array<{ rule: RouteRule; norm: NormNode; key: string }> = [];
   for (const rule of rules) {
     const contradictions: string[] = [];
-    const norm = normalizeConditionNode(rule.condition, contradictions);
+    const norm = normalizeConditionNode(rule.condition, contradictions, formulaMap);
     if (!norm) continue;
     const unsat = isUnsatisfiable(norm);
     if (unsat) {
@@ -811,11 +852,14 @@ export function diagnoseRouteRules(
 }
 
 /** 收集整张工作流草稿所有条件分流节点的非阻断规则诊断警告。 */
-export function diagnoseGraph(g: Graph): GraphWarning[] {
+export function diagnoseGraph(
+  g: Graph,
+  formulas: readonly FormulaOutputsRef[] = [],
+): GraphWarning[] {
   const warnings: GraphWarning[] = [];
   for (const node of g.nodes) {
     if (node.config.kind !== "route") continue;
-    for (const d of diagnoseRouteRules(node.config.rules, node.config.match_mode)) {
+    for (const d of diagnoseRouteRules(node.config.rules, node.config.match_mode, formulas)) {
       warnings.push({
         kind: d.kind,
         message: d.message,

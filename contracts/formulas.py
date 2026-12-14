@@ -148,6 +148,10 @@ class Dependencies:
         tuple[str, ...],
         Field(description="在所选命名输出中，仅依赖常量或参数的输出名称"),
     ] = ()
+    signal_outputs: Annotated[
+        tuple[str, ...],
+        Field(description="在所选命名输出中，输出类型为信号（仅允许 0 或 1）的输出名称"),
+    ] = ()
     event_days: int = 0
     board_days: int = 0
     needs_sealed: bool = False

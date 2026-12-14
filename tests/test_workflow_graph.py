@@ -1582,3 +1582,129 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
         match_mode="exclusive",
     )
     assert diagnose_route_rules("rt", extra_conjunct_earlier) == ()
+
+
+def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs():
+    """
+    验证信号输出在后端图校验中的强约束：
+    1. FormulaCondition 与 CompareCondition 左侧的信号输出仅允许 `= 1`（是）或 `= 0`（否）；
+    2. 数值比较的右操作数与闭区间上限不允许引用信号输出。
+    """
+    sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, InputSpec("day", "none", False, 5))
+    num_use = FormulaUse("price", ("现价",), {}, InputSpec("day", "none", False, 5))
+    signals = {"limit-status": frozenset({"收盘涨停"})}
+
+    def graph_with_condition(cond: FormulaCondition | CompareCondition) -> Graph:
+        return Graph(
+            (
+                Node("t", 0, 0, True, TRG),
+                Node("s", 100, 0, True, SRC),
+                Node(
+                    "r",
+                    200,
+                    0,
+                    True,
+                    RouteNode(
+                        "route",
+                        (RouteRule("r1", "命中", ConditionGroup("all", (cond,))),),
+                        match_mode="exclusive",
+                    ),
+                ),
+            ),
+            (
+                Edge("e1", "t", "start", "s", "start", "start"),
+                Edge("e2", "s", "out", "r", "in", "data"),
+            ),
+        )
+
+    for expected in (0.0, 1.0):
+        analyze(
+            graph_with_condition(
+                FormulaCondition(sig_use, {"收盘涨停": Comparison("eq", ConstantOperand(expected))}, "all")
+            ),
+            signal_outputs=signals,
+        )
+        analyze(
+            graph_with_condition(
+                CompareCondition(FormulaOperand(sig_use, "收盘涨停"), Comparison("eq", ConstantOperand(expected)))
+            ),
+            signal_outputs=signals,
+        )
+
+    invalid_signal_comparisons = (
+        Comparison("gt", ConstantOperand(0.0)),
+        Comparison("ge", ConstantOperand(1.0)),
+        Comparison("ne", ConstantOperand(0.0)),
+        Comparison("eq", ConstantOperand(2.0)),
+        Comparison("between", ConstantOperand(0.0), ConstantOperand(1.0)),
+        Comparison("eq", FormulaOperand(num_use, "现价")),
+    )
+    for bad in invalid_signal_comparisons:
+        with pytest.raises(Rejected) as exc_f:
+            analyze(graph_with_condition(FormulaCondition(sig_use, {"收盘涨停": bad}, "all")), signal_outputs=signals)
+        assert exc_f.value.problem.field == "comparisons"
+        with pytest.raises(Rejected) as exc_c:
+            analyze(
+                graph_with_condition(CompareCondition(FormulaOperand(sig_use, "收盘涨停"), bad)),
+                signal_outputs=signals,
+            )
+        assert exc_c.value.problem.field == "comparisons"
+
+    # 信号输出不能作为数值比较的右操作数或闭区间上限
+    for bad_rhs in (
+        Comparison("gt", FormulaOperand(sig_use, "收盘涨停")),
+        Comparison("between", ConstantOperand(0.0), FormulaOperand(sig_use, "收盘涨停")),
+    ):
+        with pytest.raises(Rejected) as exc_rhs:
+            analyze(
+                graph_with_condition(CompareCondition(FormulaOperand(num_use, "现价"), bad_rhs)),
+                signal_outputs=signals,
+            )
+        assert exc_rhs.value.problem.field == "comparisons"
+
+
+def test_signal_route_diagnostics_projects_to_discrete_boolean_domain():
+    """
+    验证信号输出在静态诊断中按离散值域 {0, 1} 投影：
+    识别 `= 1` 与 `= 0` 矛盾、`= 1` 与 `> 0` 等价重复、以及 `(= 1 或 = 0)` 遮蔽后续信号规则。
+    """
+    sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, InputSpec("day", "none", False, 5))
+    signals = {"limit-status": frozenset({"收盘涨停"})}
+    sig_yes = FormulaCondition(sig_use, {"收盘涨停": Comparison("eq", ConstantOperand(1.0))}, "all")
+    sig_no = FormulaCondition(sig_use, {"收盘涨停": Comparison("eq", ConstantOperand(0.0))}, "all")
+
+    contradictory = RouteNode(
+        "route",
+        (RouteRule("r1", "矛盾", ConditionGroup("all", (sig_yes, sig_no))),),
+        match_mode="exclusive",
+    )
+    warnings = diagnose_route_rules("rt", contradictory, signal_outputs=signals)
+    assert len(warnings) == 1 and warnings[0].kind == "contradiction"
+
+    exhaustive_shadow = RouteNode(
+        "route",
+        (
+            RouteRule("r1", "全部", ConditionGroup("any", (sig_yes, sig_no))),
+            RouteRule("r2", "涨停", ConditionGroup("all", (sig_yes,))),
+        ),
+        match_mode="exclusive",
+    )
+    sw = diagnose_route_rules("rt", exhaustive_shadow, signal_outputs=signals)
+    assert len(sw) == 1 and (sw[0].kind, sw[0].port_id, sw[0].related_port_id) == ("shadowed", "r2", "r1")
+
+    equiv_dup = RouteNode(
+        "route",
+        (
+            RouteRule("r1", "是", ConditionGroup("all", (sig_yes,))),
+            RouteRule(
+                "r2",
+                "大于0",
+                ConditionGroup(
+                    "all", (FormulaCondition(sig_use, {"收盘涨停": Comparison("gt", ConstantOperand(0.0))}, "all"),)
+                ),
+            ),
+        ),
+        match_mode="exclusive",
+    )
+    dw = diagnose_route_rules("rt", equiv_dup, signal_outputs=signals)
+    assert len(dw) == 1 and (dw[0].kind, dw[0].port_id, dw[0].related_port_id) == ("duplicate", "r2", "r1")

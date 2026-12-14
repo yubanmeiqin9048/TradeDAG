@@ -949,4 +949,91 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     expect(unavailableScalarsLabel(["score"])).toBe("排序得分");
     expect(unavailableScalarsLabel(["rank", "score"])).toBe("排序名次、排序得分");
   });
+
+  it("信号输出仅允许以 = 1 / = 0 判断是或否，且禁止作为数值比较的右操作数或区间端点", () => {
+    const formulas = [
+      {
+        formula_id: "limit-status",
+        outputs: [
+          { name: "收盘涨停", kind: "signal" as const },
+          { name: "开盘涨停", kind: "signal" as const },
+        ],
+      },
+      { formula_id: "price", outputs: [{ name: "现价", kind: "number" as const }] },
+    ];
+    const sigUse = { ...emptyUse(), formula_id: "limit-status", outputs: ["收盘涨停"] };
+    const numUse = { ...emptyUse(), formula_id: "price", outputs: ["现价"] };
+    const graphWith = (item: Extract<NodeConfig, { kind: "route" }>["rules"][number]["condition"]["items"][number]): Graph => ({
+      ...blankGraph(),
+      nodes: [
+        node("s", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+        node("rt", route([item])),
+      ],
+      edges: [edge("s", "rt")],
+    });
+
+    // 合法的是 / 否比较
+    expect(
+      validate(
+        graphWith({
+          kind: "formula",
+          use: sigUse,
+          comparisons: { 收盘涨停: { operator: "eq", threshold: constantOperand(1), upper: null } },
+          combine: "all",
+        }),
+        formulas,
+      ),
+    ).toEqual([]);
+    expect(
+      validate(
+        graphWith({
+          kind: "compare",
+          left: formulaOperand(sigUse, "收盘涨停"),
+          comparison: { operator: "eq", threshold: constantOperand(0), upper: null },
+        }),
+        formulas,
+      ),
+    ).toEqual([]);
+
+    // 非法信号比较（> 0、= 2、between 等）均被拒绝
+    expect(
+      validate(
+        graphWith({
+          kind: "formula",
+          use: sigUse,
+          comparisons: { 收盘涨停: { operator: "gt", threshold: constantOperand(0), upper: null } },
+          combine: "all",
+        }),
+        formulas,
+      ),
+    ).toContainEqual(expect.objectContaining({ node_id: "rt", field: "comparisons", message: "信号输出仅支持判断是或否" }));
+    expect(
+      validate(
+        graphWith({
+          kind: "compare",
+          left: formulaOperand(sigUse, "收盘涨停"),
+          comparison: { operator: "eq", threshold: constantOperand(2), upper: null },
+        }),
+        formulas,
+      ),
+    ).toContainEqual(expect.objectContaining({ node_id: "rt", field: "comparisons", message: "信号输出仅支持判断是或否" }));
+
+    // 信号输出禁止作为数值比较的右操作数或闭区间上限
+    expect(
+      validate(
+        graphWith({
+          kind: "compare",
+          left: formulaOperand(numUse, "现价"),
+          comparison: { operator: "gt", threshold: formulaOperand(sigUse, "收盘涨停"), upper: null },
+        }),
+        formulas,
+      ),
+    ).toContainEqual(
+      expect.objectContaining({
+        node_id: "rt",
+        field: "comparisons",
+        message: "信号输出不能作为数值比较的右操作数或区间端点",
+      }),
+    );
+  });
 });

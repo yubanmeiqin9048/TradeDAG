@@ -106,10 +106,11 @@ class WorkflowCommands:
             raise Rejected(Problem("not_found", "未找到指定工作流资源"))
         return state
 
-    def _validate(self, tx: ReadTx, wid: str, g: Graph) -> tuple[Step, ...]:
+    def _validate_with_signals(self, tx: ReadTx, wid: str, g: Graph) -> tuple[tuple[Step, ...], dict[str, set[str]]]:
         steps = analyze(g)
         constant_uses: set[str] = set()
         constant_outputs: dict[str, frozenset[str]] = {}
+        signal_outputs: dict[str, set[str]] = {}
         for step in steps:
             n = step.node
             ids = unit_ids(n.config)
@@ -126,11 +127,22 @@ class WorkflowCommands:
                         constant_uses.add(key)
                     if deps.constant_outputs:
                         constant_outputs[key] = frozenset(deps.constant_outputs)
-        if constant_uses or constant_outputs:
+                    if deps.signal_outputs:
+                        signal_outputs.setdefault(u.formula_id, set()).update(deps.signal_outputs)
+        if constant_uses or constant_outputs or signal_outputs:
             try:
-                steps = analyze(g, constant_uses=constant_uses, constant_outputs=constant_outputs)
+                steps = analyze(
+                    g,
+                    constant_uses=constant_uses,
+                    constant_outputs=constant_outputs,
+                    signal_outputs=signal_outputs,
+                )
             except Rejected as exc:
                 raise Rejected(replace(exc.problem, workflow_id=wid)) from exc
+        return steps, signal_outputs
+
+    def _validate(self, tx: ReadTx, wid: str, g: Graph) -> tuple[Step, ...]:
+        steps, _ = self._validate_with_signals(tx, wid, g)
         return steps
 
     def _validate_sources(self, wid: str, graph: Graph) -> None:
@@ -156,8 +168,8 @@ class WorkflowCommands:
         self._validate_sources(wid, graph)
         with self.uow.read() as tx:
             self._require_workflow(tx, wid)
-            self._validate(tx, wid, graph)
-        return diagnose_graph(graph)
+            _, signal_outputs = self._validate_with_signals(tx, wid, graph)
+        return diagnose_graph(graph, signal_outputs=signal_outputs)
 
     def _new(self, tx: WriteTx, name: str, graph: Graph) -> Workflow:
         w = Workflow(identity(), _named(name), identity(), True, False, False)

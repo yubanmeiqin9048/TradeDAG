@@ -1809,15 +1809,16 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   expect(failNumCell.className).toContain("text-fail-fg");
 
   const yesChip = drawer.getByText("是");
+  expect(drawer.getByText("= 是")).toBeInTheDocument();
   expect(yesChip.className).toContain("font-sans");
   expect(yesChip.className).not.toContain("bg-ok");
   expect(yesChip.className).not.toContain("text-ok-fg");
   fireEvent.focus(yesChip);
-  expect(await screen.findByRole("tooltip")).toHaveTextContent("未求值");
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("是（= 是：未求值）");
   fireEvent.blur(yesChip);
   const noChip = drawer.getByText("否");
   fireEvent.focus(noChip);
-  expect(await screen.findByRole("tooltip")).toHaveTextContent("不可计算");
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("否（= 是：不可计算）");
   fireEvent.blur(noChip);
 
   // 切换到买入节点：信号输出“是”保持无绿噪点，抽屉显示“执行跳过”而非无意义的“未通过”与单选项 Tab 栏

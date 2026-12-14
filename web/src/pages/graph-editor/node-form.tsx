@@ -58,7 +58,11 @@ import {
   emptyConditionGroup,
   emptyUse,
   formulaOperand,
+  isSignalOperand,
+  isSignalOutput,
   scalarOperand,
+  signalComparison,
+  signalComparisonValue,
   type Comparison,
   type FormulaUse,
   type InputSpec,
@@ -146,6 +150,10 @@ const nameOf = <T extends string>(list: [T, string][], v: T) =>
 function uniqueSignalOutput(def: Definition | undefined) {
   const signals = def?.outputs.filter((output) => output.kind === "signal");
   return signals?.length === 1 ? signals[0] : undefined;
+}
+
+function defaultComparisonFor(def: Definition | undefined, outputName: string): Comparison {
+  return isSignalOutput(def, outputName) ? signalComparison(true) : defaultComparison();
 }
 
 /** 删除第 i 项后，展开项下标的去向。 */
@@ -1159,10 +1167,11 @@ function ConditionGroupEditor({
                       }
                     } else if (item.kind === "formula" && item.use.outputs.length > 0) {
                       const outName = item.use.outputs[0]!;
+                      const def = formulas.find((f) => f.formula_id === item.use.formula_id);
                       putItem(i, {
                         kind: "compare",
                         left: formulaOperand({ ...item.use, outputs: [outName] }, outName),
-                        comparison: item.comparisons[outName] ?? defaultComparison(),
+                        comparison: item.comparisons[outName] ?? defaultComparisonFor(def, outName),
                       });
                     } else {
                       putItem(i, emptyCompareCondition());
@@ -1179,7 +1188,6 @@ function ConditionGroupEditor({
                     onChange={(use) => {
                       const def = formulas.find((f) => f.formula_id === use.formula_id);
                       const sameFormula = use.formula_id === item.use.formula_id;
-                      const signal = sameFormula ? undefined : uniqueSignalOutput(def);
                       putItem(i, {
                         ...item,
                         use,
@@ -1187,9 +1195,7 @@ function ConditionGroupEditor({
                         comparisons: Object.fromEntries(
                           use.outputs.map((name): [string, Comparison] => [
                             name,
-                            name === signal?.name
-                              ? { operator: "eq", threshold: constantOperand(1), upper: null }
-                              : (sameFormula ? item.comparisons[name] : undefined) ?? defaultComparison(),
+                            (sameFormula ? item.comparisons[name] : undefined) ?? defaultComparisonFor(def, name),
                           ]),
                         ),
                       });
@@ -1211,58 +1217,95 @@ function ConditionGroupEditor({
                       />
                     </Field>
                   )}
-                  {item.use.outputs.map((name) => (
-                    <div
-                      key={`${item.use.formula_id}:${name}`}
-                      className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
-                        <span className="rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                          {comparisonText(item.comparisons[name]!, formulas)}
-                        </span>
+                  {item.use.outputs.map((name) => {
+                    const def = formulas.find((f) => f.formula_id === item.use.formula_id);
+                    const isSignal = isSignalOutput(def, name);
+                    return (
+                      <div
+                        key={`${item.use.formula_id}:${name}`}
+                        className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
+                          <span className="rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                            {comparisonText(item.comparisons[name]!, formulas, isSignal)}
+                          </span>
+                        </div>
+                        {isSignal ? (
+                          <SignalComparisonForm
+                            label={name}
+                            comparison={item.comparisons[name]!}
+                            onChange={(comparison) =>
+                              putItem(i, {
+                                ...item,
+                                comparisons: { ...item.comparisons, [name]: comparison },
+                              })
+                            }
+                          />
+                        ) : (
+                          <ComparisonForm
+                            label={name}
+                            comparison={item.comparisons[name]!}
+                            formulas={formulas}
+                            ranked={ranked}
+                            scored={scored}
+                            onChange={(comparison) =>
+                              putItem(i, {
+                                ...item,
+                                comparisons: { ...item.comparisons, [name]: comparison },
+                              })
+                            }
+                          />
+                        )}
                       </div>
-                      <ComparisonForm
-                        label={name}
-                        comparison={item.comparisons[name]!}
+                    );
+                  })}
+                </>
+              ) : (() => {
+                const leftIsSignal = isSignalOperand(item.left, formulas);
+                return (
+                  <div className="flex flex-col gap-2.5">
+                    <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                      <OperandEditor
+                        label="左侧"
+                        valueLabel="左侧数值"
+                        operand={item.left}
                         formulas={formulas}
                         ranked={ranked}
                         scored={scored}
-                        onChange={(comparison) =>
-                          putItem(i, {
-                            ...item,
-                            comparisons: { ...item.comparisons, [name]: comparison },
-                          })
-                        }
+                        onChange={(left) => {
+                          const nextLeftIsSignal = isSignalOperand(left, formulas);
+                          let nextComparison = item.comparison;
+                          if (nextLeftIsSignal && (!leftIsSignal || signalComparisonValue(item.comparison) === null)) {
+                            nextComparison = signalComparison(true);
+                          } else if (!nextLeftIsSignal && leftIsSignal) {
+                            nextComparison = defaultComparison();
+                          }
+                          putItem(i, { ...item, left, comparison: nextComparison });
+                        }}
                       />
                     </div>
-                  ))}
-                </>
-              ) : (
-                <div className="flex flex-col gap-2.5">
-                  <div className="rounded-lg border border-border bg-inset/60 p-2.5">
-                    <OperandEditor
-                      label="左侧"
-                      valueLabel="左侧数值"
-                      operand={item.left}
-                      formulas={formulas}
-                      ranked={ranked}
-                      scored={scored}
-                      onChange={(left) => putItem(i, { ...item, left })}
-                    />
+                    <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                      {leftIsSignal ? (
+                        <SignalComparisonForm
+                          label="比较"
+                          comparison={item.comparison}
+                          onChange={(comparison) => putItem(i, { ...item, comparison })}
+                        />
+                      ) : (
+                        <ComparisonForm
+                          label="比较"
+                          comparison={item.comparison}
+                          formulas={formulas}
+                          ranked={ranked}
+                          scored={scored}
+                          onChange={(comparison) => putItem(i, { ...item, comparison })}
+                        />
+                      )}
+                    </div>
                   </div>
-                  <div className="rounded-lg border border-border bg-inset/60 p-2.5">
-                    <ComparisonForm
-                      label="比较"
-                      comparison={item.comparison}
-                      formulas={formulas}
-                      ranked={ranked}
-                      scored={scored}
-                      onChange={(comparison) => putItem(i, { ...item, comparison })}
-                    />
-                  </div>
-                </div>
-              )}
+                );
+              })()}
             </Item>
           );
         })}
@@ -1348,13 +1391,13 @@ function RouteForm({
   const otherCount = outgoingCounts?.get(ROUTE_OTHER_PORT_ID) ?? 0;
   const diagnosticsByPort = useMemo(() => {
     const map = new Map<string, RouteRuleDiagnostic[]>();
-    for (const d of diagnoseRouteRules(c.rules, c.match_mode)) {
+    for (const d of diagnoseRouteRules(c.rules, c.match_mode, formulas)) {
       const list = map.get(d.port_id);
       if (list) list.push(d);
       else map.set(d.port_id, [d]);
     }
     return map;
-  }, [c.rules, c.match_mode]);
+  }, [c.rules, c.match_mode, formulas]);
   const diagnosticBadgeLabel = (kind: RouteRuleDiagnostic["kind"]) =>
     kind === "duplicate" ? "重复" : kind === "contradiction" ? "区间矛盾" : "被遮蔽";
 
@@ -1759,6 +1802,7 @@ function OperandEditor({
   formulas,
   ranked,
   scored,
+  numericOnly = false,
   onChange,
 }: {
   label: string;
@@ -1767,6 +1811,7 @@ function OperandEditor({
   formulas: Definition[];
   ranked: boolean;
   scored: boolean;
+  numericOnly?: boolean;
   onChange: (next: NumericOperand) => void;
 }) {
   const choice = operandChoiceOf(operand);
@@ -1814,6 +1859,7 @@ function OperandEditor({
           ariaPrefix={label}
           use={operand.use}
           formulas={formulas}
+          numericOnly={numericOnly}
           onChange={(use) =>
             onChange(formulaOperand(use, use.outputs[0] ?? ""))
           }
@@ -1822,6 +1868,39 @@ function OperandEditor({
       {scalarUnavailable && (
         <p className="text-2xs text-fail-fg">
           上游未提供可用{choice === "rank" ? "排序名次" : "排序得分"}，请改选其他操作数或先接入排序节点。
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SignalComparisonForm({
+  comparison,
+  label,
+  onChange,
+}: {
+  comparison: Comparison;
+  label: string;
+  onChange: (value: Comparison) => void;
+}) {
+  const value = signalComparisonValue(comparison);
+  const selected: "yes" | "no" | "" = value === true ? "yes" : value === false ? "no" : "";
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Field label="信号判断">
+        <Segmented<"yes" | "no" | "">
+          label={`${label} 信号判断`}
+          value={selected}
+          options={[
+            ["yes", "是"],
+            ["no", "否"],
+          ]}
+          onChange={(next) => onChange(signalComparison(next === "yes"))}
+        />
+      </Field>
+      {value === null && (
+        <p className="text-2xs text-fail-fg">
+          信号输出仅支持判断是或否，请重新选择「是」或「否」。
         </p>
       )}
     </div>
@@ -1873,6 +1952,7 @@ function ComparisonForm({
         formulas={formulas}
         ranked={ranked}
         scored={scored}
+        numericOnly
         onChange={(threshold) => onChange({ ...comparison, threshold })}
       />
       {between && (
@@ -1884,6 +1964,7 @@ function ComparisonForm({
             formulas={formulas}
             ranked={ranked}
             scored={scored}
+            numericOnly
             onChange={(upper) => onChange({ ...comparison, upper })}
           />
         </div>
@@ -2254,21 +2335,26 @@ function FormulaPicker({
   onAddOutputs,
   addLabel,
   forFilter = false,
+  numericOnly = false,
   ariaPrefix = "",
 }: {
   use: FormulaUse;
   onChange: (u: FormulaUse) => void;
   formulas: Definition[];
   forFilter?: boolean;
+  numericOnly?: boolean;
   onAddOutputs?: (outputs: string[]) => void;
   addLabel?: string;
   ariaPrefix?: string;
 }) {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
   const filterOnly = def?.outputs.length === 0;
-  const selectable = formulas.filter((f) =>
-    (forFilter || f.outputs.length > 0) && (!f.archived || f.formula_id === use.formula_id),
-  );
+  const selectable = formulas.filter((f) => {
+    const allowedByKind = numericOnly
+      ? f.outputs.some((o) => o.kind === "number") || f.formula_id === use.formula_id
+      : forFilter || f.outputs.length > 0;
+    return allowedByKind && (!f.archived || f.formula_id === use.formula_id);
+  });
   const [picked, setPicked] = useState<string[]>([]);
   const [presets, setPresets] = useState<Preset[]>([]);
   const labelWith = (name: string) => (ariaPrefix ? `${ariaPrefix} ${name}` : name);
@@ -2311,7 +2397,9 @@ function FormulaPicker({
   const pick = (id: string) => {
     const d = selectable.find((f) => f.formula_id === id);
     if (!d) return;
-    const output = (forFilter ? uniqueSignalOutput(d) : undefined) ?? d.outputs[0];
+    const output = numericOnly
+      ? d.outputs.find((o) => o.kind === "number")
+      : (forFilter ? uniqueSignalOutput(d) : undefined) ?? d.outputs[0];
     const nextOutputs = output ? [output.name] : [];
     setPicked([]);
     onChange({
@@ -2368,10 +2456,12 @@ function FormulaPicker({
               ariaLabel={labelWith("输出")}
               value={use.outputs[0] ?? ""}
               placeholder="输出"
-              options={(def?.outputs ?? []).map((o) => [
-                o.name,
-                o.kind === "signal" ? `${o.name} · 信号` : o.name,
-              ])}
+              options={(def?.outputs ?? [])
+                .filter((o) => !numericOnly || o.kind === "number" || o.name === use.outputs[0])
+                .map((o) => [
+                  o.name,
+                  o.kind === "signal" ? `${o.name} · 信号` : o.name,
+                ])}
               onChange={(output) =>
                 onChange({ ...use, outputs: [output], inputs: inputsFor(def, [output]) })
               }

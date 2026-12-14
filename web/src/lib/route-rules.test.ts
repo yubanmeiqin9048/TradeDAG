@@ -14,6 +14,7 @@ import {
 } from "./graph";
 import {
   addRouteRule,
+  conditionSummary,
   connectedRuleImpact,
   diagnoseRouteRules,
   duplicateRouteRule,
@@ -498,5 +499,100 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         },
       ], "exclusive"),
     ).toEqual([]);
+  });
+
+  it("信号输出摘要以「= 是 / = 否」呈现，并按 {0, 1} 离散域诊断矛盾、重复与遮蔽", () => {
+    const limitStatus: Definition = {
+      formula_id: "limit-status",
+      name: "行情技术 · 涨停状态",
+      text: "收盘涨停:收盘封板;开盘涨停:DYNAINFO(4)=DYNAINFO(26);",
+      parameters: [],
+      outputs: [
+        { name: "收盘涨停", kind: "signal" },
+        { name: "开盘涨停", kind: "signal" },
+      ],
+      archived: false,
+    };
+    const sigUse = { ...emptyUse(), formula_id: "limit-status", outputs: ["收盘涨停"] };
+    const yesCond = {
+      kind: "formula" as const,
+      use: sigUse,
+      comparisons: { 收盘涨停: { operator: "eq" as const, threshold: constantOperand(1), upper: null } },
+      combine: "all" as const,
+    };
+    const noCond = {
+      kind: "formula" as const,
+      use: sigUse,
+      comparisons: { 收盘涨停: { operator: "eq" as const, threshold: constantOperand(0), upper: null } },
+      combine: "all" as const,
+    };
+
+    expect(conditionSummary(yesCond, [limitStatus])).toBe("涨停状态.收盘涨停 · 收盘涨停 = 是");
+    expect(conditionSummary(noCond, [limitStatus])).toBe("涨停状态.收盘涨停 · 收盘涨停 = 否");
+    expect(
+      conditionSummary(
+        {
+          kind: "compare",
+          left: formulaOperand(sigUse, "收盘涨停"),
+          comparison: { operator: "eq", threshold: constantOperand(0), upper: null },
+        },
+        [limitStatus],
+      ),
+    ).toBe("涨停状态.收盘涨停 = 否");
+
+    const warnings = diagnoseRouteRules(
+      [
+        {
+          port_id: "r1",
+          name: "全部",
+          custom_name: false,
+          condition: { kind: "group", combine: "any", items: [yesCond, noCond] },
+        },
+        {
+          port_id: "r2",
+          name: "涨停",
+          custom_name: false,
+          condition: { kind: "group", combine: "all", items: [yesCond] },
+        },
+      ],
+      "exclusive",
+      [limitStatus],
+    );
+    expect(warnings).toEqual([
+      expect.objectContaining({ kind: "shadowed", port_id: "r2", related_port_id: "r1" }),
+    ]);
+
+    const dupWarnings = diagnoseRouteRules(
+      [
+        {
+          port_id: "r1",
+          name: "是",
+          custom_name: false,
+          condition: { kind: "group", combine: "all", items: [yesCond] },
+        },
+        {
+          port_id: "r2",
+          name: "大于0",
+          custom_name: false,
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [
+              {
+                kind: "formula",
+                use: sigUse,
+                comparisons: { 收盘涨停: { operator: "gt", threshold: constantOperand(0), upper: null } },
+                combine: "all",
+              },
+            ],
+          },
+        },
+      ],
+      "exclusive",
+      [limitStatus],
+    );
+    expect(dupWarnings).toEqual([
+      expect.objectContaining({ kind: "duplicate", port_id: "r2", related_port_id: "r1" }),
+    ]);
   });
 });
