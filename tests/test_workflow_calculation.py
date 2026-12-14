@@ -2,7 +2,7 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Literal
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -36,6 +36,7 @@ from contracts.workflows import (
     TakeNode,
     TradeRule,
 )
+from scheduler import calculation, runner
 from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
 from scheduler.collections import count_strategy_hits
 from scheduler.store import WorkflowReferences, dump
@@ -183,6 +184,83 @@ def _filters():
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
         (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "rule-1", "again", "in", "data")),
     )
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_repeated_route_and_sort_publish_independent_results_per_round(workflow_setup, partial):
+    svc, _, sources, _, formulas, _, _, clock = workflow_setup
+    other = Security("SZ", "000001")
+    sources.candidates.side_effect = lambda plugin, strategy, day, deadline: SourceResult(
+        plugin, strategy, day, "ready", (SEC, other), clock.now(), snapshot_id="source-snapshot"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+
+    def evaluate(snapshot, inputs):
+        if partial and inputs.subject == other:
+            raise Rejected(Problem("division_by_zero", "单股不可计算"))
+        return {"out": 2 if inputs.subject == SEC else 1}
+
+    formulas.evaluate.side_effect = evaluate
+    source, first, again = _filters().nodes
+    sort = SortNode("sort", "weighted", (SortTerm(USE, "descending", 1),))
+    graph = Graph(
+        (source, first, again, _n("left", sort), _n("right", sort)),
+        (
+            Edge("a", "src", "out", "first", "in", "data"),
+            Edge("b", "src", "out", "again", "in", "data"),
+            Edge("c", "first", "rule-1", "left", "in", "data"),
+            Edge("d", "again", "rule-1", "right", "in", "data"),
+        ),
+    )
+    wid, revision = _ready(svc, graph)
+    with (
+        patch.object(runner, "calculate_route", wraps=calculate_route) as routes,
+        patch.object(calculation, "rank", wraps=calculation.rank) as ranks,
+    ):
+        for index in range(2):
+            run = svc.trigger(wid, "entry", revision, str(index))
+            _finished(svc, run.run_id)
+            states = {state.node_id: state for state in svc.results(run.run_id).items}
+            assert states["first"].result_id != states["again"].result_id
+            assert states["first"].inputs == states["again"].inputs
+            assert states["first"].deadline == states["again"].deadline
+            for node_id in ("left", "right"):
+                members = svc.port_members(run.run_id, node_id, "out").items
+                assert [member.subject for member in members] == ([SEC] if partial else [SEC, other])
+                assert all(member.sort_node_id == node_id for member in members)
+                assert [member.rank for member in members] == list(range(1, len(members) + 1))
+            if partial:
+                for node_id in ("first", "again"):
+                    skipped = svc.port_members(run.run_id, node_id, "rule-1", skipped=True).items
+                    assert skipped[0].problem.node_id == node_id
+        assert routes.call_count == ranks.call_count == (4 if partial else 2)
+
+
+def test_same_sort_on_different_route_ports_does_not_share_members(workflow_setup):
+    svc, _, sources, _, formulas, _, _, clock = workflow_setup
+    other = Security("SZ", "000001")
+    sources.candidates.side_effect = lambda plugin, strategy, day, deadline: SourceResult(
+        plugin, strategy, day, "ready", (SEC, other), clock.now(), snapshot_id="source-snapshot"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    formulas.evaluate.side_effect = lambda snapshot, inputs: {"out": 1 if inputs.subject == SEC else -1}
+    source, first, _ = _filters().nodes
+    sort = SortNode("sort", "single", (SortTerm(USE, "descending", 1),))
+    graph = Graph(
+        (source, first, _n("left", sort), _n("right", sort)),
+        (
+            Edge("a", "src", "out", "first", "in", "data"),
+            Edge("b", "first", "rule-1", "left", "in", "data"),
+            Edge("c", "first", "other", "right", "in", "data"),
+        ),
+    )
+    wid, revision = _ready(svc, graph)
+    run = svc.trigger(wid, "entry", revision, "ports")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    assert [member.subject for member in svc.port_members(run.run_id, "left", "out").items] == [SEC]
+    assert [member.subject for member in svc.port_members(run.run_id, "right", "out").items] == [other]
 
 
 def test_same_snapshot_and_fixed_inputs_reused_only_within_one_round(workflow_setup):
@@ -3104,8 +3182,12 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         )
         return res_r1, res_sort, m_svc.market.history.call_count, m_svc.formulas.evaluate.call_count
 
-    r1_cached, sort_cached, h_cached, e_cached = run_pipeline(shared=True)
-    r1_fresh, sort_fresh, h_fresh, e_fresh = run_pipeline(shared=False)
+    with patch.object(calculation, "_params_key", wraps=calculation._params_key) as normalize:
+        r1_cached, sort_cached, h_cached, e_cached = run_pipeline(shared=True)
+        assert normalize.call_count == 1
+        normalize.reset_mock()
+        r1_fresh, sort_fresh, h_fresh, e_fresh = run_pipeline(shared=False)
+        assert normalize.call_count == 2
     assert r1_cached == r1_fresh
     assert sort_cached == sort_fresh
     assert (h_cached, e_cached) == (2, 2)

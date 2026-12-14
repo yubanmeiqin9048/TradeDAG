@@ -2,8 +2,9 @@
 单轮推进：按节点至多计算一次，按输出端口原子交付并消费本轮已完整持久化的集合。
 """
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from threading import Event
 from typing import Literal, cast
 
@@ -14,6 +15,7 @@ from contracts.formulas import Dependencies, FormulaSnapshot
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     BuyNode,
+    ConditionEvaluation,
     Member,
     NodeResult,
     PortResult,
@@ -28,6 +30,7 @@ from contracts.workflows import (
     StrategyHitsNode,
     TakeNode,
 )
+from market.calendar import closed_session_cutoff
 from scheduler.calculation import BEIJING, Evidence, RoundCache, calculate, calculate_route
 from scheduler.collections import combine, count_strategy_hits, order_key
 from scheduler.commands import WorkflowCommands
@@ -63,6 +66,81 @@ class NodeExecution:
     total: int | None = None
     skipped_total: int | None = None
     input_total: int = 0
+
+
+def _has_problem(condition: ConditionEvaluation) -> bool:
+    return bool(condition.problem or condition.output_problems) or any(_has_problem(item) for item in condition.items)
+
+
+@dataclass(frozen=True)
+class _PublishedPlan:
+    node_id: str
+    outcome: NodeExecution
+    evidence: Evidence
+
+    def replay(self, step: Step, evidence: Evidence) -> NodeExecution:
+        """
+        沿用首次计算的输入及其原期限，排序名次仍归属本次发布的节点。
+        """
+        evidence.deadline = min(evidence.deadline, self.evidence.deadline)
+        evidence.stamps.update(self.evidence.stamps)
+        if not isinstance(step.node.config, SortNode):
+            return self.outcome
+        delivery = self.outcome.deliveries[0]
+        ranked = tuple(replace(member, sort_node_id=step.node.node_id) for member in delivery.delivered)
+        return replace(self.outcome, deliveries=(replace(delivery, delivered=ranked),))
+
+
+type _PlanKey = tuple[str, str, str, date, date]
+
+
+class _RoundPlans:
+    """
+    仅复用同轮、同一已发布出口上的重复纯计算。分流与截取可继续共享下游，排序产生独立名次来源。
+    """
+
+    def __init__(self, steps: tuple[Step, ...]) -> None:
+        configs = {
+            step.node.node_id: dump(step.node.config)
+            for step in steps
+            if step.node.enabled and isinstance(step.node.config, (RouteNode, SortNode, TakeNode))
+        }
+        counts = Counter(configs.values())
+        self.configs = {node_id: config for node_id, config in configs.items() if counts[config] > 1}
+        self.published: dict[_PlanKey, _PublishedPlan] = {}
+        self.origins: dict[str, str] = {}
+
+    def key(self, step: Step, now: datetime) -> _PlanKey | None:
+        """
+        输入端口限定了有序成员、持仓上下文及交易限制；跨日或跨收盘边界重新求值。
+        """
+        config = self.configs.get(step.node.node_id)
+        if config is None:
+            return None
+        binding = step.inputs[0]
+        origin = self.origins.get(binding.source_node_id, binding.source_node_id)
+        local = now.astimezone(BEIJING)
+        return origin, binding.source_port_id, config, local.date(), closed_session_cutoff(local)
+
+    def record(self, key: _PlanKey, step: Step, outcome: NodeExecution, evidence: Evidence) -> None:
+        """
+        子条件的不可计算原因也含节点身份，即便组合判定成功也不能跨节点沿用。
+        """
+        if outcome.status != "succeeded":
+            return
+        previous = self.published.get(key)
+        if previous is not None:
+            if not isinstance(step.node.config, SortNode):
+                self.origins[step.node.node_id] = previous.node_id
+            return
+        if isinstance(step.node.config, RouteNode) and any(
+            _has_problem(rule.condition)
+            for delivery in outcome.deliveries
+            for member in delivery.delivered
+            for rule in member.evaluations
+        ):
+            return
+        self.published[key] = _PublishedPlan(step.node.node_id, outcome, evidence)
 
 
 def _sync_ports(
@@ -130,6 +208,7 @@ class Round:
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         self._rank_backed.clear()
         cache = RoundCache()
+        plans = _RoundPlans(self.steps)
         next_read: dict[str, datetime] = {}
         steps = self.steps
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
@@ -163,6 +242,8 @@ class Round:
                     state = self.states[nid]
                     member_batches: list[PortMemberBatch] = []
                     deliveries_by_port: dict[str, PortDelivery] | None = None
+                    plan_key = None
+                    outcome = None
                     if not step.node.enabled:
                         state = replace(
                             state,
@@ -197,7 +278,12 @@ class Round:
                                 ),
                                 (),
                             )
-                            outcome = self._execute_node(step, rows, cache, evidence)
+                            plan_key = plans.key(step, svc.clock.now())
+                            shared = plans.published.get(plan_key) if plan_key is not None else None
+                            if shared is not None:
+                                outcome = shared.replay(step, evidence)
+                            else:
+                                outcome = self._execute_node(step, rows, cache, evidence)
                             if isinstance(outcome, SourceResult):
                                 # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
                                 wait_until = self.source_deadlines[nid]
@@ -281,6 +367,8 @@ class Round:
                     state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
                     self._publish(state, tuple(member_batches))
                     if state.status in ("succeeded", "partial") and deliveries_by_port is not None:
+                        if plan_key is not None and isinstance(outcome, NodeExecution):
+                            plans.record(plan_key, step, outcome, evidence)
                         if step.output_ports:
                             node_rank_backed = self._output_rank_backed(step)
                             for port_state in step.output_ports:

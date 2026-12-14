@@ -59,7 +59,7 @@ class RoundCache:
     dependencies: dict[tuple[str, tuple[tuple[str, float], ...], InputSpec, tuple[str, ...]], Dependencies] = field(
         default_factory=dict
     )
-    definition_keys: dict[str, str] = field(default_factory=dict)
+    formula_keys: dict[str, tuple[str, tuple[tuple[str, float], ...]]] = field(default_factory=dict)
     names: dict[Security, str] = field(default_factory=dict)
     limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
     boards: dict[date, DragonBoard] = field(default_factory=dict)
@@ -170,15 +170,15 @@ class _BatchEvaluator:
         self.skipped: dict[Subject, Member] = {m.subject: m for m in rows if m.problem is not None}
         self.member_evidence: dict[Subject, Evidence] = {m.subject: Evidence(evidence.deadline) for m in rows}
 
-    def _definition_key(self, snap: FormulaSnapshot) -> str:
-        cached = self.round_cache.definition_keys.get(snap.snapshot_id)
+    def _formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float], ...]]:
+        cached = self.round_cache.formula_keys.get(snap.snapshot_id)
         if cached is None:
-            cached = dump(snap.definition)
-            self.round_cache.definition_keys[snap.snapshot_id] = cached
+            cached = dump(snap.definition), _params_key(snap.use)
+            self.round_cache.formula_keys[snap.snapshot_id] = cached
         return cached
 
     def _get_dependencies(self, eval_snap: FormulaSnapshot) -> Dependencies:
-        dk = (self._definition_key(eval_snap), _params_key(eval_snap.use), eval_snap.use.inputs, eval_snap.use.outputs)
+        dk = (*self._formula_key(eval_snap), eval_snap.use.inputs, eval_snap.use.outputs)
         dep = self.round_cache.dependencies.get(dk)
         if dep is None:
             dep = self.service.formulas.dependencies(eval_snap.definition, eval_snap.use)
@@ -189,8 +189,7 @@ class _BatchEvaluator:
         self, eval_snap: FormulaSnapshot, output: str | None, subject: Subject, inputs: FormulaInputs
     ) -> tuple:
         return (
-            self._definition_key(eval_snap),
-            _params_key(eval_snap.use),
+            *self._formula_key(eval_snap),
             eval_snap.use.inputs,
             output,
             subject,
