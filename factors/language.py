@@ -47,7 +47,7 @@ FACTS = {
     "TOTALCAPITAL": "total_shares",
     "上市自然日数": "listing_date",
 }
-TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE"}
+TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE", "INBLOCK"}
 POSITION = {
     "持仓成本价": "cost_price",
     "持仓收益率": "return_pct",
@@ -79,6 +79,7 @@ ARITY = {
     "CODELIKE": 1,
     "NAMELIKE": 1,
     "NAMEINCLUDE": 1,
+    "INBLOCK": 1,
 }
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
 RESERVED = set(HISTORY | EVENT_FIELDS | CURRENT | FACTS | POSITION | ARITY | PRIORITY) | TEXT_FUNCTIONS | {"NOT"}
@@ -178,7 +179,10 @@ class _Parser:
             if not re.fullmatch(STRING, literal.text) or not literal.text[1:-1].strip():
                 raise self.fail(literal, f"{word} 需要引号包围的非空文本")
             self.expect(")")
-            node = Expr(token, f"{word}:{literal.text[1:-1]}")
+            text = literal.text[1:-1]
+            if word == "INBLOCK" and (not text.startswith("HY.") or not text[3:].strip()):
+                raise self.fail(literal, "INBLOCK 仅支持 'HY.行业名'，行业名不能为空")
+            node = Expr(token, f"{word}:{text}")
         elif self.current.text == "(" and re.fullmatch(IDENT, word):
             if word not in ARITY:
                 raise self.fail(token, f"不支持函数 {word}", unsupported=True)

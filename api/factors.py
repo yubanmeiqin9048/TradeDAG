@@ -101,7 +101,6 @@ def trial_formula(
             use=use,
             inputs=tuple(data.stamp for data in (history, current, facts, limit_events) if data is not None)
             + peak_evidence
-            + ((facts.dragon_stamp,) if facts and facts.dragon_stamp else ())
             + ((facts.finance_stamp,) if facts and facts.finance_stamp else ())
             + ((current.flow_stamp,) if current and current.flow_stamp else ()),
         )

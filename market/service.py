@@ -351,20 +351,6 @@ class MarketService(XshgCalendar):
             return {}
         self._remaining(deadline)
         requested_fin = frozenset(f for f in fields if f in _FINANCE_FIELDS)
-        if "dragon_dates" in fields:
-            raw = self._call(
-                deadline, lambda reader, stop: reader.facts_many(securities, deadline, fields=fields, stop=stop)
-            )
-            reports: dict[Security, SecurityFacts | Problem] = {}
-            for security in securities:
-                report = raw.get(security, Problem("missing_input", "缺少龙虎榜资料。", subject=security))
-                if isinstance(report, SecurityFacts):
-                    report = replace(
-                        self._normalize_facts(security, report),
-                        dragon_stamp=_retag_stamp(report.dragon_stamp, self._source) if report.dragon_stamp else None,
-                    )
-                reports[security] = report
-            return reports
         financial = bool(requested_fin)
         need_name = "name" in fields
         need_industry = "industry" in fields

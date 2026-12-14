@@ -2144,7 +2144,7 @@ export interface components {
              * @description 对应条件节点类型
              * @enum {string}
              */
-            kind: "group" | "formula" | "compare" | "industry" | "dragon_board";
+            kind: "group" | "formula" | "compare";
             /** @description 求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值） */
             status: components["schemas"]["ConditionStatus"];
             /**
@@ -2234,8 +2234,8 @@ export interface components {
              */
             kind: "group";
         };
-        "ConditionNode-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["CompareCondition-Input"] | components["schemas"]["IndustryCondition"] | components["schemas"]["DragonBoardCondition"] | components["schemas"]["ConditionGroup-Input"];
-        "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["CompareCondition-Output"] | components["schemas"]["IndustryCondition"] | components["schemas"]["DragonBoardCondition"] | components["schemas"]["ConditionGroup-Output"];
+        "ConditionNode-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["CompareCondition-Input"] | components["schemas"]["ConditionGroup-Input"];
+        "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["CompareCondition-Output"] | components["schemas"]["ConditionGroup-Output"];
         /** @enum {string} */
         ConditionStatus: "matched" | "not_matched" | "not_computable" | "not_evaluated";
         /**
@@ -2293,20 +2293,6 @@ export interface components {
         };
         /** @enum {string} */
         DifferenceCode: "cash_unavailable" | "cash_deficit" | "holding_shortfall";
-        /**
-         * DragonBoardCondition
-         * @description 匹配判定日前指定自然日窗口内的已核实龙虎榜记录，不含判定日。
-         */
-        DragonBoardCondition: {
-            /** Days */
-            days: number;
-            /**
-             * Kind
-             * @default dragon_board
-             * @constant
-             */
-            kind: "dragon_board";
-        };
         /**
          * Edge
          * @description 有向依赖边，两端均明确本图节点与稳定端口身份。
@@ -2801,20 +2787,6 @@ export interface components {
              * @description 引起重复或遮蔽的先前规则出口身份；区间矛盾时为空
              */
             related_port_id?: string | null;
-        };
-        /**
-         * IndustryCondition
-         * @description 按行情来源提供的行业名称精确匹配。
-         */
-        IndustryCondition: {
-            /** Industry */
-            industry: string;
-            /**
-             * Kind
-             * @default industry
-             * @constant
-             */
-            kind: "industry";
         };
         /**
          * InputSpec

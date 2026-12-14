@@ -1142,16 +1142,10 @@ function ConditionGroupEditor({
                   options={[
                     ["formula", "公式条件"],
                     ["compare", "数值比较"],
-                    ["industry", "行业"],
-                    ["dragon_board", "龙虎榜"],
                   ]}
                   onChange={(v) => {
                     if (v === mode) return;
-                    if (v === "industry") {
-                      putItem(i, { kind: v, industry: "" });
-                    } else if (v === "dragon_board") {
-                      putItem(i, { kind: v, days: 5 });
-                    } else if (v === "formula") {
+                    if (v === "formula") {
                       if (item.kind === "compare" && item.left.kind === "formula" && item.left.output) {
                         putItem(i, {
                           kind: "formula",
@@ -1243,14 +1237,6 @@ function ConditionGroupEditor({
                     </div>
                   ))}
                 </>
-              ) : item.kind === "industry" ? (
-                <Field label="行业名称">
-                  <Input aria-label="行业名称" value={item.industry} onChange={(event) => putItem(i, { ...item, industry: event.target.value })} />
-                </Field>
-              ) : item.kind === "dragon_board" ? (
-                <Field label="回看自然日数（不含当天）">
-                  <NumberInput aria-label="回看自然日数" integer value={item.days} onChange={(days) => putItem(i, { ...item, days })} />
-                </Field>
               ) : (
                 <div className="flex flex-col gap-2.5">
                   <div className="rounded-lg border border-border bg-inset/60 p-2.5">

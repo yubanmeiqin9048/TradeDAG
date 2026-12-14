@@ -800,7 +800,7 @@ const decimal = (v: unknown): number | null => {
 type FormulaCatalogEntry = Pick<Definition, "formula_id" | "outputs"> & Partial<Pick<Definition, "text">>;
 
 const DATA_SYMBOL_RE =
-  /(?:^|[^\p{L}\p{N}_])(?:C|CLOSE|L|LOW|H|HIGH|O|OPEN|VOL|V|AMOUNT|DYNAINFO|CAPITAL|TOTALCAPITAL|CODELIKE|NAMELIKE|NAMEINCLUDE|BARSCOUNT)(?![\p{L}\p{N}_])|(?:持仓成本价|持仓收益率|持有交易日数)/iu;
+  /(?:^|[^\p{L}\p{N}_])(?:C|CLOSE|L|LOW|H|HIGH|O|OPEN|VOL|V|AMOUNT|DYNAINFO|CAPITAL|TOTALCAPITAL|CODELIKE|NAMELIKE|NAMEINCLUDE|INBLOCK|BARSCOUNT)(?![\p{L}\p{N}_])|(?:持仓成本价|持仓收益率|持有交易日数)/iu;
 
 function exprHasMemberData(expr: string): boolean {
   const cleaned = expr.replace(/\{[^}]*\}/g, " ").replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, "''");
@@ -886,7 +886,6 @@ function conditionLifts(
   formulas: ReadonlyMap<string, FormulaCatalogEntry>,
   forOther: boolean,
 ): boolean {
-  if (cond.kind === "industry" || cond.kind === "dragon_board") return true;
   if (cond.kind === "compare") {
     return (
       operandIsReal(cond.left, rankDataBacked, formulas) ||
@@ -1158,16 +1157,6 @@ function validateConditionGroup(
     if (cond.kind === "compare") {
       validateOperand(cond.left, portId, prev, at, formulas);
       validateComparison(cond.comparison, portId, prev, at, formulas);
-      continue;
-    }
-    if (cond.kind === "industry") {
-      if (!cond.industry.trim()) at("行业名称不能为空", "industry", portId);
-      continue;
-    }
-    if (cond.kind === "dragon_board") {
-      if (!Number.isInteger(cond.days) || cond.days < 1 || cond.days > 10000) {
-        at("龙虎榜窗口须为 1 至 10000 个自然日", "days", portId);
-      }
       continue;
     }
     const useIssue = formulaUseIssue(cond.use, formulas, "route");

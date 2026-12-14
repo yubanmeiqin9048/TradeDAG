@@ -20,9 +20,7 @@ from contracts.workflows import (
     Condition,
     ConditionGroup,
     ConstantOperand,
-    DragonBoardCondition,
     FormulaCondition,
-    IndustryCondition,
     Member,
     RouteNode,
     RouteRule,
@@ -60,7 +58,9 @@ def prepared(key: str, output: str | None):
         SECURITY, STAMP, D(12), D(10), D(10), D(20), D(11), D(9), (), (), None, D(15), D(200000), D(2400000), None, ()
     )
     quote = replace(quote, auction_price=D(10), auction_amount=D(100000), main_net_inflow=D(5000), flow_stamp=STAMP)
-    facts = SecurityFacts(SECURITY, STAMP, "普通股", True, False, False, D(10000000), D(20000000), STAMP)
+    facts = SecurityFacts(
+        SECURITY, STAMP, "普通股", True, False, False, D(10000000), D(20000000), STAMP, industry="云服务"
+    )
     if key.startswith("position-"):
         subject = PositionKey("unit", SECURITY)
         inputs = replace(inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D(20), D(15)))
@@ -118,46 +118,26 @@ def test_streak_requires_a_known_start_but_recovers_after_a_known_false():
     assert evaluate(snapshot, replace(inputs, limit_events=partial)) == {"连板数": 1}
 
 
-@pytest.mark.parametrize(
-    "condition,industry,offset,coverage,port",
-    [
-        (IndustryCondition("银行"), "银行", 0, None, "rule"),
-        (IndustryCondition("银行"), "银行业", 0, None, "other"),
-        (IndustryCondition("银行"), None, 0, None, "incomputable"),
-        (DragonBoardCondition(5), None, 5, None, "rule"),
-        (DragonBoardCondition(5), None, 0, None, "incomputable"),
-        (DragonBoardCondition(5), None, 0, 5, "other"),
-    ],
-)
-def test_security_fact_conditions_route_without_formula_snapshots(condition, industry, offset, coverage, port):
-    service = Mock(spec=WorkflowCommands, clock=Mock(), formulas=Mock())
-    service.clock.now.return_value = NOW
-    service.market = Mock(spec_set=MarketData)
-    service.market.cached_name.return_value = None
-    service.market.facts_many.return_value = {
-        SECURITY: SecurityFacts(
-            SECURITY,
-            STAMP,
-            None,
-            None,
-            None,
-            None,
-            industry=industry,
-            dragon_dates=frozenset({STAMP.trading_date - timedelta(days=offset)}),
-            dragon_complete_from=None if coverage is None else STAMP.trading_date - timedelta(days=coverage),
-            dragon_stamp=STAMP,
-        )
-    }
-    config = RouteNode(
-        "route", (RouteRule("rule", "满足", ConditionGroup("all", (condition,))),), "exclusive", show_incomputable=True
-    )
-    rows = (Member(SECURITY, (), {}, (), None, None, None, None),)
-    result = calculate_route(
-        service, "node", config, rows, {}, RoundCache(), Evidence(NOW + timedelta(minutes=1)), 5, lambda: None
-    )
-    routed = result.incomputable if port == "incomputable" else result.by_port[port]
-    assert tuple(member.subject for member in routed) == (SECURITY,)
-    assert not service.formulas.mock_calls
+@pytest.mark.parametrize("industry,expected", [("云服务", 1), ("云服务商", 0), ("服务", 0)])
+def test_industry_formula_matches_exact_name(industry, expected):
+    snapshot, inputs = expression("结果:INBLOCK('HY.云服务');")
+    facts = SecurityFacts(SECURITY, STAMP, None, None, None, None, industry=industry)
+    assert evaluate(snapshot, replace(inputs, facts=facts)) == {"结果": expected}
+
+
+@pytest.mark.parametrize("industry", [None, "", " "])
+def test_missing_industry_is_not_a_negative_match(industry):
+    snapshot, inputs = expression("结果:NOT(INBLOCK('HY.云服务'));")
+    facts = SecurityFacts(SECURITY, STAMP, None, None, None, None, industry=industry)
+    with pytest.raises(Rejected) as exc:
+        evaluate(snapshot, replace(inputs, facts=facts))
+    assert exc.value.problem.field == "industry"
+
+
+@pytest.mark.parametrize("block", ["HY.", "HY. ", "GN.云服务", "云服务"])
+def test_industry_formula_rejects_invalid_blocks(block):
+    with pytest.raises(Rejected):
+        evaluate(*expression(f"结果:INBLOCK('{block}');"))
 
 
 @pytest.mark.parametrize("definition", CATALOG.values(), ids=lambda d: d.formula_id)

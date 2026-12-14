@@ -78,6 +78,11 @@ BUILTIN_FORMULAS = (
         parameters=tuple(Parameter(n, "integer", d, 0, 1) for n, d in (("MAIN", 0), ("GEM", 0), ("STAR", 1))),
     ),
     _formula(
+        "builtin-industry",
+        "基础筛选 · 行业匹配",
+        "{复制后将云服务改为行情来源提供的行业全名。}\nINBLOCK('HY.云服务');",
+    ),
+    _formula(
         "builtin-exclude-st",
         "基础筛选 · 排除 ST 与退市",
         "{按证券名称筛选，末尾条件为真时保留。}\n"

@@ -213,33 +213,9 @@ class CompareCondition:
     kind: Literal["compare"] = "compare"
 
 
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class IndustryCondition:
-    """
-    按行情来源提供的行业名称精确匹配。
-    """
-
-    industry: Annotated[str, Field(min_length=1)]
-    kind: Literal["industry"] = "industry"
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class DragonBoardCondition:
-    """
-    匹配判定日前指定自然日窗口内的已核实龙虎榜记录，不含判定日。
-    """
-
-    days: Annotated[int, Field(ge=1, le=10000)]
-    kind: Literal["dragon_board"] = "dragon_board"
-
-
-type Condition = Annotated[
-    FormulaCondition | CompareCondition | IndustryCondition | DragonBoardCondition, Field(discriminator="kind")
-]
+type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
 type ConditionNode = Annotated[
-    FormulaCondition | CompareCondition | IndustryCondition | DragonBoardCondition | ConditionGroup,
+    FormulaCondition | CompareCondition | ConditionGroup,
     Field(discriminator="kind"),
 ]
 
@@ -754,9 +730,7 @@ class ConditionEvaluation:
     单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
     """
 
-    kind: Annotated[
-        Literal["group", "formula", "compare", "industry", "dragon_board"], Field(description="对应条件节点类型")
-    ]
+    kind: Annotated[Literal["group", "formula", "compare"], Field(description="对应条件节点类型")]
     status: Annotated[
         ConditionStatus,
         Field(

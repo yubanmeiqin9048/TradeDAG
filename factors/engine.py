@@ -405,6 +405,11 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
             function, _, text = node.op.partition(":")
             if function == "CODELIKE":
                 matched = security.code.startswith(text)
+            elif function == "INBLOCK":
+                industry = inputs.facts.industry if inputs.facts else None
+                if not industry or not industry.strip():
+                    raise Rejected(replace(where, field="industry"))
+                matched = industry == text.removeprefix("HY.")
             else:
                 name = inputs.facts.name if inputs.facts else None
                 if not name:

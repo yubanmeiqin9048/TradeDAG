@@ -47,6 +47,7 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "CODELIKE", params: ["'前缀'"], summary: "证券代码以该文本开头" },
   { name: "NAMELIKE", params: ["'前缀'"], summary: "证券名称以该文本开头" },
   { name: "NAMEINCLUDE", params: ["'文本'"], summary: "证券名称包含该文本" },
+  { name: "INBLOCK", params: ["'HY.行业名'"], summary: "精确匹配当前行业，例如 INBLOCK('HY.云服务')" },
 ];
 
 export const FIELDS: readonly FieldSpec[] = [

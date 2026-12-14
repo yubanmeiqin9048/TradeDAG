@@ -1754,8 +1754,6 @@ function conditionLabel(
   cond: RouteConditionNode,
   snaps?: FormulaSnapshot[],
 ): string {
-  if (cond.kind === "industry") return `行业 = ${cond.industry}`;
-  if (cond.kind === "dragon_board") return `前 ${cond.days} 个自然日曾上龙虎榜`;
   if (cond.kind === "group") {
     const parts = cond.items.map((item) =>
       item.kind === "group" ? `(${conditionLabel(item, snaps)})` : conditionLabel(item, snaps),

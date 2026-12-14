@@ -233,6 +233,8 @@ def _select(
         raise Rejected(replace(where, message="逐日事件字段仅支持已收盘日线输入", field="inputs"))
     if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
         facts.add("name")
+    if any(op.startswith("INBLOCK:") for op in ops):
+        facts.add("industry")
     if "return_pct" in pos:
         cur.add("last")
     min_bars = spec.window if recursive else bars
