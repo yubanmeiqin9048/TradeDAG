@@ -535,8 +535,9 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
     />,
   );
 
-  // 底部汇总表默认折叠；从底栏管线横条点选节点直接打开右侧抽屉，并在抽屉内一步切换相邻节点。
+  // 底部不再保留重复的展开汇总表；从底栏管线横条点选节点直接打开右侧抽屉，并在抽屉内一步切换相邻节点。
   expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "汇总表" })).not.toBeInTheDocument();
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
   fireEvent.click(pipeline.getByRole("button", { name: /条件分流 2/ }));
 
@@ -586,11 +587,12 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
   }], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
-  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
-  fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
-  expect(await screen.findByText(/快照读取失败/)).toBeInTheDocument();
-  expect(screen.getByText("6.8")).toBeInTheDocument();
-  expect(screen.queryByText("1. 满足：涨幅(5) > 3")).not.toBeInTheDocument();
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  fireEvent.click(pipeline.getByRole("button", { name: /条件分流 1/ }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText(/快照读取失败/)).toBeInTheDocument();
+  expect(drawer.getByText("6.8")).toBeInTheDocument();
+  expect(drawer.queryByText("1. 满足：涨幅(5) > 3")).not.toBeInTheDocument();
 });
 
 it("翻页读取所选节点的成员，切换出口或结果类别从第一页开始", async () => {
@@ -614,15 +616,16 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
     return { items: items.slice(offset, offset + limit), total: items.length, refreshed_at: NOW };
   });
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
-  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
-  fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
-  await screen.findByText("成员1");
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-  expect(await screen.findByText("成员101")).toBeInTheDocument();
-  expect(screen.queryByText("成员1")).not.toBeInTheDocument();
-  activateRadixTab(screen.getByRole("tab", { name: /其他.*1/ }));
-  expect(await screen.findByText("成员202")).toBeInTheDocument();
-  expect(screen.queryByText("成员101")).not.toBeInTheDocument();
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  fireEvent.click(pipeline.getByRole("button", { name: /条件分流 102/ }));
+  const drawer = within(await screen.findByRole("dialog"));
+  await drawer.findByText("成员1");
+  fireEvent.click(drawer.getByRole("button", { name: "下一页" }));
+  expect(await drawer.findByText("成员101")).toBeInTheDocument();
+  expect(drawer.queryByText("成员1")).not.toBeInTheDocument();
+  activateRadixTab(drawer.getByRole("tab", { name: /其他.*1/ }));
+  expect(await drawer.findByText("成员202")).toBeInTheDocument();
+  expect(drawer.queryByText("成员101")).not.toBeInTheDocument();
 });
 
 const RULE: Plan["rule"] = {
@@ -654,10 +657,12 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
     }], total: 1, refreshed_at: NOW,
   });
   render(<RunDetail run={run} graph={{nodes: [node], edges: []}} kindName={k => k} catalog={CATALOG} />);
-  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
-  const row = within(await screen.findByRole("row", {name: /已到来源等待截止时间/}));
-  expect(row.getByText("截止 09:30:00")).toBeInTheDocument();
-  expect(screen.getByText(/截止 09:32:00/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "节点总览" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  const overview = within(await drawer.findByRole("list", { name: "本轮节点总览" }));
+  expect(await overview.findByText("已到来源等待截止时间")).toBeInTheDocument();
+  expect(overview.getByText("截止 09:30:00")).toBeInTheDocument();
+  expect(drawer.getByText(/截止 09:32:00/)).toBeInTheDocument();
   expect(screen.getByText(/最长轮次 180 秒 · 实时结果 41 秒 · 计划 19 秒/)).toBeInTheDocument();
 });
 
@@ -682,10 +687,11 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
   vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
   render(<RunDetail run={{...RUN,node_ids:[node.node_id]}} graph={{nodes:[node],edges:[]}} kindName={(k) => k} catalog={CATALOG} />);
-  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
+  fireEvent.click(screen.getByRole("button", { name: "节点总览" }));
+  const drawer = within(await screen.findByRole("dialog"));
 
-  expect(await screen.findByText("未提交 · 本轮未获提交授权")).toBeInTheDocument();
-  expect(within(screen.getByRole("table")).getByText("意图已计算")).toBeInTheDocument();
+  expect(await drawer.findByText("未提交 · 本轮未获提交授权")).toBeInTheDocument();
+  expect(within(drawer.getByRole("list", { name: "本轮节点总览" })).getByText("意图已计算")).toBeInTheDocument();
   expect(screen.queryByText("成功", { exact: true })).not.toBeInTheDocument();
 });
 
@@ -764,16 +770,25 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   });
 
   render(<RunDetail run={{...RUN,node_ids:nodes.map(n=>n.node_id)}} graph={{nodes,edges:[]}} kindName={(k) => k} catalog={CATALOG} />);
-  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
+  fireEvent.click(screen.getByRole("button", { name: "节点总览" }));
+  const drawer = within(await screen.findByRole("dialog"));
 
-  expect(await screen.findAllByText("待人工确认（1）")).toHaveLength(2);
-  expect(screen.getByText(/未提交 · 计划已失效：固定计划已过期（1）.*已生成原单（1）/)).toBeInTheDocument();
-  expect(screen.getByText("计算成功")).toBeInTheDocument();
-  const table = within(screen.getByRole("table"));
-  expect(table.getAllByText("意图已计算")).toHaveLength(3);
-  expect(table.getByText("卖出意图 2")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "#/pending/plans/previous-plan");
-  expect(screen.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "#/execution/orders/original-order");
+  expect(await drawer.findAllByText("待人工确认（1）")).toHaveLength(2);
+  expect(drawer.getByText(/未提交 · 计划已失效：固定计划已过期（1）.*已生成原单（1）/)).toBeInTheDocument();
+  expect(screen.getAllByText("计算成功").length).toBeGreaterThan(0);
+  const overview = within(drawer.getByRole("list", { name: "本轮节点总览" }));
+  expect(overview.getAllByText("意图已计算")).toHaveLength(3);
+  expect(overview.getByText("卖出意图 2")).toBeInTheDocument();
+  expect(overview.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "#/pending/plans/previous-plan");
+  expect(overview.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "#/execution/orders/original-order");
+
+  // 需关注筛选与总览 -> 成员明细 -> 返回总览无缝切换
+  activateRadixTab(drawer.getByRole("tab", { name: /需关注/ }));
+  expect(drawer.getByRole("list", { name: "本轮节点总览" }).querySelectorAll("li")).toHaveLength(2);
+  fireEvent.click(overview.getByRole("button", { name: "查看sell成员" }));
+  expect(await drawer.findByText("sell · 成员明细")).toBeInTheDocument();
+  fireEvent.click(drawer.getByRole("button", { name: "返回节点总览" }));
+  expect(await drawer.findByRole("list", { name: "本轮节点总览" })).toBeInTheDocument();
 });
 
 it("从画布连接一个新入口，保存后手动运行并查看归属", async () => {
@@ -1937,10 +1952,13 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
   }));
 
   render(<WorkflowsPage />);
-  // 初始位于旧轮次 run-0001（入口 alpha，原修订 rev-1，输出 3 只），展开汇总表并选中行查看其成员。
-  fireEvent.click(await screen.findByRole("button", { name: "汇总表" }));
-  fireEvent.click(await screen.findByRole("row", { name: /候选 3/ }));
-  expect(await screen.findByText("旧入口标的")).toBeInTheDocument();
+  // 初始位于旧轮次 run-0001（入口 alpha，原修订 rev-1，输出 3 只），在右侧抽屉打开成员明细。
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  fireEvent.click(pipeline.getByRole("button", { name: /候选 3/ }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("旧入口标的")).toBeInTheDocument();
+  fireEvent.click(drawer.getByRole("button", { name: "关闭抽屉" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
   // 切换到另一入口的轮次 run-0002（入口 beta，当前修订 rev-2，输出 7 只），重置选择状态且不串用旧入口结果。
   fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
@@ -2503,6 +2521,15 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   const secondRuleCard = tracePanel.getByTestId("trace-rule-r_zero");
   expect(secondRuleCard.textContent).toContain("未求值");
   expect(secondRuleCard.textContent).not.toContain("实测");
+
+  // 支持抽屉宽度切换与追溯面板全览展开/还原
+  const widenBtn = drawer.getByRole("button", { name: "加宽抽屉" });
+  fireEvent.click(widenBtn);
+  expect(drawer.getByRole("button", { name: "恢复标准抽屉宽度" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(tracePanel.getByRole("button", { name: "展开追溯面板" }));
+  expect(drawer.queryByRole("table")).not.toBeInTheDocument();
+  fireEvent.click(tracePanel.getByRole("button", { name: "还原分栏视图" }));
+  expect(drawer.getByRole("table")).toBeInTheDocument();
 
   // 4) 查看失败节点 -> 显示「节点失败」与原始失败原因（与「成功空集」清晰区分）
   const failCard = container.querySelector("[data-canvas-node='n_fail']") as HTMLElement;

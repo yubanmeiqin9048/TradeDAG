@@ -1,6 +1,7 @@
 /**
  * 工作流工作室：以图为中心，运行预览与图编辑共用单层 48px 顶栏，切换时无缝变形。
- * - 运行模式：主区 100% 全宽展示轻量修订/轮次上下文条 → 全出血画布 → 底部管线结果条（支持汇总表与右侧宽屏抽屉）；
+ * - 运行模式：主区 100% 全宽展示轻量修订/轮次上下文条 → 全出血画布 → 精简底部管线结果条，
+ *   点击画布节点、底栏步骤胶囊或「节点总览」均在右侧统一结果抽屉中查看总览、成员明细与路径追溯；
  *   默认呈现纯净「当前修订」画布（不选轮次），「触发入口」与「轮次记录」收敛为顶栏下拉浮层，
  *   按需展开且随时可取消选中轮次回到当前修订预览。
  * - 编辑模式：单层顶栏切换为编辑态操作条（返回运行 / 撤销重做 / 自动排版 / 后端校验 / 保存为新修订），
@@ -37,7 +38,6 @@ import {
   ShieldCheck,
   ShieldOff,
   SlidersHorizontal,
-  Table2,
   Workflow as WorkflowIcon,
   X,
 } from "lucide-react";
@@ -94,7 +94,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Progress } from "@/components/ui/progress";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1680,12 +1680,10 @@ function RunSkeleton() {
         <Skeleton className="h-0.5 w-8" />
         <Skeleton className="h-16 w-40 rounded-lg" />
       </div>
-      <div className="border-t p-4">
-        <Skeleton className="mb-2.5 h-4 w-24" />
-        <div className="space-y-2">
-          <Skeleton className="h-9 w-full" />
-          <Skeleton className="h-9 w-full" />
-        </div>
+      <div className="flex h-11 flex-none items-center gap-3 border-t border-border-soft bg-card px-4">
+        <Skeleton className="h-6 w-24 rounded-md" />
+        <Skeleton className="h-6 w-20 rounded-md" />
+        <Skeleton className="h-6 w-20 rounded-md" />
       </div>
     </div>
   );
@@ -1972,17 +1970,17 @@ function ConditionEvalTree({
   if (node.kind === "group") {
     const combineText = node.combine === "all" ? "全部满足" : "任一满足";
     return (
-      <div className={cn("space-y-1", depth > 0 && "ml-3 border-l border-border-soft pl-2.5")}>
-        <div className="flex items-center gap-1.5 text-[11px]">
+      <div className={cn("flex flex-col gap-1.5", depth > 0 && "ml-3 border-l border-border-soft pl-3")}>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span className="font-medium text-muted-foreground">{combineText}</span>
           <Badge tone={statusTone} className="h-4 px-1.5 text-[10px]">
             {statusLabel}
           </Badge>
           {status === "not_computable" && evalNode?.problem?.message && (
-            <span className="text-[10px] text-warn-fg">{evalNode.problem.message}</span>
+            <span className="text-[10.5px] text-warn-fg">{evalNode.problem.message}</span>
           )}
         </div>
-        <div className="space-y-1">
+        <div className="flex flex-col gap-1">
           {node.items.map((child, idx) => (
             <ConditionEvalTree
               key={idx}
@@ -2003,7 +2001,7 @@ function ConditionEvalTree({
     return (
       <div
         className={cn(
-          "rounded-md border border-border-soft bg-card/80 px-2.5 py-1.5 text-[11px]",
+          "flex flex-col gap-1 rounded-md bg-inset/60 px-2.5 py-1.5 text-[11px]",
           depth > 0 && "ml-3",
         )}
       >
@@ -2013,11 +2011,11 @@ function ConditionEvalTree({
             {statusLabel}
           </Badge>
           {status === "not_computable" && evalNode?.problem?.message && (
-            <span className="text-[10px] text-warn-fg">{evalNode.problem.message}</span>
+            <span className="text-[10.5px] text-warn-fg">{evalNode.problem.message}</span>
           )}
         </div>
         {status !== "not_evaluated" && outNames.length > 0 && (
-          <div className="mt-1 space-y-0.5 pl-2 text-[10.5px]">
+          <div className="flex flex-col gap-0.5 border-l border-border-soft pl-2.5 text-[10.5px]">
             {outNames.map((out) => {
               const outStatus = evalNode?.outputs?.[out] ?? "not_evaluated";
               const meas =
@@ -2026,14 +2024,18 @@ function ConditionEvalTree({
                   : null;
               return (
                 <div key={out} className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                  <span className="font-mono">{out}</span>
+                  <span className="font-mono text-body">{out}</span>
                   <Badge tone={EVAL_STATUS_TONE[outStatus]} className="h-4 px-1 text-[9.5px]">
                     {EVAL_STATUS_LABEL[outStatus]}
                   </Badge>
                   {outStatus === "not_computable" && evalNode?.output_problems?.[out]?.message && (
                     <span className="text-warn-fg">{evalNode.output_problems[out].message}</span>
                   )}
-                  {meas && <span className="font-mono text-foreground">实测 {meas}</span>}
+                  {meas && (
+                    <span className="rounded bg-card px-1.5 py-0.5 font-mono text-foreground tabular-nums">
+                      实测 {meas}
+                    </span>
+                  )}
                 </div>
               );
             })}
@@ -2049,7 +2051,7 @@ function ConditionEvalTree({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center gap-1.5 rounded-md border border-border-soft bg-card/80 px-2.5 py-1.5 text-[11px]",
+        "flex flex-wrap items-center gap-1.5 rounded-md bg-inset/60 px-2.5 py-1.5 text-[11px]",
         depth > 0 && "ml-3",
       )}
     >
@@ -2058,7 +2060,7 @@ function ConditionEvalTree({
         {statusLabel}
       </Badge>
       {meas && (
-        <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-[10.5px] text-foreground tabular-nums">
+        <span className="rounded bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-foreground tabular-nums">
           实测 {meas}
         </span>
       )}
@@ -2078,6 +2080,8 @@ function MemberTracePanel({
   kindName,
   catalog,
   snaps,
+  expanded,
+  onToggleExpand,
   onClear,
   onJumpNode,
 }: {
@@ -2089,6 +2093,8 @@ function MemberTracePanel({
   kindName: (k: string) => string;
   catalog: NodeCatalog;
   snaps?: FormulaSnapshot[];
+  expanded: boolean;
+  onToggleExpand: () => void;
   onClear: () => void;
   onJumpNode: (resultId: string, portId?: string) => void;
 }) {
@@ -2099,6 +2105,7 @@ function MemberTracePanel({
     if (group) group.push(hop);
     else hopsByNode.set(hop.node_id, [hop]);
   }
+  const hopGroups = Array.from(hopsByNode.values());
   const hopLabel = (hop: MemberTraceHop) => {
     const node = nodeById.get(hop.node_id);
     const title = kindName(hop.node_kind);
@@ -2116,143 +2123,179 @@ function MemberTracePanel({
   return (
     <div
       data-testid="member-trace-panel"
-      className="flex flex-none flex-col gap-2.5 border-t border-border bg-inset/45 px-4 py-3"
+      className={cn(
+        "flex min-h-0 flex-col border-t border-border bg-inset/50",
+        expanded ? "flex-1" : "max-h-[46%] flex-none",
+      )}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border-soft bg-card/85 px-5 py-2.5">
+        <StatusDot tone="live" />
         <span className="text-xs font-semibold text-foreground">实际判断路径追溯</span>
         {trace && (
-          <span className="rounded border border-border-soft bg-card px-1.5 py-0.5 font-mono text-2xs text-foreground">
+          <span className="rounded-md border border-border-soft bg-inset px-2 py-0.5 font-mono text-2xs text-foreground">
             {trace.name ? `${trace.name} · ` : ""}
             {subjectCodeText(trace.subject)}
             {"unit_id" in trace.subject ? ` · ${unitLabel(trace.subject.unit_id, catalog)}` : ""}
           </span>
         )}
-        <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-2xs" onClick={onClear}>
-          <X className="size-3" />
-          清除高亮
-        </Button>
+        {trace && (
+          <span className="font-mono text-2xs text-faint tabular-nums">
+            {hopGroups.length} 节点
+          </span>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          <Tip content={expanded ? "还原分栏视图" : "展开追溯占满抽屉"}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={expanded ? "还原分栏视图" : "展开追溯面板"}
+              className="h-6 px-2 text-2xs"
+              onClick={onToggleExpand}
+            >
+              {expanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
+              {expanded ? "还原分栏" : "全览追溯"}
+            </Button>
+          </Tip>
+          <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={onClear}>
+            <X className="size-3" />
+            清除高亮
+          </Button>
+        </div>
       </div>
-      <ErrorBanner error={error} />
-      {loading && !trace && <Skeleton className="h-16 w-full" />}
-      {trace && (
-        <>
-          <div className="flex flex-wrap items-center gap-1 text-2xs">
-            <span className="text-faint">实际路径：</span>
-            {trace.hops.length === 0 ? (
-              <span className="text-muted-foreground">该成员在本轮未留下节点轨迹</span>
-            ) : (
-              trace.hops.map((hop, idx) => (
-                <span key={`${hop.node_id}:${hop.port_id ?? ""}:${idx}`} className="inline-flex items-center gap-1">
-                  {idx > 0 && (trace.hops[idx - 1]?.node_id === hop.node_id
-                    ? <span className="text-faint">、</span>
-                    : <ChevronRight aria-hidden className="size-3 text-faint" />)}
-                  <button
-                    type="button"
-                    onClick={() => onJumpNode(hop.result_id, hop.port_id ?? undefined)}
+
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-3">
+        <ErrorBanner error={error} />
+        {loading && !trace && (
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-7 w-2/3" />
+            <Skeleton className="h-20 w-full rounded-lg" />
+          </div>
+        )}
+        {trace && (
+          <>
+            <div className="flex flex-wrap items-center gap-1 text-2xs">
+              <span className="mr-0.5 text-faint">实际路径</span>
+              {trace.hops.length === 0 ? (
+                <span className="text-muted-foreground">该成员在本轮未留下节点轨迹</span>
+              ) : (
+                trace.hops.map((hop, idx) => (
+                  <span key={`${hop.node_id}:${hop.port_id ?? ""}:${idx}`} className="inline-flex items-center gap-1">
+                    {idx > 0 && (trace.hops[idx - 1]?.node_id === hop.node_id
+                      ? <span className="text-faint">、</span>
+                      : <ChevronRight aria-hidden className="size-3 text-faint" />)}
+                    <button
+                      type="button"
+                      onClick={() => onJumpNode(hop.result_id, hop.port_id ?? undefined)}
+                      className={cn(
+                        "rounded-md border px-2 py-0.5 font-medium transition-colors",
+                        hop.node_id === currentNodeId
+                          ? "border-info/45 bg-info/[.08] text-foreground"
+                          : "border-border-soft bg-card text-muted-foreground hover:border-border hover:text-foreground",
+                      )}
+                    >
+                      {hopLabel(hop)}
+                    </button>
+                  </span>
+                ))
+              )}
+            </div>
+            <div className="flex flex-col gap-2.5">
+              {hopGroups.map((group, stepIdx) => {
+                const hop = group[0]!;
+                const node = nodeById.get(hop.node_id);
+                const routeCfg = node?.config.kind === "route" ? node.config : undefined;
+                const reasonText = routeCfg && stopReasonText(hop, node);
+                const matchedPortText = group.map((item) => item.port_id)
+                  .filter((portId): portId is string => Boolean(portId))
+                  .map((portId) => outputPortLabel(node, portId)).join("、");
+                const problem = group.find((item) => item.problem)?.problem;
+                const isCurrent = hop.node_id === currentNodeId;
+                return (
+                  <div
+                    key={hop.node_id}
+                    data-trace-hop={hop.node_id}
                     className={cn(
-                      "rounded-md border px-1.5 py-0.5 font-medium transition-colors",
-                      hop.node_id === currentNodeId
-                        ? "border-primary/50 bg-primary/10 text-foreground"
-                        : "border-border-soft bg-card text-muted-foreground hover:text-foreground",
+                      "flex flex-col gap-2.5 rounded-lg border bg-card p-3 shadow-xs",
+                      isCurrent ? "border-info/40" : "border-border-soft",
                     )}
                   >
-                    {hopLabel(hop)}
-                  </button>
-                </span>
-              ))
-            )}
-          </div>
-          <div className="max-h-72 space-y-2 overflow-auto pr-1">
-            {Array.from(hopsByNode.values()).map((group) => {
-              const hop = group[0]!;
-              const node = nodeById.get(hop.node_id);
-              const routeCfg = node?.config.kind === "route" ? node.config : undefined;
-              const reasonText = routeCfg && stopReasonText(hop, node);
-              const matchedPortText = group.map((item) => item.port_id)
-                .filter((portId): portId is string => Boolean(portId))
-                .map((portId) => outputPortLabel(node, portId)).join("、");
-              const problem = group.find((item) => item.problem)?.problem;
-              return (
-                <div
-                  key={hop.node_id}
-                  data-trace-hop={hop.node_id}
-                  className={cn(
-                    "space-y-2 rounded-lg border bg-card p-2.5",
-                    hop.node_id === currentNodeId ? "border-primary/45" : "border-border-soft",
-                  )}
-                >
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-semibold text-foreground">{kindName(hop.node_kind)}</span>
-                    {matchedPortText && (
-                      <Badge
-                        tone={
-                          group.some((item) => item.port_id === ROUTE_INCOMPUTABLE_PORT_ID || item.member_kind === "skipped")
-                            ? "warn"
-                            : "ok"
-                        }
-                      >
-                        {hop.node_kind === "route" ? `命中出口：${matchedPortText}` : `出口：${matchedPortText}`}
-                      </Badge>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-mono text-2xs text-faint tabular-nums">
+                        {String(stepIdx + 1).padStart(2, "0")}
+                      </span>
+                      <KindIcon kind={hop.node_kind} className="size-5 rounded-sm" />
+                      <span className="font-semibold text-foreground">{kindName(hop.node_kind)}</span>
+                      {matchedPortText && (
+                        <Badge
+                          tone={
+                            group.some((item) => item.port_id === ROUTE_INCOMPUTABLE_PORT_ID || item.member_kind === "skipped")
+                              ? "warn"
+                              : "ok"
+                          }
+                        >
+                          {hop.node_kind === "route" ? `命中出口：${matchedPortText}` : `出口：${matchedPortText}`}
+                        </Badge>
+                      )}
+                      {hop.member_kind === "skipped" && (
+                        <Badge tone="warn">不可计算 / 拦截</Badge>
+                      )}
+                      {reasonText && (
+                        <span className="text-2xs text-muted-foreground">停止原因：{reasonText}</span>
+                      )}
+                    </div>
+                    {problem && (
+                      <Banner tone="warn" variant="inline" className="text-2xs">
+                        {problem.message}
+                      </Banner>
                     )}
-                    {hop.member_kind === "skipped" && (
-                      <Badge tone="warn">不可计算 / 拦截</Badge>
+                    {routeCfg && hop.evaluations.length > 0 && (
+                      <div className="flex flex-col gap-2 border-t border-border-soft pt-2">
+                        {routeCfg.rules.map((rule, rIdx) => {
+                          const ruleEval = hop.evaluations.find((ev) => ev.port_id === rule.port_id);
+                          const rStatus = ruleEval?.status ?? "not_evaluated";
+                          return (
+                            <div
+                              key={rule.port_id}
+                              data-testid={`trace-rule-${rule.port_id}`}
+                              className={cn(
+                                "flex flex-col gap-1.5",
+                                rStatus === "not_evaluated" && "opacity-70",
+                              )}
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5 text-2xs">
+                                <span className="inline-flex size-4 items-center justify-center rounded bg-inset font-mono text-[10px] font-semibold text-muted-foreground">
+                                  {rIdx + 1}
+                                </span>
+                                <span className="font-semibold text-foreground">{rule.name}</span>
+                                <Badge tone={EVAL_STATUS_TONE[rStatus]} className="h-4 px-1.5 text-[10px]">
+                                  {EVAL_STATUS_LABEL[rStatus]}
+                                </Badge>
+                              </div>
+                              <ConditionEvalTree
+                                node={rule.condition}
+                                evalNode={ruleEval?.condition}
+                                snaps={snaps}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
-                    {reasonText && (
-                      <span className="text-2xs text-muted-foreground">停止原因：{reasonText}</span>
+                    {!routeCfg && (hop.rank != null || hop.score != null || hop.shares != null || hop.source_strategy_hits != null) && (
+                      <div className="flex flex-wrap gap-3 font-mono text-2xs text-muted-foreground tabular-nums">
+                        {hop.rank != null && <span>名次 #{hop.rank}</span>}
+                        {hop.score != null && <span>评分 {num(hop.score)}</span>}
+                        {hop.source_strategy_hits != null && <span>命中 {hop.source_strategy_hits} 个策略</span>}
+                        {hop.shares != null && <span>股数 {shares(hop.shares)}</span>}
+                      </div>
                     )}
                   </div>
-                  {problem && (
-                    <Banner tone="warn" variant="inline" className="text-2xs">
-                      {problem.message}
-                    </Banner>
-                  )}
-                  {routeCfg && hop.evaluations.length > 0 && (
-                    <div className="space-y-1.5">
-                      {routeCfg.rules.map((rule, rIdx) => {
-                        const ruleEval = hop.evaluations.find((ev) => ev.port_id === rule.port_id);
-                        const rStatus = ruleEval?.status ?? "not_evaluated";
-                        return (
-                          <div
-                            key={rule.port_id}
-                            data-testid={`trace-rule-${rule.port_id}`}
-                            className={cn(
-                              "space-y-1.5 rounded-md border border-border-soft bg-inset/45 p-2",
-                              rStatus === "not_evaluated" && "opacity-75",
-                            )}
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5 text-2xs">
-                              <span className="inline-flex size-4 items-center justify-center rounded bg-muted font-mono text-[10px] font-semibold text-muted-foreground">
-                                {rIdx + 1}
-                              </span>
-                              <span className="font-semibold text-foreground">{rule.name}</span>
-                              <Badge tone={EVAL_STATUS_TONE[rStatus]} className="h-4 px-1.5 text-[10px]">
-                                {EVAL_STATUS_LABEL[rStatus]}
-                              </Badge>
-                            </div>
-                            <ConditionEvalTree
-                              node={rule.condition}
-                              evalNode={ruleEval?.condition}
-                              snaps={snaps}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {!routeCfg && (hop.rank != null || hop.score != null || hop.shares != null || hop.source_strategy_hits != null) && (
-                    <div className="flex flex-wrap gap-3 font-mono text-2xs text-muted-foreground tabular-nums">
-                      {hop.rank != null && <span>名次 #{hop.rank}</span>}
-                      {hop.score != null && <span>评分 {num(hop.score)}</span>}
-                      {hop.source_strategy_hits != null && <span>命中 {hop.source_strategy_hits} 个策略</span>}
-                      {hop.shares != null && <span>股数 {shares(hop.shares)}</span>}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -2641,7 +2684,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     }
     return { plansByNode, skipsByNode };
   }, [run.run_id, hasTrades, run.status], { topics: ["plans", "runs"] });
-  const [selected, setSelected] = useState<string>();
   // 严格按 run_id 过滤轮次结果，防止入口切换期间旧轮次数据串入新轮次。
   const byNode = new Map(
     (results.data?.items ?? []).filter((r) => r.run_id === run.run_id).map((r) => [r.node_id, r]),
@@ -2761,21 +2803,22 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       });
     }
   }
-  const current = list.find((r) => r.result_id === selected);
   const nodeOf = (nodeId: string) => nodes.find((x) => x.node_id === nodeId);
   const kindOf = (nodeId: string) => {
     const n = nodeOf(nodeId);
     return n ? kindName(n.config.kind) : "节点";
   };
   const [label, tone] = RUN_STATUS[run.status];
-  // 底部汇总表默认折叠，让画布占满主视野；点击画布节点或底栏步骤胶囊直接打开右侧宽屏抽屉。
-  const [consoleMode, setConsoleMode] = useState<"collapsed" | "compact" | "expanded">("collapsed");
-  const resultsOpen = consoleMode !== "collapsed";
-  const [drawerResultId, setDrawerResultId] = useState<string>();
-  const [drawerPortId, setDrawerPortId] = useState<string>();
-  const resultsRef = useRef<HTMLDivElement>(null);
-  const toggle = (rid: string) =>
-    setSelected(rid === selected ? undefined : rid);
+  // 统一右侧结果抽屉状态：支持「本轮节点总览」与「单节点成员明细」两种视图无缝切换，彻底去除重复的底部展开表。
+  const [drawerState, setDrawerState] = useState<
+    | { mode: "closed" }
+    | { mode: "overview"; filter: "all" | "attention" }
+    | { mode: "node"; resultId: string; portId?: string }
+  >({ mode: "closed" });
+  const [drawerWide, setDrawerWide] = useState(false);
+  const [traceExpanded, setTraceExpanded] = useState(false);
+  const drawerResultId = drawerState.mode === "node" ? drawerState.resultId : undefined;
+  const drawerPortId = drawerState.mode === "node" ? drawerState.portId : undefined;
   const branchRouteOutlet = (branch: RunBranch): { nodeId: string; portId: string; label: string } | undefined => {
     if (!branch.routePorts) return undefined;
     for (let i = branch.nodeIds.length - 1; i >= 0; i -= 1) {
@@ -2807,15 +2850,19 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     const cur = list.find((r) => r.result_id === drawerResultId);
     if (cur && nextBranch.nodeIds.includes(cur.node_id)) {
       const matchedPort = nextBranch.routePorts?.[cur.node_id];
-      if (matchedPort) setDrawerPortId(matchedPort);
+      if (matchedPort) {
+        setDrawerState({ mode: "node", resultId: cur.result_id, portId: matchedPort });
+      }
       return;
     }
     const nextResults = nextBranch.nodeIds.flatMap((id) => byNode.get(id) ?? []);
     const target = nextResults[nextResults.length - 1] ?? nextResults[0];
     if (target) {
-      setSelected(target.result_id);
-      setDrawerResultId(target.result_id);
-      setDrawerPortId(nextBranch.routePorts?.[target.node_id]);
+      setDrawerState({
+        mode: "node",
+        resultId: target.result_id,
+        portId: nextBranch.routePorts?.[target.node_id],
+      });
     }
   };
   const openDrawerFor = (rid: string, portId?: string) => {
@@ -2843,12 +2890,11 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       }
     }
     const resolvedPort = portId ?? (target ? nextBranch?.routePorts?.[target.node_id] : undefined);
-    setSelected(rid);
-    setDrawerResultId(rid);
-    setDrawerPortId(resolvedPort);
+    setDrawerState({ mode: "node", resultId: rid, portId: resolvedPort });
   };
   const handleDrawerPortChange = (nextPortId: string) => {
-    setDrawerPortId(nextPortId);
+    if (drawerState.mode !== "node") return;
+    setDrawerState({ mode: "node", resultId: drawerState.resultId, portId: nextPortId });
     if (!drawerResult || branches.length <= 1) return;
     if (activeBranch?.routePorts?.[drawerResult.node_id] === nextPortId) return;
     const matched = branches.find((b) => b.routePorts?.[drawerResult.node_id] === nextPortId);
@@ -2858,13 +2904,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   const drawerResult = drawerIndex >= 0 ? branchList[drawerIndex] : list.find((r) => r.result_id === drawerResultId);
   const activeBranchIndex = activeBranch ? branches.findIndex((b) => b.id === activeBranch.id) : -1;
   const activeBranchName = activeBranch && activeBranchIndex >= 0 ? branchLabel(activeBranch, activeBranchIndex) : undefined;
-  // 从画布或管线定位节点时，若底部汇总表已展开则同步滚动到可见区。
-  useEffect(() => {
-    if (!selected || !resultsOpen) return;
-    const row = Array.from(resultsRef.current?.querySelectorAll<HTMLElement>("[data-result]") ?? [])
-      .find((el) => el.dataset.result === selected);
-    row?.scrollIntoView?.({ block: "nearest" });
-  }, [selected, resultsOpen]);
   const ok = list.filter((r) => r.status === "succeeded" || r.status === "partial").length;
   const pct = list.length > 0 ? Math.round((ok / list.length) * 100) : 0;
 
@@ -2956,18 +2995,25 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     };
   };
 
-  const firstAttention = list.find((r) => describeResult(r).attention);
+  const attentionResults = list.filter((r) => describeResult(r).attention);
+  const drawerOpen = drawerState.mode !== "closed";
   const drawerMeta = drawerResult ? describeResult(drawerResult) : undefined;
+  const overviewFilter = drawerState.mode === "overview" ? drawerState.filter : "all";
+  const overviewList =
+    overviewFilter === "attention" && attentionResults.length > 0 ? attentionResults : list;
+  const runStatusLabel =
+    hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label;
+  const entryDisplayName = entry?.kind === "trigger" ? entry.name : run.entry_id;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ContextStrip>
         <h2 className="flex min-w-0 items-center gap-2 text-xs font-semibold whitespace-nowrap">
           <span className="truncate">
-            入口 {entry?.kind === "trigger" ? entry.name : run.entry_id} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
+            入口 {entryDisplayName} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
           </span>
           <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
-            {hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label}
+            {runStatusLabel}
           </Badge>
         </h2>
         {stale ? (
@@ -3018,21 +3064,18 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
           graph={graph}
           kindName={kindName}
           formulas={runFormulas}
-          selection={current ? { node: current.node_id, portId: drawerPortId } : undefined}
+          selection={drawerResult ? { node: drawerResult.node_id, portId: drawerPortId } : undefined}
           summary={(id) => nodeSummary(nodes.find((n) => n.node_id === id)!.config, catalog)}
           overlay={overlay}
           highlight={pathHighlight}
           onSelect={(s) => {
             const rid = s && "node" in s ? byNode.get(s.node)?.result_id : undefined;
             if (rid) openDrawerFor(rid, s && "node" in s ? s.portId : undefined);
-            else {
-              setSelected(undefined);
-              setDrawerPortId(undefined);
-            }
+            else setDrawerState({ mode: "closed" });
           }}
         />
         {tracedMember && (
-          <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-primary/40 bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
+          <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-info/40 bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
             <StatusDot tone="live" />
             <span className="font-medium text-foreground">
               实际路径高亮：{pathHighlight?.label ?? subjectCodeText(tracedMember.subject)}
@@ -3046,7 +3089,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-5 px-1.5 text-2xs"
+                className="h-5 px-1.5 text-2xs text-info-fg"
                 onClick={() => openDrawerFor(activeTrace.hops[0]!.result_id, activeTrace.hops[0]!.port_id ?? undefined)}
               >
                 查看依据
@@ -3056,7 +3099,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
               size="sm"
               variant="ghost"
               className="h-5 px-1.5 text-2xs"
-              onClick={() => setTracedMember(undefined)}
+              onClick={() => {
+                setTracedMember(undefined);
+                setTraceExpanded(false);
+              }}
             >
               <X className="size-3" />
               清除
@@ -3064,365 +3110,211 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
           </div>
         )}
       </section>
-      <div
-        className={cn(
-          "flex min-h-0 flex-none flex-col border-t border-border-soft bg-background",
-          resultsOpen && "bg-card shadow-panel-up",
-          consoleMode === "compact" && "max-h-[40%]",
-          consoleMode === "expanded" && "max-h-[65%]",
-        )}
-      >
-        {/* 常驻底栏管线漏斗横条：点步骤胶囊直接滑出右侧结果抽屉；异常定位与汇总表以紧凑图标呈现，避免挤压管线胶囊。 */}
-        <div className="flex h-10 flex-none items-center gap-2 px-3.5">
+
+      {/* 精简固定高度底栏：仅承担管线漏斗快览与右侧抽屉入口，不再展开底部表格挤压画布。 */}
+      <div className="flex h-11 flex-none items-center gap-2.5 border-t border-border-soft bg-card/95 px-4">
+        <Tip content="在右侧抽屉查看本轮全部节点状态、执行进度与阻挡项">
           <button
             type="button"
-            aria-expanded={resultsOpen}
-            onClick={() => setConsoleMode(resultsOpen ? "collapsed" : "compact")}
-            className="-ml-1 flex flex-none items-center gap-1 rounded-md px-1.5 py-1 text-xs font-semibold text-foreground transition-colors hover:bg-accent"
+            aria-label="节点总览"
+            aria-pressed={drawerState.mode === "overview"}
+            onClick={() => setDrawerState({ mode: "overview", filter: "all" })}
+            className={cn(
+              "inline-flex h-7 flex-none items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              drawerState.mode === "overview"
+                ? "border-foreground/45 bg-inset text-foreground shadow-control"
+                : "border-border-soft bg-inset/65 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
+            )}
           >
-            <ChevronRight aria-hidden className={cn("size-3.5 text-faint transition-transform", resultsOpen && "rotate-90")} />
-            节点结果
+            <Layers aria-hidden className="size-3.5 text-muted-foreground" />
+            <span>节点总览</span>
+            {list.length > 0 && (
+              <span className="flex items-center gap-1.5">
+                <Progress
+                  value={pct}
+                  aria-label="管线节点完成进度"
+                  className="h-1 w-8 bg-slot"
+                  indicatorClassName="bg-foreground/75"
+                />
+                <span className="font-mono text-2xs text-faint tabular-nums">{ok}/{list.length}</span>
+              </span>
+            )}
           </button>
-          {list.length > 0 && (
-            <div className="flex flex-none items-center gap-1.5">
-              <Progress
-                value={pct}
-                aria-label="管线节点完成进度"
-                className="h-1 w-10 bg-slot"
-                indicatorClassName="bg-foreground/70"
-              />
-              <span className="font-mono text-2xs text-faint tabular-nums">{ok}/{list.length}</span>
-            </div>
-          )}
-          {branches.length > 1 && activeBranch && (
-            <div className="flex flex-none items-center">
-              <BranchSelect
-                ariaLabel="切换管线分支"
-                value={activeBranch.id}
-                branches={branches}
-                labelOf={branchLabel}
-                onValueChange={selectBranch}
-              />
-            </div>
-          )}
-          {branchList.length > 0 && (
-            <nav
-              aria-label="管线节点结果"
-              onWheel={(e) => {
-                if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
-                  e.currentTarget.scrollLeft += e.deltaY;
-                }
-              }}
-              className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pl-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
-              {branchList.map((r, idx) => {
-                const meta = describeResult(r);
-                const step = describeSwimlaneStep(r, meta);
-                const active = r.result_id === drawerResultId || r.result_id === selected;
-                return (
-                  <div key={r.result_id} className="flex flex-none items-center gap-0.5">
-                    {idx > 0 && <ChevronRight aria-hidden className="size-2.5 text-faint/55" />}
-                    <Tip
-                      content={
-                        <div className="space-y-0.5">
-                          <div className="font-semibold">
-                            {kindOf(r.node_id)}
-                            {step.portLabel ? ` · ${step.portLabel}` : meta.summary ? ` · ${meta.summary}` : ""}
-                          </div>
-                          <div className="text-muted-foreground">
-                            {meta.badgeLabel}
-                            {step.portResult && step.portKnown
-                              ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
-                              : meta.known && meta.kind
-                                ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined)}`
-                                : ""}
-                            {" · "}截止 {beijingTime(r.deadline)}
-                          </div>
-                          {meta.outcome && <div className="text-warn-fg">{meta.outcome}</div>}
-                          <div className="text-2xs text-faint">点击在右侧抽屉查看详情</div>
-                        </div>
-                      }
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
-                        className={cn(
-                          "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs whitespace-nowrap transition-colors",
-                          active
-                            ? "border-foreground/45 bg-card font-medium text-foreground shadow-control"
-                            : meta.attention
-                              ? "border-warn/30 bg-warn/[.06] text-foreground hover:border-warn/50"
-                              : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
-                        )}
-                      >
-                        <StatusDot tone={step.dotTone} />
-                        {step.isRouteOutlet ? (
-                          <>
-                            <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
-                            <span className="max-w-[136px] truncate">{step.portLabel}</span>
-                          </>
-                        ) : (
-                          <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id))}</span>
-                        )}
-                        <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
-                          {step.countText}
-                        </span>
-                      </button>
-                    </Tip>
-                  </div>
-                );
-              })}
-            </nav>
-          )}
-          <div className="ml-auto flex flex-none items-center gap-1">
-            {firstAttention && !resultsOpen && (
-              <Tip content="查看异常或未提交节点">
-                <button
-                  type="button"
-                  aria-label="查看异常 / 未提交"
-                  onClick={() => openDrawerFor(firstAttention.result_id)}
-                  className="grid size-7 place-items-center rounded-md border border-warn/35 bg-warn/10 text-warn-fg transition-colors hover:bg-warn/15"
-                >
-                  <AlertTriangle className="size-3.5" />
-                </button>
-              </Tip>
-            )}
-            <Tip content={resultsOpen ? "收起汇总表" : "展开全部节点汇总表"}>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="汇总表"
-                aria-pressed={resultsOpen}
-                onClick={() => setConsoleMode(resultsOpen ? "collapsed" : "compact")}
-                className={cn(resultsOpen && "bg-accent text-foreground")}
-              >
-                <Table2 />
-              </Button>
-            </Tip>
-            {resultsOpen && (
-              <Tip content={consoleMode === "expanded" ? "恢复紧凑高度" : "展开汇总表高度"}>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={consoleMode === "expanded" ? "恢复结果面板高度" : "展开结果面板"}
-                  onClick={() => setConsoleMode(consoleMode === "expanded" ? "compact" : "expanded")}
-                >
-                  {consoleMode === "expanded" ? <Minimize2 /> : <Maximize2 />}
-                </Button>
-              </Tip>
-            )}
+        </Tip>
+
+        {(branches.length > 1 || branchList.length > 0) && (
+          <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
+        )}
+
+        {branches.length > 1 && activeBranch && (
+          <div className="flex flex-none items-center">
+            <BranchSelect
+              ariaLabel="切换管线分支"
+              value={activeBranch.id}
+              branches={branches}
+              labelOf={branchLabel}
+              onValueChange={selectBranch}
+            />
           </div>
-        </div>
-        {resultsOpen && <div ref={resultsRef} className="min-h-0 overflow-auto border-t border-border-soft">
-      <table aria-label="本轮节点结果" className="w-full table-fixed text-xs">
-        <thead>
-          <tr className="text-left text-2xs text-faint [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:h-8 [&>th]:border-b [&>th]:bg-inset/95 [&>th]:px-4 [&>th]:font-medium [&>th]:backdrop-blur-xs">
-            <th className="w-[33%]">节点与条件</th>
-            <th className="w-48">计算状态</th>
-            <th className="w-48 text-right">输出成员</th>
-            <th>{hasTrades ? "执行进度 / 原因" : "原因"}</th>
-            <th className="w-12" />
-          </tr>
-        </thead>
-        <tbody>
-          {list.map((r, stepIdx) => {
-            const on = r.result_id === selected;
-            const meta = describeResult(r);
-            return [
-              <tr
-                key={r.result_id}
-                data-result={r.result_id}
-                tabIndex={0}
-                aria-current={on ? "true" : undefined}
-                data-selected={on ? "true" : undefined}
-                onClick={() => toggle(r.result_id)}
-                onKeyDown={(e) =>
-                  (e.key === "Enter" || e.key === " ") &&
-                  (e.preventDefault(), toggle(r.result_id))
-                }
-                className={cn(
-                  "group cursor-pointer border-b border-border-soft transition-colors hover:bg-overlay/[.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-11 [&>td]:px-4",
-                  on && "bg-muted/85",
-                )}
-              >
-                <td>
-                  <Tip content={meta.summary ? `${kindOf(r.node_id)} · ${meta.summary}` : r.node_id}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      <ChevronRight
-                        aria-hidden
-                        className={cn(
-                          "size-3 flex-none text-faint transition-transform",
-                          on && "rotate-90 text-foreground",
-                        )}
-                      />
-                      <span className="w-4 flex-none font-mono text-2xs text-faint tabular-nums">
-                        {String(stepIdx + 1).padStart(2, "0")}
-                      </span>
-                      {meta.kind && <KindIcon kind={meta.kind} className="size-6" />}
-                      <span className="flex-none font-semibold text-foreground">{kindOf(r.node_id)}</span>
-                      {meta.summary && (
-                        <span className="truncate rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground">
-                          {meta.summary}
-                        </span>
-                      )}
-                    </span>
-                  </Tip>
-                </td>
-                <td>
-                  <span className="flex items-center gap-2">
-                    <Badge tone={meta.badgeTone} dot={meta.badgeTone === "live" || meta.badgeTone === "ok"}>
-                      {meta.badgeLabel}
-                    </Badge>
-                    <span className="whitespace-nowrap font-mono text-2xs text-faint tabular-nums">截止 {beijingTime(r.deadline)}</span>
-                  </span>
-                </td>
-                <td className="text-right font-mono tabular-nums">
-                  <span className="inline-flex flex-wrap items-center justify-end gap-1">
-                    {meta.known ? (
-                      <>
-                        <span className="rounded-md bg-overlay/[.055] px-1.5 py-0.5 text-2xs font-semibold text-foreground">
-                          {meta.kind
-                            ? resultCountText(meta.kind, {
-                                total: r.total,
-                                skipped_total: 0,
-                              })
-                            : r.total}
-                        </span>
-                        {r.ports.length > 1 && (
-                          <span className="inline-flex flex-wrap items-center justify-end gap-1">
-                            {r.ports.map((p) => {
-                              const connected = graph.edges.some(
-                                (e) => e.kind === "data" && e.source_node_id === r.node_id && e.source_port_id === p.port_id,
-                              );
-                              const portKnown = p.status === "succeeded" || p.status === "partial";
-                              return (
-                                <span
-                                  key={p.port_id}
-                                  className={cn(
-                                    "rounded-md border border-border-soft bg-inset px-1.5 py-0.5 text-2xs",
-                                    portKnown && p.total === 0 ? "text-faint opacity-70" : "text-muted-foreground",
-                                  )}
-                                >
-                                  {outputPortLabel(meta.node, p.port_id)}
-                                  {!connected ? "（未连接）" : ""} {portKnown ? p.total : "—"}
-                                </span>
-                              );
-                            })}
-                          </span>
-                        )}
-                        {!!r.skipped_total && (
-                          <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
-                            {meta.independent ? "不可计算" : "跳过"} {r.skipped_total}
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-faint">—</span>
-                        {!!r.skipped_total && (
-                          <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
-                            跳过 {r.skipped_total}
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </span>
-                </td>
-                <td className="py-1.5 text-2xs">
-                  <Tip content={meta.outcome}>
-                    <span
-                      className={cn(
-                        "block truncate",
-                        meta.outcomeTone === "fail" && "font-medium text-fail-fg",
-                        meta.outcomeTone === "warn" && "text-warn-fg",
-                        meta.outcomeTone === "ok" && "inline-flex max-w-full items-center gap-1.5 font-medium text-body",
-                        meta.outcomeTone === "info" && "font-medium text-info-fg",
-                        meta.outcomeTone === "mute" && "text-muted-foreground",
-                      )}
-                    >
-                      {meta.outcomeTone === "ok" && <StatusDot tone="ok" className="flex-none" />}
-                      <span className={cn(meta.outcomeTone === "ok" && "truncate")}>{meta.outcome ?? "—"}</span>
-                    </span>
-                  </Tip>
-                  {meta.skips.map((skip) => {
-                    const id = skip.blocking_plan_id ?? skip.blocking_order_id;
-                    const label = `${skip.code} · 跳过 · ${skip.reason}`;
-                    return id ? (
-                      <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
-                        <a
-                          href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
-                          className="mt-1 inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-1.5 py-0.5 text-2xs font-medium text-info-fg transition-colors hover:bg-info/15"
-                          onClick={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => e.stopPropagation()}
-                        >
-                          <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
-                          <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-                        </a>
-                      </Tip>
-                    ) : (
-                      <span key={skip.intent_id} className="mt-0.5 block text-warn-fg">{label}</span>
-                    );
-                  })}
-                </td>
-                <td className="!px-2 text-right">
-                  <Tip content="在右侧抽屉中宽屏查看成员">
+        )}
+
+        {branchList.length > 0 ? (
+          <nav
+            aria-label="管线节点结果"
+            onWheel={(e) => {
+              if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
+                e.currentTarget.scrollLeft += e.deltaY;
+              }
+            }}
+            className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {branchList.map((r, idx) => {
+              const meta = describeResult(r);
+              const step = describeSwimlaneStep(r, meta);
+              const active = r.result_id === drawerResultId;
+              return (
+                <div key={r.result_id} className="flex flex-none items-center gap-0.5">
+                  {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/55" />}
+                  <Tip
+                    content={
+                      <div className="flex flex-col gap-0.5">
+                        <div className="font-semibold">
+                          {kindOf(r.node_id)}
+                          {step.portLabel ? ` · ${step.portLabel}` : meta.summary ? ` · ${meta.summary}` : ""}
+                        </div>
+                        <div className="text-muted-foreground">
+                          {meta.badgeLabel}
+                          {step.portResult && step.portKnown
+                            ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
+                            : meta.known && meta.kind
+                              ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined)}`
+                              : ""}
+                          {" · "}截止 {beijingTime(r.deadline)}
+                        </div>
+                        {meta.outcome && <div className="text-warn-fg">{meta.outcome}</div>}
+                        <div className="text-2xs text-faint">点击在右侧抽屉查看详情</div>
+                      </div>
+                    }
+                  >
                     <button
                       type="button"
-                      aria-label={`在抽屉中查看${kindOf(r.node_id)}成员`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openDrawerFor(r.result_id);
-                      }}
-                      className="grid size-7 place-items-center rounded-md text-faint opacity-60 transition-[color,background-color,opacity] hover:bg-overlay/[.06] hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                      onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
+                      className={cn(
+                        "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-2xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                        active
+                          ? "border-foreground/45 bg-inset font-medium text-foreground shadow-control"
+                          : meta.attention
+                            ? "border-warn/35 bg-warn/[.07] text-foreground hover:border-warn/55"
+                            : "border-border-soft bg-card text-muted-foreground hover:border-input hover:bg-inset/50 hover:text-foreground",
+                      )}
                     >
-                      <PanelRightOpen className="size-3.5" />
+                      <StatusDot tone={step.dotTone} />
+                      {step.isRouteOutlet ? (
+                        <>
+                          <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
+                          <span className="max-w-[136px] truncate">{step.portLabel}</span>
+                        </>
+                      ) : (
+                        <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id))}</span>
+                      )}
+                      <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
+                        {step.countText}
+                      </span>
                     </button>
                   </Tip>
-                </td>
-              </tr>,
-              on && (
-                <tr key={`${r.result_id}:members`} className="border-b border-border-soft bg-inset/55">
-                  <td colSpan={5} className="p-3">
-                    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
-                      <Members
-                        result={r}
-                        title={kindOf(r.node_id)}
-                        node={meta.node}
-                        nodes={nodes}
-                        edges={graph.edges}
-                        kindName={kindName}
-                        catalog={catalog}
-                        onOpenDrawer={() => openDrawerFor(r.result_id)}
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ),
-            ];
-          })}
-        </tbody>
-      </table>
-      {results.loading && !results.data ? (
-        <div className="space-y-2 px-4 py-3">
-          <Skeleton className="h-9 w-full" />
-          <Skeleton className="h-9 w-full" />
-        </div>
-      ) : (
-        <PollStatus poll={results} compact empty="该轮次尚无节点结果" count={list.length} />
-      )}
-        </div>}
+                </div>
+              );
+            })}
+          </nav>
+        ) : results.loading && !results.data ? (
+          <div className="flex flex-1 items-center gap-2">
+            <Skeleton className="h-6 w-20 rounded-md" />
+            <Skeleton className="h-6 w-24 rounded-md" />
+            <Skeleton className="h-6 w-20 rounded-md" />
+          </div>
+        ) : results.error ? (
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-2xs text-warn-fg">
+            <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">{results.error.problem.message}</span>
+            <Button size="sm" variant="ghost" className="h-6 shrink-0 px-2 text-2xs" onClick={results.refresh}>
+              <RotateCcw className="size-3" />
+              重试
+            </Button>
+          </div>
+        ) : (
+          <span className="flex-1 text-2xs text-faint">该轮次尚无节点结果</span>
+        )}
+
+        {attentionResults.length > 0 && (
+          <div className="ml-auto flex flex-none items-center">
+            <Tip
+              content={
+                attentionResults.length === 1
+                  ? "直接定位到异常或未提交节点"
+                  : `查看全部 ${attentionResults.length} 个需关注节点`
+              }
+            >
+              <button
+                type="button"
+                aria-label="查看异常 / 未提交"
+                onClick={() => {
+                  if (attentionResults.length === 1) {
+                    openDrawerFor(attentionResults[0]!.result_id);
+                  } else {
+                    setDrawerState({ mode: "overview", filter: "attention" });
+                  }
+                }}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[.08] px-2.5 text-2xs font-medium text-warn-fg transition-colors hover:bg-warn/[.15] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <AlertTriangle aria-hidden className="size-3.5" />
+                <span>需关注</span>
+                <span className="font-mono font-semibold tabular-nums">{attentionResults.length}</span>
+              </button>
+            </Tip>
+          </div>
+        )}
       </div>
 
-      {/* 主信息载体：右侧宽屏节点结果抽屉，内置管线步骤切换条、执行进度与阻挡链接、核心统计卡与成员明细表。 */}
-      <Sheet open={!!drawerResult} onOpenChange={(open) => !open && setDrawerResultId(undefined)}>
-        <SheetContent className="w-[min(880px,92vw)]">
-          {drawerResult && drawerMeta && (
-            <>
-              <SheetHeader className="bg-inset/45 pb-3.5">
+      {/* 统一右侧结果抽屉：集成「本轮节点总览」与「单节点成员明细 + 路径追溯」，支持标准 / 加宽宽度切换。 */}
+      <Sheet open={drawerOpen} onOpenChange={(open) => !open && setDrawerState({ mode: "closed" })}>
+        <SheetContent
+          className={cn(
+            "transition-[width] duration-200",
+            drawerWide ? "w-[min(1260px,96vw)]" : "w-[min(920px,92vw)]",
+          )}
+        >
+          {/* 顶部统一导航铬条：整合返回总览、分支/步骤切换、宽度切换与关闭按钮，省出更多纵向表格视野。 */}
+          <div className="flex h-11 flex-none items-center gap-2 border-b border-border-soft bg-inset/60 px-4">
+            {drawerState.mode === "overview" ? (
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Layers aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+                <span className="truncate text-xs font-semibold text-foreground">本轮节点总览</span>
+                {list.length > 0 && (
+                  <span className="rounded-md bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground tabular-nums">
+                    {ok}/{list.length}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="返回节点总览"
+                  className="-ml-1.5 h-7 flex-none px-2 text-2xs text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    setTraceExpanded(false);
+                    setDrawerState({ mode: "overview", filter: "all" });
+                  }}
+                >
+                  <ArrowLeft className="size-3.5" />
+                  总览
+                </Button>
                 {(branchList.length > 1 || branches.length > 1) && (
-                  <div className="mb-3 flex items-center gap-1.5 border-b border-border-soft pb-2.5">
+                  <>
+                    <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
                     {branches.length > 1 && activeBranch && (
-                      <div className="flex flex-none items-center pr-1">
+                      <div className="flex flex-none items-center">
                         <BranchSelect
                           ariaLabel="切换抽屉分支"
                           value={activeBranch.id}
@@ -3432,9 +3324,17 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         />
                       </div>
                     )}
-                    <nav aria-label="抽屉步骤切换" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <nav
+                      aria-label="抽屉步骤切换"
+                      onWheel={(e) => {
+                        if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
+                          e.currentTarget.scrollLeft += e.deltaY;
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    >
                       {branchList.map((r, idx) => {
-                        const active = r.result_id === drawerResult.result_id;
+                        const active = r.result_id === drawerResultId;
                         const itemMeta = describeResult(r);
                         const step = describeSwimlaneStep(r, itemMeta);
                         return (
@@ -3442,7 +3342,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                             {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
                             <Tip
                               content={
-                                <div className="space-y-0.5">
+                                <div className="flex flex-col gap-0.5">
                                   <div className="font-semibold">
                                     {kindOf(r.node_id)}
                                     {step.portLabel ? ` · ${step.portLabel}` : itemMeta.summary ? ` · ${itemMeta.summary}` : ""}
@@ -3464,10 +3364,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                 aria-current={active ? "step" : undefined}
                                 onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
                                 className={cn(
-                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs whitespace-nowrap transition-colors",
+                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                                   active
                                     ? "border-foreground/45 bg-card font-medium text-foreground shadow-control"
-                                    : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
+                                    : "border-border-soft bg-card/75 text-muted-foreground hover:border-input hover:bg-card hover:text-foreground",
                                 )}
                               >
                                 <StatusDot tone={step.dotTone} />
@@ -3488,12 +3388,12 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         );
                       })}
                     </nav>
-                    <div className="flex flex-none items-center gap-1 pl-1">
+                    <div className="flex flex-none items-center gap-0.5">
                       <Tip content="上一节点">
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-6.5 w-6.5 bg-card p-0"
+                          className="size-6.5 p-0"
                           aria-label="上一节点"
                           disabled={drawerIndex <= 0}
                           onClick={() => {
@@ -3509,7 +3409,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-6.5 w-6.5 bg-card p-0"
+                          className="size-6.5 p-0"
                           aria-label="下一节点"
                           disabled={drawerIndex < 0 || drawerIndex >= branchList.length - 1}
                           onClick={() => {
@@ -3522,95 +3422,345 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         </Button>
                       </Tip>
                     </div>
+                  </>
+                )}
+                {!(branchList.length > 1 || branches.length > 1) && <div className="flex-1" />}
+              </>
+            )}
+
+            <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
+            <Tip content={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉以容纳更多因子列"}>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉"}
+                aria-pressed={drawerWide}
+                className="size-7 text-muted-foreground hover:text-foreground"
+                onClick={() => setDrawerWide((w) => !w)}
+              >
+                {drawerWide ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              </Button>
+            </Tip>
+            <SheetClose
+              aria-label="关闭抽屉"
+              className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <X className="size-4" />
+            </SheetClose>
+          </div>
+
+          {drawerState.mode === "overview" ? (
+            <>
+              <SheetHeader showClose={false} className="bg-card px-5 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SheetTitle>本轮节点总览</SheetTitle>
+                      <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
+                        {runStatusLabel}
+                      </Badge>
+                    </div>
+                    <SheetDescription className="mt-1 font-mono tabular-nums">
+                      入口 {entryDisplayName} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(run.deadline)} · 已完成 {ok}/{list.length}
+                    </SheetDescription>
+                  </div>
+                  {attentionResults.length > 0 && (
+                    <Tabs
+                      value={overviewFilter}
+                      onValueChange={(next) =>
+                        setDrawerState({ mode: "overview", filter: next as "all" | "attention" })
+                      }
+                    >
+                      <TabsList aria-label="总览筛选">
+                        <TabsTrigger value="all" className="h-6 py-0">
+                          全部 {list.length}
+                        </TabsTrigger>
+                        <TabsTrigger value="attention" className="h-6 py-0">
+                          需关注 {attentionResults.length}
+                        </TabsTrigger>
+                      </TabsList>
+                    </Tabs>
+                  )}
+                </div>
+              </SheetHeader>
+              <SheetBody className="flex flex-col bg-background">
+                {results.loading && !results.data ? (
+                  <div className="flex flex-col gap-2.5 p-5">
+                    <Skeleton className="h-16 w-full rounded-lg" />
+                    <Skeleton className="h-16 w-full rounded-lg" />
+                    <Skeleton className="h-16 w-full rounded-lg" />
+                  </div>
+                ) : overviewList.length > 0 ? (
+                  <ul aria-label="本轮节点总览" className="divide-y divide-border-soft bg-card">
+                    {overviewList.map((r) => {
+                      const stepIdx = list.findIndex((item) => item.result_id === r.result_id);
+                      const meta = describeResult(r);
+                      return (
+                        <li
+                          key={r.result_id}
+                          data-overview-result={r.result_id}
+                          className={cn(
+                            "group flex flex-col gap-2 px-5 py-3.5 transition-colors hover:bg-inset/50",
+                            meta.attention && "bg-warn/[.025]",
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openDrawerFor(r.result_id)}
+                              className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md"
+                            >
+                              <span className="w-5 flex-none font-mono text-2xs text-faint tabular-nums">
+                                {String(stepIdx + 1).padStart(2, "0")}
+                              </span>
+                              {meta.kind && <KindIcon kind={meta.kind} className="size-6 flex-none" />}
+                              <span className="flex-none text-xs font-semibold text-foreground group-hover:text-foreground">
+                                {kindOf(r.node_id)}
+                              </span>
+                              {meta.summary && (
+                                <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground">
+                                  {meta.summary}
+                                </span>
+                              )}
+                            </button>
+
+                            <div className="flex flex-none items-center gap-2">
+                              <Badge tone={meta.badgeTone} dot={meta.badgeTone === "live" || meta.badgeTone === "ok"}>
+                                {meta.badgeLabel}
+                              </Badge>
+                              <span className="font-mono text-2xs whitespace-nowrap text-faint tabular-nums">
+                                截止 {beijingTime(r.deadline)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-none items-center gap-1.5 font-mono tabular-nums">
+                              {meta.known ? (
+                                <>
+                                  <span className="rounded-md bg-inset px-2 py-0.5 text-2xs font-semibold text-foreground">
+                                    {meta.kind
+                                      ? resultCountText(meta.kind, {
+                                          total: r.total,
+                                          skipped_total: 0,
+                                        })
+                                      : r.total}
+                                  </span>
+                                  {!!r.skipped_total && (
+                                    <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
+                                      {meta.independent ? "不可计算" : "跳过"} {r.skipped_total}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <span className="text-2xs text-faint">—</span>
+                                  {!!r.skipped_total && (
+                                    <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
+                                      跳过 {r.skipped_total}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`查看${kindOf(r.node_id)}成员`}
+                                className="h-6.5 px-2 text-2xs text-muted-foreground hover:text-foreground"
+                                onClick={() => openDrawerFor(r.result_id)}
+                              >
+                                明细
+                                <ChevronRight className="size-3" />
+                              </Button>
+                            </div>
+                          </div>
+
+                          {r.ports.length > 1 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pl-7.5">
+                              {r.ports.map((p) => {
+                                const connected = graph.edges.some(
+                                  (e) => e.kind === "data" && e.source_node_id === r.node_id && e.source_port_id === p.port_id,
+                                );
+                                const portKnown = p.status === "succeeded" || p.status === "partial";
+                                const ratio = formatPortRatio(
+                                  calcPortRatioPercent(p.total, r.input_total, portKnown),
+                                );
+                                const isIncompWarn =
+                                  p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0;
+                                return (
+                                  <button
+                                    key={p.port_id}
+                                    type="button"
+                                    onClick={() => openDrawerFor(r.result_id, p.port_id)}
+                                    className={cn(
+                                      "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors hover:border-border hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                                      isIncompWarn
+                                        ? "border-warn/35 bg-warn/[.08] text-warn-fg"
+                                        : portKnown && p.total === 0
+                                          ? "border-border-soft bg-inset/50 text-faint opacity-75"
+                                          : "border-border-soft bg-inset/70 text-body",
+                                    )}
+                                  >
+                                    <span>
+                                      {outputPortLabel(meta.node, p.port_id)}
+                                      {!connected ? "（未连接）" : ""}
+                                    </span>
+                                    <span className="font-mono font-semibold tabular-nums">
+                                      {portKnown ? p.total : "—"}
+                                    </span>
+                                    {portKnown && r.input_total > 0 && ratio !== "—" && (
+                                      <span className="font-mono text-[10px] text-faint tabular-nums">{ratio}</span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {(meta.outcome || meta.skips.length > 0) && (
+                            <div className="flex flex-col gap-1.5 pl-7.5 text-2xs">
+                              {meta.outcome && (
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-1.5 leading-relaxed",
+                                    meta.outcomeTone === "fail" && "font-medium text-fail-fg",
+                                    meta.outcomeTone === "warn" && "text-warn-fg",
+                                    meta.outcomeTone === "ok" && "font-medium text-body",
+                                    meta.outcomeTone === "info" && "font-medium text-info-fg",
+                                    meta.outcomeTone === "mute" && "text-muted-foreground",
+                                  )}
+                                >
+                                  {meta.outcomeTone === "ok" && <StatusDot tone="ok" className="flex-none" />}
+                                  <span>{meta.outcome}</span>
+                                </span>
+                              )}
+                              {meta.skips.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {meta.skips.map((skip) => {
+                                    const id = skip.blocking_plan_id ?? skip.blocking_order_id;
+                                    const label = `${skip.code} · 跳过 · ${skip.reason}`;
+                                    return id ? (
+                                      <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
+                                        <a
+                                          href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                                          className="inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-2 py-0.5 text-2xs font-medium text-info-fg transition-colors hover:bg-info/15"
+                                        >
+                                          <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
+                                          <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+                                        </a>
+                                      </Tip>
+                                    ) : (
+                                      <span
+                                        key={skip.intent_id}
+                                        className="inline-flex items-center rounded-md border border-warn/25 bg-warn/8 px-2 py-0.5 text-2xs text-warn-fg"
+                                      >
+                                        {label}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <div className="p-6">
+                    <PollStatus poll={results} compact empty="该轮次尚无节点结果" count={overviewList.length} />
                   </div>
                 )}
-
-                <div className="flex items-center gap-2">
-                  {drawerMeta.kind && (
-                    <KindIcon kind={drawerMeta.kind} className="size-7 rounded-lg" />
-                  )}
-                  <SheetTitle>{kindOf(drawerResult.node_id)} · 成员明细</SheetTitle>
-                  <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.badgeTone === "live" || drawerMeta.badgeTone === "ok"}>
-                    {drawerMeta.badgeLabel}
-                  </Badge>
-                </div>
-                <SheetDescription>
-                  {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
-                  步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
-                  {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
-                </SheetDescription>
-
-                <div className="mt-3 flex flex-wrap items-center gap-y-2 rounded-lg border border-border-soft bg-card px-3.5 py-2">
-                  {drawerMeta.known && (
-                    <div className="pr-5">
-                      <span className="block text-2xs text-faint">输入成员</span>
-                      <b className="font-mono text-sm font-semibold text-foreground tabular-nums">
-                        {drawerResult.input_total}
-                      </b>
+              </SheetBody>
+            </>
+          ) : drawerResult && drawerMeta ? (
+            <>
+              <SheetHeader showClose={false} className="bg-card px-5 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {drawerMeta.kind && (
+                      <KindIcon kind={drawerMeta.kind} className="size-8 flex-none rounded-lg" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <SheetTitle>{kindOf(drawerResult.node_id)} · 成员明细</SheetTitle>
+                        <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.badgeTone === "live" || drawerMeta.badgeTone === "ok"}>
+                          {drawerMeta.badgeLabel}
+                        </Badge>
+                      </div>
+                      <SheetDescription className="mt-0.5 truncate">
+                        {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
+                        步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
+                        {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
+                      </SheetDescription>
                     </div>
-                  )}
-                  {(() => {
-                    const scopedPortId =
-                      branches.length > 1 ? activeBranch?.routePorts?.[drawerResult.node_id] : undefined;
-                    const scopedActive = Boolean(scopedPortId && (!drawerPortId || drawerPortId === scopedPortId));
-                    const scopedPort = scopedActive
-                      ? drawerResult.ports.find((p) => p.port_id === scopedPortId)
-                      : undefined;
-                    const scopedKnown = scopedPort
-                      ? scopedPort.status === "succeeded" || scopedPort.status === "partial"
-                      : false;
-                    const scopedRatio =
-                      scopedPort && scopedKnown
-                        ? formatPortRatio(calcPortRatioPercent(scopedPort.total, drawerResult.input_total, scopedKnown))
-                        : undefined;
-                    return (
-                      <div className={cn("pr-5", drawerMeta.known && "border-l border-border-soft pl-5")}>
-                        <span className="block text-2xs text-faint">
-                          {scopedPort ? "本出口输出" : "输出成员"}
-                        </span>
-                        <b className="font-sans text-sm font-semibold text-foreground tabular-nums">
-                          {scopedPort
-                            ? scopedKnown
-                              ? `${scopedPort.total}${scopedRatio && scopedRatio !== "—" ? `（${scopedRatio}）` : ""}`
-                              : "—"
-                            : drawerMeta.known
-                              ? drawerMeta.kind
-                                ? resultCountText(drawerMeta.kind, {
-                                    total: drawerResult.total,
-                                    skipped_total: 0,
-                                  })
-                                : drawerResult.total
-                              : "—"}
+                  </div>
+
+                  {/* 紧凑内联指标带：去掉重复截止时刻与多层套盒，释放纵向空间给成员明细。 */}
+                  <div className="flex flex-none flex-wrap items-center rounded-lg bg-inset/70 px-3 py-1.5">
+                    {drawerMeta.known && (
+                      <div className="pr-3.5">
+                        <span className="block text-[10.5px] text-faint">输入成员</span>
+                        <b className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                          {drawerResult.input_total}
                         </b>
                       </div>
-                    );
-                  })()}
-                  {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
-                    <div className="border-l border-border-soft px-5">
-                      <span className="block text-2xs text-faint">不可计算</span>
-                      <b className={cn("font-mono text-sm font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
-                        {drawerResult.skipped_total ?? 0}
-                      </b>
-                    </div>
-                  )}
-                  {drawerMeta.trade && (
-                    <div className="border-l border-border-soft px-5">
-                      <span className="block text-2xs text-faint">执行跳过</span>
-                      <b className={cn("font-mono text-sm font-semibold tabular-nums", drawerMeta.skips.length > 0 ? "text-warn-fg" : "text-muted-foreground")}>
-                        {drawerMeta.skips.length}
-                      </b>
-                    </div>
-                  )}
-                  <div className="ml-auto text-right">
-                    <span className="block text-2xs text-faint">截止时刻</span>
-                    <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
-                      {beijingTime(drawerResult.deadline)}
-                    </span>
+                    )}
+                    {(() => {
+                      const scopedPortId =
+                        branches.length > 1 ? activeBranch?.routePorts?.[drawerResult.node_id] : undefined;
+                      const scopedActive = Boolean(scopedPortId && (!drawerPortId || drawerPortId === scopedPortId));
+                      const scopedPort = scopedActive
+                        ? drawerResult.ports.find((p) => p.port_id === scopedPortId)
+                        : undefined;
+                      const scopedKnown = scopedPort
+                        ? scopedPort.status === "succeeded" || scopedPort.status === "partial"
+                        : false;
+                      const scopedRatio =
+                        scopedPort && scopedKnown
+                          ? formatPortRatio(calcPortRatioPercent(scopedPort.total, drawerResult.input_total, scopedKnown))
+                          : undefined;
+                      return (
+                        <div className={cn(drawerMeta.known && "border-l border-border-soft pl-3.5")}>
+                          <span className="block text-[10.5px] text-faint">
+                            {scopedPort ? "本出口输出" : "输出成员"}
+                          </span>
+                          <b className="font-sans text-xs font-semibold text-foreground tabular-nums">
+                            {scopedPort
+                              ? scopedKnown
+                                ? `${scopedPort.total}${scopedRatio && scopedRatio !== "—" ? `（${scopedRatio}）` : ""}`
+                                : "—"
+                              : drawerMeta.known
+                                ? drawerMeta.kind
+                                  ? resultCountText(drawerMeta.kind, {
+                                      total: drawerResult.total,
+                                      skipped_total: 0,
+                                    })
+                                  : drawerResult.total
+                                : "—"}
+                          </b>
+                        </div>
+                      );
+                    })()}
+                    {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
+                      <div className="ml-3.5 border-l border-border-soft pl-3.5">
+                        <span className="block text-[10.5px] text-faint">不可计算</span>
+                        <b className={cn("font-mono text-xs font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
+                          {drawerResult.skipped_total ?? 0}
+                        </b>
+                      </div>
+                    )}
+                    {drawerMeta.trade && (
+                      <div className="ml-3.5 border-l border-border-soft pl-3.5">
+                        <span className="block text-[10.5px] text-faint">执行跳过</span>
+                        <b className={cn("font-mono text-xs font-semibold tabular-nums", drawerMeta.skips.length > 0 ? "text-warn-fg" : "text-muted-foreground")}>
+                          {drawerMeta.skips.length}
+                        </b>
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {(drawerMeta.outcome || drawerMeta.skips.length > 0) && (
-                  <div className="mt-2.5 space-y-1.5">
+                  <div className="mt-2.5 flex flex-col gap-1.5">
                     {drawerMeta.outcome && (
                       drawerMeta.outcomeTone === "ok" ? (
                         <Banner tone="mute" variant="inline" icon={false}>
@@ -3668,7 +3818,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                 <Members
                   key={drawerResult.result_id}
                   result={drawerResult}
-                  title={kindOf(drawerResult.node_id)}
                   node={drawerMeta.node}
                   nodes={nodes}
                   edges={graph.edges}
@@ -3680,6 +3829,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                   runSnapshots={runSnapshots}
                   selectedSubjectKey={tracedKey || undefined}
                   onSelectMember={(m) => setTracedMember({ subject: m.subject, name: m.name })}
+                  traceExpanded={Boolean(tracedMember && traceExpanded)}
                   tracePanel={
                     tracedMember ? (
                       <MemberTracePanel
@@ -3691,16 +3841,20 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         kindName={kindName}
                         catalog={catalog}
                         snaps={runSnapshots}
-                        onClear={() => setTracedMember(undefined)}
+                        expanded={traceExpanded}
+                        onToggleExpand={() => setTraceExpanded((v) => !v)}
+                        onClear={() => {
+                          setTracedMember(undefined);
+                          setTraceExpanded(false);
+                        }}
                         onJumpNode={(rid, pid) => openDrawerFor(rid, pid)}
                       />
                     ) : undefined
                   }
-                  inDrawer
                 />
               </SheetBody>
             </>
-          )}
+          ) : null}
         </SheetContent>
       </Sheet>
     </div>
@@ -3740,7 +3894,6 @@ function memberTabLabel(
 
 function Members({
   result,
-  title,
   node,
   nodes,
   edges,
@@ -3752,12 +3905,10 @@ function Members({
   runSnapshots,
   selectedSubjectKey,
   onSelectMember,
+  traceExpanded = false,
   tracePanel,
-  onOpenDrawer,
-  inDrawer = false,
 }: {
   result: NodeResult;
-  title: string;
   node: GraphNode | undefined;
   nodes: GraphNode[];
   edges: readonly { source_node_id: string; source_port_id: string; target_node_id: string; target_port_id: string; kind: string }[];
@@ -3769,9 +3920,8 @@ function Members({
   runSnapshots?: FormulaSnapshot[];
   selectedSubjectKey?: string;
   onSelectMember?: (member: Member) => void;
+  traceExpanded?: boolean;
   tracePanel?: ReactNode;
-  onOpenDrawer?: () => void;
-  inDrawer?: boolean;
 }) {
   const [kind, setKind] = useState<"members" | "skipped-members">("members");
   const [activePortId, setActivePortId] = useState<string>(
@@ -3938,7 +4088,7 @@ function Members({
   const conditionTitles = activeRouteRule
     ? activeRouteRule.condition.items.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
     : [];
-  const isSwimlaneScoped = Boolean(inDrawer && multiPort && swimlanePortId && resolvedPortId === swimlanePortId);
+  const isSwimlaneScoped = Boolean(multiPort && swimlanePortId && resolvedPortId === swimlanePortId);
   const activePortKnown = activePort
     ? activePort.status === "succeeded" || activePort.status === "partial"
     : false;
@@ -3976,19 +4126,13 @@ function Members({
 
   const showTabs = tabs.length > 1;
   const showSearch = rawList.length > 5;
-  const showToolbar = !inDrawer || multiPort || showTabs || showSearch;
+  const showToolbar = multiPort || showTabs || showSearch;
 
   return (
-    <div className={cn("bg-card", inDrawer && "flex min-h-0 flex-1 flex-col")}>
+    <div className="flex min-h-0 flex-1 flex-col bg-card">
       <ErrorBanner error={snaps.error} className="m-2.5" />
-      {showToolbar && (
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/40 px-4 py-2",
-            inDrawer && "flex-none bg-card",
-          )}
-        >
-          {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
+      {!traceExpanded && showToolbar && (
+        <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border-soft bg-card px-5 py-2">
           {multiPort &&
             (isSwimlaneScoped ? (
               <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border-soft bg-inset/70 px-2 text-2xs font-medium text-foreground">
@@ -4056,7 +4200,6 @@ function Members({
                 setOffset(0);
                 setSearch("");
               }}
-              className={cn(!inDrawer && "ml-1")}
             >
               <TabsList aria-label="成员分类">
                 {tabs.map((r) => (
@@ -4143,22 +4286,11 @@ function Members({
                 )}
               </div>
             )}
-            {onOpenDrawer && !inDrawer && (
-              <Button size="sm" variant="ghost" className="h-6.5 bg-card px-2" onClick={onOpenDrawer}>
-                <PanelRightOpen className="size-3" />
-                抽屉展开
-              </Button>
-            )}
           </div>
         </div>
       )}
-      {configDetails && (
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border-soft bg-inset/35 px-4 py-2 text-2xs",
-            inDrawer && "max-h-28 flex-none overflow-y-auto",
-          )}
-        >
+      {!traceExpanded && configDetails && (
+        <div className="flex max-h-28 flex-none flex-wrap items-center gap-x-2 gap-y-1.5 overflow-y-auto border-b border-border-soft bg-inset/35 px-5 py-2 text-2xs">
           <span className="inline-flex shrink-0 items-center gap-1 font-medium text-muted-foreground">
             <SlidersHorizontal aria-hidden className="size-3 text-faint" />
             {configDetails.heading}
@@ -4177,16 +4309,12 @@ function Members({
         </div>
       )}
       {/* 抽屉内由独立滚动容器同时承接纵横滚动，表头相对自身容器 top-0 吸顶，避免被横向滚动容器压住首行。 */}
-      <div className={cn(inDrawer ? "min-h-0 flex-1 overflow-auto" : list.length > 0 && "overflow-x-auto")}>
+      {!traceExpanded && (
+      <div className="min-h-0 flex-1 overflow-auto">
         {!!list.length && (
           <table className="w-full border-separate border-spacing-0 text-xs">
             <thead>
-              <tr
-                className={cn(
-                  "text-2xs text-faint [&>th]:h-8 [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border-soft [&>th]:bg-inset/70 [&>th]:px-4 [&>th]:text-right [&>th]:font-medium",
-                  inDrawer && "[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-inset",
-                )}
-              >
+              <tr className="text-2xs text-faint [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:h-8 [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border-soft [&>th]:bg-inset [&>th]:px-4 [&>th]:text-right [&>th]:font-medium">
                 {showSeq && <th className="w-14 !text-left">顺位</th>}
                 <th className="!text-left">证券</th>
                 {hasSources && <th className="!text-left">来源策略</th>}
@@ -4260,9 +4388,9 @@ function Members({
                   aria-selected={isTraced || undefined}
                   onClick={() => onSelectMember?.(m)}
                   className={cn(
-                    "tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-primary/[.05] [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-4 [&>td]:text-right [&:last-child>td]:border-b-0",
+                    "tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-4 [&>td]:text-right [&:last-child>td]:border-b-0",
                     onSelectMember && "cursor-pointer",
-                    isTraced && "bg-primary/[.09]",
+                    isTraced && "bg-info/[.08] hover:bg-info/[.11]",
                   )}
                 >
                   {showSeq && (
@@ -4271,7 +4399,10 @@ function Members({
                     </td>
                   )}
                   <td className="!text-left text-body">
-                    <MemberSecurity member={m} catalog={catalog} />
+                    <span className="inline-flex items-center gap-1.5">
+                      {isTraced && <StatusDot tone="live" />}
+                      <MemberSecurity member={m} catalog={catalog} />
+                    </span>
                   </td>
                   {hasSources && (
                     <td className="!text-left text-2xs text-muted-foreground">
@@ -4317,7 +4448,7 @@ function Members({
                                         : item.status === "not_matched"
                                           ? "border-destructive/25 bg-destructive/8 text-fail-fg"
                                           : item.status === "not_computable"
-                                            ? "border-warn-border bg-warn-bg text-warn-fg"
+                                            ? "border-warn/30 bg-warn/10 text-warn-fg"
                                             : "border-border-soft bg-inset/40 text-faint",
                                     )}
                                   >
@@ -4459,10 +4590,11 @@ function Members({
           />
         )}
       </div>
+      )}
       {tracePanel}
-      {page && page.total > limit && (
-        <div className="flex flex-none items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-4 py-2 text-xs">
-          <span className="text-2xs text-muted-foreground">第 {offset + 1}–{offset + rawList.length} 项，共 {page.total} 项</span>
+      {!traceExpanded && page && page.total > limit && (
+        <div className="flex flex-none items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-5 py-2 text-xs">
+          <span className="text-2xs text-muted-foreground tabular-nums">第 {offset + 1}–{offset + rawList.length} 项，共 {page.total} 项</span>
           <Button size="sm" disabled={!offset} onClick={() => setOffset(offset - limit)}>上一页</Button>
           <Button size="sm" disabled={offset + limit >= page.total} onClick={() => setOffset(offset + limit)}>下一页</Button>
         </div>

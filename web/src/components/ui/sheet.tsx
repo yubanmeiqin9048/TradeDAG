@@ -49,16 +49,23 @@ export function SheetContent({
   );
 }
 
-export function SheetHeader({ className, children, ...props }: ComponentProps<"div">) {
+export function SheetHeader({
+  className,
+  children,
+  showClose = true,
+  ...props
+}: ComponentProps<"div"> & { showClose?: boolean }) {
   return (
     <div className={cn("flex flex-none items-start gap-3 border-b px-5 py-4", className)} {...props}>
       <div className="min-w-0 flex-1">{children}</div>
-      <DialogPrimitive.Close
-        aria-label="关闭抽屉"
-        className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <X className="size-4" />
-      </DialogPrimitive.Close>
+      {showClose && (
+        <DialogPrimitive.Close
+          aria-label="关闭抽屉"
+          className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <X className="size-4" />
+        </DialogPrimitive.Close>
+      )}
     </div>
   );
 }
