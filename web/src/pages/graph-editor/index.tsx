@@ -290,7 +290,7 @@ export function GraphEditor({
     if (graph.nodes.length === 0) return;
     const res = optimizeGraphWiring(graph);
     if (!res.changed) {
-      toast.info("当前连线已是最优", "未发现可合并的重复分支或可复用的筛选包含关系");
+      toast.info("未发现可安全优化的连线");
       return;
     }
     update(res.graph);
@@ -899,7 +899,7 @@ export function GraphEditor({
               自动排版
             </Button>
           </Tip>
-          <Tip content="合并重复前置分支并按筛选条件包含关系自动优化连线，同时重新排版（可 Ctrl+Z 撤销）">
+          <Tip content="合并重复分支、复用公共条件并重新排版（可 Ctrl+Z 撤销）">
             <Button
               size="sm"
               variant="ghost"

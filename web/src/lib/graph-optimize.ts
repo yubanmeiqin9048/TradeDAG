@@ -10,6 +10,7 @@ import {
   autoLayoutGraph,
   constantOperand,
   newId,
+  ROUTE_INCOMPUTABLE_PORT_ID,
   type Comparison,
   type DraftNode,
   type Edge,
@@ -129,13 +130,6 @@ function canonicalConfig(config: NodeConfig): string {
         kind: "set",
         operation: config.operation,
       });
-    case "route": {
-      const rules = config.rules.map((rule) => ({
-        port_id: rule.port_id,
-        condition: canonicalConditionNode(rule.condition),
-      }));
-      return canonicalJson({ kind: "route", match_mode: config.match_mode, rules });
-    }
     default:
       return canonicalJson(config);
   }
@@ -337,7 +331,7 @@ function stateKey(s: FilterState): string {
 /** 仅对单规则、单输出合取条件尝试区间分析；改写后仍须逐路径核对短路顺序与阈值。 */
 function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readonly Edge[]): boolean {
   if (!node.enabled || node.config.kind !== "route" || inDegree !== 1) return false;
-  if (node.config.match_mode !== "exclusive" || node.config.rules.length !== 1) return false;
+  if (node.config.rules.length !== 1 || node.config.rules[0]!.custom_name) return false;
   const rule = node.config.rules[0]!;
   if (outEdges.some((e) => e.source_port_id !== rule.port_id)) return false;
   if (rule.condition.combine !== "all" || rule.condition.items.length === 0) return false;
@@ -441,7 +435,8 @@ function buildDeltaFilterConfig(
   parent: FilterState,
   child: FilterState,
   catalog: RegionCatalog,
-  template?: RouteRule,
+  template: RouteConfig,
+  shared: boolean,
 ): RouteConfig {
   const conditions: RouteCondition[] = [];
 
@@ -505,22 +500,18 @@ function buildDeltaFilterConfig(
   }
 
   return {
-    kind: "route",
-    match_mode: "exclusive",
-    show_other: true,
+    ...template,
     rules: [
       {
-        port_id: template?.port_id ?? "rule-1",
-        name: template?.name ?? "满足",
+        ...template.rules[0]!,
+        ...(shared ? { port_id: "rule-1", name: "满足", custom_name: false } : {}),
         condition: {
           kind: "group",
           combine: "all",
           items: conditions,
         },
-        custom_name: template?.custom_name ?? false,
       },
     ],
-    show_incomputable: false,
   };
 }
 
@@ -604,7 +595,7 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
   for (const id of topo) {
     const node = byId.get(id)!;
     const kind = node.config.kind;
-    if (kind === "trigger" || kind === "buy" || kind === "sell") {
+    if (!node.enabled || kind === "trigger" || kind === "buy" || kind === "sell") {
       rep.set(id, id);
       continue;
     }
@@ -612,15 +603,15 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
     let parentSig: string;
     if (kind === "source" || kind === "positions") {
       const triggers = [...new Set(startParents.get(id) ?? [])].sort();
-      parentSig = `starts:${triggers.join(",")}`;
+      parentSig = canonicalJson(["starts", triggers]);
     } else {
       const bindings = (dataInEdges.get(id) ?? [])
-        .map((e) => `${e.target_port_id}:${resolve(e.source_node_id)}:${e.source_port_id}`)
+        .map((edge) => canonicalJson([edge.target_port_id, resolve(edge.source_node_id), edge.source_port_id]))
         .sort();
-      parentSig = `in:${[...new Set(bindings)].join(",")}`;
+      parentSig = canonicalJson(["in", [...new Set(bindings)]]);
     }
 
-    const sig = `${node.enabled ? "1" : "0"}|${parentSig}|${canonicalConfig(node.config)}`;
+    const sig = canonicalJson([parentSig, canonicalConfig(node.config)]);
     const existing = seenSig.get(sig);
     if (existing) {
       rep.set(id, existing);
@@ -641,7 +632,7 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
     const src = resolve(e.source_node_id);
     const tgt = resolve(e.target_node_id);
     if (src === tgt) continue;
-    const key = `${e.kind}|${src}|${e.source_port_id}|${tgt}|${e.target_port_id}`;
+    const key = edgeSignature({ ...e, source_node_id: src, target_node_id: tgt });
     if (edgeKeys.has(key)) continue;
     edgeKeys.add(key);
     keptEdges.push(
@@ -890,6 +881,7 @@ function optimizeFilterRegions(g: Graph): {
   }
 
   for (const { root, rootPortId } of regionRoots) {
+    if (!root.enabled || rootPortId === ROUTE_INCOMPUTABLE_PORT_ID) continue;
     const catalog: RegionCatalog = { vars: new Map(), atoms: new Map() };
     const regionIds = new Set<string>();
     const nodeState = new Map<string, FilterState>();
@@ -935,10 +927,14 @@ function optimizeFilterRegions(g: Graph): {
 
     // 统计原区域指标
     let beforeConditions = 0;
-    let beforeReuse = 0;
+    const firstConfig = byId.get(regionIds.values().next().value!)!.config as RouteConfig;
+    const presentation = (config: RouteConfig) => canonicalJson({
+      ...config, rules: config.rules.map(({ condition, ...identity }) => identity),
+    });
+    const expected = presentation(firstConfig);
+    if ([...regionIds].some((id) => presentation(byId.get(id)!.config as RouteConfig) !== expected)) continue;
     for (const id of regionIds) {
       beforeConditions += countRouteConditions(byId.get(id)!.config as RouteConfig);
-      if (nodeParentInRegion.get(id) !== root.node_id) beforeReuse += 1;
     }
     const beforeNodes = regionIds.size;
 
@@ -998,20 +994,16 @@ function optimizeFilterRegions(g: Graph): {
     }
 
     let afterConditions = 0;
-    let afterReuse = 0;
     const afterNodes = activeKeys.size - 1; // 排除 root
     for (const key of activeKeys) {
       if (key === rootKey) continue;
       const pKey = parentOf.get(key)!;
       afterConditions += stateDeltaCost(candidates.get(pKey)!.state, candidates.get(key)!.state);
-      if (pKey !== rootKey) afterReuse += 1;
     }
 
-    // 严格改善判定：条件数更少、或节点数更少、或同等规模下区间串联复用更多
     const improved =
       afterConditions < beforeConditions ||
-      (afterConditions === beforeConditions && afterNodes < beforeNodes) ||
-      (afterConditions === beforeConditions && afterNodes === beforeNodes && afterReuse > beforeReuse);
+      (afterConditions === beforeConditions && afterNodes < beforeNodes);
 
     if (!improved) continue;
 
@@ -1037,12 +1029,12 @@ function optimizeFilterRegions(g: Graph): {
       const pKey = parentOf.get(key)!;
       const nodeId = stateToNodeId.get(key)!;
       const orig = byId.get(nodeId);
-      const template = orig?.config.kind === "route" ? orig.config.rules[0] : undefined;
       const config = buildDeltaFilterConfig(
         candidates.get(pKey)!.state,
         candidates.get(key)!.state,
         catalog,
-        template,
+        orig?.config.kind === "route" ? orig.config : firstConfig,
+        !orig,
       );
       regionPortByNodeId.set(nodeId, config.rules[0]!.port_id);
       newRegionNodes.push({
@@ -1114,7 +1106,7 @@ function optimizeFilterRegions(g: Graph): {
     for (const consumer of externalConsumers) {
       const newSrc = stateToNodeId.get(consumer.stateKey)!;
       const newSrcPort = regionPortByNodeId.get(newSrc) ?? consumer.edge.source_port_id;
-      const key = `${newSrc}|${newSrcPort}|${consumer.targetId}|${consumer.edge.target_port_id}`;
+      const key = edgeSignature({ ...consumer.edge, source_node_id: newSrc, source_port_id: newSrcPort });
       if (extEdgeKeys.has(key)) continue;
       extEdgeKeys.add(key);
       newExternalEdges.push(
@@ -1146,8 +1138,12 @@ function optimizeFilterRegions(g: Graph): {
   };
 }
 
+function edgeSignature(edge: Edge): string {
+  return canonicalJson([edge.kind, edge.source_node_id, edge.source_port_id, edge.target_node_id, edge.target_port_id]);
+}
+
 function edgeSignatureSet(edges: readonly Edge[]): Set<string> {
-  return new Set(edges.map((e) => `${e.kind}|${e.source_node_id}|${e.target_node_id}`));
+  return new Set(edges.map(edgeSignature));
 }
 
 /**

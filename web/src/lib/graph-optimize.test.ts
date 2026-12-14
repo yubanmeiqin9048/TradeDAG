@@ -70,7 +70,7 @@ function weightedSortConfig(): NodeConfig {
   };
 }
 
-function routeNode(conditions: FormulaCondition[], combine: "all" | "any" = "all"): NodeConfig {
+function routeNode(conditions: FormulaCondition[], combine: "all" | "any" = "all"): Extract<NodeConfig, { kind: "route" }> {
   return {
     kind: "route",
     match_mode: "exclusive",
@@ -92,6 +92,64 @@ function excludeBoardFilter(): NodeConfig {
 }
 
 describe("工作流连线优化 optimizeGraphWiring", () => {
+  const threshold = (value: number) => formulaCond("change", "涨幅", {
+    operator: "ge", threshold: constantOperand(value), upper: null,
+  });
+
+  it("独立匹配化简同一公式的重复判断，保留模式和出口设置", () => {
+    const config = routeNode([threshold(3), threshold(5)]);
+    config.match_mode = "independent";
+    config.show_other = false;
+    config.show_incomputable = true;
+    config.rules[0]!.port_id = "stable";
+    const graph = {
+      ...blankGraph(),
+      nodes: [node("src", defaultConfig("source")), node("route", config)],
+      edges: [edge("src", "route")],
+    };
+    const result = optimizeGraphWiring(graph);
+    expect(result.conditionsReduced).toBe(1);
+    expect(result.graph.nodes.find((item) => item.node_id === "route")?.config).toMatchObject({
+      match_mode: "independent", show_other: false, show_incomputable: true,
+      rules: [{ port_id: "stable", condition: { items: [threshold(5)] } }],
+    });
+    expect(optimizeGraphWiring(result.graph).changed).toBe(false);
+  });
+
+  it("不合并两个禁用节点，也不覆盖不同的出口名称、显示设置或匹配模式", () => {
+    const config = routeNode([threshold(3)]);
+    const variants: NodeConfig[] = [
+      { ...config, show_other: false }, { ...config, show_incomputable: true },
+      { ...config, match_mode: "independent" },
+      { ...config, rules: [{ ...config.rules[0]!, name: "策略甲", custom_name: true }] },
+    ];
+    for (const variant of [...variants, config]) {
+      const enabled = variant !== config;
+      const graph = {
+        ...blankGraph(),
+        nodes: [node("src", defaultConfig("source")), node("a", config, enabled), node("b", variant, enabled)],
+        edges: [edge("src", "a"), edge("src", "b")],
+      };
+      expect(optimizeGraphWiring(graph).graph).toBe(graph);
+    }
+  });
+
+  it("合并相同的多路独立分流时按端口统计连线，保留不同出口的下游", () => {
+    const config = routeNode([threshold(3)]);
+    config.match_mode = "independent";
+    config.rules.push({ ...routeNode([threshold(5)]).rules[0]!, port_id: "second", name: "第二路" });
+    const graph = {
+      ...blankGraph(),
+      nodes: [node("src", defaultConfig("source")), node("a", config), node("b", config),
+        node("set", { kind: "set", operation: "union" })],
+      edges: [edge("src", "a"), edge("src", "b"), edge("a", "set", "data", "rule-1"), edge("b", "set", "data", "second")],
+    };
+    const result = optimizeGraphWiring(graph);
+    expect(result.edgesChanged).toBe(3);
+    expect(result.graph.edges.filter((item) => item.target_node_id === "set").map((item) => item.source_port_id))
+      .toEqual(["rule-1", "second"]);
+  });
+
   it("同一输出的更严阈值不能提前跳过中间的行情请求", () => {
     const threshold = (value: number) => ({ operator: "gt" as const, threshold: constantOperand(value), upper: null });
     const original = routeNode([
@@ -130,7 +188,7 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
     expect(optimizeGraphWiring(graph).graph.nodes.map((item) => item.config)).toEqual(graph.nodes.map((item) => item.config));
   });
 
-  it("平铺的 5 条双因子阿尔法变体自动压缩为最优 4 筛选树，且保留各自加权排序尾巴与幂等性", () => {
+  it("合并双因子变体中的重复分支，保留并行阈值、各自加权排序与幂等性", () => {
     const chg10 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-10), upper: null }, 10);
     const chg5 = formulaCond("builtin-n-day-change", "涨幅", { operator: "ge", threshold: constantOperand(-5), upper: null }, 10);
     const vol12 = formulaCond("builtin-previous-volume-ratio", "量比", { operator: "ge", threshold: constantOperand(1.2), upper: null }, 5);
@@ -223,8 +281,7 @@ describe("工作流连线优化 optimizeGraphWiring", () => {
     const srcChildren = res.graph.edges
       .filter((e) => e.kind === "data" && e.source_node_id === "src")
       .map((e) => e.target_node_id);
-    // src 下游只有 2 条边：直连 sort0 和 涨幅>=-10%
-    expect(srcChildren).toHaveLength(2);
+    expect(srcChildren.sort()).toEqual(["f1", "f3", "sort0"]);
 
     // 幂等：再优化一次不再产生变化
     const res2 = optimizeGraphWiring(res.graph);
