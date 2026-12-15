@@ -32,6 +32,7 @@ export function PopoverContent({
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
         positionMethod="fixed"
+        collisionPadding={8}
         anchor={anchor}
         align={align}
         alignOffset={alignOffset}

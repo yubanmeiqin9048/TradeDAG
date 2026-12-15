@@ -468,9 +468,9 @@ function SystemPulse({
         {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-warn-fg" />}
       </PopoverTrigger>
 
-      <PopoverContent align="end" className="w-[368px] p-0">
-        <section aria-label="运行状态与实时连接诊断">
-          <header className="flex items-center justify-between gap-2 border-b border-border-soft bg-inset px-3.5 py-2.5">
+      <PopoverContent align="end" className="flex max-h-[min(520px,var(--available-height))] w-[min(368px,calc(100vw-1rem))] flex-col p-0">
+        <section aria-label="运行状态与实时连接诊断" className="flex min-h-0 flex-1 flex-col">
+          <header className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset px-3.5 py-2.5">
             <div className="flex items-center gap-1.5">
               <Activity aria-hidden className="size-3.5 text-muted-foreground" />
               <span className="text-xs font-semibold text-foreground">运行诊断</span>
@@ -489,7 +489,7 @@ function SystemPulse({
           </header>
 
           {/* SSE 实时推送通道状态 */}
-          <div className="flex items-center justify-between gap-2 border-b border-border-soft bg-card px-3.5 py-2 text-2xs">
+          <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-card px-3.5 py-2 text-2xs">
             <div className="flex min-w-0 items-center gap-1.5">
               {live.connected ? (
                 <Radio aria-hidden className="size-3.5 flex-none text-ok-fg" />
@@ -525,7 +525,7 @@ function SystemPulse({
               </div>
             </div>
           ) : (
-            <ul className="max-h-[340px] divide-y divide-border-soft overflow-y-auto px-3.5 py-1">
+            <ul className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto px-3.5 py-1">
               {runtimeServices.map((s) => {
                 const { pluginBadge, externalBadge } = describeCapabilityService(s);
                 const [label, tone] = externalBadge;
@@ -551,7 +551,7 @@ function SystemPulse({
                     >
                       {s.reason ?? serviceFallbackReason(s)}
                     </p>
-                    <div className="flex items-center justify-between gap-2 pl-3.5 text-2xs text-faint">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pl-3.5 text-2xs text-faint">
                       <span className="font-mono">
                         {s.checked_at ? `最近观测 ${beijingDateTime(s.checked_at)}` : "尚未产生外部读取"}
                       </span>
@@ -578,7 +578,7 @@ function SystemPulse({
             </Banner>
           )}
 
-          <footer className="flex items-center justify-between border-t border-border-soft bg-inset px-3.5 py-2 text-2xs text-faint">
+          <footer className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset px-3.5 py-2 text-2xs text-faint">
             <span>能力状态依据最近一次实际读取或核验更新</span>
             {route !== "plugins" && (
               <a
