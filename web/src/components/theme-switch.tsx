@@ -1,9 +1,9 @@
 /**
- * 主题切换（基于 Radix ToggleGroup）：浅色 / 深色 / 跟随系统三段单选，支持方向键漫游焦点。
+ * 主题切换（基于 Base UI RadioGroup）：浅色 / 深色 / 跟随系统三段必选单选，支持方向键漫游焦点。
  */
 import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Tip } from "@/components/ui/tooltip";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -24,27 +24,26 @@ export function ThemeSwitch({
   className?: string;
 }) {
   return (
-    <ToggleGroup
-      type="single"
+    <RadioGroup
       aria-label="界面主题"
       value={value}
       onValueChange={(next) => {
-        if (next) onChange(next as ThemePreference);
+        if (next && next !== value) onChange(next as ThemePreference);
       }}
-      className={cn("grid grid-cols-3 bg-sidebar-inset", className)}
+      className={cn("grid grid-cols-3 gap-0.5 rounded-lg bg-sidebar-inset p-0.5", className)}
     >
       {OPTIONS.map(({ value: option, label, title, icon: Icon }) => (
         <Tip key={option} content={title}>
-          <ToggleGroupItem
+          <RadioGroupItem
             value={option}
             aria-label={title}
-            className="h-6 px-0 py-0"
+            className="inline-flex h-6 items-center justify-center gap-1 rounded-md px-0 py-0 text-2xs text-muted-foreground transition-[color,background-color,box-shadow] duration-150 hover:text-foreground data-checked:bg-card data-checked:font-medium data-checked:text-foreground data-checked:shadow-control"
           >
             <Icon className="size-3" strokeWidth={1.8} />
             {label}
-          </ToggleGroupItem>
+          </RadioGroupItem>
         </Tip>
       ))}
-    </ToggleGroup>
+    </RadioGroup>
   );
 }

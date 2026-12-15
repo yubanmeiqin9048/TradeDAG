@@ -900,11 +900,13 @@ export function GraphEditor({
           />
           <Popover>
             <Tip content="编排指南">
-              <PopoverTrigger asChild>
-                <Button size="icon" variant="ghost" aria-label="编排指南">
-                  <CircleHelp />
-                </Button>
-              </PopoverTrigger>
+              <PopoverTrigger
+                render={
+                  <Button size="icon" variant="ghost" aria-label="编排指南">
+                    <CircleHelp />
+                  </Button>
+                }
+              />
             </Tip>
             <PopoverContent align="end" className="w-80 p-4">
               <h3 className="text-xs font-semibold">快速编排步骤</h3>

@@ -178,8 +178,11 @@ export function TrialCard({
                 <Field label="周期">
                   <Select
                     value={inputReq.mode === "closed_day" ? "day" : inputs.period}
+                    items={PERIOD}
                     disabled={inputReq.mode === "closed_day"}
-                    onValueChange={(next) => setInputs({ ...inputs, period: next as InputSpec["period"] })}
+                    onValueChange={(next) => {
+                      if (next) setInputs({ ...inputs, period: next as InputSpec["period"] });
+                    }}
                   >
                     <SelectTrigger aria-label="试算周期" className="w-24">
                       <SelectValue />
@@ -202,7 +205,10 @@ export function TrialCard({
                   <Field label="复权">
                     <Select
                       value={inputs.adjustment}
-                      onValueChange={(next) => setInputs({ ...inputs, adjustment: next as InputSpec["adjustment"] })}
+                      items={ADJUST}
+                      onValueChange={(next) => {
+                        if (next) setInputs({ ...inputs, adjustment: next as InputSpec["adjustment"] });
+                      }}
                     >
                       <SelectTrigger aria-label="试算复权" className="w-24">
                         <SelectValue />
@@ -251,7 +257,7 @@ export function TrialCard({
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border-soft pt-3">
               <span className="mr-1 text-2xs text-faint">试算输出</span>
               <ToggleGroup
-                type="multiple"
+                multiple
                 aria-label="试算输出选择"
                 value={activeOutputs}
                 onValueChange={(next) => {
@@ -267,7 +273,7 @@ export function TrialCard({
                     <ToggleGroupItem
                       key={o.name}
                       value={o.name}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-[state=on]:border-info/45 data-[state=on]:bg-info/8 data-[state=on]:font-medium data-[state=on]:text-foreground data-[state=on]:ring-0"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-pressed:border-info/45 data-pressed:bg-info/8 data-pressed:font-medium data-pressed:text-foreground data-pressed:ring-0"
                     >
                       <span className="font-mono">{o.name}</span>
                       <span className="text-2xs text-faint">

@@ -213,7 +213,7 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
   expect(screen.getByText("13.00 元")).toBeInTheDocument();
   expect(screen.getByText("38.00 元")).toBeInTheDocument();
   // 切换至 1 万元触发最低佣金 5 元：买入 5.10，卖出 10.10
-  fireEvent.click(screen.getByRole("radio", { name: "1 万元" }));
+  fireEvent.click(screen.getByRole("button", { name: "1 万元" }));
   expect(screen.getByText("5.10 元")).toBeInTheDocument();
   expect(screen.getByText("10.10 元")).toBeInTheDocument();
 
@@ -327,7 +327,7 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
 
   // 通过更多菜单触发归档 ConfirmDialog
   const moreBtn = screen.getByRole("button", { name: "更多单元操作" });
-  fireEvent.keyDown(moreBtn, { key: "Enter" });
+  fireEvent.click(moreBtn);
   fireEvent.click(await screen.findByRole("menuitem", { name: /归档交易单元/ }));
 
   const alertDialog = within(await screen.findByRole("alertdialog"));
@@ -335,13 +335,13 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(alertDialog.getByRole("button", { name: "取消" }));
   expect(archivedIds).toHaveLength(0);
 
-  fireEvent.keyDown(moreBtn, { key: "Enter" });
+  fireEvent.click(moreBtn);
   fireEvent.click(await screen.findByRole("menuitem", { name: /归档交易单元/ }));
   const confirmDialog = within(await screen.findByRole("alertdialog"));
   fireEvent.click(confirmDialog.getByRole("button", { name: "确认归档" }));
 
   await waitFor(() => expect(archivedIds).toEqual(["unit-new-01"]));
-  const showArchived = await screen.findByLabelText(/显示已归档单元/);
+  const showArchived = await screen.findByRole("checkbox", { name: /显示已归档单元/ });
   fireEvent.click(showArchived);
   expect(await screen.findByRole("heading", { name: "趋势轮动二期" })).toBeInTheDocument();
 });

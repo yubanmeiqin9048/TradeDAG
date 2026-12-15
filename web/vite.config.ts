@@ -24,7 +24,7 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes("node_modules")) {
             if (id.includes("lucide-react")) return "icons";
-            if (id.includes("radix-ui") || id.includes("@radix-ui")) return "radix";
+            if (id.includes("@base-ui") || id.includes("@floating-ui")) return "base-ui";
             if (id.includes("react-dom") || id.includes("/react/") || id.includes("\\react\\")) return "react";
           }
           if (id.includes("/src/pages/workflows") || id.includes("\\src\\pages\\workflows") || id.includes("graph-editor")) {

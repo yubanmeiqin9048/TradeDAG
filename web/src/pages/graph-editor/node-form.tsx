@@ -9,8 +9,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
-  Check as CheckIcon,
-  ChevronDown,
   ChevronRight,
   Clock,
   Copy,
@@ -21,7 +19,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, type Definition, type Preset, type StrategyGroup, type Unit } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
@@ -29,10 +27,19 @@ import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxInputGroup,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+} from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
-import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select as SelectPrimitive,
@@ -202,11 +209,20 @@ export function Select<T extends string>({
   placeholder?: string;
   disabled?: boolean;
 }) {
+  const items = [
+    ...(value && !options.some(([v]) => v === value)
+      ? [{ value, label: `${value}（不可用）` }]
+      : []),
+    ...options.map(([v, label]) => ({ value: v, label })),
+  ];
   return (
     <SelectPrimitive
-      value={value || undefined}
+      value={value || null}
+      items={items}
       disabled={disabled}
-      onValueChange={(next) => onChange(next as T)}
+      onValueChange={(next) => {
+        if (next != null) onChange(next as T);
+      }}
     >
       <SelectTrigger aria-label={ariaLabel} className="bg-card">
         <SelectValue placeholder={placeholder} />
@@ -227,7 +243,7 @@ export function Select<T extends string>({
   );
 }
 
-/** 互斥小选项（基于 Radix RadioGroup）：圆角滑槽 + 卡片高光态，支持方向键漫游。 */
+/** 互斥小选项（基于 Base UI RadioGroup）：圆角滑槽 + 卡片高光态，支持方向键漫游。 */
 export function Segmented<T extends string>({
   value,
   options,
@@ -253,7 +269,7 @@ export function Segmented<T extends string>({
         <RadioGroupItem
           key={v}
           value={v}
-          className="min-w-0 truncate rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-[state=checked]:bg-card data-[state=checked]:font-medium data-[state=checked]:text-foreground data-[state=checked]:shadow-xs data-[state=checked]:ring-1 data-[state=checked]:ring-border"
+          className="min-w-0 truncate rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-checked:bg-card data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-border"
         >
           {text}
         </RadioGroupItem>
@@ -374,24 +390,20 @@ function Item({
       )}
     >
       <div className={cn("flex min-h-9 items-center gap-1 pr-1.5", open && "bg-inset/40")}>
-        <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 pl-2.5 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+        <CollapsibleTrigger className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2.5 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-faint transition-transform",
+              open && "rotate-90 text-foreground",
+            )}
+          />
+          <span
+            className={cn(
+              "grid size-5 shrink-0 place-items-center rounded-md font-mono text-2xs font-semibold",
+              open ? "bg-primary/14 text-info" : "bg-overlay/[.06] text-muted-foreground",
+            )}
           >
-            <ChevronRight
-              className={cn(
-                "size-3.5 shrink-0 text-faint transition-transform",
-                open && "rotate-90 text-foreground",
-              )}
-            />
-            <span
-              className={cn(
-                "grid size-5 shrink-0 place-items-center rounded-md font-mono text-2xs font-semibold",
-                open ? "bg-primary/14 text-info" : "bg-overlay/[.06] text-muted-foreground",
-              )}
-            >
-              {index + 1}
+            {index + 1}
             </span>
             <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
             {warning && (
@@ -406,7 +418,6 @@ function Item({
                 </span>
               </Tip>
             )}
-          </button>
         </CollapsibleTrigger>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {onMoveUp && (
@@ -768,9 +779,14 @@ export function NodeForm({
             }
           >
             <SelectPrimitive
-              value={encoded || undefined}
+              value={encoded || null}
+              items={[
+                ...(staleLabel && encoded ? [{ value: encoded, label: staleLabel }] : []),
+                ...groups.flatMap((g) => g.options.map((opt) => ({ value: opt.value, label: opt.label }))),
+              ]}
               disabled={!hasOptions && !staleLabel}
               onValueChange={(value) => {
+                if (!value) return;
                 const parsed = parseSourceRef(value);
                 if (parsed) onChange({ ...c, plugin_id: parsed.plugin_id, strategy_id: parsed.strategy_id });
               }}
@@ -2128,7 +2144,7 @@ function SortForm({
   );
 }
 
-/** 可输入搜索的公式选择器：点击或聚焦弹出候选下拉菜单，可手选也可键入按名称/ID/输出过滤。 */
+/** 可输入搜索的公式选择器（基于 Base UI Combobox）：支持按名称/ID/输出过滤与键盘导航。 */
 function FormulaCombobox({
   value,
   formulas,
@@ -2142,188 +2158,64 @@ function FormulaCombobox({
   placeholder?: string;
   ariaLabel?: string;
 }) {
-  const listId = useId();
-  const anchorRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const selected = formulas.find((f) => f.formula_id === value);
-  const selectedLabel = selected ? selected.name : value ? `${value}（不可用）` : "";
-
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState<string | null>(null);
-  const [activeIndex, setActiveIndex] = useState(0);
-
   const items = useMemo(() => {
-    const base: { id: string; label: string; hay: string; unavailable?: boolean }[] = [];
+    const selected = formulas.find((f) => f.formula_id === value);
+    const list: { value: string; label: string; hay: string; unavailable?: boolean }[] = [];
     if (value && !selected) {
-      base.push({
-        id: value,
+      list.push({
+        value,
         label: `${value}（不可用）`,
         hay: value.toLowerCase(),
         unavailable: true,
       });
     }
     for (const f of formulas) {
-      base.push({
-        id: f.formula_id,
+      list.push({
+        value: f.formula_id,
         label: f.name,
         hay: [f.name, f.formula_id, ...f.outputs.map((o) => o.name)].join(" ").toLowerCase(),
       });
     }
-    const needle = (query ?? "").trim().toLowerCase();
-    return needle ? base.filter((item) => item.hay.includes(needle)) : base;
-  }, [formulas, query, selected, value]);
+    return list;
+  }, [formulas, value]);
 
-  useEffect(() => {
-    if (!open) return;
-    const idx = items.findIndex((item) => item.id === value);
-    setActiveIndex(idx >= 0 ? idx : 0);
-  }, [open, items, value]);
-
-  const close = () => {
-    setOpen(false);
-    setQuery(null);
-  };
-
-  const commit = (id: string) => {
-    onChange(id);
-    close();
-  };
-
-  const displayValue = query ?? selectedLabel;
-  const activeItem = items[activeIndex];
+  const selectedItem = useMemo(
+    () => items.find((item) => item.value === value) ?? null,
+    [items, value],
+  );
 
   return (
-    <Popover
-      open={open}
-      modal={false}
-      onOpenChange={(next) => {
-        if (!next) close();
+    <Combobox
+      items={items}
+      value={selectedItem}
+      openOnInputClick
+      autoHighlight
+      isItemEqualToValue={(a, b) => a.value === b.value}
+      itemToStringLabel={(item) => item.label}
+      itemToStringValue={(item) => item.value}
+      filter={(item, query) => {
+        const needle = query.trim().toLowerCase();
+        return !needle || item.hay.includes(needle);
+      }}
+      onValueChange={(next) => {
+        if (next && !next.unavailable) onChange(next.value);
       }}
     >
-      <PopoverAnchor asChild>
-        <div ref={anchorRef} className="relative flex w-full min-w-0 items-center">
-          <Input
-            ref={inputRef}
-            type="text"
-            role="combobox"
-            aria-label={ariaLabel}
-            aria-autocomplete="list"
-            aria-expanded={open}
-            aria-controls={open ? listId : undefined}
-            aria-activedescendant={open && activeItem ? `${listId}-${activeIndex}` : undefined}
-            value={displayValue}
-            placeholder={placeholder}
-            className="pr-7 hover:border-ring/50 disabled:cursor-not-allowed"
-            onClick={() => {
-              if (!open) setOpen(true);
-            }}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              if (!open) setOpen(true);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                if (!open) {
-                  setOpen(true);
-                } else if (items.length > 0) {
-                  setActiveIndex((prev) => (prev + 1) % items.length);
-                }
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                if (!open) {
-                  setOpen(true);
-                } else if (items.length > 0) {
-                  setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
-                }
-              } else if (e.key === "Enter" && open) {
-                if (activeItem && !activeItem.unavailable) {
-                  e.preventDefault();
-                  commit(activeItem.id);
-                }
-              } else if (e.key === "Escape" && open) {
-                e.preventDefault();
-                close();
-              } else if (e.key === "Tab" && open) {
-                close();
-              }
-            }}
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={`展开${ariaLabel}列表`}
-            className="absolute right-0 flex h-8 w-7 items-center justify-center text-faint hover:text-foreground"
-            onMouseDown={(e) => {
-              // 保持输入框焦点，切换下拉开关。
-              e.preventDefault();
-              inputRef.current?.focus();
-              if (open) close();
-              else setOpen(true);
-            }}
-          >
-            <ChevronDown aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")} />
-          </button>
-        </div>
-      </PopoverAnchor>
-      <PopoverContent
-        align="start"
-        sideOffset={4}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        onInteractOutside={(e) => {
-          if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
-        }}
-        className="z-50 w-[var(--radix-popover-trigger-width)] min-w-[8rem] p-1"
-      >
-        {items.length > 0 ? (
-          <ul
-            id={listId}
-            role="listbox"
-            aria-label={ariaLabel}
-            className="m-0 max-h-64 list-none overflow-y-auto"
-          >
-            {items.map((item, index) => {
-              const checked = item.id === value;
-              const active = index === activeIndex;
-              return (
-                <li
-                  key={item.id}
-                  id={`${listId}-${index}`}
-                  role="option"
-                  aria-selected={checked}
-                  aria-disabled={item.unavailable || undefined}
-                  className={cn(
-                    "relative flex w-full cursor-pointer items-center rounded-md py-1.5 pr-7 pl-2 text-xs text-body outline-none select-none transition-colors",
-                    active && "bg-overlay/[.06] text-foreground",
-                    checked && "font-medium text-foreground",
-                    item.unavailable && "pointer-events-none opacity-45",
-                  )}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onMouseDown={(e) => {
-                    // 阻止输入框失焦，直接确认选中。
-                    e.preventDefault();
-                    if (!item.unavailable) commit(item.id);
-                  }}
-                  onClick={() => {
-                    if (!item.unavailable) commit(item.id);
-                  }}
-                >
-                  <span className="truncate">{item.label}</span>
-                  {checked && (
-                    <span className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center text-info">
-                      <CheckIcon className="size-3.5" strokeWidth={2.2} />
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <div className="px-2 py-3 text-center text-2xs text-faint">没有匹配的公式</div>
-        )}
-      </PopoverContent>
-    </Popover>
+      <ComboboxInputGroup>
+        <ComboboxInput aria-label={ariaLabel} placeholder={placeholder} />
+        <ComboboxTrigger aria-label={`展开${ariaLabel}列表`} />
+      </ComboboxInputGroup>
+      <ComboboxContent>
+        <ComboboxEmpty>没有匹配的公式</ComboboxEmpty>
+        <ComboboxList aria-label={ariaLabel} className="max-h-64 overflow-y-auto">
+          {(item: (typeof items)[number]) => (
+            <ComboboxItem key={item.value} value={item} disabled={item.unavailable}>
+              {item.label}
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
   );
 }
 
@@ -2604,17 +2496,13 @@ function FormulaPicker({
 
       {inputReq.mode !== "none" && (
         <Collapsible className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground"
-            >
-              <ChevronRight className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
-              <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
-              <span className="font-medium">
-                {inputReq.mode === "closed_day" ? "已收盘日线输入" : "K 线输入"}
-              </span>
-              <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
+          <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground">
+            <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
+            <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
+            <span className="font-medium">
+              {inputReq.mode === "closed_day" ? "已收盘日线输入" : "K 线输入"}
+            </span>
+            <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
                 {inputReq.mode === "closed_day" ? (
                   <>
                     <span
@@ -2642,7 +2530,6 @@ function FormulaPicker({
                   </>
                 )}
               </span>
-            </button>
           </CollapsibleTrigger>
           <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
             {closedDayMismatch && (

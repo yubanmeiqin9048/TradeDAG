@@ -273,10 +273,10 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 
 ## Components
 
-全部交互控件基于 Radix UI 原语统一封装，常规交互过渡控制在 `150ms` 内（抽屉滑出 `200ms`，表单抖动 `240ms`），并严格遵循 `prefers-reduced-motion: reduce`。
+全部交互控件基于 Base UI 原语统一封装，常规交互过渡控制在 `150ms` 内（抽屉滑出 `200ms`，表单抖动 `240ms`），并严格遵循 `prefers-reduced-motion: reduce`。
 
 ### Buttons
-克制触感、带按压微缩放（`active:scale-[0.98]`）与细腻微阴影，基于 Radix `Slot` 支持 `asChild`，内置 `pending` 加载态（自动禁用、标注 `aria-busy` 与旋转指示器）。四档高度：`lg`（`36px`）、`md`（`32px`，默认）、`sm`（`28px`）、`icon`（`28×28px`）。
+克制触感、带按压微缩放（`active:scale-[0.98]`）与细腻微阴影，基于 Base UI `Button` 支持 `render` 多态组合，内置 `pending` 加载态（自动禁用、标注 `aria-busy` 与旋转指示器）。四档高度：`lg`（`36px`）、`md`（`32px`，默认）、`sm`（`28px`）、`icon`（`28×28px`）。
 - **Primary:** 墨黑实底（深色为柔白）+ 反色文字 + `--control-shadow`，悬停切 `--primary-hover`。
 - **Secondary:** 纯白卡面（深色为靛灰卡面）+ 发丝边框 + `--control-shadow`，悬停切 `--accent`。
 - **Ghost:** 透明无边框，悬停浮现 `--accent` 柔和底与高对比文字，不常驻边框。
@@ -301,7 +301,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 
 ### Banners & Feedback
 - **Banner:** 支持通栏顶条（`strip`）与圆角卡片内警示条（`inline`，`8px` 圆角），区分 `info`、`warn`、`fail`、`ok`、`mute` 五类语义；`ErrorBanner` 自动将 `commit_unknown` 归为持久 `warn` 警示，普通失败归为 `fail`。
-- **Toast / ConfirmDialog:** 轻提示条仅用于轻量成功回执；高危写操作统一使用非阻塞 `ConfirmDialog`（基于 Radix `AlertDialog`）。
+- **Toast / ConfirmDialog:** 轻提示条基于 Base UI `Toast`（`createToastManager`），仅用于轻量成功回执；高危写操作统一使用非阻塞 `ConfirmDialog`（基于 Base UI `AlertDialog`）。
 
 ### Navigation
 - 侧栏主导航项高度 `36px`、`10px` 圆角；激活态呈顺滑同色阶胶囊（`bg-accent font-medium text-foreground`），待处理计数展开态为柔和红底微丸、折叠态为右上角紧凑红点。

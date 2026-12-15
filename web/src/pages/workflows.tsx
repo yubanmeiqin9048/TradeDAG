@@ -299,7 +299,7 @@ export function WorkflowsPage(props?: { workflowId?: string; runId?: string; edi
 /** 工作室外框：全出血铺满工作区，告别卡片套卡片，给画布最大视野。 */
 function Studio({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-full min-h-[600px] flex-col bg-inset">
+    <div className="flex h-full min-h-0 flex-col bg-inset">
       {children}
     </div>
   );
@@ -324,7 +324,7 @@ function StudioBodySkeleton() {
   );
 }
 
-/** 顶栏左侧的工作流切换器（Radix Popover）：带搜索过滤、状态概览、新建弹窗入口与归档开关。 */
+/** 顶栏左侧的工作流切换器（Base UI Popover）：带搜索过滤、状态概览、新建弹窗入口与归档开关。 */
 function WorkflowSwitcher({
   list,
   current,
@@ -357,18 +357,15 @@ function WorkflowSwitcher({
         if (!next) setQuery("");
       }}
     >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="切换工作流"
-          className="flex min-w-0 items-center gap-2 rounded-lg border border-border-soft bg-inset/75 py-1 pr-2 pl-2 transition-colors hover:border-border hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <WorkflowIcon aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-          <span className="max-w-[200px] truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-            {current?.name ?? "工作流"}
-          </span>
-          <ChevronDown aria-hidden className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-180")} />
-        </button>
+      <PopoverTrigger
+        aria-label="切换工作流"
+        className="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border-soft bg-inset/75 py-1 pr-2 pl-2 transition-colors hover:border-border hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <WorkflowIcon aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+        <span className="max-w-[200px] truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
+          {current?.name ?? "工作流"}
+        </span>
+        <ChevronDown aria-hidden className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-180")} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 p-0">
         <div className="flex h-10 items-center gap-2 border-b px-3">
@@ -523,7 +520,7 @@ function WorkflowFormDialog({
   );
 }
 
-/** 「更多」操作菜单（Radix DropdownMenu）：低频与危险操作分层收纳。 */
+/** 「更多」操作菜单（Base UI Menu）：低频与危险操作分层收纳。 */
 function MoreMenu({
   items,
 }: {
@@ -539,21 +536,23 @@ function MoreMenu({
   const dangerous = items.filter((it) => it.danger);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="ghost" className="w-7 px-0" aria-label="更多操作">
-          <Ellipsis />
-        </Button>
-      </DropdownMenuTrigger>
+      <DropdownMenuTrigger
+        render={
+          <Button size="sm" variant="ghost" className="w-7 px-0" aria-label="更多操作">
+            <Ellipsis />
+          </Button>
+        }
+      />
       <DropdownMenuContent align="end">
         {normal.map((it) => (
-          <DropdownMenuItem key={it.label} disabled={it.disabled} onSelect={it.onSelect}>
+          <DropdownMenuItem key={it.label} disabled={it.disabled} onClick={it.onSelect}>
             {it.icon}
             {it.label}
           </DropdownMenuItem>
         ))}
         {normal.length > 0 && dangerous.length > 0 && <DropdownMenuSeparator />}
         {dangerous.map((it) => (
-          <DropdownMenuItem key={it.label} danger disabled={it.disabled} onSelect={it.onSelect}>
+          <DropdownMenuItem key={it.label} danger disabled={it.disabled} onClick={it.onSelect}>
             {it.icon}
             {it.label}
           </DropdownMenuItem>
@@ -667,14 +666,14 @@ function WorkflowStudio({
   };
 
   const topBar = (
-    <header className="flex h-[48px] flex-none items-center gap-2 border-b border-border bg-card px-4">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="flex h-[48px] flex-none items-center gap-2 border-b border-border bg-card px-3 sm:px-4">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
         {switcher}
-        <Badge tone={schedTone} dot={schedTone !== "mute"}>
+        <Badge tone={schedTone} dot={schedTone !== "mute"} className="hidden sm:inline-flex">
           {sched}
         </Badge>
         {!wf.archived && (
-          <Badge tone={submissionTone} dot={submissionTone === "ok"}>
+          <Badge tone={submissionTone} dot={submissionTone === "ok"} className="hidden md:inline-flex">
             提交：{submission}
           </Badge>
         )}
@@ -690,63 +689,94 @@ function WorkflowStudio({
           className="hidden 2xl:inline-flex"
         />
       </div>
-      <div className="ml-auto flex flex-none items-center gap-1.5">
+      <div className="ml-auto flex flex-none items-center gap-1 sm:gap-1.5">
         {wf.archived ? (
-          <Button size="sm" variant="secondary" disabled={action.pending} onClick={() => runAction("restore")}>
-            <RotateCcw />
-            恢复工作流
-          </Button>
-        ) : (
-          <>
+          <Tip content="恢复工作流">
             <Button
               size="sm"
-              variant="ghost"
+              variant="secondary"
+              aria-label="恢复工作流"
               disabled={action.pending}
-              onClick={() => runAction(wf.paused ? "resume" : "pause")}
+              onClick={() => runAction("restore")}
+              className="w-7 px-0 xl:w-auto xl:px-2.5"
             >
-              {wf.paused ? <Play /> : <Pause />}
-              {wf.paused ? "恢复调度" : "暂停调度"}
+              <RotateCcw />
+              <span className="hidden xl:inline">恢复工作流</span>
             </Button>
+          </Tip>
+        ) : (
+          <>
+            <Tip content={wf.paused ? "恢复调度" : "暂停调度"}>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={wf.paused ? "恢复调度" : "暂停调度"}
+                disabled={action.pending}
+                onClick={() => runAction(wf.paused ? "resume" : "pause")}
+                className="w-7 px-0 xl:w-auto xl:px-2.5"
+              >
+                {wf.paused ? <Play /> : <Pause />}
+                <span className="hidden xl:inline">{wf.paused ? "恢复调度" : "暂停调度"}</span>
+              </Button>
+            </Tip>
             {hasAllowedEntry && hasBlockedEntry ? (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="ghost" disabled={!canChangeSubmission}>
-                    <Shield />
-                    提交许可
-                    <ChevronDown className="size-3 text-faint" />
-                  </Button>
-                </DropdownMenuTrigger>
+                <Tip content="提交许可">
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="提交许可"
+                        disabled={!canChangeSubmission}
+                        className="w-7 px-0 xl:w-auto xl:px-2.5"
+                      >
+                        <Shield />
+                        <span className="hidden xl:inline">提交许可</span>
+                        <ChevronDown className="hidden size-3 text-faint xl:inline" />
+                      </Button>
+                    }
+                  />
+                </Tip>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => setConfirmState("authorize-all")}>
+                  <DropdownMenuItem onClick={() => setConfirmState("authorize-all")}>
                     <ShieldCheck />
                     全部允许提交
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => runAuthorize(false)}>
+                  <DropdownMenuItem onClick={() => runAuthorize(false)}>
                     <ShieldOff />
                     全部禁止提交
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : hasBlockedEntry ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!canChangeSubmission}
-                onClick={() => setConfirmState("authorize-all")}
-              >
-                <ShieldCheck />
-                全部允许提交
-              </Button>
+              <Tip content="全部允许提交">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="全部允许提交"
+                  disabled={!canChangeSubmission}
+                  onClick={() => setConfirmState("authorize-all")}
+                  className="w-7 px-0 xl:w-auto xl:px-2.5"
+                >
+                  <ShieldCheck />
+                  <span className="hidden xl:inline">全部允许提交</span>
+                </Button>
+              </Tip>
             ) : hasAllowedEntry ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!canChangeSubmission}
-                onClick={() => runAuthorize(false)}
-              >
-                <ShieldOff />
-                全部禁止提交
-              </Button>
+              <Tip content="全部禁止提交">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="全部禁止提交"
+                  disabled={!canChangeSubmission}
+                  onClick={() => runAuthorize(false)}
+                  className="w-7 px-0 xl:w-auto xl:px-2.5"
+                >
+                  <ShieldOff />
+                  <span className="hidden xl:inline">全部禁止提交</span>
+                </Button>
+              </Tip>
             ) : null}
           </>
         )}
@@ -821,10 +851,18 @@ function WorkflowStudio({
         {!wf.archived && (
           <>
             <span className="mx-0.5 h-4 w-px bg-border-soft" aria-hidden />
-            <Button size="sm" variant="primary" onClick={() => go(id, undefined, true)}>
-              <Pencil />
-              编辑图
-            </Button>
+            <Tip content="编辑图">
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label="编辑图"
+                onClick={() => go(id, undefined, true)}
+                className="w-7 px-0 sm:w-auto sm:px-2.5"
+              >
+                <Pencil />
+                <span className="hidden sm:inline">编辑图</span>
+              </Button>
+            </Tip>
           </>
         )}
       </div>
@@ -1109,7 +1147,7 @@ function SkipHistory({
 }
 
 /**
- * 顶栏右侧的触发入口下拉浮层（Radix Popover）：不常驻占用画布宽度，按需展开管理入口、
+ * 顶栏右侧的触发入口下拉浮层（Base UI Popover）：不常驻占用画布宽度，按需展开管理入口、
  * 立即运行、提交许可与跳过记录；6 个以上入口自动提供名称筛选。
  */
 function EntryPopover({
@@ -1160,42 +1198,39 @@ function EntryPopover({
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
+      onOpenChange={(next, eventDetails) => {
+        if (!next && lockOpen) {
+          eventDetails.cancel();
+          return;
+        }
         onOpenChange(next);
         if (!next) setQuery("");
       }}
     >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="触发入口"
-          className={cn(
-            "inline-flex h-7 flex-none items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            open
-              ? "border-border bg-accent/80 text-foreground"
-              : runningCount > 0
-                ? "border-info/45 bg-info/[.07] text-foreground hover:bg-info/[.12]"
-                : "border-border-soft bg-inset/75 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
-          )}
-        >
-          {runningCount > 0 ? (
-            <StatusDot tone="live" pulse />
-          ) : (
-            <Play aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-          )}
-          <span>触发入口</span>
-          {entries.data && <CountBadge value={entries.data.total} />}
-          <ChevronDown aria-hidden className={cn("size-3 flex-none text-faint transition-transform", open && "rotate-180")} />
-        </button>
-      </PopoverTrigger>
+        <Tip content="触发入口">
+          <PopoverTrigger
+            aria-label="触发入口"
+            className={cn(
+              "inline-flex h-7 flex-none cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              open
+                ? "border-border bg-accent/80 text-foreground"
+                : runningCount > 0
+                  ? "border-info/45 bg-info/[.07] text-foreground hover:bg-info/[.12]"
+                  : "border-border-soft bg-inset/75 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
+            )}
+          >
+            {runningCount > 0 ? (
+              <StatusDot tone="live" pulse />
+            ) : (
+              <Play aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+            )}
+            <span className="hidden lg:inline">触发入口</span>
+            {entries.data && <CountBadge value={entries.data.total} />}
+            <ChevronDown aria-hidden className={cn("size-3 flex-none text-faint transition-transform", open && "rotate-180")} />
+          </PopoverTrigger>
+        </Tip>
       <PopoverContent
         align="end"
-        onInteractOutside={(e) => {
-          if (lockOpen) e.preventDefault();
-        }}
-        onFocusOutside={(e) => {
-          if (lockOpen) e.preventDefault();
-        }}
         className="flex max-h-[min(560px,calc(100vh-112px))] w-[min(360px,calc(100vw-24px))] flex-col p-0"
       >
         <section aria-label="触发入口" className="flex min-h-0 flex-1 flex-col bg-card">
@@ -1279,7 +1314,7 @@ function EntryPopover({
 }
 
 /**
- * 顶栏右侧的轮次记录下拉浮层（Radix Popover）：不占用画布空间，顶部固定提供「当前修订（不选轮次）」选项，
+ * 顶栏右侧的轮次记录下拉浮层（Base UI Popover）：不占用画布空间，顶部固定提供「当前修订（不选轮次）」选项，
  * 并支持按入口筛选、刷新及点击已选轮次再次反选回到纯净当前修订画布。
  */
 function RunHistoryPopover({
@@ -1321,48 +1356,45 @@ function RunHistoryPopover({
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
+      onOpenChange={(next, eventDetails) => {
+        if (!next && filterOpen) {
+          eventDetails.cancel();
+          return;
+        }
         onOpenChange(next);
         if (!next) setFilterOpen(false);
       }}
     >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="轮次记录"
-          className={cn(
-            "inline-flex h-7 flex-none items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            open
-              ? "border-border bg-accent/80 text-foreground"
-              : currentRun
-                ? "border-info/45 bg-info/[.07] text-foreground hover:bg-info/[.12]"
-                : "border-border-soft bg-inset/75 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
-          )}
-        >
-          {currentRun ? (
-            <StatusDot tone={RUN_STATUS[currentRun.status][1]} pulse={currentRun.status === "running"} />
-          ) : (
-            <History aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-          )}
-          <span>轮次记录</span>
-          {currentRun ? (
-            <span className="rounded bg-card/90 px-1 py-0.5 font-mono text-[10.5px] leading-none text-foreground tabular-nums">
-              {shortId(currentRun.run_id, "#")}
-            </span>
-          ) : (
-            runs.data && runs.data.total > 0 && <CountBadge value={runs.data.total} />
-          )}
-          <ChevronDown aria-hidden className={cn("size-3 flex-none text-faint transition-transform", open && "rotate-180")} />
-        </button>
-      </PopoverTrigger>
+        <Tip content="轮次记录">
+          <PopoverTrigger
+            aria-label="轮次记录"
+            className={cn(
+              "inline-flex h-7 flex-none cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              open
+                ? "border-border bg-accent/80 text-foreground"
+                : currentRun
+                  ? "border-info/45 bg-info/[.07] text-foreground hover:bg-info/[.12]"
+                  : "border-border-soft bg-inset/75 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
+            )}
+          >
+            {currentRun ? (
+              <StatusDot tone={RUN_STATUS[currentRun.status][1]} pulse={currentRun.status === "running"} />
+            ) : (
+              <History aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+            )}
+            <span className="hidden lg:inline">轮次记录</span>
+            {currentRun ? (
+              <span className="rounded bg-card/90 px-1 py-0.5 font-mono text-[10.5px] leading-none text-foreground tabular-nums">
+                {shortId(currentRun.run_id, "#")}
+              </span>
+            ) : (
+              runs.data && runs.data.total > 0 && <CountBadge value={runs.data.total} />
+            )}
+            <ChevronDown aria-hidden className={cn("size-3 flex-none text-faint transition-transform", open && "rotate-180")} />
+          </PopoverTrigger>
+        </Tip>
       <PopoverContent
         align="end"
-        onInteractOutside={(e) => {
-          if (filterOpen) e.preventDefault();
-        }}
-        onFocusOutside={(e) => {
-          if (filterOpen) e.preventDefault();
-        }}
         className="flex max-h-[min(560px,calc(100vh-112px))] w-[min(360px,calc(100vw-24px))] flex-col p-0"
       >
         <section aria-label="轮次时间轴" className="flex min-h-0 flex-1 flex-col bg-background">
@@ -1375,8 +1407,13 @@ function RunHistoryPopover({
                   <Select
                     open={filterOpen}
                     onOpenChange={setFilterOpen}
-                    value={entryFilter ?? "__all__"}
-                    onValueChange={(next) => onEntryFilterChange(next === "__all__" ? undefined : next)}
+                    value={entryFilter ?? null}
+                    items={[
+                      { value: null, label: "全部入口" },
+                      ...entryList.map((e) => ({ value: e.entry_id, label: e.name })),
+                      ...(orphanFilter ? [{ value: orphanFilter, label: orphanFilter }] : []),
+                    ]}
+                    onValueChange={(next) => onEntryFilterChange(next ?? undefined)}
                   >
                     <SelectTrigger
                       size="sm"
@@ -1391,7 +1428,7 @@ function RunHistoryPopover({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent align="end" className="min-w-[180px] max-w-[260px]">
-                      <SelectItem value="__all__">全部入口</SelectItem>
+                      <SelectItem value={null}>全部入口</SelectItem>
                       {entryList.map((e) => (
                         <SelectItem key={e.entry_id} value={e.entry_id}>
                           <span className="flex min-w-0 items-center gap-1.5">
@@ -1583,20 +1620,15 @@ function EntryRow({
                 </button>
               )}
               {entry.latest_skip && (
-                <CollapsibleTrigger asChild>
-                  <button
-                    type="button"
-                    className="inline-flex min-w-0 items-center gap-0.5 text-warn-fg hover:underline"
-                  >
-                    <span className="truncate">
-                      跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}{" "}
-                      {skipReason(entry.latest_skip)}
-                    </span>
-                    <ChevronRight
-                      aria-hidden
-                      className={cn("size-3 flex-none transition-transform", expanded && "rotate-90")}
-                    />
-                  </button>
+                <CollapsibleTrigger className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 text-warn-fg hover:underline">
+                  <span className="truncate">
+                    跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}{" "}
+                    {skipReason(entry.latest_skip)}
+                  </span>
+                  <ChevronRight
+                    aria-hidden
+                    className={cn("size-3 flex-none transition-transform", expanded && "rotate-90")}
+                  />
                 </CollapsibleTrigger>
               )}
             </div>
@@ -2652,7 +2684,13 @@ function BranchSelect({
   onValueChange: (branchId: string) => void;
 }) {
   return (
-    <Select value={value} onValueChange={onValueChange}>
+    <Select
+      value={value}
+      items={branches.map((b, idx) => ({ value: b.id, label: `${labelOf(b, idx)} (${b.nodeIds.length})` }))}
+      onValueChange={(next) => {
+        if (next) onValueChange(next);
+      }}
+    >
       <SelectTrigger
         size="sm"
         aria-label={ariaLabel}
@@ -4247,15 +4285,12 @@ function Members({
           <div className="ml-auto flex items-center gap-2">
             {isSwimlaneScoped && (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="切换其他出口"
-                    className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  >
-                    <span>其他出口</span>
-                    <ChevronDown aria-hidden className="size-3 text-faint" />
-                  </button>
+                <DropdownMenuTrigger
+                  aria-label="切换其他出口"
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <span>其他出口</span>
+                  <ChevronDown aria-hidden className="size-3 text-faint" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-[200px]">
                   {result.ports.map((p) => {
@@ -4268,7 +4303,7 @@ function Members({
                     return (
                       <DropdownMenuItem
                         key={p.port_id}
-                        onSelect={() => {
+                        onClick={() => {
                           setActivePortId(p.port_id);
                           onActivePortChange?.(p.port_id);
                           if (p.port_id === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");

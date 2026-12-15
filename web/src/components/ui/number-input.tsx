@@ -1,44 +1,69 @@
-import { useState } from "react";
+/**
+ * 数值输入框（基于 Base UI NumberField）：支持键盘上下微调、数值解析校验与失焦格式化，
+ * 避免手写正则同步本地文本状态。
+ */
+import { NumberField as NumberFieldPrimitive } from "@base-ui/react/number-field";
 
-import { Input } from "./input";
 import { cn } from "@/lib/utils";
 
-/** 文本输入的数值框：输入合法时才回写，失焦恢复为当前值。 */
-export function NumberInput({
-  value,
-  onChange,
-  integer,
-  ...rest
-}: {
+const INTEGER_FORMAT: Intl.NumberFormatOptions = {
+  useGrouping: false,
+  maximumFractionDigits: 0,
+};
+
+const DECIMAL_FORMAT: Intl.NumberFormatOptions = {
+  useGrouping: false,
+  maximumFractionDigits: 10,
+};
+
+export interface NumberInputProps {
   value: number;
   onChange: (v: number) => void;
   integer?: boolean;
+  min?: number;
+  max?: number;
+  step?: number | "any";
   disabled?: boolean;
   className?: string;
   "aria-label"?: string;
-}) {
-  const [text, setText] = useState(String(value));
-  const [prevValue, setPrevValue] = useState(value);
-  const ok = (t: string) =>
-    (integer ? /^-?\d+$/ : /^-?\d+(\.\d+)?$/).test(t.trim());
-  // 外部受控值变化（如还原、套用预设、重置默认）时同步显示文本；保留输入中途等价原文（如 "1.0"）。
-  if (value !== prevValue) {
-    setPrevValue(value);
-    if (!ok(text) || Number(text) !== value) {
-      setText(String(value));
-    }
-  }
+}
+
+export function NumberInput({
+  value,
+  onChange,
+  integer = false,
+  min,
+  max,
+  step,
+  disabled,
+  className,
+  "aria-label": ariaLabel,
+}: NumberInputProps) {
   return (
-    <Input
-      {...rest}
-      inputMode="decimal"
-      className={cn("font-mono", !ok(text) && "border-warn", rest.className)}
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        if (ok(e.target.value)) onChange(Number(e.target.value));
+    <NumberFieldPrimitive.Root
+      value={value}
+      min={min}
+      max={max}
+      step={step ?? (integer ? 1 : "any")}
+      smallStep={integer ? 1 : 0.1}
+      largeStep={integer ? 10 : 1}
+      disabled={disabled}
+      format={integer ? INTEGER_FORMAT : DECIMAL_FORMAT}
+      onValueChange={(next) => {
+        if (next === null || Number.isNaN(next)) return;
+        onChange(integer ? Math.trunc(next) : next);
       }}
-      onBlur={() => setText(String(value))}
-    />
+      className="min-w-0"
+    >
+      <NumberFieldPrimitive.Group className="flex min-w-0">
+        <NumberFieldPrimitive.Input
+          aria-label={ariaLabel}
+          className={cn(
+            "h-8 w-full min-w-0 rounded-md border border-input bg-card px-2.5 font-mono text-xs text-foreground shadow-control placeholder:text-faint transition-[border-color,box-shadow] duration-150 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 focus-visible:outline-none disabled:opacity-45 data-disabled:opacity-45",
+            className,
+          )}
+        />
+      </NumberFieldPrimitive.Group>
+    </NumberFieldPrimitive.Root>
   );
 }

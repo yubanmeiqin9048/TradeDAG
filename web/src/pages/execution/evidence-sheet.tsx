@@ -175,7 +175,7 @@ export function EvidenceSheet({
                     <RadioGroupItem
                       key={k}
                       value={k}
-                      className="flex flex-col rounded-md border border-border-soft bg-inset/40 px-3 py-2 text-left transition-colors hover:border-input hover:bg-overlay/[.02] data-[state=checked]:border-primary data-[state=checked]:bg-primary/8 data-[state=checked]:ring-1 data-[state=checked]:ring-primary/20 data-[state=checked]:ring-inset"
+                      className="flex flex-col rounded-md border border-border-soft bg-inset/40 px-3 py-2 text-left transition-colors hover:border-input hover:bg-overlay/[.02] data-checked:border-primary data-checked:bg-primary/8 data-checked:ring-1 data-checked:ring-primary/20 data-checked:ring-inset"
                     >
                       <div className="flex w-full items-center gap-1.5">
                         <StatusDot tone={meta.tone} />

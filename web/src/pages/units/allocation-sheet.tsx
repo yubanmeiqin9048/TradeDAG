@@ -146,7 +146,16 @@ function AllocationWorkflow({
               )}
             </div>
           ) : (
-            <Select value={resolvedUnitId || undefined} onValueChange={setTargetUnitId}>
+            <Select
+              value={resolvedUnitId || null}
+              items={activeUnits.map((u) => ({
+                value: u.unit_id,
+                label: `${u.config.name}（现金 ${yuan(u.cash)} 元 · 名额 ${u.occupied_holding_quota}/${u.config.max_holdings}）`,
+              }))}
+              onValueChange={(next) => {
+                if (next) setTargetUnitId(next);
+              }}
+            >
               <SelectTrigger aria-label="目标交易单元" className="bg-card">
                 <SelectValue placeholder="选择目标单元" />
               </SelectTrigger>
@@ -398,7 +407,10 @@ function AllocationWorkflow({
                       <Field label="市场">
                         <Select
                           value={l.market}
-                          onValueChange={(next) => setLot(i, { market: next as LotDraft["market"] })}
+                          items={{ SH: "SH（沪市）", SZ: "SZ（深市）" }}
+                          onValueChange={(next) => {
+                            if (next) setLot(i, { market: next as LotDraft["market"] });
+                          }}
                         >
                           <SelectTrigger aria-label="市场" className="bg-card">
                             <SelectValue />

@@ -304,8 +304,8 @@ export function Shell({
       )}
 
       {mobile && (
-        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent className="right-auto left-0 flex w-[252px] flex-col border-r border-l-0 bg-sidebar p-3 data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left">
+        <Sheet side="left" open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+          <SheetContent className="w-[252px] bg-sidebar p-3">
             <SheetHeader className="border-b border-border/70 px-1.5 pt-1 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="grid size-7 flex-none place-items-center rounded-lg bg-primary text-primary-foreground shadow-control">
@@ -453,22 +453,19 @@ function SystemPulse({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={`系统运行状态：${pillLabel}`}
-          className={cn(
-            "inline-flex h-7 items-center gap-1.5 rounded-full border px-2 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] sm:px-2.5",
-            pillTone === "fail" && "border-destructive/25 bg-destructive/8 text-fail-fg hover:bg-destructive/12",
-            pillTone === "warn" && "border-warn/25 bg-warn/8 text-warn-fg hover:bg-warn/12",
-            pillTone === "ok" && "border-border bg-inset text-body hover:bg-accent",
-            pillTone === "mute" && "border-border bg-inset text-muted-foreground hover:bg-accent",
-          )}
-        >
-          <StatusDot tone={pillTone} ring />
-          <span>{compact ? shortLabel : pillLabel}</span>
-          {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-warn-fg" />}
-        </button>
+      <PopoverTrigger
+        aria-label={`系统运行状态：${pillLabel}`}
+        className={cn(
+          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] sm:px-2.5",
+          pillTone === "fail" && "border-destructive/25 bg-destructive/8 text-fail-fg hover:bg-destructive/12",
+          pillTone === "warn" && "border-warn/25 bg-warn/8 text-warn-fg hover:bg-warn/12",
+          pillTone === "ok" && "border-border bg-inset text-body hover:bg-accent",
+          pillTone === "mute" && "border-border bg-inset text-muted-foreground hover:bg-accent",
+        )}
+      >
+        <StatusDot tone={pillTone} ring />
+        <span>{compact ? shortLabel : pillLabel}</span>
+        {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-warn-fg" />}
       </PopoverTrigger>
 
       <PopoverContent align="end" className="w-[368px] p-0">

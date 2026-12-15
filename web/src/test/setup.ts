@@ -42,13 +42,16 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
   }
 }
 
-/** jsdom 缺少 Radix Select / Popover / Switch / Checkbox 依赖的几何与指针捕获接口，测试环境补齐空实现。 */
+/** jsdom 缺少 Base UI 浮层与控件依赖的几何与指针捕获接口，测试环境补齐空实现。 */
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class ResizeObserver {
     observe() {}
     unobserve() {}
     disconnect() {}
   };
+}
+if (typeof window !== "undefined" && typeof window.PointerEvent === "undefined") {
+  window.PointerEvent = MouseEvent as unknown as typeof PointerEvent;
 }
 if (typeof HTMLElement !== "undefined") {
   if (!HTMLElement.prototype.hasPointerCapture) {

@@ -1,20 +1,17 @@
 /**
- * 分隔线（基于 Radix Separator）：统一水平与垂直分隔语义，替代手写 <span className="h-4 w-px bg-border" />。
+ * 分隔线（基于 Base UI Separator）：统一水平与垂直分隔语义，替代手写 <span className="h-4 w-px bg-border" />。
  */
-import { Separator as SeparatorPrimitive } from "radix-ui";
-import type { ComponentProps } from "react";
+import { Separator as SeparatorPrimitive } from "@base-ui/react/separator";
 
 import { cn } from "@/lib/utils";
 
 export function Separator({
   className,
   orientation = "horizontal",
-  decorative = true,
   ...props
-}: ComponentProps<typeof SeparatorPrimitive.Root>) {
+}: SeparatorPrimitive.Props) {
   return (
-    <SeparatorPrimitive.Root
-      decorative={decorative}
+    <SeparatorPrimitive
       orientation={orientation}
       className={cn(
         "shrink-0 bg-border",

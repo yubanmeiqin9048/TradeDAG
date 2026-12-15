@@ -317,7 +317,7 @@ export function PendingPage({ planId }: { planId?: string }) {
   const attentionTotal = counts.unknown + counts.evidence + counts.run;
 
   return (
-    <div className="flex h-full min-h-[540px] overflow-hidden bg-background">
+    <div className="flex h-full min-h-0 overflow-hidden bg-background">
       <section aria-label="待处理队列" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* 细线分隔的一体化盘中概览带：待确认、未知异常、策略调度与单元现金同屏可扫 */}
         <div className="grid flex-none grid-cols-2 divide-y divide-border-soft border-b border-border-soft bg-inset/75 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
@@ -437,11 +437,9 @@ export function PendingPage({ planId }: { planId?: string }) {
                 tone="warn"
                 variant="inline"
                 action={
-                  <Button asChild size="sm" variant="secondary" className="gap-1 border-warn/30">
-                    <a href="#/plugins">
-                      插件与接入
-                      <ArrowUpRight className="size-3" />
-                    </a>
+                  <Button render={<a href="#/plugins" />} size="sm" variant="secondary" className="gap-1 border-warn/30">
+                    插件与接入
+                    <ArrowUpRight className="size-3" />
                   </Button>
                 }
               >
@@ -457,12 +455,11 @@ export function PendingPage({ planId }: { planId?: string }) {
         {/* 自适应筛选条：空间充裕时单行并排，右侧详情展开或窄屏时自动折行，避免截断或遮挡筛选按钮 */}
         <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft px-4 py-2 sm:px-5">
           <ToggleGroup
-            type="single"
             role="toolbar"
             aria-label="队列分类筛选"
-            value={filter}
+            value={[filter]}
             onValueChange={(next) => {
-              const resolved = (next || "all") as QueueFilter;
+              const resolved = (next[0] ?? "all") as QueueFilter;
               setFilter(resolved);
               setSelection(undefined);
             }}
@@ -650,14 +647,12 @@ export function PendingPage({ planId }: { planId?: string }) {
               className="min-h-full"
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button asChild size="sm" variant="primary">
-                    <a href="#/plugins">
-                      前往设置接入插件
-                      <ChevronRight className="size-3" />
-                    </a>
+                  <Button render={<a href="#/plugins" />} size="sm" variant="primary">
+                    前往设置接入插件
+                    <ChevronRight className="size-3" />
                   </Button>
-                  <Button asChild size="sm" variant="secondary">
-                    <a href="#/workflows">前往策略编排</a>
+                  <Button render={<a href="#/workflows" />} size="sm" variant="secondary">
+                    前往策略编排
                   </Button>
                 </div>
               }
@@ -671,14 +666,12 @@ export function PendingPage({ planId }: { planId?: string }) {
               className="min-h-full"
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button asChild size="sm" variant="secondary">
-                    <a href="#/workflows">
-                      前往策略编排
-                      <ChevronRight className="size-3" />
-                    </a>
+                  <Button render={<a href="#/workflows" />} size="sm" variant="secondary">
+                    前往策略编排
+                    <ChevronRight className="size-3" />
                   </Button>
-                  <Button asChild size="sm" variant="ghost">
-                    <a href="#/execution">查看原单核对</a>
+                  <Button render={<a href="#/execution" />} size="sm" variant="ghost">
+                    查看原单核对
                   </Button>
                 </div>
               }

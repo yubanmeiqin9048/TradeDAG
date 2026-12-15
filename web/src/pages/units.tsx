@@ -105,7 +105,7 @@ export function UnitsPage({
   };
 
   return (
-    <div className="flex h-full min-h-[560px] flex-col gap-3.5 overflow-hidden px-5 py-4">
+    <div className="flex h-full min-h-0 flex-col gap-3.5 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 lg:overflow-hidden">
       <AccountStrip
         account={account}
         unassigned={unassigned}
@@ -179,7 +179,7 @@ export function UnitsPage({
       )}
 
       {viewingUnassigned ? (
-        <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-0.5">
+        <section className="flex flex-none flex-col gap-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
           <UnassignedDetail
             account={account}
             unassigned={unassigned}
@@ -202,7 +202,7 @@ export function UnitsPage({
           <ExternalTrades units={all} />
         </section>
       ) : viewingFee ? (
-        <section className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-0.5">
+        <section className="flex flex-none flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
           {fee.data || feeMissing ? (
             <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refresh()} />
           ) : fee.loading ? (
@@ -234,8 +234,8 @@ export function UnitsPage({
           )}
         </section>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-[316px_minmax(0,1fr)] lg:overflow-hidden">
-          <Card className="flex min-h-[240px] flex-col overflow-hidden lg:h-full lg:min-h-0">
+        <div className="flex flex-none flex-col gap-4 lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[316px_minmax(0,1fr)] lg:overflow-hidden">
+          <Card className="flex flex-col overflow-hidden lg:h-full lg:min-h-0">
             <CardHeader
               title={
                 <>
@@ -280,7 +280,7 @@ export function UnitsPage({
               </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               {units.loading && !units.data ? (
                 <div className="flex flex-col gap-2.5 p-3">
                   <Skeleton className="h-[68px] w-full rounded-lg" />

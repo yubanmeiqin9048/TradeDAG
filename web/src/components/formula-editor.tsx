@@ -17,7 +17,7 @@ import {
   type Ref,
 } from "react";
 
-import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { Popover, PopoverContent } from "@/components/ui/popover";
 import {
   analyzeFormula,
   completionContext,
@@ -148,6 +148,7 @@ export function FormulaEditor({
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<HTMLSpanElement>(null);
+  const caretAnchorRef = useRef<HTMLSpanElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const suppressOpen = useRef(false);
   const id = useId();
@@ -433,25 +434,22 @@ export function FormulaEditor({
             setPopup(null);
           }}
         />
+        {popupPos && (
+          <span
+            ref={caretAnchorRef}
+            aria-hidden
+            className="pointer-events-none absolute size-0"
+            style={{ top: popupPos.top, left: popupPos.left }}
+          />
+        )}
         <Popover open={showing && !!popupPos} modal={false}>
-          {popupPos && (
-            <PopoverAnchor asChild>
-              <span
-                aria-hidden
-                className="pointer-events-none absolute size-0"
-                style={{ top: popupPos.top, left: popupPos.left }}
-              />
-            </PopoverAnchor>
-          )}
           <PopoverContent
+            anchor={caretAnchorRef}
             side="bottom"
             align="start"
             sideOffset={0}
-            onOpenAutoFocus={(event) => event.preventDefault()}
-            onCloseAutoFocus={(event) => event.preventDefault()}
-            onInteractOutside={(event) => {
-              if (event.target === areaRef.current) event.preventDefault();
-            }}
+            initialFocus={false}
+            finalFocus={false}
             className="w-72 border-input text-xs"
           >
             <ul id={listId} role="listbox" aria-label="补全候选" className="m-0 max-h-56 list-none overflow-y-auto p-1">

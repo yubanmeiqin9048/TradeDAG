@@ -19,7 +19,7 @@ function renderTip() {
 it("鼠标点击后切出窗口再切回不会因恢复焦点重新弹出气泡提示", async () => {
   const button = renderTip();
 
-  // 真实鼠标点击：pointerdown 期间 Radix 不因 focus 打开气泡，点击结束气泡保持关闭。
+  // 真实鼠标点击：pointerdown 期间 Base UI 不因 focus 打开气泡，点击结束气泡保持关闭。
   fireEvent.pointerDown(button);
   fireEvent.focus(button);
   fireEvent.pointerUp(document);
@@ -32,7 +32,8 @@ it("鼠标点击后切出窗口再切回不会因恢复焦点重新弹出气泡�
   expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
   // 之后的键盘导航仍应正常显示气泡。
+  fireEvent.blur(button);
   fireEvent.keyDown(window, { key: "Tab" });
-  fireEvent.focus(button);
+  button.focus();
   expect(await screen.findByRole("tooltip")).toHaveTextContent("账户账本");
 });

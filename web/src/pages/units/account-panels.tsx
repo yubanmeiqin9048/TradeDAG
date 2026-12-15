@@ -442,11 +442,10 @@ export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved:
           hint="按上方当前草稿费率实时试算单笔委托费用，便于核对小数位数"
           aside={
             <ToggleGroup
-              type="single"
               aria-label="试算委托金额"
-              value={String(sampleYuan)}
+              value={[String(sampleYuan)]}
               onValueChange={(next) => {
-                if (next) setSampleYuan(Number(next));
+                if (next[0]) setSampleYuan(Number(next[0]));
               }}
             >
               {SAMPLE_AMOUNTS.map((amt) => (

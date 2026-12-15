@@ -77,9 +77,6 @@ import { cn } from "@/lib/utils";
 import { BackupsPanel } from "./plugins/backups-panel";
 import { TerminalSessionBar } from "./plugins/terminal-session";
 
-/** Radix Select 不接受空字符串选项值，用哨兵值表示未选择或清空可选下拉项。 */
-const EMPTY_SELECTION = "__empty__";
-
 function capabilityDisplayName(
   capabilityId: string,
   capabilityNames: ReadonlyMap<string, string>,
@@ -187,7 +184,9 @@ export function PluginsPage({
   const configSectionRef = useRef<HTMLDivElement>(null);
 
   const selectPlugin = (nextPluginId: string, scrollIntoView = false) => {
-    navigateHash(`#/plugins/items/${encodeURIComponent(nextPluginId)}`, () => setSelectedPluginId(nextPluginId));
+    if (nextPluginId !== activePlugin?.plugin_id) {
+      navigateHash(`#/plugins/items/${encodeURIComponent(nextPluginId)}`, () => setSelectedPluginId(nextPluginId));
+    }
     if (scrollIntoView) {
       configSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
     }
@@ -589,13 +588,22 @@ function CapabilitySelectionRow({
       {cap.selection === "single" ? (
         <div className="flex flex-col gap-2 @[440px]:flex-row @[440px]:items-center">
           <Select
-            value={draft[0] ?? EMPTY_SELECTION}
+            value={draft[0] ?? null}
+            items={[
+              { value: null, label: "未选择（无）" },
+              ...unavailableSelected.map((id) => ({
+                value: id,
+                label: `${pluginNames.get(id) ?? id}（当前不可选）`,
+              })),
+              ...selectable.map((plugin) => ({
+                value: plugin.plugin_id,
+                label: `${plugin.name} · ${plugin.version ?? "版本未知"}`,
+              })),
+            ]}
             disabled={locked}
             onValueChange={(next) => {
               save.reset();
-              const chosen = next === EMPTY_SELECTION ? null : next;
-              setDraft(selectSingleCapability(chosen));
-              if (chosen) onFocusPlugin(chosen);
+              setDraft(selectSingleCapability(next ?? null));
             }}
           >
             <SelectTrigger aria-label={`${cap.name}选用插件`} className="w-full @[440px]:max-w-xs">
@@ -603,7 +611,7 @@ function CapabilitySelectionRow({
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem value={EMPTY_SELECTION}>未选择（无）</SelectItem>
+                <SelectItem value={null}>未选择（无）</SelectItem>
                 {unavailableSelected.map((id) => (
                   <SelectItem key={id} value={id} disabled>
                     {pluginNames.get(id) ?? id}（当前不可选）
@@ -1436,17 +1444,19 @@ function PluginConfigForm({
                     <Select
                       required={field.required}
                       disabled={locked}
-                      value={value ? String(value) : field.required ? undefined : EMPTY_SELECTION}
-                      onValueChange={(next) =>
-                        updateValue(field.key, next === EMPTY_SELECTION ? undefined : next)
-                      }
+                      value={value ? String(value) : null}
+                      items={[
+                        ...(!field.required ? [{ value: null, label: "请选择" }] : []),
+                        ...field.choices.map((choice) => ({ value: choice, label: choice })),
+                      ]}
+                      onValueChange={(next) => updateValue(field.key, next ?? undefined)}
                     >
                       <SelectTrigger id={inputId} aria-label={field.label} className="w-full @[480px]:max-w-xs">
                         <SelectValue placeholder="请选择" />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          {!field.required && <SelectItem value={EMPTY_SELECTION}>请选择</SelectItem>}
+                          {!field.required && <SelectItem value={null}>请选择</SelectItem>}
                           {field.choices.map((choice) => (
                             <SelectItem key={choice} value={choice}>
                               {choice}

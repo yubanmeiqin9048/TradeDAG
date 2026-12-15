@@ -1,8 +1,8 @@
 /**
- * 进度条（基于 Radix Progress）：提供标准 role="progressbar" 与 aria-valuenow 语义，用于成交与管线进度。
+ * 进度条（基于 Base UI Progress）：提供标准 role="progressbar" 与 aria-valuenow 语义，
+ * 由原语自动计算填充比例，用于成交与管线进度。
  */
-import { Progress as ProgressPrimitive } from "radix-ui";
-import type { ComponentProps } from "react";
+import { Progress as ProgressPrimitive } from "@base-ui/react/progress";
 
 import { cn } from "@/lib/utils";
 
@@ -12,10 +12,9 @@ export function Progress({
   value = 0,
   max = 100,
   ...props
-}: ComponentProps<typeof ProgressPrimitive.Root> & { indicatorClassName?: string }) {
+}: ProgressPrimitive.Root.Props & { indicatorClassName?: string }) {
   const safeMax = max > 0 ? max : 100;
-  const clamped = Math.min(Math.max(value ?? 0, 0), safeMax);
-  const pct = (clamped / safeMax) * 100;
+  const clamped = value == null ? null : Math.min(Math.max(value, 0), safeMax);
   return (
     <ProgressPrimitive.Root
       value={clamped}
@@ -23,10 +22,14 @@ export function Progress({
       className={cn("relative h-1.5 w-full overflow-hidden rounded-full bg-overlay/[.07]", className)}
       {...props}
     >
-      <ProgressPrimitive.Indicator
-        className={cn("h-full w-full rounded-full bg-primary transition-transform", indicatorClassName)}
-        style={{ transform: `translateX(-${100 - pct}%)` }}
-      />
+      <ProgressPrimitive.Track className="h-full w-full overflow-hidden rounded-full">
+        <ProgressPrimitive.Indicator
+          className={cn(
+            "h-full rounded-full bg-primary transition-[width] duration-150",
+            indicatorClassName,
+          )}
+        />
+      </ProgressPrimitive.Track>
     </ProgressPrimitive.Root>
   );
 }

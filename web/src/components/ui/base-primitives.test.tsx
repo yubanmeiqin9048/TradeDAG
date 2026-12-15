@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Label } from "@/components/ui/label";
+import { NumberInput } from "@/components/ui/number-input";
 import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
@@ -22,21 +23,26 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { activateRadixTab, selectRadixOption } from "@/test/radix";
+import { activateTab, selectOption } from "@/test/ui";
 
 afterEach(() => {
   cleanup();
 });
 
-it("Select、Checkbox、Switch 与 Label 提供完整 Radix 表单语义与受控交互", () => {
+it("Select、Checkbox、Switch、NumberInput 与 Label 提供完整 Base UI 表单语义与受控交互", () => {
   function Demo() {
-    const [period, setPeriod] = useState("day");
+    const [period, setPeriod] = useState<string | null>("day");
     const [checked, setChecked] = useState(false);
     const [enabled, setEnabled] = useState(true);
+    const [count, setCount] = useState(10);
     return (
       <div>
         <Label htmlFor="demo-period">周期</Label>
-        <Select value={period} onValueChange={setPeriod}>
+        <Select
+          value={period}
+          items={{ day: "日线", "5m": "5 分钟" }}
+          onValueChange={setPeriod}
+        >
           <SelectTrigger id="demo-period" aria-label="周期">
             <SelectValue />
           </SelectTrigger>
@@ -48,24 +54,27 @@ it("Select、Checkbox、Switch 与 Label 提供完整 Radix 表单语义与受�
           </SelectContent>
         </Select>
         <Label>
-          <Checkbox checked={checked} onCheckedChange={(v) => setChecked(v === true)} />
+          <Checkbox checked={checked} onCheckedChange={setChecked} />
           含当前 K 线
         </Label>
         <Switch aria-label="启用节点" checked={enabled} onCheckedChange={setEnabled} />
-        <output data-testid="state">{`${period}:${checked}:${enabled}`}</output>
+        <NumberInput aria-label="数量" integer value={count} onChange={setCount} />
+        <output data-testid="state">{`${period}:${checked}:${enabled}:${count}`}</output>
       </div>
     );
   }
 
   render(<Demo />);
-  selectRadixOption(screen.getByRole("combobox", { name: "周期" }), "5 分钟");
+  expect(screen.getByRole("combobox", { name: "周期" })).toHaveTextContent("日线");
+  selectOption(screen.getByRole("combobox", { name: "周期" }), "5 分钟");
   fireEvent.click(screen.getByRole("checkbox", { name: "含当前 K 线" }));
   fireEvent.click(screen.getByRole("switch", { name: "启用节点" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "数量" }), { target: { value: "25" } });
 
-  expect(screen.getByTestId("state")).toHaveTextContent("5m:true:false");
+  expect(screen.getByTestId("state")).toHaveTextContent("5m:true:false:25");
 });
 
-it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 Button asChild 协同工作", () => {
+it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 Button render 协同工作", () => {
   function Demo() {
     const [mode, setMode] = useState("a");
     const [tab, setTab] = useState("first");
@@ -73,12 +82,12 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
     const [open, setOpen] = useState(false);
     return (
       <div>
-        <RadioGroup aria-label="分配方式" value={mode} onValueChange={setMode}>
+        <RadioGroup aria-label="分配方式" value={mode} onValueChange={(v) => setMode(String(v))}>
           <RadioGroupItem value="a">等权</RadioGroupItem>
           <RadioGroupItem value="b">按剩余名额</RadioGroupItem>
         </RadioGroup>
 
-        <Tabs value={tab} onValueChange={setTab}>
+        <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
           <TabsList aria-label="视图切换">
             <TabsTrigger value="first">概览</TabsTrigger>
             <TabsTrigger value="second">明细</TabsTrigger>
@@ -87,23 +96,21 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
           <TabsContent value="second">明细内容</TabsContent>
         </Tabs>
 
-        <ToggleGroup type="multiple" aria-label="多选输出" value={chips} onValueChange={setChips}>
+        <ToggleGroup multiple aria-label="多选输出" value={chips} onValueChange={setChips}>
           <ToggleGroupItem value="x">输出 X</ToggleGroupItem>
           <ToggleGroupItem value="y">输出 Y</ToggleGroupItem>
         </ToggleGroup>
 
         <Collapsible open={open} onOpenChange={setOpen}>
-          <CollapsibleTrigger asChild>
-            <Button size="sm">展开明细</Button>
+          <CollapsibleTrigger render={<Button size="sm" />}>
+            展开明细
           </CollapsibleTrigger>
           <CollapsibleContent>折叠正文</CollapsibleContent>
         </Collapsible>
 
         <Progress value={60} aria-label="成交进度" />
-        <Separator decorative={false} orientation="vertical" />
-        <Button asChild>
-          <a href="#/system">前往系统</a>
-        </Button>
+        <Separator orientation="vertical" />
+        <Button render={<a href="#/system" />}>前往系统</Button>
         <output data-testid="summary">{`${mode}|${tab}|${chips.join(",")}`}</output>
       </div>
     );
@@ -111,7 +118,7 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
 
   render(<Demo />);
   fireEvent.click(screen.getByRole("radio", { name: "按剩余名额" }));
-  activateRadixTab(screen.getByRole("tab", { name: "明细" }));
+  activateTab(screen.getByRole("tab", { name: "明细" }));
   expect(screen.getByText("明细内容")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "输出 Y" }));
@@ -126,7 +133,7 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
   expect(screen.getByRole("link", { name: "前往系统" })).toHaveAttribute("href", "#/system");
 });
 
-it("ThemeSwitch 基于 Radix ToggleGroup 保持必选单选语义", () => {
+it("ThemeSwitch 基于 Base UI RadioGroup 保持必选单选语义", () => {
   const onChange = vi.fn();
   render(<ThemeSwitch value="dark" onChange={onChange} />);
 
@@ -143,7 +150,7 @@ it("ThemeSwitch 基于 Radix ToggleGroup 保持必选单选语义", () => {
   expect(onChange).toHaveBeenCalledWith("light");
 });
 
-it("FormulaEditor 补全浮层通过 Radix Popover 呈现并接受补全且不抢占焦点", async () => {
+it("FormulaEditor 补全浮层通过 Base UI Popover 呈现并接受补全且不抢占焦点", async () => {
   function EditorHost() {
     const [text, setText] = useState("值:");
     return <FormulaEditor value={text} onChange={setText} />;

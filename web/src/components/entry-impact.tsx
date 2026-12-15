@@ -200,26 +200,23 @@ export function EntryImpactPopover({
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "inline-flex h-6 flex-none items-center gap-1 rounded-md border px-2 text-2xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            isSaved
-              ? "border-ok/30 bg-ok/[.08] text-ok-fg hover:bg-ok/15"
-              : error
-                ? "border-warn/35 bg-warn/10 text-warn-fg hover:bg-warn/15"
-                : hasDelete
-                  ? "border-destructive/35 bg-destructive/10 text-fail-fg hover:bg-destructive/15"
-                  : list && list.length > 0
-                    ? "border-info/30 bg-info/[.08] text-info hover:bg-info/15"
-                    : "border-border bg-inset/70 text-muted-foreground hover:bg-overlay/[.04] hover:text-foreground",
-          )}
-        >
-          <TriggerIcon aria-hidden className={cn("size-3 flex-none", loading && !list && "animate-spin")} />
-          <span>{triggerLabel}</span>
-          <ChevronDown aria-hidden className="size-3 flex-none opacity-70" />
-        </button>
+      <PopoverTrigger
+        className={cn(
+          "inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-md border px-2 text-2xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+          isSaved
+            ? "border-ok/30 bg-ok/[.08] text-ok-fg hover:bg-ok/15"
+            : error
+              ? "border-warn/35 bg-warn/10 text-warn-fg hover:bg-warn/15"
+              : hasDelete
+                ? "border-destructive/35 bg-destructive/10 text-fail-fg hover:bg-destructive/15"
+                : list && list.length > 0
+                  ? "border-info/30 bg-info/[.08] text-info hover:bg-info/15"
+                  : "border-border bg-inset/70 text-muted-foreground hover:bg-overlay/[.04] hover:text-foreground",
+        )}
+      >
+        <TriggerIcon aria-hidden className={cn("size-3 flex-none", loading && !list && "animate-spin")} />
+        <span>{triggerLabel}</span>
+        <ChevronDown aria-hidden className="size-3 flex-none opacity-70" />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[min(440px,90vw)] p-0">
         <section aria-label={title}>

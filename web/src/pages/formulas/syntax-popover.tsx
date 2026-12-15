@@ -52,12 +52,14 @@ export function SyntaxReferencePopover({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button size="sm" variant="ghost">
-          <BookOpen />
-          语法速查
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button size="sm" variant="ghost">
+            <BookOpen />
+            语法速查
+          </Button>
+        }
+      />
       <PopoverContent align="end" className="flex max-h-[430px] w-[420px] flex-col p-0">
         <div className="flex items-center justify-between gap-2 border-b border-border-soft px-3.5 py-2.5">
           <span className="text-xs font-semibold text-foreground">通达信公式子集速查</span>
@@ -73,7 +75,7 @@ export function SyntaxReferencePopover({
                 <TabsTrigger
                   key={k}
                   value={k}
-                  className="rounded px-2 py-0.5 text-2xs data-[state=active]:bg-secondary data-[state=active]:ring-input"
+                  className="rounded px-2 py-0.5 text-2xs data-active:bg-secondary data-active:ring-input"
                 >
                   {label}
                 </TabsTrigger>

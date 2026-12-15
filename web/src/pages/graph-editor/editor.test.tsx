@@ -493,8 +493,11 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   fireEvent.pointerUp(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   const combo = screen.getByRole("combobox", { name: "公式" });
+  fireEvent.mouseDown(combo);
   fireEvent.click(combo);
-  fireEvent.click(await screen.findByRole("option", { name: "涨幅指标" }));
+  const opt = await screen.findByRole("option", { name: "涨幅指标" });
+  fireEvent.pointerDown(opt);
+  fireEvent.click(opt);
 
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
@@ -954,7 +957,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
 
   fireEvent.pointerDown(r1Node, { button: 0, clientX: 460, clientY: 110 });
   fireEvent.pointerUp(r1Node, { button: 0, clientX: 460, clientY: 110 });
-  expect(screen.getByRole("switch", { name: "展开不可计算出口" })).toBeDisabled();
+  expect(screen.getByRole("switch", { name: "展开不可计算出口" })).toHaveAttribute("aria-disabled", "true");
 
   const sortOut = container.querySelector("[data-port-node='n-sort'][data-port-id='out']") as HTMLElement;
   fireEvent.pointerDown(sortOut, { button: 0, clientX: 812, clientY: 68 });

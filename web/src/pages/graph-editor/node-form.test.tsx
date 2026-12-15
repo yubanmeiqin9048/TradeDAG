@@ -4,7 +4,7 @@ import { vi } from "vitest";
 
 import { api, type Definition } from "@/api/resources";
 import { constantOperand, emptyUse, type NodeConfig } from "@/lib/graph";
-import { selectRadixOption } from "@/test/radix";
+import { selectOption } from "@/test/ui";
 import { NodeForm, type Catalog } from "./node-form";
 
 const catalog: Catalog = {
@@ -42,10 +42,10 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  fireEvent.click(screen.getByLabelText("DEA"));
-  fireEvent.click(screen.getByLabelText("柱值"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "DEA" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "柱值" }));
   fireEvent.click(within(screen.getByRole("radiogroup", { name: "输出组合" })).getByRole("radio", { name: "任一满足" }));
-  selectRadixOption(screen.getByRole("combobox", { name: "DEA 比较符" }), /小于等于/);
+  selectOption(screen.getByRole("combobox", { name: "DEA 比较符" }), /小于等于/);
   fireEvent.change(screen.getByLabelText("DEA 阈值"), { target: { value: "5" } });
   expect(saved!).toMatchObject({
     kind: "route",
@@ -61,11 +61,11 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   });
   expect(screen.getAllByRole("button", { name: "删除条件" })).toHaveLength(1);
   expect(screen.queryByText("追加为新条件")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText("DIF"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "DIF" }));
   const firstItem = saved!.kind === "route" ? saved!.rules[0]!.condition.items[0] : undefined;
   expect(firstItem).toMatchObject({ use: { outputs: ["DEA", "柱值"] }, comparisons: { DEA: { threshold: constantOperand(5) } } });
   expect(firstItem?.kind === "formula" && firstItem.comparisons).not.toHaveProperty("DIF");
-  fireEvent.click(screen.getByLabelText("DIF"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "DIF" }));
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
   expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
   expect(JSON.stringify(saved!)).not.toContain('"output":');
@@ -106,7 +106,7 @@ it.each([
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), formula.name);
+  selectOption(screen.getByRole("combobox", { name: "公式" }), formula.name);
   expect(saved).toEqual(
     routeCfg(
       [{
@@ -148,7 +148,7 @@ it("条件分流节点选择仅筛选公式时直接判断条件，不配置命�
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /板块排除/);
+  selectOption(screen.getByRole("combobox", { name: "公式" }), /板块排除/);
   expect(saved!).toEqual(routeCfg([{
     kind: "formula",
     use: { formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: 1 }, inputs },
@@ -164,7 +164,7 @@ it("条件分流节点选择仅筛选公式时直接判断条件，不配置命�
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   expect(screen.getAllByText("板块排除(0) · 条件为真时通过").length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
+  selectOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
 });
 
@@ -185,8 +185,8 @@ it("排序仍默认选择首输出，且可批量追加但不提供仅筛选公�
   expect(screen.queryByRole("option", { name: /板块排除/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("option", { name: singleSignal.name }));
   expect(saved!).toMatchObject({ terms: [{ use: { formula_id: singleSignal.formula_id, outputs: ["现价"] } }] });
-  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
-  fireEvent.click(screen.getByLabelText("DEA"));
+  selectOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
+  fireEvent.click(screen.getByRole("checkbox", { name: "DEA" }));
   fireEvent.click(screen.getByRole("button", { name: /追加为新排序项/ }));
   expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use.outputs)).toEqual([["DIF"], ["DEA"]]);
 });
@@ -221,7 +221,7 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   expect(screen.getByLabelText("DIF 下限")).toHaveValue("-2");
   expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
-  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "另一公式");
+  selectOption(screen.getByRole("combobox", { name: "公式" }), "另一公式");
   expect(saved).toMatchObject({ rules: [{ condition: { items: [{
     use: { formula_id: "other", outputs: ["DIF"], parameters: { N: 12 } },
     comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
@@ -281,7 +281,9 @@ it("来源节点按插件分组选择同名策略并提示缺失插件状态", (
   expect(screen.getByText(/选股来源插件「removed_src」缺失或未启用/)).toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole("combobox", { name: "来源策略" }), { key: "ArrowDown" });
   const betaGroup = screen.getByRole("group", { name: "来源乙" });
-  fireEvent.click(within(betaGroup).getByRole("option", { name: "精选十股" }));
+  const betaOpt = within(betaGroup).getByRole("option", { name: "精选十股" });
+  fireEvent.pointerDown(betaOpt);
+  fireEvent.click(betaOpt);
   expect(saved).toEqual({ kind: "source", plugin_id: "beta_src", strategy_id: "top10" });
   expect(screen.queryByText(/缺失或未启用/)).not.toBeInTheDocument();
 });
@@ -328,20 +330,24 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   const combo = screen.getByRole("combobox", { name: "公式" });
 
   // 点击弹出全部候选，可手选
+  fireEvent.mouseDown(combo);
   fireEvent.click(combo);
   expect(screen.getByRole("option", { name: "MACD" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "均线金叉" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: /板块排除/ })).toBeInTheDocument();
 
   // 输入搜索过滤候选并回车选中
+  combo.focus();
   fireEvent.change(combo, { target: { value: "金叉" } });
   expect(screen.queryByRole("option", { name: "MACD" })).not.toBeInTheDocument();
   expect(screen.getByRole("option", { name: "均线金叉" })).toBeInTheDocument();
+  fireEvent.keyDown(combo, { key: "ArrowDown" });
   fireEvent.keyDown(combo, { key: "Enter" });
   expect(saved!).toMatchObject({ rules: [{ condition: { items: [{ use: { formula_id: singleSignal.formula_id } }] } }] });
   expect(combo).toHaveValue("均线金叉");
 
   // 再次点击弹出完整列表（未残留搜索词）并可手选其他公式；输入无匹配时提示且 Escape 还原显示
+  fireEvent.mouseDown(combo);
   fireEvent.click(combo);
   expect(screen.getByRole("option", { name: "MACD" })).toBeInTheDocument();
   fireEvent.change(combo, { target: { value: "不存在的公式" } });
@@ -402,14 +408,14 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
 
   // 在子组内展开第一条条件、选择 MACD 多输出（DIF + DEA）且保持输出组合为全部满足，再追加一条标量条件
   fireEvent.click(within(subGroup).getByRole("button", { name: /条件 2\.1/ }));
-  selectRadixOption(within(subGroup).getByRole("combobox", { name: "公式" }), "MACD");
-  fireEvent.click(within(subGroup).getByLabelText("DEA"));
+  selectOption(within(subGroup).getByRole("combobox", { name: "公式" }), "MACD");
+  fireEvent.click(within(subGroup).getByRole("checkbox", { name: "DEA" }));
   fireEvent.change(within(subGroup).getByLabelText("DEA 阈值"), { target: { value: "3" } });
   fireEvent.click(within(subGroup).getByRole("button", { name: "添加条件" }));
   fireEvent.click(
     within(within(subGroup).getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }),
   );
-  selectRadixOption(within(subGroup).getByRole("combobox", { name: "左侧类型" }), "排序名次");
+  selectOption(within(subGroup).getByRole("combobox", { name: "左侧类型" }), "排序名次");
   fireEvent.change(within(subGroup).getByLabelText("比较 阈值"), { target: { value: "5" } });
 
   // 验证嵌套结构与独立组合方式
@@ -502,7 +508,7 @@ it("条件分流可展开与隐藏未连接的不可计算出口，已连接时�
   render(<Harness connected={true} />);
   const lockedToggle = screen.getByRole("switch", { name: "展开不可计算出口" });
   expect(lockedToggle).toBeChecked();
-  expect(lockedToggle).toBeDisabled();
+  expect(lockedToggle).toHaveAttribute("aria-disabled", "true");
   expect(screen.getByText(/已连接下游，断开连线后才可隐藏/)).toBeInTheDocument();
 });
 
@@ -608,7 +614,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(saved!.kind === "route" && saved!.show_other).toBe(false);
 
   rerender(<Editor otherConnected />);
-  expect(screen.getByRole("checkbox", { name: /在画布显示「其他」出口/ })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: /在画布显示「其他」出口/ })).toHaveAttribute("aria-disabled", "true");
 });
 
 it("统一数值操作数面板支持两侧独立选同公式不同参数、套用参数预设，保存重开不丢参数并按能力门控名次/得分", async () => {
@@ -653,17 +659,17 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
     );
 
     // 左侧选择均线公式，并将参数 N 设为 5
-    selectRadixOption(screen.getByRole("combobox", { name: "左侧 公式" }), "技术 · 均线");
+    selectOption(screen.getByRole("combobox", { name: "左侧 公式" }), "技术 · 均线");
     fireEvent.change(screen.getByLabelText("左侧 N"), { target: { value: "5" } });
 
     // 右侧从常量切换为公式输出，选择同一均线公式并套用「20日均线」预设（N=20）
-    selectRadixOption(screen.getByRole("combobox", { name: "比较 右侧类型" }), "公式输出");
-    selectRadixOption(screen.getByRole("combobox", { name: "比较 右侧 公式" }), "技术 · 均线");
+    selectOption(screen.getByRole("combobox", { name: "比较 右侧类型" }), "公式输出");
+    selectOption(screen.getByRole("combobox", { name: "比较 右侧 公式" }), "技术 · 均线");
 
     const rightPresetSelect = await waitFor(() =>
       screen.getByRole("combobox", { name: "比较 右侧 参数预设" }),
     );
-    selectRadixOption(rightPresetSelect, "20日均线");
+    selectOption(rightPresetSelect, "20日均线");
 
     expect(saved!).toMatchObject({
       kind: "route",
@@ -1017,11 +1023,11 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   expect(screen.queryByRole("button", { name: /K 线输入/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /已收盘日线输入/ })).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByLabelText("末根换手"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "末根换手" }));
   expect(screen.getByRole("button", { name: /K 线输入/ })).toBeInTheDocument();
 
   // 2. 切到纯事件公式「近期龙虎榜」时自动归一为已收盘日线，锁定周期且隐藏复权与含当前开关
-  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /近期龙虎榜/);
+  selectOption(screen.getByRole("combobox", { name: "公式" }), /近期龙虎榜/);
   expect(saved!).toMatchObject({
     rules: [
       {
@@ -1047,7 +1053,7 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   expect(screen.getByText(/龙虎榜最多回看 60 个交易日/)).toBeInTheDocument();
 
   // 3. 切到同时引用 AMOUNT 的事件公式「封成比」时保留复权选择，仍锁定已收盘日线
-  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /封成比/);
+  selectOption(screen.getByRole("combobox", { name: "公式" }), /封成比/);
   expect(screen.getByRole("radiogroup", { name: "复权" })).toBeInTheDocument();
   expect(screen.queryByLabelText("包含未完成的当前 K 线")).not.toBeInTheDocument();
   cleanup();
@@ -1124,13 +1130,13 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
 
   // 切换到多信号公式「涨停状态」：默认选中首个信号「收盘涨停」且默认判断为「是」（= 1），不显示数值比较符
-  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /涨停状态/);
+  selectOption(screen.getByRole("combobox", { name: "公式" }), /涨停状态/);
   expect(screen.queryByRole("combobox", { name: "收盘涨停 比较符" })).not.toBeInTheDocument();
   const closeGroup = screen.getByRole("radiogroup", { name: "收盘涨停 信号判断" });
   expect(within(closeGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
 
   // 同一公式追加第二个信号「开盘涨停」，也默认「是」，并切换为「否」（= 0）
-  fireEvent.click(screen.getByLabelText("开盘涨停 · 信号"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "开盘涨停 · 信号" }));
   const openGroup = screen.getByRole("radiogroup", { name: "开盘涨停 信号判断" });
   expect(within(openGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
   fireEvent.click(within(openGroup).getByRole("radio", { name: "否" }));
@@ -1178,7 +1184,7 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
   });
 
   // 左侧切回数值公式「MACD」：恢复数值比较符且自动重置默认数值比较
-  selectRadixOption(screen.getByRole("combobox", { name: "左侧 公式" }), "MACD");
+  selectOption(screen.getByRole("combobox", { name: "左侧 公式" }), "MACD");
   expect(screen.getByRole("combobox", { name: "比较 比较符" })).toBeInTheDocument();
   expect(screen.queryByRole("radiogroup", { name: "比较 信号判断" })).not.toBeInTheDocument();
 });

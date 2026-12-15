@@ -13,7 +13,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { FALLBACK_POLL_MS } from "@/hooks/use-poll";
 import { LiveProvider } from "@/hooks/use-live";
 import { fakeEventSource, FakeEventSource } from "@/test/event-source";
-import { selectRadixOption } from "@/test/radix";
+import { selectOption } from "@/test/ui";
 
 import { PluginsPage } from "./plugins";
 
@@ -224,7 +224,7 @@ it("渲染全部 6 种配置字段，留空敏感项提交时省略以保留原�
   fireEvent.change(pathInput, { target: { value: "D:\\app\\combo.exe" } });
   fireEvent.change(retriesInput, { target: { value: "5" } });
   fireEvent.click(gzipSwitch);
-  selectRadixOption(channelSelect, "备线");
+  selectOption(channelSelect, "备线");
 
   fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
   await waitFor(() =>
@@ -336,7 +336,13 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
   renderPluginsPage();
 
   const terminalSection = within(await screen.findByRole("region", { name: "终端接入能力选用" }));
-  selectRadixOption(terminalSection.getByRole("combobox", { name: "终端接入选用插件" }), "未选择（无）");
+  const terminalSelect = terminalSection.getByRole("combobox", { name: "终端接入选用插件" });
+  selectOption(terminalSelect, "未选择（无）");
+  // 切回原已选插件不应触发页面跳转或未保存拦截弹窗
+  selectOption(terminalSelect, /同花顺终端/);
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+  selectOption(terminalSelect, "未选择（无）");
   fireEvent.click(terminalSection.getByRole("button", { name: "保存选用" }));
   await waitFor(() =>
     expect(sentCapabilities).toContainEqual({ cap: "terminal", body: { plugin_id: null } }),

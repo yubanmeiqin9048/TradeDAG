@@ -101,25 +101,22 @@ export function AccountStrip({
               loading={resources.loading && !projected}
             />
             <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  disabled={!projected}
-                  aria-label="查看账户推算持仓"
-                  className="group flex min-w-0 flex-col justify-start text-left transition-colors hover:bg-overlay/[.025] disabled:cursor-default disabled:hover:bg-transparent"
-                >
-                  <Figure
-                    label="推算持仓"
-                    labelAside={
-                      projected && (
-                        <ChevronDown className="size-3 flex-none text-faint transition-colors group-hover:text-foreground" />
-                      )
-                    }
-                    value={projectedHoldingsCount ?? "—"}
-                    unit={projectedHoldingsCount != null ? "只" : undefined}
-                    loading={resources.loading && !projected}
-                  />
-                </button>
+              <PopoverTrigger
+                disabled={!projected}
+                aria-label="查看账户推算持仓"
+                className="group flex min-w-0 cursor-pointer flex-col justify-start text-left transition-colors hover:bg-overlay/[.025] disabled:cursor-default disabled:hover:bg-transparent"
+              >
+                <Figure
+                  label="推算持仓"
+                  labelAside={
+                    projected && (
+                      <ChevronDown className="size-3 flex-none text-faint transition-colors group-hover:text-foreground" />
+                    )
+                  }
+                  value={projectedHoldingsCount ?? "—"}
+                  unit={projectedHoldingsCount != null ? "只" : undefined}
+                  loading={resources.loading && !projected}
+                />
               </PopoverTrigger>
               {projected && (
                 <PopoverContent align="start" className="w-80 p-3.5 text-2xs">
@@ -223,8 +220,8 @@ export function AccountStrip({
               )}
             </span>
           </div>
-          <div className="flex flex-1">
-            <div className="grid min-w-0 flex-1 grid-cols-3 [&>*]:px-3.5 [&>*]:py-2.5 [&>*+*]:border-l [&>*+*]:border-border-soft">
+          <div className="flex flex-1 flex-col sm:flex-row">
+            <div className="grid min-w-0 flex-1 grid-cols-3 [&>*]:px-3 [&>*]:py-2.5 sm:[&>*]:px-3.5 [&>*+*]:border-l [&>*+*]:border-border-soft">
               <Figure
                 label="实测可用现金"
                 value={a ? yuan(a.available_cash) : "—"}
@@ -245,7 +242,7 @@ export function AccountStrip({
               />
             </div>
 
-            <div className="flex flex-none items-center border-l border-border-soft bg-inset/30 px-3.5 py-2.5">
+            <div className="flex flex-none items-center justify-end border-t border-border-soft bg-inset/30 px-3.5 py-2 sm:border-t-0 sm:border-l sm:py-2.5">
               <Tip content="补采委托和成交，核对交易归属、现金、持仓与冻结">
                 <Button
                   size="sm"
@@ -333,11 +330,9 @@ export function AccountStrip({
                   查看未分配资产
                 </Button>
               )}
-              <Button asChild size="sm" variant="secondary" className="gap-1 border-warn/30">
-                <a href="#/execution">
-                  执行与核对
-                  <ArrowUpRight className="size-3" />
-                </a>
+              <Button render={<a href="#/execution" />} size="sm" variant="secondary" className="gap-1 border-warn/30">
+                执行与核对
+                <ArrowUpRight className="size-3" />
               </Button>
             </div>
           }
@@ -353,14 +348,11 @@ export function AccountStrip({
 function ProjectionBasisPopover({ basis }: { basis: ProjectionBasis }) {
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="查看推算基准详情"
-          className="grid size-4 flex-none place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
-        >
-          <Info className="size-3" />
-        </button>
+      <PopoverTrigger
+        aria-label="查看推算基准详情"
+        className="grid size-4 flex-none cursor-pointer place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
+      >
+        <Info className="size-3" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-3.5 text-2xs">
         <div className="flex items-center justify-between gap-2 pb-2">
@@ -394,14 +386,11 @@ function ProjectionBasisPopover({ basis }: { basis: ProjectionBasis }) {
 function SnapshotPopover({ snapshot }: { snapshot: Account }) {
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="查看账户快照详情"
-          className="grid size-4 flex-none place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
-        >
-          <Info className="size-3" />
-        </button>
+      <PopoverTrigger
+        aria-label="查看账户快照详情"
+        className="grid size-4 flex-none cursor-pointer place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
+      >
+        <Info className="size-3" />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 p-3.5 text-2xs">
         <div className="flex items-center justify-between gap-2 pb-2">

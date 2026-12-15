@@ -180,7 +180,7 @@ function ConfigForm({
               <RadioGroupItem
                 key={k}
                 value={k}
-                className="flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-[state=checked]:border-info/50 data-[state=checked]:bg-info/6 data-[state=checked]:shadow-[inset_0_0_0_1px_var(--info)]"
+                className="flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-checked:border-info/50 data-checked:bg-info/6 data-checked:shadow-[inset_0_0_0_1px_var(--info)]"
               >
                 <div className="flex w-full items-center justify-between gap-2">
                   <span className={cn("text-xs font-semibold", active ? "text-info-fg" : "text-foreground")}>
@@ -286,7 +286,7 @@ export function UnitDetail({
     <div className="flex min-w-0 flex-col gap-4">
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-start gap-3 px-[18px] pt-4 pb-3.5">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[180px] flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold">{unit.config.name}</h2>
               <CopyableId value={id} prefix="U-" label="单元编号" />
@@ -320,18 +320,20 @@ export function UnitDetail({
                 修改配置
               </Button>
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="icon" variant="ghost" aria-label="更多单元操作">
-                    <MoreHorizontal className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
+                <DropdownMenuTrigger
+                  render={
+                    <Button size="icon" variant="ghost" aria-label="更多单元操作">
+                      <MoreHorizontal className="size-4" />
+                    </Button>
+                  }
+                />
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => void refreshUnitTables()}>
+                  <DropdownMenuItem onClick={() => void refreshUnitTables()}>
                     <RefreshCw />
                     刷新持仓与批次
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem danger disabled={archive.pending} onSelect={() => setArchiveOpen(true)}>
+                  <DropdownMenuItem danger disabled={archive.pending} onClick={() => setArchiveOpen(true)}>
                     <Archive />
                     归档交易单元
                   </DropdownMenuItem>

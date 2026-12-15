@@ -539,11 +539,9 @@ export function PlanDetailSkeleton() {
 
 function DetailLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <Button asChild variant="secondary" size="lg" className="w-full gap-1 text-[12.5px]">
-      <a href={href}>
-        {children}
-        <ChevronRight className="size-3.5" />
-      </a>
+    <Button render={<a href={href} />} variant="secondary" size="lg" className="w-full gap-1 text-[12.5px]">
+      {children}
+      <ChevronRight className="size-3.5" />
     </Button>
   );
 }

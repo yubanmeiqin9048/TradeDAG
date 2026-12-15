@@ -6,7 +6,7 @@ import { api, type Definition, type EntryImpact, type Preset, type TrialValue } 
 import { toast } from "@/components/ui/toast";
 import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
 import { mockIntersectionObserver } from "@/test/intersection";
-import { activateRadixTab } from "@/test/radix";
+import { activateTab } from "@/test/ui";
 
 import { FormulasPage } from "./formulas";
 
@@ -147,11 +147,11 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
   fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
 
   // 切换到已归档标签页查看归档公式
-  activateRadixTab(screen.getByRole("tab", { name: /已归档/ }));
+  activateTab(screen.getByRole("tab", { name: /已归档/ }));
   expect(screen.getByRole("button", { name: /旧版回撤/ })).toBeInTheDocument();
 
   // 切到内置标签页并复制为新公式（只读说明收进「内置 · 只读」徽标提示，不重复出现第二个复制按钮）
-  activateRadixTab(screen.getByRole("tab", { name: /内置/ }));
+  activateTab(screen.getByRole("tab", { name: /内置/ }));
   fireEvent.click(screen.getByRole("button", { name: /双均线金叉/ }));
   expect(await screen.findByText("内置 · 只读")).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "复制为新公式" })).toHaveLength(1);
@@ -268,9 +268,9 @@ it("复制后的仅筛选公式保持无命名输出，可编辑、校验和保�
 
   // 未命名表达式仍可作为旧式命名输出使用；切回仅筛选时不生成「结果」。
   fireEvent.click(filterMode);
-  expect(within(screen.getByRole("toolbar", { name: "试算输出选择" })).getByRole("button", { name: /结果/ })).toBeInTheDocument();
+  expect(within(screen.getByRole("group", { name: "试算输出选择" })).getByRole("button", { name: /结果/ })).toBeInTheDocument();
   fireEvent.click(filterMode);
-  expect(screen.queryByRole("toolbar", { name: "试算输出选择" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "试算输出选择" })).not.toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600000" } });
   for (const text of ["条件:=1;", "条件:1; 0;", "1; 0;", "1; 条件:=0;"]) {
@@ -339,7 +339,7 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
 
   // 打开「更多操作」下拉菜单 -> 归档公式 -> ConfirmDialog 确认
   const moreTrigger = screen.getByRole("button", { name: "更多操作" });
-  fireEvent.keyDown(moreTrigger, { key: "Enter" });
+  fireEvent.click(moreTrigger);
   const archiveMenuItem = await screen.findByRole("menuitem", { name: "归档公式" });
   fireEvent.click(archiveMenuItem);
 
@@ -351,7 +351,7 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   await waitFor(() => expect(archiveSpy).toHaveBeenCalledWith("f-alpha"));
   // 归档后当前视图自动切换到下一条可用公式，且已归档标签页中可查阅该公式的只读状态
   expect(await screen.findByDisplayValue("成交额排名")).toBeInTheDocument();
-  activateRadixTab(screen.getByRole("tab", { name: /已归档/ }));
+  activateTab(screen.getByRole("tab", { name: /已归档/ }));
   fireEvent.click(await screen.findByRole("button", { name: /动量主信号/ }));
   expect(await screen.findByRole("heading", { name: "动量主信号" })).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "公式名称" })).not.toBeInTheDocument();
@@ -501,7 +501,7 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存失�
   expect(await screen.findByText("通达信公式子集速查")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "CROSS" } });
   expect(screen.getByText("A 在末根上穿 B")).toBeInTheDocument();
-  activateRadixTab(screen.getByRole("tab", { name: /字段/ }));
+  activateTab(screen.getByRole("tab", { name: /字段/ }));
   fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "持仓" } });
   expect(screen.getByText("持仓收益率")).toBeInTheDocument();
 
@@ -660,7 +660,7 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
   // 2. 混合公式「换手率」：默认全选含「末根换手」显示 K 线控件，取消「末根换手」只留「实时换手」时自动隐藏
   fireEvent.click(screen.getByRole("button", { name: /换手率/ }));
   expect(await screen.findByRole("combobox", { name: "试算周期" })).toBeInTheDocument();
-  const outputBar = screen.getByRole("toolbar", { name: "试算输出选择" });
+  const outputBar = screen.getByRole("group", { name: "试算输出选择" });
   fireEvent.click(within(outputBar).getByRole("button", { name: /末根换手/ }));
   expect(screen.queryByRole("combobox", { name: "试算周期" })).not.toBeInTheDocument();
   expect(screen.getByText(/当前输出不依赖 K 线/)).toBeInTheDocument();

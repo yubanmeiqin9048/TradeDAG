@@ -276,6 +276,13 @@
   #root {
     height: 100%;
   }
+  html,
+  body {
+    overflow: hidden;
+  }
+  #root {
+    isolation: isolate;
+  }
   body {
     @apply bg-sidebar text-foreground font-sans text-[0.8125rem] leading-normal antialiased;
     font-variant-numeric: tabular-nums;

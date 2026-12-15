@@ -262,7 +262,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
   const initialLoading = formulas.loading && !formulas.data;
 
   return (
-    <div className="flex h-full min-h-[560px] flex-col overflow-hidden bg-background">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
       {formulas.error && (
         <div className="flex-none border-b border-border-soft px-5 py-2.5">
           <Banner
@@ -281,8 +281,8 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[316px_minmax(0,1fr)] lg:overflow-hidden">
-        <section className="flex min-h-[260px] flex-col overflow-hidden border-b border-border-soft bg-background lg:h-full lg:min-h-0 lg:border-r lg:border-b-0">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[316px_minmax(0,1fr)] lg:overflow-hidden">
+        <section className="flex flex-none flex-col border-b border-border-soft bg-background lg:h-full lg:min-h-0 lg:overflow-hidden lg:border-r lg:border-b-0">
           <CardHeader
             title={
               <>
@@ -324,7 +324,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                     <Tip key={key} content={tipText}>
                       <TabsTrigger
                         value={key}
-                        className="flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-control"
+                        className="flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground data-active:shadow-control"
                       >
                         <span className="flex items-center gap-1">
                           <Icon aria-hidden className={cn("size-3.5", active ? "text-foreground" : "text-muted-foreground")} />
@@ -378,7 +378,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
             )}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
             {initialLoading ? (
               <FormulaListSkeleton />
             ) : (
@@ -519,7 +519,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
           </div>
         </section>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-inset/45 p-4">
+        <div className="flex min-w-0 flex-none flex-col bg-inset/45 p-4 lg:min-h-0 lg:flex-1 lg:overflow-hidden">
           {initialLoading && !current ? (
             <FormulaDetailSkeleton />
           ) : current ? (
@@ -810,13 +810,15 @@ function FormulaDetail({
                 )}
                 {!isNew && !readOnly && (
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button size="icon" variant="ghost" aria-label="更多操作">
-                        <MoreHorizontal />
-                      </Button>
-                    </DropdownMenuTrigger>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button size="icon" variant="ghost" aria-label="更多操作">
+                          <MoreHorizontal />
+                        </Button>
+                      }
+                    />
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem danger disabled={archive.pending} onSelect={() => setArchiveConfirmOpen(true)}>
+                      <DropdownMenuItem danger disabled={archive.pending} onClick={() => setArchiveConfirmOpen(true)}>
                         <Archive />
                         归档公式
                       </DropdownMenuItem>
@@ -1134,7 +1136,13 @@ function ParamRow({
           {p.name}
         </span>
       </Tip>
-      <Select value={p.kind} onValueChange={(next) => onChange({ kind: next as Param["kind"] })}>
+      <Select
+        value={p.kind}
+        items={{ integer: "整数", number: "小数" }}
+        onValueChange={(next) => {
+          if (next) onChange({ kind: next as Param["kind"] });
+        }}
+      >
         <SelectTrigger size="sm" aria-label="参数类型" className="bg-card">
           <SelectValue />
         </SelectTrigger>
@@ -1187,7 +1195,13 @@ function OutRow({
           {o.name}
         </span>
       </Tip>
-      <Select value={o.kind} onValueChange={(next) => onChange({ kind: next as Out["kind"] })}>
+      <Select
+        value={o.kind}
+        items={{ number: "数值", signal: "信号" }}
+        onValueChange={(next) => {
+          if (next) onChange({ kind: next as Out["kind"] });
+        }}
+      >
         <Tip content={KIND_HINT[o.kind]}>
           <SelectTrigger size="sm" aria-label="输出类型" className="bg-card">
             <SelectValue />

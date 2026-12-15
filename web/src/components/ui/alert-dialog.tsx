@@ -1,10 +1,10 @@
 /**
- * 确认弹窗（基于 Radix AlertDialog）：用于授权、归档、放弃未保存修改等高风险或不可逆操作，
+ * 确认弹窗（基于 Base UI AlertDialog）：用于授权、归档、放弃未保存修改等高风险或不可逆操作，
  * 替代原生 window.confirm，保持主题一致且不阻塞事件流与倒计时。
  */
+import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { AlertTriangle, ShieldAlert } from "lucide-react";
-import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -13,19 +13,18 @@ export const AlertDialog = AlertDialogPrimitive.Root;
 export const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
 export const AlertDialogTitle = AlertDialogPrimitive.Title;
 export const AlertDialogDescription = AlertDialogPrimitive.Description;
-export const AlertDialogAction = AlertDialogPrimitive.Action;
-export const AlertDialogCancel = AlertDialogPrimitive.Cancel;
+export const AlertDialogClose = AlertDialogPrimitive.Close;
 
 export function AlertDialogContent({
   className,
   ...props
-}: ComponentProps<typeof AlertDialogPrimitive.Content>) {
+}: AlertDialogPrimitive.Popup.Props) {
   return (
     <AlertDialogPrimitive.Portal>
-      <AlertDialogPrimitive.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-      <AlertDialogPrimitive.Content
+      <AlertDialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+      <AlertDialogPrimitive.Popup
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-popover duration-150 focus:outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-popover transition-[opacity,transform] duration-150 focus:outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0",
           className,
         )}
         {...props}
@@ -92,11 +91,11 @@ export function ConfirmDialog({
           </div>
         )}
         <div className="flex items-center justify-end gap-2 pt-1">
-          <AlertDialogPrimitive.Cancel asChild>
-            <Button variant="ghost" disabled={pending}>
-              {cancelLabel}
-            </Button>
-          </AlertDialogPrimitive.Cancel>
+          <AlertDialogPrimitive.Close
+            render={<Button variant="ghost" disabled={pending} />}
+          >
+            {cancelLabel}
+          </AlertDialogPrimitive.Close>
           <Button
             variant={tone === "danger" ? "danger" : "primary"}
             disabled={pending}

@@ -1,19 +1,15 @@
 /**
- * 表单标签（基于 Radix Label）：防止双击误选文本并与复选框、开关等 Radix 控件关联。
+ * 表单标签（原生 <label>）：防止双击误选文本并与复选框、开关等表单控件关联。
  */
-import { Label as LabelPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 
 import { cn } from "@/lib/utils";
 
-export function Label({
-  className,
-  ...props
-}: ComponentProps<typeof LabelPrimitive.Root>) {
+export function Label({ className, ...props }: ComponentProps<"label">) {
   return (
-    <LabelPrimitive.Root
+    <label
       className={cn(
-        "text-2xs font-medium text-muted-foreground select-none peer-disabled:cursor-not-allowed peer-disabled:opacity-45",
+        "text-2xs font-medium text-muted-foreground select-none peer-disabled:cursor-not-allowed peer-disabled:opacity-45 peer-data-disabled:cursor-not-allowed peer-data-disabled:opacity-45",
         className,
       )}
       {...props}

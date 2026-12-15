@@ -114,7 +114,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
   const initialLoading = orders.loading && !orders.data;
 
   return (
-    <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden px-5 py-4">
       {summary.error && (
         <Banner tone="warn" variant="inline" role="alert"
           action={<Button size="sm" variant="secondary" onClick={() => void summary.reload()}>重试统计</Button>}>
@@ -185,7 +185,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                     <Tip key={f} content={tipText}>
                       <TabsTrigger
                         value={f}
-                        className="relative flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-control"
+                        className="relative flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground data-active:shadow-control"
                       >
                         {f === "tracking" && possiblySentCount > 0 && (
                           <StatusDot tone="warn" className="absolute top-1 right-1" />
@@ -350,11 +350,9 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                       查看全部原单
                     </Button>
                   ) : (
-                    <Button asChild size="sm" variant="secondary" className="gap-1">
-                      <a href="#/pending">
-                        前往待处理
-                        <ArrowUpRight className="size-3" />
-                      </a>
+                    <Button render={<a href="#/pending" />} size="sm" variant="secondary" className="gap-1">
+                      前往待处理
+                      <ArrowUpRight className="size-3" />
                     </Button>
                   )
                 }
@@ -403,11 +401,9 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                 title="选择一个原单查看执行与核对明细"
                 description="确认交易计划生成原单后，可在此跟踪终端回报、按原身份查询、请求撤单或补录券商证据"
                 action={
-                  <Button asChild variant="secondary">
-                    <a href="#/pending">
-                      前往待处理队列
-                      <ArrowUpRight className="size-3.5" />
-                    </a>
+                  <Button render={<a href="#/pending" />} variant="secondary">
+                    前往待处理队列
+                    <ArrowUpRight className="size-3.5" />
                   </Button>
                 }
               />

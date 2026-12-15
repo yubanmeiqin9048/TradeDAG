@@ -16,7 +16,7 @@ import {
 import { LiveProvider } from "@/hooks/use-live";
 import { toast } from "@/components/ui/toast";
 import { fakeEventSource, FakeEventSource } from "@/test/event-source";
-import { activateRadixTab, selectRadixOption } from "@/test/radix";
+import { activateTab, selectOption } from "@/test/ui";
 import { ApiError } from "@/api/client";
 import { GraphEditor } from "./graph-editor";
 import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows";
@@ -226,7 +226,7 @@ it("总览按全部入口分页显示提交许可，部分允许时可批量允�
   expect(screen.getByRole("region", { name: "首页入口" })).toHaveTextContent("禁止提交");
   const batchBtn = screen.getByRole("button", { name: "提交许可" });
   expect(batchBtn).toBeEnabled();
-  fireEvent.keyDown(batchBtn, { key: "Enter" });
+  fireEvent.click(batchBtn);
   expect(await screen.findByRole("menuitem", { name: "全部允许提交" })).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "全部禁止提交" })).toBeInTheDocument();
 });
@@ -248,7 +248,7 @@ it("批量允许需确认，两种批量操作都会立即同步入口开关与�
   render(<WorkflowsPage />);
   await screen.findByText("提交：部分允许");
   const batchBtn = screen.getByRole("button", { name: "提交许可" });
-  fireEvent.keyDown(batchBtn, { key: "Enter" });
+  fireEvent.click(batchBtn);
   fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许提交" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText("允许「两轮历史」的全部入口提交？")).toBeInTheDocument();
@@ -256,7 +256,7 @@ it("批量允许需确认，两种批量操作都会立即同步入口开关与�
   fireEvent.click(dialog.getByRole("button", { name: "取消" }));
   expect(authorize).not.toHaveBeenCalled();
 
-  fireEvent.keyDown(batchBtn, { key: "Enter" });
+  fireEvent.click(batchBtn);
   fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许提交" }));
   const workflowReads = vi.mocked(api.workflows).mock.calls.length;
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认允许提交" }));
@@ -623,7 +623,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
   fireEvent.click(drawer.getByRole("button", { name: "下一页" }));
   expect(await drawer.findByText("成员101")).toBeInTheDocument();
   expect(drawer.queryByText("成员1")).not.toBeInTheDocument();
-  activateRadixTab(drawer.getByRole("tab", { name: /其他.*1/ }));
+  activateTab(drawer.getByRole("tab", { name: /其他.*1/ }));
   expect(await drawer.findByText("成员202")).toBeInTheDocument();
   expect(drawer.queryByText("成员101")).not.toBeInTheDocument();
 });
@@ -783,7 +783,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   expect(overview.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "#/execution/orders/original-order");
 
   // 需关注筛选与总览 -> 成员明细 -> 返回总览无缝切换
-  activateRadixTab(drawer.getByRole("tab", { name: /需关注/ }));
+  activateTab(drawer.getByRole("tab", { name: /需关注/ }));
   expect(drawer.getByRole("list", { name: "本轮节点总览" }).querySelectorAll("li")).toHaveLength(2);
   fireEvent.click(overview.getByRole("button", { name: "查看sell成员" }));
   expect(await drawer.findByText("sell · 成员明细")).toBeInTheDocument();
@@ -858,9 +858,9 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     expect(screen.getByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
     fireEvent.change(input, {target: {value: String(value)}});
   }
-  selectRadixOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
+  selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
   fireEvent.change(screen.getByLabelText("每日指定时刻"), {target:{value:"09:35:07"}});
-  selectRadixOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日窗口内固定间隔");
+  selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日窗口内固定间隔");
   fireEvent.change(screen.getByLabelText("间隔秒数"), {target:{value:"45"}});
   fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
   expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled();
@@ -1203,9 +1203,9 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
 
   // 在底部结果栏切换到仅排序变体分支，再切回买入链路
   const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
-  selectRadixOption(barSelect, "分支 2 · 截取 (3)");
+  selectOption(barSelect, "分支 2 · 截取 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
-  selectRadixOption(barSelect, "买入链路 (3)");
+  selectOption(barSelect, "买入链路 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "条件分流 4", "买入意图 2"]);
 
   // 点开买入节点抽屉：仅显示买入链路 3 步
@@ -1217,7 +1217,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
 
   // 在抽屉中切换到仅排序变体分支
   const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
-  selectRadixOption(drawerSelect, "分支 2 · 截取 (3)");
+  selectOption(drawerSelect, "分支 2 · 截取 (3)");
   expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
   expect(drawer).toHaveTextContent("分支 2 · 截取 · 步骤 03/03");
 });
@@ -1316,7 +1316,7 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 
   // 切换到第二条出口分支，分支下拉按「出口名 → 终点」区分
   const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
-  selectRadixOption(barSelect, "量比≥1.2 → 截取 (3)");
+  selectOption(barSelect, "量比≥1.2 → 截取 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "量比≥1.2 2", "保留 1"]);
 
   // 点击第二条泳道的分流出口胶囊 -> 抽屉聚焦当前泳道出口，隐藏全出口重复切页与「各出口分布」，仅展示当前出口规则与本出口输出
@@ -1331,7 +1331,7 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 
   // 在抽屉顶部切回第一条泳道 -> 抽屉自动切到 r1 出口规则与输出
   const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
-  selectRadixOption(drawerSelect, "涨幅≥-10% → 截取 (3)");
+  selectOption(drawerSelect, "涨幅≥-10% → 截取 (3)");
   expect(drawer).toHaveTextContent("1. 涨幅≥-10%");
   expect(drawer).not.toHaveTextContent("2. 量比≥1.2：");
   const drawerSteps = within(within(drawer).getByRole("navigation", { name: "抽屉步骤切换" }));
@@ -1487,7 +1487,7 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
   const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
   expect(runsPanel.getByRole("button", { name: /早盘竞价买入/ })).toBeInTheDocument();
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
-  selectRadixOption(runsPanel.getByRole("combobox", { name: "按入口筛选轮次" }), "尾盘止盈卖出");
+  selectOption(runsPanel.getByRole("combobox", { name: "按入口筛选轮次" }), "尾盘止盈卖出");
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
   expect(runsPanel.queryByRole("button", { name: /早盘竞价买入/ })).not.toBeInTheDocument();
 });
@@ -1921,11 +1921,11 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
 
   // 切换到未连接出口与零命中出口，均可独立下钻核对。
   const portTabs = within(drawer.getByRole("tablist", { name: "输出端口" }));
-  activateRadixTab(portTabs.getByRole("tab", { name: /unconnected.*未连接.*1/ }));
+  activateTab(portTabs.getByRole("tab", { name: /unconnected.*未连接.*1/ }));
   expect(await drawer.findByText("万科A")).toBeInTheDocument();
   expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "unconnected", "members", { offset: 0, limit: 100 }, expect.anything());
 
-  activateRadixTab(portTabs.getByRole("tab", { name: /low.*0/ }));
+  activateTab(portTabs.getByRole("tab", { name: /low.*0/ }));
   await waitFor(() =>
     expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "low", "members", { offset: 0, limit: 100 }, expect.anything()),
   );
@@ -2042,7 +2042,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
   fireEvent.click(pipeline.getByRole("button", { name: /条件分流/ }));
   const drawer = within(await screen.findByRole("dialog"));
   const portTabs = within(drawer.getByRole("tablist", { name: "输出端口" }));
-  activateRadixTab(portTabs.getByRole("tab", { name: /不可计算（未连接） 2/ }));
+  activateTab(portTabs.getByRole("tab", { name: /不可计算（未连接） 2/ }));
   expect(await drawer.findByText("邯郸钢铁")).toBeInTheDocument();
   expect(drawer.getByText("齐鲁石化")).toBeInTheDocument();
   expect(drawer.getAllByText("历史 K 线不足 60 根")).toHaveLength(2);
@@ -2502,7 +2502,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   expect(await drawer.findByText("成功空集")).toBeInTheDocument();
 
   // 3) 切到高价档，点击成员 -> 触发反向追溯，高亮画布实际路径，抽屉展示条件树、双侧实测值、命中出口、停止原因与未求值后项
-  await activateRadixTab(drawer.getByRole("tab", { name: /原高价档/ }));
+  await activateTab(drawer.getByRole("tab", { name: /原高价档/ }));
   const memberRow = await drawer.findByText("浦发银行");
   fireEvent.click(memberRow);
   await waitFor(() => expect(traceSpy).toHaveBeenCalledWith(RUN.run_id, hitMember.subject, expect.anything()));
