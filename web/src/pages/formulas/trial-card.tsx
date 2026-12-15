@@ -240,7 +240,7 @@ export function TrialCard({
                     <Checkbox
                       className="size-3.5"
                       checked={inputs.include_in_progress}
-                      onCheckedChange={(v) => setInputs({ ...inputs, include_in_progress: v === true })}
+                      onCheckedChange={(checked) => setInputs({ ...inputs, include_in_progress: checked })}
                     />
                     含未完成的当前 K 线
                   </FormLabel>

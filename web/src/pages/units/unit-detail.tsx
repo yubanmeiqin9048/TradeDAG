@@ -42,9 +42,10 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { RadioGroup, RadioGroupIndicator, RadioGroupItem } from "@/components/ui/radio-group";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { toast } from "@/components/ui/toast";
+import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
@@ -170,24 +171,25 @@ function ConfigForm({
         <RadioGroup
           aria-label="资金分配方式"
           value={allocation}
-          onValueChange={(next) => setAllocation(next as UnitConfig["allocation"])}
+          onValueChange={setAllocation}
           className="grid grid-cols-2 gap-2.5"
         >
           {(Object.keys(ALLOCATION_META) as UnitConfig["allocation"][]).map((k) => {
-            const active = allocation === k;
             const meta = ALLOCATION_META[k];
             return (
               <RadioGroupItem
                 key={k}
                 value={k}
-                className="flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-checked:border-info/50 data-checked:bg-info/6 data-checked:shadow-[inset_0_0_0_1px_var(--info)]"
+                className="group flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-checked:border-info/50 data-checked:bg-info/6 data-checked:shadow-[inset_0_0_0_1px_var(--info)]"
               >
-                <div className="flex w-full items-center justify-between gap-2">
-                  <span className={cn("text-xs font-semibold", active ? "text-info-fg" : "text-foreground")}>
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground group-data-checked:text-info-fg">
                     {meta.label}
                   </span>
-                  {active && <Check aria-hidden className="size-3.5 text-info-fg" />}
-                </div>
+                  <RadioGroupIndicator>
+                    <Check aria-hidden className="size-3.5 text-info-fg" />
+                  </RadioGroupIndicator>
+                </span>
                 <span className="text-2xs leading-relaxed text-faint">{meta.desc}</span>
               </RadioGroupItem>
             );
@@ -591,18 +593,13 @@ export function UnitDetail({
             hint="在途原单占用的现金与股份"
             aside={
               resItems.length > activeResCount && (
-                <button
-                  type="button"
-                  onClick={() => setOnlyActiveRes((v) => !v)}
-                  className={cn(
-                    "inline-flex h-6 items-center rounded-md border px-2 text-2xs font-medium transition-colors",
-                    onlyActiveRes
-                      ? "border-info/35 bg-info/10 text-info-fg"
-                      : "border-border bg-transparent text-muted-foreground hover:text-foreground",
-                  )}
+                <Toggle
+                  pressed={onlyActiveRes}
+                  onPressedChange={setOnlyActiveRes}
+                  className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border px-2 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-info/35 data-pressed:bg-info/10 data-pressed:text-info-fg"
                 >
                   {onlyActiveRes ? `仅看占用中（${activeResCount}）` : `全部（${resItems.length}）`}
-                </button>
+                </Toggle>
               )
             }
           />

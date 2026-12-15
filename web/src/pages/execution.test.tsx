@@ -6,7 +6,6 @@ import { ApiError } from "@/api/client";
 import { api, type BookedFill, type Evidence, type EvidenceInput, type Order, type Plan, type Unit } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { mockIntersectionObserver } from "@/test/intersection";
-import { activateTab } from "@/test/ui";
 
 import { ExecutionPage } from "./execution";
 
@@ -234,7 +233,7 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
   expect(screen.getByText("SH600519")).toBeInTheDocument();
 
   // 点击左栏「已核对」状态标签切到已核对列表
-  activateTab(screen.getByRole("tab", { name: /已核对/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /已核对/ }));
 
   // 展示 100% 进度、成交均价 100.05 元、入账成交 2 笔合计与证据来源
   expect(await screen.findByText("成交均价 100.05 元")).toBeInTheDocument();

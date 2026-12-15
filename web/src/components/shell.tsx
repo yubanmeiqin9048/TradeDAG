@@ -228,6 +228,7 @@ export function Shell({
     <div className="flex h-full min-w-0 bg-sidebar">
       {!mobile && (
         <aside
+          id="workbench-sidebar"
           aria-label="主导航侧栏"
           data-collapsed={collapsed ? "true" : undefined}
           className={cn(
@@ -258,6 +259,8 @@ export function Shell({
               <Button
                 size="icon"
                 variant="ghost"
+                aria-controls="workbench-sidebar"
+                aria-expanded={!collapsed}
                 aria-label={collapsed ? "展开导航侧栏" : "收起导航侧栏"}
                 onClick={toggleSidebar}
                 className="size-7 flex-none text-faint hover:bg-overlay/[.06] hover:text-foreground"

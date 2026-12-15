@@ -2,36 +2,13 @@
  * 确认弹窗（基于 Base UI AlertDialog）：用于授权、归档、放弃未保存修改等高风险或不可逆操作，
  * 替代原生 window.confirm，保持主题一致且不阻塞事件流与倒计时。
  */
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
+import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { AlertTriangle, ShieldAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-
-export const AlertDialog = AlertDialogPrimitive.Root;
-export const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
-export const AlertDialogTitle = AlertDialogPrimitive.Title;
-export const AlertDialogDescription = AlertDialogPrimitive.Description;
-export const AlertDialogClose = AlertDialogPrimitive.Close;
-
-export function AlertDialogContent({
-  className,
-  ...props
-}: AlertDialogPrimitive.Popup.Props) {
-  return (
-    <AlertDialogPrimitive.Portal>
-      <AlertDialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-      <AlertDialogPrimitive.Popup
-        className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-popover transition-[opacity,transform] duration-150 focus:outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0",
-          className,
-        )}
-        {...props}
-      />
-    </AlertDialogPrimitive.Portal>
-  );
-}
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -59,9 +36,20 @@ export function ConfirmDialog({
   pending = false,
   onConfirm,
 }: ConfirmDialogProps) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
   return (
-    <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-      <AlertDialogContent>
+    <AlertDialog.Root
+      open={open}
+      onOpenChange={(next, eventDetails) => {
+        if (!next && pending) {
+          eventDetails.cancel();
+          return;
+        }
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent showClose={false} initialFocus={tone === "danger" ? cancelRef : undefined}>
         <div className="flex items-start gap-3">
           {tone !== "default" && (
             <span
@@ -77,12 +65,10 @@ export function ConfirmDialog({
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <AlertDialogPrimitive.Title className="text-[15px] leading-snug font-semibold">
-              {title}
-            </AlertDialogPrimitive.Title>
-            <AlertDialogPrimitive.Description className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+            <DialogTitle>{title}</DialogTitle>
+            <AlertDialog.Description className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
               {description}
-            </AlertDialogPrimitive.Description>
+            </AlertDialog.Description>
           </div>
         </div>
         {details && (
@@ -90,24 +76,23 @@ export function ConfirmDialog({
             {details}
           </div>
         )}
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <AlertDialogPrimitive.Close
-            render={<Button variant="ghost" disabled={pending} />}
-          >
+        <DialogFooter>
+          <AlertDialog.Close ref={cancelRef} disabled={pending} render={<Button variant="ghost" />}>
             {cancelLabel}
-          </AlertDialogPrimitive.Close>
+          </AlertDialog.Close>
           <Button
             variant={tone === "danger" ? "danger" : "primary"}
-            disabled={pending}
+            pending={pending}
+            pendingText="处理中…"
             onClick={async () => {
               await onConfirm();
               onOpenChange(false);
             }}
           >
-            {pending ? "处理中…" : confirmLabel}
+            {confirmLabel}
           </Button>
-        </div>
-      </AlertDialogContent>
-    </AlertDialog>
+        </DialogFooter>
+      </DialogContent>
+    </AlertDialog.Root>
   );
 }

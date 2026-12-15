@@ -36,7 +36,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Checkbox, CheckboxGroup } from "@/components/ui/checkbox";
 import { CountBadge } from "@/components/ui/count-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -48,6 +48,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
+import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
@@ -663,9 +664,17 @@ function CapabilitySelectionRow({
           {selectable.length === 0 && unavailableSelected.length === 0 ? (
             <p className="text-2xs text-faint">暂无提供兼容「{cap.name}」能力的插件。</p>
           ) : (
-            <div className="-mx-2 flex max-h-56 flex-col gap-0.5 overflow-y-auto px-1">
+            <CheckboxGroup
+              aria-label={`${cap.name}选用插件`}
+              className="-mx-2 flex max-h-56 flex-col gap-0.5 overflow-y-auto px-1"
+              disabled={locked}
+              value={draft}
+              onValueChange={(next) => {
+                save.reset();
+                setDraft(next);
+              }}
+            >
               {selectable.map((plugin) => {
-                const checked = draft.includes(plugin.plugin_id);
                 const checkboxId = `cap-${cap.capability_id}-${plugin.plugin_id}`;
                 return (
                   <Label
@@ -673,16 +682,7 @@ function CapabilitySelectionRow({
                     htmlFor={checkboxId}
                     className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal transition-colors hover:bg-inset/75"
                   >
-                    <Checkbox
-                      id={checkboxId}
-                      aria-label={plugin.name}
-                      checked={checked}
-                      disabled={locked}
-                      onCheckedChange={(next) => {
-                        save.reset();
-                        setDraft((prev) => toggleMultipleCapability(prev, plugin.plugin_id, next === true));
-                      }}
-                    />
+                    <Checkbox id={checkboxId} aria-label={plugin.name} value={plugin.plugin_id} />
                     <span className="min-w-0 flex-1 truncate font-medium text-foreground">{plugin.name}</span>
                     <span className="font-mono text-2xs text-faint">
                       {plugin.plugin_id} · {plugin.version ?? "版本未知"}
@@ -698,22 +698,13 @@ function CapabilitySelectionRow({
                     htmlFor={checkboxId}
                     className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal text-warn-fg transition-colors hover:bg-inset/75"
                   >
-                    <Checkbox
-                      id={checkboxId}
-                      aria-label={pluginNames.get(id) ?? id}
-                      checked
-                      disabled={locked}
-                      onCheckedChange={(next) => {
-                        save.reset();
-                        setDraft((prev) => toggleMultipleCapability(prev, id, next === true));
-                      }}
-                    />
+                    <Checkbox id={checkboxId} aria-label={pluginNames.get(id) ?? id} value={id} />
                     <span className="min-w-0 flex-1 truncate font-medium">{pluginNames.get(id) ?? id}</span>
                     <span className="text-2xs">当前不可用（可取消勾选）</span>
                   </Label>
                 );
               })}
-            </div>
+            </CheckboxGroup>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -1361,16 +1352,16 @@ function PluginConfigForm({
                           value={typed}
                           onChange={(e) => updateSecret(field.key, e.target.value)}
                         />
-                        <button
-                          type="button"
+                        <Toggle
                           aria-label={revealed ? `隐藏${field.label}` : `显示${field.label}`}
-                          className="absolute right-1.5 grid size-6 place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
-                          onClick={() =>
-                            setRevealedSecrets((prev) => ({ ...prev, [field.key]: !prev[field.key] }))
+                          className="absolute right-1.5 grid size-6 cursor-pointer place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
+                          pressed={revealed}
+                          onPressedChange={(next) =>
+                            setRevealedSecrets((prev) => ({ ...prev, [field.key]: next }))
                           }
                         >
                           {revealed ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                        </button>
+                        </Toggle>
                       </div>
                       <div className="flex flex-none items-center justify-between gap-1.5 @[580px]:justify-start">
                         <Badge tone={configured ? "ok" : field.required ? "warn" : "mute"} dot={configured} className="flex-none">

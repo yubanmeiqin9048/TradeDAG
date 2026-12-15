@@ -3,7 +3,7 @@
  */
 import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 
-import { cn } from "@/lib/utils";
+import { cn, cnState } from "@/lib/utils";
 
 export function Switch({
   className,
@@ -12,10 +12,10 @@ export function Switch({
 }: SwitchPrimitive.Root.Props & { size?: "sm" | "md" }) {
   return (
     <SwitchPrimitive.Root
-      className={cn(
-        "peer inline-flex shrink-0 cursor-pointer items-center rounded-full border border-transparent bg-input transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25 data-disabled:cursor-not-allowed data-disabled:opacity-45 data-checked:bg-info",
-        size === "sm" ? "h-4 w-7" : "h-5 w-9",
+      className={cnState(
         className,
+        "peer inline-flex shrink-0 cursor-pointer items-center rounded-full bg-input transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25 data-disabled:cursor-not-allowed data-disabled:opacity-45 data-checked:bg-info",
+        size === "sm" ? "h-4 w-7" : "h-5 w-9",
       )}
       {...props}
     >

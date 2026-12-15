@@ -4,65 +4,35 @@
  */
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer";
 import { X } from "lucide-react";
-import { createContext, useContext, useRef, type ComponentProps } from "react";
+import type { ComponentProps } from "react";
 
-import { cn } from "@/lib/utils";
-
-type SheetSide = "right" | "left";
-
-const SheetSideContext = createContext<SheetSide>("right");
+import { cn, cnState } from "@/lib/utils";
 
 export function Sheet({
   side = "right",
-  swipeDirection,
   ...props
-}: DrawerPrimitive.Root.Props & { side?: SheetSide }) {
-  return (
-    <SheetSideContext.Provider value={side}>
-      <DrawerPrimitive.Root swipeDirection={swipeDirection ?? side} {...props} />
-    </SheetSideContext.Provider>
-  );
+}: Omit<DrawerPrimitive.Root.Props, "swipeDirection"> & { side?: "right" | "left" }) {
+  return <DrawerPrimitive.Root {...props} swipeDirection={side} />;
 }
 
-export const SheetTrigger = DrawerPrimitive.Trigger;
 export const SheetClose = DrawerPrimitive.Close;
 
-export function SheetContent({
-  className,
-  children,
-  side: sideProp,
-  initialFocus,
-  ref,
-  ...props
-}: DrawerPrimitive.Popup.Props & { side?: SheetSide }) {
-  const ctxSide = useContext(SheetSideContext);
-  const side = sideProp ?? ctxSide;
-  const contentRef = useRef<HTMLDivElement | null>(null);
-
+export function SheetContent({ className, ...props }: DrawerPrimitive.Popup.Props) {
   return (
     <DrawerPrimitive.Portal>
-      <DrawerPrimitive.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-      <DrawerPrimitive.Viewport className="fixed inset-0 z-50 pointer-events-none">
+      <DrawerPrimitive.Backdrop className="fixed inset-0 z-50 bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] backdrop-blur-[2px] transition-opacity duration-200 data-ending-style:opacity-0 data-ending-style:duration-[calc(var(--drawer-swipe-strength)*200ms)] data-starting-style:opacity-0 data-swiping:transition-none motion-reduce:transition-none" />
+      <DrawerPrimitive.Viewport className="pointer-events-none fixed inset-0 z-50">
         <DrawerPrimitive.Popup
-          ref={(node) => {
-            contentRef.current = node;
-            if (typeof ref === "function") ref(node);
-            else if (ref) ref.current = node;
-          }}
-          tabIndex={-1}
-          // 抽屉打开时默认聚焦容器本身，避免自动聚焦头部首个带 Tip 的按钮导致气泡提示直接弹出。
-          initialFocus={initialFocus ?? contentRef}
-          className={cn(
-            "pointer-events-auto fixed inset-y-0 z-50 flex h-full w-[min(780px,88vw)] flex-col bg-card text-card-foreground shadow-popover transition-transform duration-200 focus:outline-none",
-            side === "right"
-              ? "right-0 border-l data-ending-style:translate-x-full data-starting-style:translate-x-full"
-              : "left-0 border-r data-ending-style:-translate-x-full data-starting-style:-translate-x-full",
+          className={cnState(
             className,
+            "pointer-events-auto fixed inset-y-0 flex h-full w-[min(780px,88vw)] flex-col bg-card text-card-foreground shadow-popover focus:outline-none",
+            "data-[swipe-direction=right]:right-0 data-[swipe-direction=right]:border-l data-[swipe-direction=right]:[--slide-out:100%]",
+            "data-[swipe-direction=left]:left-0 data-[swipe-direction=left]:border-r data-[swipe-direction=left]:[--slide-out:-100%]",
+            "[transform:translateX(var(--drawer-swipe-movement-x))] transition-transform duration-200 data-swiping:select-none data-swiping:transition-none motion-reduce:transition-none",
+            "data-starting-style:[transform:translateX(var(--slide-out))] data-ending-style:[transform:translateX(var(--slide-out))] data-ending-style:duration-[calc(var(--drawer-swipe-strength)*200ms)]",
           )}
           {...props}
-        >
-          {children}
-        </DrawerPrimitive.Popup>
+        />
       </DrawerPrimitive.Viewport>
     </DrawerPrimitive.Portal>
   );
@@ -93,16 +63,16 @@ export function SheetTitle({
   className,
   ...props
 }: DrawerPrimitive.Title.Props) {
-  return <DrawerPrimitive.Title className={cn("text-[15px] leading-snug font-semibold", className)} {...props} />;
+  return <DrawerPrimitive.Title className={cnState(className, "text-[15px] leading-snug font-semibold")} {...props} />;
 }
 
 export function SheetDescription({
   className,
   ...props
 }: DrawerPrimitive.Description.Props) {
-  return <DrawerPrimitive.Description className={cn("mt-0.5 text-2xs text-muted-foreground", className)} {...props} />;
+  return <DrawerPrimitive.Description className={cnState(className, "mt-0.5 text-2xs text-muted-foreground")} {...props} />;
 }
 
-export function SheetBody({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("min-h-0 flex-1 overflow-auto", className)} {...props} />;
+export function SheetBody({ className, ...props }: DrawerPrimitive.Content.Props) {
+  return <DrawerPrimitive.Content className={cnState(className, "min-h-0 flex-1 overflow-auto")} {...props} />;
 }
