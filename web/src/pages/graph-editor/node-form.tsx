@@ -269,9 +269,9 @@ export function Segmented<T extends string>({
         <RadioGroupItem
           key={v}
           value={v}
-          className="min-w-0 truncate rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-checked:bg-card data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-border"
+          className="flex min-w-0 items-center justify-center rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-checked:bg-card data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-border"
         >
-          {text}
+          <span className="truncate">{text}</span>
         </RadioGroupItem>
       ))}
     </RadioGroup>
@@ -465,20 +465,31 @@ function Item({
   );
 }
 
-function AddButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  // 贴住检查器底部：条件或排序项较多时也随时可添加。
+function AddButtonRow({ children, nested = false }: { children: ReactNode; nested?: boolean }) {
+  // 整行共用检查器底部的渐变背景；嵌套组随内容滚动，避免多行吸附重叠。
   return (
-    <div className="sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5">
-      <Button
-        size="sm"
-        variant="ghost"
-        className="w-full rounded-lg border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
-        onClick={onClick}
-      >
-        <Plus />
-        {children}
-      </Button>
+    <div
+      className={cn(
+        "grid auto-cols-fr grid-flow-col gap-2",
+        !nested && "sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5",
+      )}
+    >
+      {children}
     </div>
+  );
+}
+
+function AddButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="w-full rounded-lg border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
+      onClick={onClick}
+    >
+      <Plus />
+      {children}
+    </Button>
   );
 }
 
@@ -1326,10 +1337,10 @@ function ConditionGroupEditor({
           );
         })}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <AddButtonRow nested={depth > 0}>
         <AddButton onClick={addCondition}>添加条件</AddButton>
         <AddButton onClick={addSubGroup}>添加条件组</AddButton>
-      </div>
+      </AddButtonRow>
     </>
   );
 
@@ -1632,6 +1643,25 @@ function RouteForm({
                     <Badge className="h-4 flex-none px-1 text-[10px]">已连 {connCount}</Badge>
                   )}
                   <div className="flex flex-none items-center gap-0.5">
+                    {rule.custom_name && (
+                      <Tip content="恢复随条件自动命名">
+                        <button
+                          type="button"
+                          aria-label={`恢复自动命名 ${rule.name}`}
+                          onClick={() => {
+                            const nextRules = syncRuleAutoName(
+                              c.rules.map((r, i) => (i === idx ? { ...r, custom_name: false } : r)),
+                              idx,
+                              formulas,
+                            );
+                            onChange({ ...c, rules: nextRules });
+                          }}
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+                        >
+                          <RotateCcw className="size-3" />
+                        </button>
+                      </Tip>
+                    )}
                     {c.rules.length > 1 && (
                       <>
                         <button
@@ -1653,25 +1683,6 @@ function RouteForm({
                           <ArrowDown className="size-3" />
                         </button>
                       </>
-                    )}
-                    {rule.custom_name && (
-                      <Tip content="恢复随条件自动命名">
-                        <button
-                          type="button"
-                          aria-label={`恢复自动命名 ${rule.name}`}
-                          onClick={() => {
-                            const nextRules = syncRuleAutoName(
-                              c.rules.map((r, i) => (i === idx ? { ...r, custom_name: false } : r)),
-                              idx,
-                              formulas,
-                            );
-                            onChange({ ...c, rules: nextRules });
-                          }}
-                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
-                        >
-                          <RotateCcw className="size-3" />
-                        </button>
-                      </Tip>
                     )}
                     <Tip content="复制规则与参数到下一行（不复制连线）">
                       <button
@@ -2125,20 +2136,22 @@ function SortForm({
       </div>
 
       {c.method !== "single" && (
-        <AddButton
-          onClick={() => {
-            setOpen(c.terms.length);
-            onChange({
-              ...c,
-              terms: [
-                ...c.terms,
-                { use: emptyUse(), direction: "descending", weight: 1 },
-              ],
-            });
-          }}
-        >
-          添加排序项
-        </AddButton>
+        <AddButtonRow>
+          <AddButton
+            onClick={() => {
+              setOpen(c.terms.length);
+              onChange({
+                ...c,
+                terms: [
+                  ...c.terms,
+                  { use: emptyUse(), direction: "descending", weight: 1 },
+                ],
+              });
+            }}
+          >
+            添加排序项
+          </AddButton>
+        </AddButtonRow>
       )}
     </>
   );
