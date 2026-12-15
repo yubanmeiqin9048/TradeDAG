@@ -30,6 +30,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -163,6 +164,10 @@ function portPoint(
 const GRID = 8;
 /** 适应窗口时在图包围盒四周留的边距（px），容纳节点上方的结果徽标与右侧快捷按钮。 */
 const MARGIN = 48;
+/** 运行态展开条件分流出口后的最小纵向/横向安全间距（px），避免卡片与上方结果徽标互相遮挡。 */
+const RUN_MIN_Y_GAP = 36;
+const RUN_MIN_X_GAP = 36;
+const RUN_ALIGN_TOL = 12;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
 const AUTOPAN_EDGE = 48;
@@ -195,6 +200,79 @@ export function normalizeNodeSelection(ids: Iterable<string>): Selection {
   if (unique.length === 0) return undefined;
   if (unique.length === 1) return { node: unique[0]! };
   return { nodes: unique };
+}
+
+/**
+ * 运行态只读画布的防遮盖排版补偿：
+ * 条件分流节点在运行结果视图下会展开全部出口（含「其他」「不可计算」）并加宽以展示统计，
+ * 直接按编辑态坐标渲染会遮挡下方或右侧邻近节点。
+ * 本函数仅对受展开影响的行列执行单调平移（保持同排/同列对齐），不修改图数据本身。
+ */
+export function resolveOverlayLayout(
+  nodes: readonly DraftNode[],
+  edges: readonly Edge[],
+  overlay?: Map<string, Overlay>,
+): DraftNode[] {
+  if (!overlay || nodes.length < 2) return nodes as DraftNode[];
+  const items = nodes.map((n) => {
+    const hasRunPorts = Boolean(overlay.get(n.node_id)?.ports);
+    const w = nodeWidth(n, hasRunPorts);
+    const h = nodeHeight(n, edges, hasRunPorts);
+    const dw = w - nodeWidth(n, false);
+    const dh = h - nodeHeight(n, edges, false);
+    return { node: n, origX: n.x, origY: n.y, x: n.x, y: n.y, w, h, dw, dh };
+  });
+  if (!items.some((it) => it.dw > 0 || it.dh > 0)) return nodes as DraftNode[];
+
+  // 1. 横向加宽避让：先推开右侧紧邻节点，避免后续纵向扫描将右侧列误判为水平重叠。
+  const byX = [...items].sort((a, b) => a.origX - b.origX || a.origY - b.origY);
+  for (let i = 0; i < byX.length; i++) {
+    const left = byX[i]!;
+    if (left.dw <= 0) continue;
+    for (let j = i + 1; j < byX.length; j++) {
+      const right = byX[j]!;
+      if (right.origX <= left.origX + RUN_ALIGN_TOL) continue;
+      const yOverlap = left.y < right.y + right.h && right.y < left.y + left.h;
+      if (!yOverlap) continue;
+      const neededX = left.x + left.w + RUN_MIN_X_GAP;
+      if (neededX > right.x) {
+        const dx = neededX - right.x;
+        const threshold = right.origX - RUN_ALIGN_TOL;
+        for (const item of items) {
+          if (item.origX >= threshold) item.x += dx;
+        }
+      }
+    }
+  }
+
+  // 2. 纵向展开避让：将下方整排（含同排对齐节点及更下方所有节点）统一下移，保持水平连线平直。
+  const byY = [...items].sort((a, b) => a.origY - b.origY || a.origX - b.origX);
+  for (let i = 0; i < byY.length; i++) {
+    const upper = byY[i]!;
+    if (upper.dh <= 0) continue;
+    for (let j = i + 1; j < byY.length; j++) {
+      const lower = byY[j]!;
+      if (lower.origY <= upper.origY + RUN_ALIGN_TOL) continue;
+      const xOverlap = upper.x < lower.x + lower.w && lower.x < upper.x + upper.w;
+      if (!xOverlap) continue;
+      const neededY = upper.y + upper.h + RUN_MIN_Y_GAP;
+      if (neededY > lower.y) {
+        const dy = neededY - lower.y;
+        const threshold = lower.origY - RUN_ALIGN_TOL;
+        for (const item of items) {
+          if (item.origY >= threshold) item.y += dy;
+        }
+      }
+    }
+  }
+
+  let changed = false;
+  const out = items.map((it) => {
+    if (it.x === it.node.x && it.y === it.node.y) return it.node;
+    changed = true;
+    return { ...it.node, x: it.x, y: it.y };
+  });
+  return changed ? out : (nodes as DraftNode[]);
 }
 
 /** 运行模式下单个输出端口的统计叠加数据。 */
@@ -475,6 +553,23 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const readOnly = !onMove && !onMoveNodes && !onConnect && !onDeleteEdge;
   const canMove = Boolean(onMove || onMoveNodes);
 
+  const layoutNodes = useMemo(
+    () => (canMove ? graph.nodes : resolveOverlayLayout(graph.nodes, graph.edges, overlay)),
+    [canMove, graph.edges, graph.nodes, overlay],
+  );
+  const layoutNodesRef = useRef(layoutNodes);
+  layoutNodesRef.current = layoutNodes;
+  const overlayRef = useRef(overlay);
+  overlayRef.current = overlay;
+  const expandedOverlayCount = useMemo(() => {
+    if (!overlay || canMove) return 0;
+    let count = 0;
+    for (const n of graph.nodes) {
+      if (overlay.get(n.node_id)?.ports) count += 1;
+    }
+    return count;
+  }, [canMove, graph.nodes, overlay]);
+
   const clientToWorld = useCallback((clientX: number, clientY: number, cam = cameraRef.current) => {
     const el = viewportRef.current;
     if (!el) return { x: 0, y: 0 };
@@ -511,19 +606,22 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     const vh = el.clientHeight;
     lastSize.current = { w: vw, h: vh };
     setView({ w: vw, h: vh });
-    const list = graphRef.current.nodes;
+    const list = layoutNodesRef.current;
     if (!list.length) {
       const reset: Camera = { x: vw / 2 - 240, y: vh / 2 - 80, zoom: 1 };
       cameraRef.current = reset;
       setCamera(reset);
       return;
     }
+    const ov = overlayRef.current;
     const xs = list.map((n) => n.x);
     const ys = list.map((n) => n.y);
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
-    const boxW = Math.max(...list.map((n) => n.x + nodeWidth(n))) - minX;
-    const boxH = Math.max(...list.map((n) => n.y + nodeHeight(n, graphRef.current.edges))) - minY;
+    const boxW = Math.max(...list.map((n) => n.x + nodeWidth(n, Boolean(ov?.get(n.node_id)?.ports)))) - minX;
+    const boxH =
+      Math.max(...list.map((n) => n.y + nodeHeight(n, graphRef.current.edges, Boolean(ov?.get(n.node_id)?.ports)))) -
+      minY;
     const ratio = Math.min(vw / (boxW + 2 * MARGIN), vh / (boxH + 2 * MARGIN));
     const z = Math.min(1, Math.max(MIN_ZOOM, Math.floor(ratio * 100) / 100));
     const x = Math.round((vw - boxW * z) / 2 - minX * z);
@@ -535,15 +633,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 
   const focusNode = useCallback((nodeId: string) => {
     const el = viewportRef.current;
-    const target = graphRef.current.nodes.find((n) => n.node_id === nodeId);
+    const target = layoutNodesRef.current.find((n) => n.node_id === nodeId);
     if (!el || !target) return;
     const vw = el.clientWidth || view.w;
     const vh = el.clientHeight || view.h;
     if (!vw || !vh) return;
+    const hasRunPorts = Boolean(overlayRef.current?.get(target.node_id)?.ports);
     const z = Math.max(cameraRef.current.zoom, 0.85);
     const next: Camera = {
-      x: Math.round(vw / 2 - (target.x + nodeWidth(target) / 2) * z),
-      y: Math.round(vh / 2 - (target.y + nodeHeight(target, graphRef.current.edges) / 2) * z),
+      x: Math.round(vw / 2 - (target.x + nodeWidth(target, hasRunPorts) / 2) * z),
+      y: Math.round(vh / 2 - (target.y + nodeHeight(target, graphRef.current.edges, hasRunPorts) / 2) * z),
       zoom: z,
     };
     manualZoom.current = true;
@@ -590,10 +689,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     [clientToWorld, fit, focusNode, view.h, view.w, zoomAt],
   );
 
-  // 打开时适应整张图并居中。
+  // 打开时适应整张图并居中；运行态展开条件分流出口后，若用户尚未手动缩放则自动重新适应。
   useEffect(() => {
-    fit();
-  }, [fit]);
+    if (!manualZoom.current) fit();
+  }, [expandedOverlayCount, fit]);
 
   // 外层尺寸变化时：只读模式自动重新适应；编辑模式只记录新视口尺寸，不打断当前视野。
   useEffect(() => {
@@ -713,7 +812,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   useEffect(() => stopAutoPan, [stopAutoPan]);
 
   // 拖动期间在画布内本地覆写被拖节点坐标，松手时再统一提交给父组件。
-  const nodes = graph.nodes.map((n) => {
+  const nodes = layoutNodes.map((n) => {
     if (drag && drag.moved) {
       const orig = drag.origins.get(n.node_id);
       if (orig) return { ...n, x: orig.x + drag.dx, y: orig.y + drag.dy };
@@ -1999,6 +2098,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           <Minimap
             nodes={nodes}
             edges={graph.edges}
+            overlay={overlay}
             selection={selection}
             camera={camera}
             viewW={view.w || viewportRef.current?.clientWidth || 800}
@@ -2089,6 +2189,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 function Minimap({
   nodes,
   edges,
+  overlay,
   selection,
   camera,
   viewW,
@@ -2097,6 +2198,7 @@ function Minimap({
 }: {
   nodes: Graph["nodes"];
   edges: Graph["edges"];
+  overlay?: Map<string, Overlay>;
   selection: Selection;
   camera: Camera;
   viewW: number;
@@ -2105,6 +2207,8 @@ function Minimap({
 }) {
   const dragging = useRef(false);
   const byId = new Map(nodes.map((n) => [n.node_id, n]));
+  const widthOf = (n: DraftNode) => nodeWidth(n, Boolean(overlay?.get(n.node_id)?.ports));
+  const heightOf = (n: DraftNode) => nodeHeight(n, edges, Boolean(overlay?.get(n.node_id)?.ports));
 
   const viewLeft = -camera.x / camera.zoom;
   const viewTop = -camera.y / camera.zoom;
@@ -2114,8 +2218,8 @@ function Minimap({
   const pad = 120;
   const minX = Math.min(viewLeft, ...nodes.map((n) => n.x)) - pad;
   const minY = Math.min(viewTop, ...nodes.map((n) => n.y)) - pad;
-  const maxX = Math.max(viewRight, ...nodes.map((n) => n.x + nodeWidth(n))) + pad;
-  const maxY = Math.max(viewBottom, ...nodes.map((n) => n.y + nodeHeight(n, edges))) + pad;
+  const maxX = Math.max(viewRight, ...nodes.map((n) => n.x + widthOf(n))) + pad;
+  const maxY = Math.max(viewBottom, ...nodes.map((n) => n.y + heightOf(n))) + pad;
   const spanW = Math.max(1, maxX - minX);
   const spanH = Math.max(1, maxY - minY);
   const scale = Math.min(MINIMAP_W / spanW, MINIMAP_H / spanH);
@@ -2167,10 +2271,10 @@ function Minimap({
           return (
             <line
               key={e.edge_id}
-              x1={toMiniX(a.x + nodeWidth(a))}
-              y1={toMiniY(a.y + nodeHeight(a, edges) / 2)}
+              x1={toMiniX(a.x + widthOf(a))}
+              y1={toMiniY(a.y + heightOf(a) / 2)}
               x2={toMiniX(b.x)}
-              y2={toMiniY(b.y + nodeHeight(b, edges) / 2)}
+              y2={toMiniY(b.y + heightOf(b) / 2)}
               className="stroke-muted-foreground/45"
               strokeWidth={1}
             />
@@ -2183,8 +2287,8 @@ function Minimap({
               key={n.node_id}
               x={toMiniX(n.x)}
               y={toMiniY(n.y)}
-              width={Math.max(4, nodeWidth(n) * scale)}
-              height={Math.max(3, nodeHeight(n, edges) * scale)}
+              width={Math.max(4, widthOf(n) * scale)}
+              height={Math.max(3, heightOf(n) * scale)}
               rx={1.5}
               className={active ? "fill-primary" : "fill-muted-foreground/60"}
             />

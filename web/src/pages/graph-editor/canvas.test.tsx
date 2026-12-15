@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import type { Graph } from "@/lib/graph";
 
-import { Canvas, type Overlay } from "./canvas";
+import { Canvas, nodeHeight, nodeWidth, resolveOverlayLayout, type Overlay } from "./canvas";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -894,3 +894,86 @@ it("编辑画布悬停或选中连线在中点展示快捷删除按钮并支持�
   );
   expect(container.querySelector("[data-edge-delete='e1']")).not.toBeNull();
 });
+
+it("运行画布展开条件分流全部出口时自动避让下方整排与右侧紧邻节点，保持水平对齐且不遮盖", () => {
+  const mkRoute = (id: string, x: number, y: number): Graph["nodes"][number] => ({
+    node_id: id,
+    x,
+    y,
+    enabled: true,
+    config: {
+      kind: "route",
+      match_mode: "exclusive",
+      show_other: false,
+      show_incomputable: false,
+      rules: [
+        {
+          port_id: "r1",
+          name: "板块排除",
+          custom_name: false,
+          condition: {
+            kind: "group",
+            combine: "all",
+            items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 0 }, upper: null } }],
+          },
+        },
+      ],
+    },
+  });
+
+  const graph: Graph = {
+    nodes: [
+      { node_id: "tk1", x: 200, y: 100, enabled: true, config: { kind: "take", count: 2 } },
+      mkRoute("rt1", 420, 100),
+      { node_id: "buy1", x: 650, y: 100, enabled: true, config: { kind: "buy", unit_id: "u1" } } as unknown as Graph["nodes"][number],
+      { node_id: "tk2", x: 200, y: 200, enabled: true, config: { kind: "take", count: 2 } },
+      mkRoute("rt2", 420, 200),
+      { node_id: "tk3", x: 200, y: 300, enabled: true, config: { kind: "take", count: 2 } },
+      mkRoute("rt3", 420, 300),
+    ],
+    edges: [
+      { kind: "data", edge_id: "e1", source_node_id: "tk1", source_port_id: "out", target_node_id: "rt1", target_port_id: "in" },
+      { kind: "data", edge_id: "e2", source_node_id: "rt1", source_port_id: "r1", target_node_id: "buy1", target_port_id: "in" },
+      { kind: "data", edge_id: "e3", source_node_id: "tk2", source_port_id: "out", target_node_id: "rt2", target_port_id: "in" },
+      { kind: "data", edge_id: "e4", source_node_id: "tk3", source_port_id: "out", target_node_id: "rt3", target_port_id: "in" },
+    ],
+  };
+
+  const makePorts = (): Overlay["ports"] => ({
+    r1: { portId: "r1", total: 1, skippedTotal: 0, status: "succeeded", ratioPercent: 50, connected: true },
+    other: { portId: "other", total: 1, skippedTotal: 0, status: "succeeded", ratioPercent: 50, connected: false },
+    incomputable: { portId: "incomputable", total: 0, skippedTotal: 0, status: "succeeded", ratioPercent: 0, connected: false },
+  });
+
+  const overlay = new Map<string, Overlay>([
+    ["rt1", { tone: "ok", label: "已分流", count: "2", ports: makePorts() }],
+    ["rt2", { tone: "ok", label: "已分流", count: "2", ports: makePorts() }],
+    ["rt3", { tone: "ok", label: "已分流", count: "2", ports: makePorts() }],
+  ]);
+
+  // 无 overlay 时不改动任何坐标
+  expect(resolveOverlayLayout(graph.nodes, graph.edges)).toBe(graph.nodes);
+
+  const resolved = resolveOverlayLayout(graph.nodes, graph.edges, overlay);
+  const byId = new Map(resolved.map((n) => [n.node_id, n]));
+  const rt1 = byId.get("rt1")!;
+  const rt2 = byId.get("rt2")!;
+  const rt3 = byId.get("rt3")!;
+  const tk2 = byId.get("tk2")!;
+  const tk3 = byId.get("tk3")!;
+  const buy1 = byId.get("buy1")!;
+
+  const rtRunH = nodeHeight(rt1, graph.edges, true);
+  const rtRunW = nodeWidth(rt1, true);
+
+  // 纵向：相邻展开分流节点之间留足间距（不遮挡下方卡片与上方结果徽标）
+  expect(rt2.y).toBeGreaterThanOrEqual(rt1.y + rtRunH + 36);
+  expect(rt3.y).toBeGreaterThanOrEqual(rt2.y + rtRunH + 36);
+  // 同排上游节点随分流节点同步下移，保持水平对齐
+  expect(tk2.y).toBe(rt2.y);
+  expect(tk3.y).toBe(rt3.y);
+  // 横向：加宽后的条件分流推开紧邻右侧的买入节点，且保持同排对齐
+  expect(buy1.x).toBeGreaterThanOrEqual(rt1.x + rtRunW + 36);
+  expect(buy1.y).toBe(rt1.y);
+});
+

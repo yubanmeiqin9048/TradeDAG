@@ -83,14 +83,14 @@
   --destructive-foreground: #ffffff;
   --overlay: #222226;
 
-  --border: #e2e2e5;
-  --border-soft: #ededef;
-  --input: #d6d6da;
+  --border: #d8d8dd;
+  --border-soft: #e4e4e7;
+  --input: #ccccd3;
   --ring: #5e6ad2;
 
   --body: #3c3c42;
   --hint: #55555c;
-  --slot: #e2e2e5;
+  --slot: #d8d8dd;
   --buy: #d63638;
   --sell: #18864b;
   --warn: #c86d0c;
@@ -134,7 +134,7 @@
   --popover-foreground: #f1f1f4;
   --inset: #161720;
 
-  --surface-shadow: 0 1px 2px rgb(6 7 14 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --surface-shadow: 0 1px 2px rgb(6 7 14 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.06);
   --control-shadow: 0 1px 2px rgb(6 7 14 / 0.34);
   --popover-shadow: 0 8px 28px rgb(6 7 14 / 0.58);
   --node-shadow: 0 2px 6px rgb(6 7 14 / 0.44), 0 8px 20px -4px rgb(6 7 14 / 0.36), inset 0 1px 0 rgb(255 255 255 / 0.04);
@@ -158,14 +158,14 @@
   --destructive-foreground: #ffffff;
   --overlay: #ffffff;
 
-  --border: #2e303e;
-  --border-soft: #252632;
-  --input: #383a4a;
+  --border: #393c4f;
+  --border-soft: #2f3141;
+  --input: #45485e;
   --ring: #7b83eb;
 
   --body: #d6d7de;
   --hint: #a4a5b2;
-  --slot: #2e303e;
+  --slot: #393c4f;
   --buy: #e5484d;
   --sell: #30a46c;
   --warn: #e59326;
