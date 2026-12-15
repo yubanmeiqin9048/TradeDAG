@@ -28,7 +28,7 @@ from contracts.execution import Fill, OrderEvidence
 from contracts.runtime import ReadTx
 from storage.execution import ExecutionStore
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
-from tests.test_trading_journeys import BASE, Scene, source, trade
+from tests.test_trading_journeys import BASE, Scene, _wait_sse_topics, source, trade
 
 
 @contextmanager
@@ -146,8 +146,7 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
                 try:
                     assert await anext(stream) == ": connected\n\n"
                     result = s.call("GET", "pending")
-                    topics = _read_sse_topics(await asyncio.wait_for(anext(stream), timeout=3))
-                    assert "plans" in topics
+                    await _wait_sse_topics(stream, {"plans"})
                     return result
                 finally:
                     await stream.aclose()

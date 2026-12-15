@@ -5,6 +5,7 @@
 import asyncio
 import json
 import sqlite3
+from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -558,6 +559,21 @@ def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path,
         assert len(s.window.commands) == 1
 
 
+async def _wait_sse_topics(stream: AsyncIterator[str], expected: set[str], *, timeout: float = 3.0) -> set[str]:
+    """
+    在总超时内持续消费 SSE 变更帧，忽略心跳与并发到达的无关后台主题，直到收齐期望主题集合。
+    """
+    collected: set[str] = set()
+    async with asyncio.timeout(timeout):
+        while not expected <= collected:
+            frame = await anext(stream)
+            if frame == ": heartbeat\n\n":
+                continue
+            assert frame.startswith("event: change\ndata: "), f"期望变更事件帧，实际收到：{frame!r}"
+            collected.update(json.loads(frame.split("data: ", 1)[1]))
+    return collected
+
+
 def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
     db = WorkbenchDatabase.open(scene.path)
@@ -577,10 +593,7 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
                 assert await anext(stream) == ": connected\n\n"
                 s.clock.at = max(plan.deadline for plan in plans)
                 s.wake_scheduler()
-                change = await asyncio.wait_for(anext(stream), timeout=3)
-                assert change.startswith("event: change\ndata: ")
-                topics = json.loads(change.split("data: ", 1)[1])
-                assert "plans" in topics
+                await _wait_sse_topics(stream, {"plans"})
                 with db.read() as tx:
                     for plan in plans:
                         saved = exec_store.get_plan(tx, plan.plan_id)
@@ -1414,8 +1427,7 @@ def test_pending_overview_returns_single_snapshot_and_status_changes_notify_sse(
             try:
                 assert await anext(stream) == ": connected\n\n"
                 s.call("POST", "status/refresh")
-                change = await asyncio.wait_for(anext(stream), timeout=3)
-                assert change == 'event: change\ndata: ["status"]\n\n'
+                await _wait_sse_topics(stream, {"status"})
             finally:
                 await stream.aclose()
 
