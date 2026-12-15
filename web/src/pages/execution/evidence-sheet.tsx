@@ -11,14 +11,13 @@ import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { CopyableId } from "@/components/ui/copy-button";
 import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { RadioGroup, RadioGroupIndicator, RadioGroupItem } from "@/components/ui/radio-group";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { useCommand } from "@/hooks/use-command";
 import { DEC, INT, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, decimal, shares, shortId, yuan } from "@/lib/format";
 import { SIDE } from "@/lib/labels";
-import { cn } from "@/lib/utils";
 
 import { FACT_META, FACT_ORDER, Field, RECON, SOURCE_PRESETS } from "./helpers";
 
@@ -165,25 +164,26 @@ export function EvidenceSheet({
               <RadioGroup
                 aria-label="凭证事实"
                 value={fact}
-                onValueChange={(next) => setFact(next as EvidenceInput["fact"])}
+                onValueChange={setFact}
                 className="grid grid-cols-2 gap-2 sm:grid-cols-3"
               >
                 {FACT_ORDER.map((k) => {
                   const meta = FACT_META[k];
-                  const active = fact === k;
                   return (
                     <RadioGroupItem
                       key={k}
                       value={k}
-                      className="flex flex-col rounded-md border border-border-soft bg-inset/40 px-3 py-2 text-left transition-colors hover:border-input hover:bg-overlay/[.02] data-checked:border-primary data-checked:bg-primary/8 data-checked:ring-1 data-checked:ring-primary/20 data-checked:ring-inset"
+                      className="group flex flex-col rounded-md border border-border-soft bg-inset/40 px-3 py-2 text-left transition-colors hover:border-input hover:bg-overlay/[.02] data-checked:border-primary data-checked:bg-primary/8 data-checked:ring-1 data-checked:ring-primary/20 data-checked:ring-inset"
                     >
-                      <div className="flex w-full items-center gap-1.5">
+                      <span className="flex w-full items-center gap-1.5">
                         <StatusDot tone={meta.tone} />
-                        <span className={cn("text-xs font-medium", active ? "text-foreground" : "text-body")}>
+                        <span className="text-xs font-medium text-body group-data-checked:text-foreground">
                           {meta.label}
                         </span>
-                        {active && <Check aria-hidden className="ml-auto size-3.5 text-info" />}
-                      </div>
+                        <RadioGroupIndicator className="ml-auto">
+                          <Check aria-hidden className="size-3.5 text-info" />
+                        </RadioGroupIndicator>
+                      </span>
                       <span className="mt-0.5 text-[11px] leading-snug text-faint">{meta.desc}</span>
                     </RadioGroupItem>
                   );

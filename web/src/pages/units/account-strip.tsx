@@ -7,7 +7,7 @@ import { ArrowUpRight, ChevronDown, Info, RefreshCw } from "lucide-react";
 import { api } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CopyableId } from "@/components/ui/copy-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -330,10 +330,10 @@ export function AccountStrip({
                   查看未分配资产
                 </Button>
               )}
-              <Button render={<a href="#/execution" />} size="sm" variant="secondary" className="gap-1 border-warn/30">
+              <ButtonLink href="#/execution" size="sm" variant="secondary" className="gap-1 border-warn/30">
                 执行与核对
                 <ArrowUpRight className="size-3" />
-              </Button>
+              </ButtonLink>
             </div>
           }
         >

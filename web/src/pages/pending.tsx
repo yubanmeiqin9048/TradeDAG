@@ -19,12 +19,12 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, type Plan, type Unit, type Workflow } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -192,17 +192,21 @@ export function PendingPage({ planId }: { planId?: string }) {
     if (compact) setCompactOpen(true);
   };
 
-  // 键盘盘中快操：↑/↓ 在可见队列中移动选中项，Escape 清空搜索或退出队列外查阅
+  // 快捷键只响应页面空白处或队列内的按键，其他控件自行处理方向键与 Escape。
+  const queueBody = useRef<HTMLTableSectionElement>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      const row = target?.closest("tr");
+      const focusedRow = row && queueBody.current?.contains(row) ? row : null;
+      if (!focusedRow && target !== document.body && target !== document.documentElement) return;
       if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
 
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (visibleItems.length === 0) return;
         event.preventDefault();
-        const idx = current ? visibleItems.findIndex((item) => item.id === current.id) : -1;
+        const idx = focusedRow?.sectionRowIndex ?? visibleItems.findIndex((item) => item.id === current?.id);
         const nextIdx =
           event.key === "ArrowDown"
             ? idx < 0
@@ -214,6 +218,7 @@ export function PendingPage({ planId }: { planId?: string }) {
         const nextItem = visibleItems[nextIdx];
         if (nextItem) {
           setSelection("plan" in nextItem ? { id: nextItem.id, plan: nextItem.plan } : { id: nextItem.id });
+          if (focusedRow) queueBody.current?.rows[nextIdx]?.querySelector("button")?.focus();
         }
       } else if (event.key === "Escape") {
         if (search) setSearch("");
@@ -437,10 +442,10 @@ export function PendingPage({ planId }: { planId?: string }) {
                 tone="warn"
                 variant="inline"
                 action={
-                  <Button render={<a href="#/plugins" />} size="sm" variant="secondary" className="gap-1 border-warn/30">
+                  <ButtonLink href="#/plugins" size="sm" variant="secondary" className="gap-1 border-warn/30">
                     插件与接入
                     <ArrowUpRight className="size-3" />
-                  </Button>
+                  </ButtonLink>
                 }
               >
                 <span>
@@ -569,7 +574,7 @@ export function PendingPage({ planId }: { planId?: string }) {
                   <th>剩余</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody ref={queueBody}>
                 {visibleItems.map((item) => (
                   <QueueRow
                     key={`${item.kind}-${item.id}`}
@@ -647,13 +652,13 @@ export function PendingPage({ planId }: { planId?: string }) {
               className="min-h-full"
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button render={<a href="#/plugins" />} size="sm" variant="primary">
+                  <ButtonLink href="#/plugins" size="sm" variant="primary">
                     前往设置接入插件
                     <ChevronRight className="size-3" />
-                  </Button>
-                  <Button render={<a href="#/workflows" />} size="sm" variant="secondary">
+                  </ButtonLink>
+                  <ButtonLink href="#/workflows" size="sm" variant="secondary">
                     前往策略编排
-                  </Button>
+                  </ButtonLink>
                 </div>
               }
             />
@@ -666,13 +671,13 @@ export function PendingPage({ planId }: { planId?: string }) {
               className="min-h-full"
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button render={<a href="#/workflows" />} size="sm" variant="secondary">
+                  <ButtonLink href="#/workflows" size="sm" variant="secondary">
                     前往策略编排
                     <ChevronRight className="size-3" />
-                  </Button>
-                  <Button render={<a href="#/execution" />} size="sm" variant="ghost">
+                  </ButtonLink>
+                  <ButtonLink href="#/execution" size="sm" variant="ghost">
                     查看原单核对
-                  </Button>
+                  </ButtonLink>
                 </div>
               }
             />
@@ -739,6 +744,7 @@ function QueueRow({
   unitName: (id: string) => string;
   wfName: (id: string) => string;
 }) {
+  const [idLabel, prefix] = "plan" in item ? ["计划", "P-"] : item.kind === "run" ? ["轮次", "R-"] : ["原单", "O-"];
   let cells: ReactNode;
   let urgent = false;
   if ("plan" in item) {
@@ -749,13 +755,6 @@ function QueueRow({
     const isInvalid = item.kind === "invalid";
     cells = (
       <>
-        <td>
-          <Tip content={`完整计划编号：${p.plan_id}`}>
-            <span className="font-mono text-[11.5px] font-semibold tracking-wide text-body">
-              {shortId(p.plan_id, "P-")}
-            </span>
-          </Tip>
-        </td>
         <td>
           <Badge tone={tone} dot={dot}>
             {label}
@@ -811,13 +810,6 @@ function QueueRow({
     cells = (
       <>
         <td>
-          <Tip content={`完整轮次编号：${r.run_id}`}>
-            <span className="font-mono text-[11.5px] font-semibold tracking-wide text-body">
-              {shortId(r.run_id, "R-")}
-            </span>
-          </Tip>
-        </td>
-        <td>
           <Badge tone="fail">轮次{label}</Badge>
         </td>
         <td className="truncate text-body">{wfName(r.workflow_id)}</td>
@@ -836,13 +828,6 @@ function QueueRow({
     const isUnknown = item.kind === "unknown";
     cells = (
       <>
-        <td>
-          <Tip content={`完整原单编号：${o.order_id}`}>
-            <span className="font-mono text-[11.5px] font-semibold tracking-wide text-body">
-              {shortId(o.order_id, "O-")}
-            </span>
-          </Tip>
-        </td>
         <td>
           <Badge tone={isUnknown ? "warn" : "live"}>{isUnknown ? "结果未知" : "需补证据"}</Badge>
         </td>
@@ -866,16 +851,25 @@ function QueueRow({
   return (
     <tr
       onClick={onSelect}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSelect())}
-      tabIndex={0}
       aria-current={selected ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] focus-visible:bg-overlay/[.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:py-1 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5",
+        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:py-1 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5",
         urgent && !selected && "[&>td]:bg-destructive/[.035]",
         selected && "[&>td]:bg-muted/80",
       )}
     >
+      <td>
+        <Tip content={`完整${idLabel}编号：${item.id}`}>
+          <button
+            type="button"
+            className="cursor-pointer font-mono text-[11.5px] font-semibold tracking-wide text-body outline-none"
+          >
+            <span className="sr-only">查看{idLabel} </span>
+            {shortId(item.id, prefix)}
+          </button>
+        </Tip>
+      </td>
       {cells}
     </tr>
   );

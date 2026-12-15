@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api, type NodeType, type Revision, type Workflow } from "@/api/resources";
@@ -69,6 +70,35 @@ afterEach(() => {
   toast.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("节点菜单支持方向键和 Escape，画布快捷菜单可在原位置切换至快捷添加", async () => {
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  const user = userEvent.setup();
+  const { container } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={REV} nodeTypes={NODE_TYPES} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "添加节点" });
+  trigger.focus();
+  await user.keyboard("{ArrowDown}");
+  const menu = await screen.findByRole("menu", { name: "添加节点" });
+  const items = within(menu).getAllByRole("menuitem");
+  await waitFor(() => expect(items[0]).toHaveFocus());
+  await user.keyboard("{ArrowDown}");
+  expect(items[1]).toHaveFocus();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
+  fireEvent.contextMenu(container.querySelector("[data-canvas-viewport]")!, { clientX: 200, clientY: 130 });
+  await user.click(await screen.findByRole("menuitem", { name: /在此添加节点/ }));
+  expect(await screen.findByRole("menu", { name: "快捷添加节点" })).toBeInTheDocument();
+  expect(screen.queryByRole("menu", { name: "画布快捷菜单" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 });
 
 it("支持自动排版、撤销/重做（Ctrl+Z/Ctrl+Y）与 Ctrl+S 快捷保存修订", async () => {

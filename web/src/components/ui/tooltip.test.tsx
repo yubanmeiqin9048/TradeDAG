@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 
 import { Tip, TooltipProvider } from "@/components/ui/tooltip";
@@ -34,6 +34,20 @@ it("鼠标点击后切出窗口再切回不会因恢复焦点重新弹出气泡�
   // 之后的键盘导航仍应正常显示气泡。
   fireEvent.blur(button);
   fireEvent.keyDown(window, { key: "Tab" });
-  button.focus();
+  act(() => button.focus());
   expect(await screen.findByRole("tooltip")).toHaveTextContent("账户账本");
+});
+
+it("独立的 Tip 无需额外 Provider 即可通过键盘显示和关闭", async () => {
+  render(
+    <Tip content="重读账户数据">
+      <button type="button">重读</button>
+    </Tip>,
+  );
+  const trigger = screen.getByRole("button", { name: "重读" });
+  act(() => trigger.focus());
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("重读账户数据");
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
 });

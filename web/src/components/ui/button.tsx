@@ -5,12 +5,12 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Loader2 } from "lucide-react";
-import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
-import { cn } from "@/lib/utils";
+import { cn, cnState } from "@/lib/utils";
 
 const button = cva(
-  "inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-[color,background-color,border-color,transform,box-shadow] duration-150 active:translate-y-[0.5px] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 data-disabled:pointer-events-none data-disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0",
+  "inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-[color,background-color,border-color,translate,scale,box-shadow] duration-150 active:translate-y-[0.5px] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 data-disabled:pointer-events-none data-disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -51,28 +51,21 @@ export function Button({
   disabled,
   children,
   className,
-  render,
-  nativeButton,
-  type,
   ...props
 }: ButtonProps) {
-  const isNative = nativeButton ?? !render;
-  const resolvedRender =
-    isValidElement<{ role?: string }>(render) && render.type === "a" && render.props.role === undefined
-      ? cloneElement(render as ReactElement<{ role?: string }>, { role: "link" })
-      : render;
   return (
     <ButtonPrimitive
-      render={resolvedRender}
-      nativeButton={isNative}
-      type={isNative ? (type ?? "button") : type}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
-      className={cn(button({ variant, size }), className)}
+      className={cnState(className, button({ variant, size }))}
       {...props}
     >
       {pending && <Loader2 aria-hidden className="animate-spin" />}
       {pending && pendingText !== undefined ? pendingText : children}
     </ButtonPrimitive>
   );
+}
+
+export function ButtonLink({ variant, size, className, ...props }: ComponentProps<"a"> & VariantProps<typeof button>) {
+  return <a className={cn(button({ variant, size }), className)} {...props} />;
 }

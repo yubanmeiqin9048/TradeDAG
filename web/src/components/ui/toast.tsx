@@ -7,18 +7,12 @@ import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-export type ToastTone = "ok" | "info" | "warn" | "fail";
+type ToastTone = "ok" | "info" | "warn" | "fail";
 
-export const toastManager = ToastPrimitive.createToastManager<{ tone: ToastTone }>();
+const toastManager = ToastPrimitive.createToastManager();
 
-function push(tone: ToastTone, title: string, description?: string, timeout = 3500): string {
-  return toastManager.add({
-    title,
-    description,
-    type: tone,
-    timeout,
-    data: { tone },
-  });
+function push(type: ToastTone, title: string, description?: string, timeout?: number) {
+  return toastManager.add({ title, description, type, timeout });
 }
 
 export const toast = {
@@ -26,23 +20,15 @@ export const toast = {
   info: (title: string, description?: string) => push("info", title, description),
   warn: (title: string, description?: string) => push("warn", title, description, 4500),
   error: (title: string, description?: string) => push("fail", title, description, 5000),
-  dismiss: (id?: string) => toastManager.close(id),
-  /** 仅用于测试重置队列状态。 */
+  dismiss: toastManager.close,
   clear: () => toastManager.close(),
 };
 
-const ICON = {
+const ICON: Record<string, typeof Info> = {
   ok: CheckCircle2,
   info: Info,
   warn: AlertTriangle,
   fail: XCircle,
-} as const;
-
-const TONE_CLASS: Record<ToastTone, string> = {
-  ok: "border-ok/30 [&_svg.toast-icon]:text-ok-fg",
-  info: "border-info/30 [&_svg.toast-icon]:text-info",
-  warn: "border-warn/30 [&_svg.toast-icon]:text-warn-fg",
-  fail: "border-destructive/35 [&_svg.toast-icon]:text-fail-fg",
 };
 
 function ToastList() {
@@ -51,23 +37,23 @@ function ToastList() {
     <ToastPrimitive.Portal>
       <ToastPrimitive.Viewport className="pointer-events-none fixed right-5 bottom-5 z-50 flex max-w-[calc(100vw-2.5rem)] flex-col gap-2 outline-none">
         {toasts.map((item) => {
-          const tone = ((item.data as { tone?: ToastTone } | undefined)?.tone ??
-            (item.type as ToastTone | undefined) ??
-            "info");
-          const Icon = ICON[tone] ?? Info;
+          const Icon = ICON[item.type ?? "info"] ?? Info;
           return (
             <ToastPrimitive.Root
               key={item.id}
               toast={item}
               swipeDirection="right"
               className={cn(
-                "pointer-events-auto flex w-80 items-start gap-2.5 rounded-lg border bg-popover px-3.5 py-2.5 text-popover-foreground shadow-popover transition-[opacity,transform] duration-150 data-ending-style:translate-x-full data-ending-style:opacity-0 data-limited:hidden data-starting-style:translate-y-2 data-starting-style:opacity-0",
-                TONE_CLASS[tone],
+                "pointer-events-auto flex w-80 max-w-full touch-pan-y items-start gap-2.5 rounded-lg border bg-popover px-3.5 py-2.5 shadow-popover select-none data-limited:hidden",
+                "data-[type=ok]:border-ok/30 data-[type=ok]:text-ok-fg data-[type=info]:border-info/30 data-[type=info]:text-info",
+                "data-[type=warn]:border-warn/30 data-[type=warn]:text-warn-fg data-[type=fail]:border-destructive/35 data-[type=fail]:text-fail-fg",
+                "[transform:translateX(var(--toast-swipe-movement-x))] transition-[opacity,transform] duration-150 data-swiping:transition-none motion-reduce:transition-none",
+                "data-starting-style:[transform:translateY(0.5rem)] data-starting-style:opacity-0 data-ending-style:[transform:translateX(calc(100%+var(--toast-swipe-movement-x)))] data-ending-style:opacity-0",
               )}
             >
               <ToastPrimitive.Content className="flex min-w-0 flex-1 items-start gap-2.5">
-                <Icon aria-hidden className="toast-icon mt-0.5 size-4 flex-none" />
-                <div className="min-w-0 flex-1">
+                <Icon aria-hidden className="mt-0.5 size-4 flex-none" />
+                <div className="min-w-0 flex-1 text-popover-foreground">
                   <ToastPrimitive.Title className="text-xs leading-snug font-semibold" />
                   <ToastPrimitive.Description className="mt-0.5 text-2xs leading-relaxed text-muted-foreground" />
                 </div>

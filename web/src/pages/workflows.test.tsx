@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
@@ -16,7 +17,7 @@ import {
 import { LiveProvider } from "@/hooks/use-live";
 import { toast } from "@/components/ui/toast";
 import { fakeEventSource, FakeEventSource } from "@/test/event-source";
-import { activateTab, selectOption } from "@/test/ui";
+import { selectOption } from "@/test/ui";
 import { ApiError } from "@/api/client";
 import { GraphEditor } from "./graph-editor";
 import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows";
@@ -623,7 +624,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
   fireEvent.click(drawer.getByRole("button", { name: "下一页" }));
   expect(await drawer.findByText("成员101")).toBeInTheDocument();
   expect(drawer.queryByText("成员1")).not.toBeInTheDocument();
-  activateTab(drawer.getByRole("tab", { name: /其他.*1/ }));
+  fireEvent.click(drawer.getByRole("tab", { name: /其他.*1/ }));
   expect(await drawer.findByText("成员202")).toBeInTheDocument();
   expect(drawer.queryByText("成员101")).not.toBeInTheDocument();
 });
@@ -783,7 +784,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   expect(overview.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "#/execution/orders/original-order");
 
   // 需关注筛选与总览 -> 成员明细 -> 返回总览无缝切换
-  activateTab(drawer.getByRole("tab", { name: /需关注/ }));
+  fireEvent.click(drawer.getByRole("tab", { name: /需关注/ }));
   expect(drawer.getByRole("list", { name: "本轮节点总览" }).querySelectorAll("li")).toHaveLength(2);
   fireEvent.click(overview.getByRole("button", { name: "查看sell成员" }));
   expect(await drawer.findByText("sell · 成员明细")).toBeInTheDocument();
@@ -858,9 +859,9 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     expect(screen.getByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
     fireEvent.change(input, {target: {value: String(value)}});
   }
-  selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
+  await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
   fireEvent.change(screen.getByLabelText("每日指定时刻"), {target:{value:"09:35:07"}});
-  selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日窗口内固定间隔");
+  await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日窗口内固定间隔");
   fireEvent.change(screen.getByLabelText("间隔秒数"), {target:{value:"45"}});
   fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
   expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled();
@@ -909,8 +910,12 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   fireEvent.click(row.getByRole("button",{name:"恢复入口"}));
   await waitFor(()=>expect(row.getByRole("button",{name:"立即运行"})).toBeEnabled());
   expect(row.getByText(/下次预定.*09:30:00/)).toBeInTheDocument();
-  fireEvent.click(row.getByRole("button",{name:/跳过 1 次.*入口忙/}));
-  expect(await row.findByRole("button",{name:/查看当时轮次/})).toBeInTheDocument();
+  const skipToggle = row.getByRole("button", { name: /跳过 1 次.*入口忙/, expanded: false });
+  fireEvent.click(skipToggle);
+  expect(await row.findByRole("button", { name: /查看当时轮次/ })).toBeInTheDocument();
+  expect(skipToggle).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(skipToggle);
+  expect(skipToggle).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(row.getByRole("button",{name:"立即运行"}));
   await waitFor(()=>expect(trigger).toHaveBeenCalledWith(expect.any(String),"graph",entryId,"r2"));
   expect(await screen.findByText(/入口 开盘检查 · 轮次/)).toBeInTheDocument();
@@ -1203,9 +1208,9 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
 
   // 在底部结果栏切换到仅排序变体分支，再切回买入链路
   const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
-  selectOption(barSelect, "分支 2 · 截取 (3)");
+  await selectOption(barSelect, "分支 2 · 截取 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
-  selectOption(barSelect, "买入链路 (3)");
+  await selectOption(barSelect, "买入链路 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "条件分流 4", "买入意图 2"]);
 
   // 点开买入节点抽屉：仅显示买入链路 3 步
@@ -1217,9 +1222,10 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
 
   // 在抽屉中切换到仅排序变体分支
   const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
-  selectOption(drawerSelect, "分支 2 · 截取 (3)");
+  await selectOption(drawerSelect, "分支 2 · 截取 (3)");
   expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
   expect(drawer).toHaveTextContent("分支 2 · 截取 · 步骤 03/03");
+  expect(await within(drawer).findByText("成功空集")).toBeInTheDocument();
 });
 
 it("多出口条件分流泳道按出口命名分支、展示对应出口计数，并与抽屉端口切页双向联动且去除重复出口堆叠", async () => {
@@ -1316,7 +1322,7 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 
   // 切换到第二条出口分支，分支下拉按「出口名 → 终点」区分
   const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
-  selectOption(barSelect, "量比≥1.2 → 截取 (3)");
+  await selectOption(barSelect, "量比≥1.2 → 截取 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "量比≥1.2 2", "保留 1"]);
 
   // 点击第二条泳道的分流出口胶囊 -> 抽屉聚焦当前泳道出口，隐藏全出口重复切页与「各出口分布」，仅展示当前出口规则与本出口输出
@@ -1331,11 +1337,18 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 
   // 在抽屉顶部切回第一条泳道 -> 抽屉自动切到 r1 出口规则与输出
   const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
-  selectOption(drawerSelect, "涨幅≥-10% → 截取 (3)");
+  await selectOption(drawerSelect, "涨幅≥-10% → 截取 (3)");
   expect(drawer).toHaveTextContent("1. 涨幅≥-10%");
   expect(drawer).not.toHaveTextContent("2. 量比≥1.2：");
   const drawerSteps = within(within(drawer).getByRole("navigation", { name: "抽屉步骤切换" }));
   expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "涨幅≥-10% 3", "保留 2"]);
+
+  fireEvent.click(within(drawer).getByRole("button", { name: "切换其他出口" }));
+  expect(await screen.findByRole("menuitemradio", { name: /涨幅≥-10%/, checked: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /量比≥1.2/, checked: false }));
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  expect(drawer).toHaveTextContent("2. 量比≥1.2");
+  expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "量比≥1.2 2", "保留 1"]);
 });
 
 it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {
@@ -1485,9 +1498,16 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
   // 轮次记录浮层使用下拉选择器按入口筛选，筛选后浮层保持展开
   fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
+  const user = userEvent.setup();
+  const filter = runsPanel.getByRole("combobox", { name: "按入口筛选轮次" });
+  await user.click(filter);
+  expect(await screen.findByRole("option", { name: "全部入口" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(filter).toHaveAttribute("aria-expanded", "false"));
+  expect(screen.getByRole("region", { name: "轮次时间轴" })).toBeInTheDocument();
   expect(runsPanel.getByRole("button", { name: /早盘竞价买入/ })).toBeInTheDocument();
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
-  selectOption(runsPanel.getByRole("combobox", { name: "按入口筛选轮次" }), "尾盘止盈卖出");
+  await selectOption(runsPanel.getByRole("combobox", { name: "按入口筛选轮次" }), "尾盘止盈卖出");
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
   expect(runsPanel.queryByRole("button", { name: /早盘竞价买入/ })).not.toBeInTheDocument();
 });
@@ -1921,11 +1941,11 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
 
   // 切换到未连接出口与零命中出口，均可独立下钻核对。
   const portTabs = within(drawer.getByRole("tablist", { name: "输出端口" }));
-  activateTab(portTabs.getByRole("tab", { name: /unconnected.*未连接.*1/ }));
+  fireEvent.click(portTabs.getByRole("tab", { name: /unconnected.*未连接.*1/ }));
   expect(await drawer.findByText("万科A")).toBeInTheDocument();
   expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "unconnected", "members", { offset: 0, limit: 100 }, expect.anything());
 
-  activateTab(portTabs.getByRole("tab", { name: /low.*0/ }));
+  fireEvent.click(portTabs.getByRole("tab", { name: /low.*0/ }));
   await waitFor(() =>
     expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "low", "members", { offset: 0, limit: 100 }, expect.anything()),
   );
@@ -2042,7 +2062,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
   fireEvent.click(pipeline.getByRole("button", { name: /条件分流/ }));
   const drawer = within(await screen.findByRole("dialog"));
   const portTabs = within(drawer.getByRole("tablist", { name: "输出端口" }));
-  activateTab(portTabs.getByRole("tab", { name: /不可计算（未连接） 2/ }));
+  fireEvent.click(portTabs.getByRole("tab", { name: /不可计算（未连接） 2/ }));
   expect(await drawer.findByText("邯郸钢铁")).toBeInTheDocument();
   expect(drawer.getByText("齐鲁石化")).toBeInTheDocument();
   expect(drawer.getAllByText("历史 K 线不足 60 根")).toHaveLength(2);
@@ -2487,9 +2507,9 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   const rtCard = await waitFor(() => {
     const el = container.querySelector("[data-canvas-node='rt']") as HTMLElement | null;
     expect(el?.textContent).toContain("输入 4");
+    expect(el?.querySelector("[data-route-row='r_high']")?.getAttribute("data-rule-summary")).toContain("原收盘公式");
     return el!;
   });
-  expect(rtCard.querySelector("[data-route-row='r_high']")?.getAttribute("data-rule-summary")).toContain("原收盘公式");
   const emptyCard = container.querySelector("[data-canvas-node='rt_empty']") as HTMLElement;
   expect(emptyCard.textContent).toContain("输入 0");
   expect(emptyCard.textContent).not.toContain("NaN");
@@ -2501,10 +2521,11 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("成功空集")).toBeInTheDocument();
 
-  // 3) 切到高价档，点击成员 -> 触发反向追溯，高亮画布实际路径，抽屉展示条件树、双侧实测值、命中出口、停止原因与未求值后项
-  await activateTab(drawer.getByRole("tab", { name: /原高价档/ }));
-  const memberRow = await drawer.findByText("浦发银行");
-  fireEvent.click(memberRow);
+  // 3) 切到高价档，用键盘选择成员 -> 触发反向追溯，高亮画布实际路径，抽屉展示条件树、双侧实测值、命中出口、停止原因与未求值后项
+  fireEvent.click(drawer.getByRole("tab", { name: /原高价档/ }));
+  const member = await drawer.findByRole("button", { name: /追溯.*浦发银行/ });
+  member.focus();
+  await userEvent.keyboard("{Enter}");
   await waitFor(() => expect(traceSpy).toHaveBeenCalledWith(RUN.run_id, hitMember.subject, expect.anything()));
 
   await waitFor(() => {

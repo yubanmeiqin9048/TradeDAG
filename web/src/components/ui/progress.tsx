@@ -4,28 +4,22 @@
  */
 import { Progress as ProgressPrimitive } from "@base-ui/react/progress";
 
-import { cn } from "@/lib/utils";
+import { cn, cnState } from "@/lib/utils";
 
 export function Progress({
   className,
   indicatorClassName,
-  value = 0,
-  max = 100,
   ...props
 }: ProgressPrimitive.Root.Props & { indicatorClassName?: string }) {
-  const safeMax = max > 0 ? max : 100;
-  const clamped = value == null ? null : Math.min(Math.max(value, 0), safeMax);
   return (
     <ProgressPrimitive.Root
-      value={clamped}
-      max={safeMax}
-      className={cn("relative h-1.5 w-full overflow-hidden rounded-full bg-overlay/[.07]", className)}
+      className={cnState(className, "relative h-1.5 w-full overflow-hidden rounded-full bg-overlay/[.07]")}
       {...props}
     >
       <ProgressPrimitive.Track className="h-full w-full overflow-hidden rounded-full">
         <ProgressPrimitive.Indicator
           className={cn(
-            "h-full rounded-full bg-primary transition-[width] duration-150",
+            "h-full rounded-full bg-primary transition-[width] duration-150 data-indeterminate:hidden",
             indicatorClassName,
           )}
         />

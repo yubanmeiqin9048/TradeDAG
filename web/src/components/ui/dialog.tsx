@@ -3,13 +3,11 @@
  */
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 
-import { cn } from "@/lib/utils";
+import { cn, cnState } from "@/lib/utils";
 
 export const Dialog = DialogPrimitive.Root;
-export const DialogTrigger = DialogPrimitive.Trigger;
-export const DialogClose = DialogPrimitive.Close;
 
 export function DialogContent({
   className,
@@ -19,11 +17,12 @@ export function DialogContent({
 }: DialogPrimitive.Popup.Props & { showClose?: boolean }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+      <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none" />
       <DialogPrimitive.Popup
-        className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-popover transition-[opacity,transform] duration-150 focus:outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0",
+        className={cnState(
           className,
+          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-popover focus:outline-none",
+          "transition-[opacity,scale] duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none",
         )}
         {...props}
       >
@@ -49,22 +48,16 @@ export function DialogTitle({
   className,
   ...props
 }: DialogPrimitive.Title.Props) {
-  return <DialogPrimitive.Title className={cn("text-[15px] leading-snug font-semibold", className)} {...props} />;
+  return <DialogPrimitive.Title className={cnState(className, "text-[15px] leading-snug font-semibold")} {...props} />;
 }
 
 export function DialogDescription({
   className,
   ...props
 }: DialogPrimitive.Description.Props) {
-  return <DialogPrimitive.Description className={cn("text-2xs leading-relaxed text-muted-foreground", className)} {...props} />;
+  return <DialogPrimitive.Description className={cnState(className, "text-2xs leading-relaxed text-muted-foreground")} {...props} />;
 }
 
-export function DialogFooter({
-  className,
-  children,
-}: {
-  className?: string;
-  children: ReactNode;
-}) {
-  return <div className={cn("flex items-center justify-end gap-2 pt-1", className)}>{children}</div>;
+export function DialogFooter({ className, ...props }: ComponentProps<"div">) {
+  return <div className={cn("flex items-center justify-end gap-2 pt-1", className)} {...props} />;
 }

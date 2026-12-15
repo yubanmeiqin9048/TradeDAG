@@ -41,6 +41,7 @@ import {
 import type { Definition, ResultStatus } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import {
   canConnectPorts,
@@ -1611,10 +1612,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                         )}
                       >
                         {onReorderRouteRules && (
-                            <Tip content="拖动调整规则顺序">
+                          <Tip content="拖动调整规则顺序">
                             <span
-                              role="button"
-                              tabIndex={-1}
+                              role="img"
                               draggable
                               data-rule-drag-handle={rule.port_id}
                               aria-label={`拖动调整规则「${rule.name}」顺序`}
@@ -2166,19 +2166,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             </button>
           </Tip>
           <Tip content={showMinimap ? "隐藏小地图" : "显示小地图"}>
-            <button
-              type="button"
+            <Toggle
               aria-label={showMinimap ? "隐藏小地图" : "显示小地图"}
-              aria-pressed={showMinimap}
+              pressed={showMinimap}
               disabled={!graph.nodes.length}
-              className={cn(
-                "grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40",
-                showMinimap && "bg-accent text-foreground",
-              )}
-              onClick={() => setShowMinimap((v) => !v)}
+              onPressedChange={setShowMinimap}
+              className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 data-pressed:bg-accent data-pressed:text-foreground"
             >
               <MapIcon className="size-3.5" />
-            </button>
+            </Toggle>
           </Tip>
         </div>
       </div>

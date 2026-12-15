@@ -217,14 +217,18 @@ it("渲染全部 6 种配置字段，留空敏感项提交时省略以保留原�
   const tokenInput = screen.getByLabelText("访问令牌") as HTMLInputElement;
 
   expect(tokenInput.type).toBe("password");
+  fireEvent.click(screen.getByRole("button", { name: "显示访问令牌", pressed: false }));
+  expect(tokenInput.type).toBe("text");
   expect(tokenInput).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "隐藏访问令牌", pressed: true }));
+  expect(tokenInput.type).toBe("password");
   expect(screen.getByText("已设置")).toBeInTheDocument();
 
   fireEvent.change(endpointInput, { target: { value: "https://next.example.invalid" } });
   fireEvent.change(pathInput, { target: { value: "D:\\app\\combo.exe" } });
   fireEvent.change(retriesInput, { target: { value: "5" } });
   fireEvent.click(gzipSwitch);
-  selectOption(channelSelect, "备线");
+  await selectOption(channelSelect, "备线");
 
   fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
   await waitFor(() =>
@@ -271,8 +275,8 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
     api_version: 1,
     selection: "multiple",
     active_selection: ["combo"],
-    configured_selection: ["combo"],
-    restart_required: false,
+    configured_selection: ["combo", "missing_source"],
+    restart_required: true,
     plugin_state: "available",
     service_state: "failed",
     checked_at: "2026-12-05T02:10:00Z",
@@ -337,12 +341,12 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
 
   const terminalSection = within(await screen.findByRole("region", { name: "终端接入能力选用" }));
   const terminalSelect = terminalSection.getByRole("combobox", { name: "终端接入选用插件" });
-  selectOption(terminalSelect, "未选择（无）");
+  await selectOption(terminalSelect, "未选择（无）");
   // 切回原已选插件不应触发页面跳转或未保存拦截弹窗
-  selectOption(terminalSelect, /同花顺终端/);
+  await selectOption(terminalSelect, /同花顺终端/);
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 
-  selectOption(terminalSelect, "未选择（无）");
+  await selectOption(terminalSelect, "未选择（无）");
   fireEvent.click(terminalSection.getByRole("button", { name: "保存选用" }));
   await waitFor(() =>
     expect(sentCapabilities).toContainEqual({ cap: "terminal", body: { plugin_id: null } }),
@@ -352,7 +356,15 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
   expect(sourcesSection.getByText("插件已启动")).toBeInTheDocument();
   expect(sourcesSection.getByText("外部：失败")).toBeInTheDocument();
 
-  fireEvent.click(sourcesSection.getByRole("checkbox", { name: /备用选股插件/ }));
+  const sourcesGroup = within(sourcesSection.getByRole("group", { name: "选股来源选用插件" }));
+  expect(sourcesGroup.getByRole("checkbox", { name: /全能接入插件/ })).toBeChecked();
+  const missing = sourcesGroup.getByRole("checkbox", { name: "missing_source" });
+  expect(missing).toBeChecked();
+  fireEvent.click(missing);
+  expect(sourcesGroup.queryByRole("checkbox", { name: "missing_source" })).not.toBeInTheDocument();
+  const alternate = sourcesGroup.getByRole("checkbox", { name: /备用选股插件/ });
+  fireEvent.click(alternate);
+  expect(alternate).toBeChecked();
   fireEvent.click(sourcesSection.getByRole("button", { name: "保存选用" }));
   await waitFor(() =>
     expect(sentCapabilities).toContainEqual({
