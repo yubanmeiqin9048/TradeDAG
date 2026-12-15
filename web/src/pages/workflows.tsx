@@ -1694,7 +1694,7 @@ function EntryRow({
 /** 画布上方的上下文条：柔和井位底色与顶栏和画布形成清晰层级，不压挡任何节点；空间不足时自动换行。 */
 function ContextStrip({ children }: { children: ReactNode }) {
   return (
-    <div className="@container flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-soft bg-inset px-4 py-1.5">
+    <div className="@container flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-soft bg-inset px-3 py-1.5 sm:px-4">
       {children}
     </div>
   );
@@ -2186,15 +2186,15 @@ function MemberTracePanel({
     <div
       data-testid="member-trace-panel"
       className={cn(
-        "flex min-h-0 flex-col border-t border-border bg-inset/50",
-        expanded ? "flex-1" : "max-h-[46%] flex-none",
+        "flex min-h-0 flex-col border-t border-border bg-card",
+        expanded ? "flex-1" : "max-h-[max(180px,46%)] flex-none",
       )}
     >
-      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border-soft bg-card/85 px-5 py-2.5">
+      <div className="flex flex-none flex-wrap items-center gap-1.5 border-b border-border-soft bg-inset/45 px-3 py-1.5 sm:gap-2 sm:px-5 sm:py-2">
         <StatusDot tone="live" />
         <span className="text-xs font-semibold text-foreground">实际判断路径追溯</span>
         {trace && (
-          <span className="rounded-md border border-border-soft bg-inset px-2 py-0.5 font-mono text-2xs text-foreground">
+          <span className="font-mono text-2xs font-medium text-body">
             {trace.name ? `${trace.name} · ` : ""}
             {subjectCodeText(trace.subject)}
             {"unit_id" in trace.subject ? ` · ${unitLabel(trace.subject.unit_id, catalog)}` : ""}
@@ -2211,32 +2211,37 @@ function MemberTracePanel({
               size="sm"
               variant="ghost"
               aria-label={expanded ? "还原分栏视图" : "展开追溯面板"}
-              className="h-6 px-2 text-2xs"
+              className="h-6 px-1.5 text-2xs sm:px-2"
               onClick={onToggleExpand}
             >
               {expanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
-              {expanded ? "还原分栏" : "全览追溯"}
+              <span className="hidden sm:inline">{expanded ? "还原分栏" : "全览追溯"}</span>
             </Button>
           </Tip>
-          <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={onClear}>
-            <X className="size-3" />
-            清除高亮
-          </Button>
+          <Tip content="清除高亮">
+            <Button size="sm" variant="ghost" aria-label="清除高亮" className="h-6 px-1.5 text-2xs sm:px-2" onClick={onClear}>
+              <X className="size-3" />
+              <span className="hidden sm:inline">清除高亮</span>
+            </Button>
+          </Tip>
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-3">
-        <ErrorBanner error={error} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {error && (
+          <div className="px-3 pt-3 sm:px-5">
+            <ErrorBanner error={error} />
+          </div>
+        )}
         {loading && !trace && (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 px-3 py-3 sm:px-5">
             <Skeleton className="h-7 w-2/3" />
             <Skeleton className="h-20 w-full rounded-lg" />
           </div>
         )}
         {trace && (
           <>
-            <div className="flex flex-wrap items-center gap-1 text-2xs">
-              <span className="mr-0.5 text-faint">实际路径</span>
+            <div className="flex flex-wrap items-center gap-1 border-b border-border-soft bg-inset/25 px-3 py-2 text-2xs sm:px-5">
               {trace.hops.length === 0 ? (
                 <span className="text-muted-foreground">该成员在本轮未留下节点轨迹</span>
               ) : (
@@ -2249,10 +2254,10 @@ function MemberTracePanel({
                       type="button"
                       onClick={() => onJumpNode(hop.result_id, hop.port_id ?? undefined)}
                       className={cn(
-                        "rounded-md border px-2 py-0.5 font-medium transition-colors",
+                        "rounded-md px-2 py-0.5 font-medium transition-colors",
                         hop.node_id === currentNodeId
-                          ? "border-info/45 bg-info/[.08] text-foreground"
-                          : "border-border-soft bg-card text-muted-foreground hover:border-border hover:text-foreground",
+                          ? "bg-info/12 text-info-fg"
+                          : "text-muted-foreground hover:bg-inset hover:text-foreground",
                       )}
                     >
                       {hopLabel(hop)}
@@ -2261,8 +2266,8 @@ function MemberTracePanel({
                 ))
               )}
             </div>
-            <div className="flex flex-col gap-2.5">
-              {hopGroups.map((group, stepIdx) => {
+            <div className="divide-y divide-border-soft">
+              {hopGroups.map((group) => {
                 const hop = group[0]!;
                 const node = nodeById.get(hop.node_id);
                 const routeCfg = node?.config.kind === "route" ? node.config : undefined;
@@ -2277,14 +2282,11 @@ function MemberTracePanel({
                     key={hop.node_id}
                     data-trace-hop={hop.node_id}
                     className={cn(
-                      "flex flex-col gap-2.5 rounded-lg border bg-card p-3 shadow-xs",
-                      isCurrent ? "border-info/40" : "border-border-soft",
+                      "flex flex-col gap-2 px-5 py-3",
+                      isCurrent && "bg-info/[.03]",
                     )}
                   >
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono text-2xs text-faint tabular-nums">
-                        {String(stepIdx + 1).padStart(2, "0")}
-                      </span>
                       <KindIcon kind={hop.node_kind} className="size-5 rounded-sm" />
                       <span className="font-semibold text-foreground">{kindName(hop.node_kind)}</span>
                       {matchedPortText && (
@@ -2311,7 +2313,7 @@ function MemberTracePanel({
                       </Banner>
                     )}
                     {routeCfg && hop.evaluations.length > 0 && (
-                      <div className="flex flex-col gap-2 border-t border-border-soft pt-2">
+                      <div className="flex flex-col gap-2 pl-7">
                         {routeCfg.rules.map((rule, rIdx) => {
                           const ruleEval = hop.evaluations.find((ev) => ev.port_id === rule.port_id);
                           const rStatus = ruleEval?.status ?? "not_evaluated";
@@ -2344,7 +2346,7 @@ function MemberTracePanel({
                       </div>
                     )}
                     {!routeCfg && (hop.rank != null || hop.score != null || hop.shares != null || hop.source_strategy_hits != null) && (
-                      <div className="flex flex-wrap gap-3 font-mono text-2xs text-muted-foreground tabular-nums">
+                      <div className="flex flex-wrap gap-3 pl-7 font-mono text-2xs text-muted-foreground tabular-nums">
                         {hop.rank != null && <span>名次 #{hop.rank}</span>}
                         {hop.score != null && <span>评分 {num(hop.score)}</span>}
                         {hop.source_strategy_hits != null && <span>命中 {hop.source_strategy_hits} 个策略</span>}
@@ -2694,7 +2696,7 @@ function BranchSelect({
       <SelectTrigger
         size="sm"
         aria-label={ariaLabel}
-        className="h-6.5 w-auto max-w-[224px] gap-1 border-border-soft bg-card px-2 text-2xs text-foreground shadow-none"
+        className="h-6.5 w-auto max-w-[148px] gap-1 border-border-soft bg-card px-2 text-2xs text-foreground shadow-none sm:max-w-[224px]"
       >
         <span className="flex min-w-0 items-center gap-1">
           <GitBranch aria-hidden className="size-3 shrink-0 text-faint" />
@@ -3120,14 +3122,14 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             )}
           </span>
         )}
-        <p className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground @6xl:order-2 @6xl:basis-auto [&>span]:whitespace-nowrap [&>span+span]:border-l [&>span+span]:border-border-soft [&>span+span]:pl-2.5">
+        <p className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground @6xl:order-2 @6xl:basis-auto [&>span]:whitespace-nowrap sm:[&>span+span]:border-l sm:[&>span+span]:border-border-soft sm:[&>span+span]:pl-2.5">
           <span className="font-mono tabular-nums">{beijingTime(run.started_at)} 开始</span>
           {run.ended_at && <span className="font-mono tabular-nums">{beijingTime(run.ended_at)} 结束 · 用时 {duration(run)}</span>}
           <span className="font-mono tabular-nums">截止 {beijingTime(run.deadline)}</span>
-          <span>最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒</span>
+          <span className="hidden sm:inline">最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒</span>
         </p>
       </ContextStrip>
-      <section aria-label="轮次原修订画布" className="relative min-h-[240px] flex-1">
+      <section aria-label="轮次原修订画布" className="relative min-h-0 flex-1">
         <Canvas
           graph={graph}
           kindName={kindName}
@@ -3180,7 +3182,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       </section>
 
       {/* 精简固定高度底栏：仅承担管线漏斗快览与右侧抽屉入口，不再展开底部表格挤压画布。 */}
-      <div className="flex h-11 flex-none items-center gap-2.5 border-t border-border-soft bg-card/95 px-4">
+      <div className="flex h-11 min-w-0 flex-none items-center gap-1.5 overflow-hidden border-t border-border-soft bg-card/95 px-3 sm:gap-2.5 sm:px-4">
         <Tip content="在右侧抽屉查看本轮全部节点状态、执行进度与阻挡项">
           <button
             type="button"
@@ -3188,7 +3190,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             aria-pressed={drawerState.mode === "overview"}
             onClick={() => setDrawerState({ mode: "overview", filter: "all" })}
             className={cn(
-              "inline-flex h-7 flex-none items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "inline-flex h-7 flex-none items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:gap-2 sm:px-2.5",
               drawerState.mode === "overview"
                 ? "border-foreground/45 bg-inset text-foreground shadow-control"
                 : "border-border-soft bg-inset/65 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
@@ -3201,7 +3203,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                 <Progress
                   value={pct}
                   aria-label="管线节点完成进度"
-                  className="h-1 w-8 bg-slot"
+                  className="hidden h-1 w-8 bg-slot sm:block"
                   indicatorClassName="bg-foreground/75"
                 />
                 <span className="font-mono text-2xs text-faint tabular-nums">{ok}/{list.length}</span>
@@ -3215,7 +3217,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
         )}
 
         {branches.length > 1 && activeBranch && (
-          <div className="flex flex-none items-center">
+          <div className="flex min-w-0 flex-none items-center">
             <BranchSelect
               ariaLabel="切换管线分支"
               value={activeBranch.id}
@@ -3332,10 +3334,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                     setDrawerState({ mode: "overview", filter: "attention" });
                   }
                 }}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[.08] px-2.5 text-2xs font-medium text-warn-fg transition-colors hover:bg-warn/[.15] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[.08] px-2 text-2xs font-medium text-warn-fg transition-colors hover:bg-warn/[.15] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:px-2.5"
               >
                 <AlertTriangle aria-hidden className="size-3.5" />
-                <span>需关注</span>
+                <span className="hidden sm:inline">需关注</span>
                 <span className="font-mono font-semibold tabular-nums">{attentionResults.length}</span>
               </button>
             </Tip>
@@ -3351,175 +3353,9 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             drawerWide ? "w-[min(1260px,96vw)]" : "w-[min(920px,92vw)]",
           )}
         >
-          {/* 顶部统一导航铬条：整合返回总览、分支/步骤切换、宽度切换与关闭按钮，省出更多纵向表格视野。 */}
-          <div className="flex h-11 flex-none items-center gap-2 border-b border-border-soft bg-inset/60 px-4">
-            {drawerState.mode === "overview" ? (
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <Layers aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-                <span className="truncate text-xs font-semibold text-foreground">本轮节点总览</span>
-                {list.length > 0 && (
-                  <span className="rounded-md bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground tabular-nums">
-                    {ok}/{list.length}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label="返回节点总览"
-                  className="-ml-1.5 h-7 flex-none px-2 text-2xs text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    setTraceExpanded(false);
-                    setDrawerState({ mode: "overview", filter: "all" });
-                  }}
-                >
-                  <ArrowLeft className="size-3.5" />
-                  总览
-                </Button>
-                {(branchList.length > 1 || branches.length > 1) && (
-                  <>
-                    <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
-                    {branches.length > 1 && activeBranch && (
-                      <div className="flex flex-none items-center">
-                        <BranchSelect
-                          ariaLabel="切换抽屉分支"
-                          value={activeBranch.id}
-                          branches={branches}
-                          labelOf={branchLabel}
-                          onValueChange={selectBranch}
-                        />
-                      </div>
-                    )}
-                    <nav
-                      aria-label="抽屉步骤切换"
-                      onWheel={(e) => {
-                        if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
-                          e.currentTarget.scrollLeft += e.deltaY;
-                        }
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                    >
-                      {branchList.map((r, idx) => {
-                        const active = r.result_id === drawerResultId;
-                        const itemMeta = describeResult(r);
-                        const step = describeSwimlaneStep(r, itemMeta);
-                        return (
-                          <div key={r.result_id} className="flex flex-none items-center gap-1">
-                            {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
-                            <Tip
-                              content={
-                                <div className="flex flex-col gap-0.5">
-                                  <div className="font-semibold">
-                                    {kindOf(r.node_id)}
-                                    {step.portLabel ? ` · ${step.portLabel}` : itemMeta.summary ? ` · ${itemMeta.summary}` : ""}
-                                  </div>
-                                  <div className="text-muted-foreground">
-                                    {itemMeta.badgeLabel}
-                                    {step.portResult && step.portKnown
-                                      ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
-                                      : itemMeta.known && itemMeta.kind
-                                        ? ` · ${resultCountText(itemMeta.kind, r, itemMeta.independent ? "不可计算" : undefined)}`
-                                        : ""}
-                                  </div>
-                                  {itemMeta.outcome && <div className="text-warn-fg">{itemMeta.outcome}</div>}
-                                </div>
-                              }
-                            >
-                              <button
-                                type="button"
-                                aria-current={active ? "step" : undefined}
-                                onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
-                                className={cn(
-                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                                  active
-                                    ? "border-foreground/45 bg-card font-medium text-foreground shadow-control"
-                                    : "border-border-soft bg-card/75 text-muted-foreground hover:border-input hover:bg-card hover:text-foreground",
-                                )}
-                              >
-                                <StatusDot tone={step.dotTone} />
-                                {step.isRouteOutlet ? (
-                                  <>
-                                    <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
-                                    <span className="max-w-[136px] truncate">{step.portLabel}</span>
-                                  </>
-                                ) : (
-                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
-                                )}
-                                <span className="font-mono text-2xs font-semibold tabular-nums">
-                                  {step.countText}
-                                </span>
-                              </button>
-                            </Tip>
-                          </div>
-                        );
-                      })}
-                    </nav>
-                    <div className="flex flex-none items-center gap-0.5">
-                      <Tip content="上一节点">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="size-6.5 p-0"
-                          aria-label="上一节点"
-                          disabled={drawerIndex <= 0}
-                          onClick={() => {
-                            if (drawerIndex <= 0) return;
-                            const prev = branchList[drawerIndex - 1]!;
-                            openDrawerFor(prev.result_id, activeBranch?.routePorts?.[prev.node_id]);
-                          }}
-                        >
-                          <ArrowLeft />
-                        </Button>
-                      </Tip>
-                      <Tip content="下一节点">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="size-6.5 p-0"
-                          aria-label="下一节点"
-                          disabled={drawerIndex < 0 || drawerIndex >= branchList.length - 1}
-                          onClick={() => {
-                            if (drawerIndex < 0 || drawerIndex >= branchList.length - 1) return;
-                            const next = branchList[drawerIndex + 1]!;
-                            openDrawerFor(next.result_id, activeBranch?.routePorts?.[next.node_id]);
-                          }}
-                        >
-                          <ArrowRight />
-                        </Button>
-                      </Tip>
-                    </div>
-                  </>
-                )}
-                {!(branchList.length > 1 || branches.length > 1) && <div className="flex-1" />}
-              </>
-            )}
-
-            <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
-            <Tip content={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉以容纳更多因子列"}>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉"}
-                aria-pressed={drawerWide}
-                className="size-7 text-muted-foreground hover:text-foreground"
-                onClick={() => setDrawerWide((w) => !w)}
-              >
-                {drawerWide ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-              </Button>
-            </Tip>
-            <SheetClose
-              aria-label="关闭抽屉"
-              className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <X className="size-4" />
-            </SheetClose>
-          </div>
-
           {drawerState.mode === "overview" ? (
             <>
-              <SheetHeader showClose={false} className="bg-card px-5 py-3.5">
+              <SheetHeader showClose={false} className="bg-card px-5 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -3528,83 +3364,97 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         {runStatusLabel}
                       </Badge>
                     </div>
-                    <SheetDescription className="mt-1 font-mono tabular-nums">
-                      入口 {entryDisplayName} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(run.deadline)} · 已完成 {ok}/{list.length}
+                    <SheetDescription className="mt-0.5 font-mono tabular-nums">
+                      入口 {entryDisplayName} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(run.deadline)} · {ok}/{list.length}
                     </SheetDescription>
                   </div>
-                  {attentionResults.length > 0 && (
-                    <Tabs
-                      value={overviewFilter}
-                      onValueChange={(next) =>
-                        setDrawerState({ mode: "overview", filter: next as "all" | "attention" })
-                      }
+                  <div className="flex flex-none items-center gap-2">
+                    {attentionResults.length > 0 && (
+                      <Tabs
+                        value={overviewFilter}
+                        onValueChange={(next) =>
+                          setDrawerState({ mode: "overview", filter: next as "all" | "attention" })
+                        }
+                      >
+                        <TabsList aria-label="总览筛选">
+                          <TabsTrigger value="all" className="h-6 py-0">
+                            全部 {list.length}
+                          </TabsTrigger>
+                          <TabsTrigger value="attention" className="h-6 py-0">
+                            需关注 {attentionResults.length}
+                          </TabsTrigger>
+                        </TabsList>
+                      </Tabs>
+                    )}
+                    <Tip content={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉以容纳更多因子列"}>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉"}
+                        aria-pressed={drawerWide}
+                        className="size-7 text-muted-foreground hover:text-foreground"
+                        onClick={() => setDrawerWide((w) => !w)}
+                      >
+                        {drawerWide ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                      </Button>
+                    </Tip>
+                    <SheetClose
+                      aria-label="关闭抽屉"
+                      className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
-                      <TabsList aria-label="总览筛选">
-                        <TabsTrigger value="all" className="h-6 py-0">
-                          全部 {list.length}
-                        </TabsTrigger>
-                        <TabsTrigger value="attention" className="h-6 py-0">
-                          需关注 {attentionResults.length}
-                        </TabsTrigger>
-                      </TabsList>
-                    </Tabs>
-                  )}
+                      <X className="size-4" />
+                    </SheetClose>
+                  </div>
                 </div>
               </SheetHeader>
               <SheetBody className="flex flex-col bg-background">
                 {results.loading && !results.data ? (
                   <div className="flex flex-col gap-2.5 p-5">
-                    <Skeleton className="h-16 w-full rounded-lg" />
-                    <Skeleton className="h-16 w-full rounded-lg" />
-                    <Skeleton className="h-16 w-full rounded-lg" />
+                    <Skeleton className="h-14 w-full rounded-lg" />
+                    <Skeleton className="h-14 w-full rounded-lg" />
+                    <Skeleton className="h-14 w-full rounded-lg" />
                   </div>
                 ) : overviewList.length > 0 ? (
                   <ul aria-label="本轮节点总览" className="divide-y divide-border-soft bg-card">
                     {overviewList.map((r) => {
-                      const stepIdx = list.findIndex((item) => item.result_id === r.result_id);
                       const meta = describeResult(r);
+                      const customDeadline = r.deadline !== run.deadline;
                       return (
                         <li
                           key={r.result_id}
                           data-overview-result={r.result_id}
                           className={cn(
-                            "group flex flex-col gap-2 px-5 py-3.5 transition-colors hover:bg-inset/50",
+                            "group flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-inset/45",
                             meta.attention && "bg-warn/[.025]",
                           )}
                         >
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openDrawerFor(r.result_id)}
-                              className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md"
-                            >
-                              <span className="w-5 flex-none font-mono text-2xs text-faint tabular-nums">
-                                {String(stepIdx + 1).padStart(2, "0")}
+                          <button
+                            type="button"
+                            aria-label={`查看${kindOf(r.node_id)}成员`}
+                            onClick={() => openDrawerFor(r.result_id)}
+                            className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          >
+                            {meta.kind && <KindIcon kind={meta.kind} className="size-6 flex-none" />}
+                            <span className="flex-none text-xs font-semibold text-foreground">
+                              {kindOf(r.node_id)}
+                            </span>
+                            {meta.summary && (
+                              <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
+                                {meta.summary}
                               </span>
-                              {meta.kind && <KindIcon kind={meta.kind} className="size-6 flex-none" />}
-                              <span className="flex-none text-xs font-semibold text-foreground group-hover:text-foreground">
-                                {kindOf(r.node_id)}
-                              </span>
-                              {meta.summary && (
-                                <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground">
-                                  {meta.summary}
-                                </span>
-                              )}
-                            </button>
-
-                            <div className="flex flex-none items-center gap-2">
+                            )}
+                            <div className="ml-auto flex flex-none items-center gap-2 font-mono tabular-nums">
                               <Badge tone={meta.badgeTone} dot={meta.badgeTone === "live" || meta.badgeTone === "ok"}>
                                 {meta.badgeLabel}
                               </Badge>
-                              <span className="font-mono text-2xs whitespace-nowrap text-faint tabular-nums">
-                                截止 {beijingTime(r.deadline)}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-none items-center gap-1.5 font-mono tabular-nums">
+                              {customDeadline && (
+                                <span className="text-2xs whitespace-nowrap text-faint">
+                                  截止 {beijingTime(r.deadline)}
+                                </span>
+                              )}
                               {meta.known ? (
                                 <>
-                                  <span className="rounded-md bg-inset px-2 py-0.5 text-2xs font-semibold text-foreground">
+                                  <span className="text-2xs font-semibold text-foreground">
                                     {meta.kind
                                       ? resultCountText(meta.kind, {
                                           total: r.total,
@@ -3628,21 +3478,12 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                   )}
                                 </>
                               )}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                aria-label={`查看${kindOf(r.node_id)}成员`}
-                                className="h-6.5 px-2 text-2xs text-muted-foreground hover:text-foreground"
-                                onClick={() => openDrawerFor(r.result_id)}
-                              >
-                                明细
-                                <ChevronRight className="size-3" />
-                              </Button>
+                              <ChevronRight aria-hidden className="size-3.5 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
                             </div>
-                          </div>
+                          </button>
 
                           {r.ports.length > 1 && (
-                            <div className="flex flex-wrap items-center gap-1.5 pl-7.5">
+                            <div className="flex flex-wrap items-center gap-1.5 pl-8.5">
                               {r.ports.map((p) => {
                                 const connected = graph.edges.some(
                                   (e) => e.kind === "data" && e.source_node_id === r.node_id && e.source_port_id === p.port_id,
@@ -3684,7 +3525,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           )}
 
                           {(meta.outcome || meta.skips.length > 0) && (
-                            <div className="flex flex-col gap-1.5 pl-7.5 text-2xs">
+                            <div className="flex flex-col gap-1.5 pl-8.5 text-2xs">
                               {meta.outcome && (
                                 <span
                                   className={cn(
@@ -3741,31 +3582,180 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             </>
           ) : drawerResult && drawerMeta ? (
             <>
-              <SheetHeader showClose={false} className="bg-card px-5 py-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {drawerMeta.kind && (
-                      <KindIcon kind={drawerMeta.kind} className="size-8 flex-none rounded-lg" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <SheetTitle>{kindOf(drawerResult.node_id)} · 成员明细</SheetTitle>
-                        <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.badgeTone === "live" || drawerMeta.badgeTone === "ok"}>
-                          {drawerMeta.badgeLabel}
-                        </Badge>
+              <div className="flex h-10 flex-none items-center gap-1.5 border-b border-border-soft bg-inset/50 px-3 sm:gap-2 sm:px-4">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="返回节点总览"
+                  className="-ml-1.5 h-7 flex-none px-1.5 text-2xs text-muted-foreground hover:text-foreground sm:px-2"
+                  onClick={() => {
+                    setTraceExpanded(false);
+                    setDrawerState({ mode: "overview", filter: "all" });
+                  }}
+                >
+                  <ArrowLeft className="size-3.5" />
+                  <span className="hidden sm:inline">总览</span>
+                </Button>
+                {(branchList.length > 1 || branches.length > 1) ? (
+                  <>
+                    <span className="h-3.5 w-px flex-none bg-border-soft" aria-hidden />
+                    {branches.length > 1 && activeBranch && (
+                      <div className="flex flex-none items-center">
+                        <BranchSelect
+                          ariaLabel="切换抽屉分支"
+                          value={activeBranch.id}
+                          branches={branches}
+                          labelOf={branchLabel}
+                          onValueChange={selectBranch}
+                        />
                       </div>
-                      <SheetDescription className="mt-0.5 truncate">
-                        {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
-                        步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
-                        {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
-                      </SheetDescription>
+                    )}
+                    <nav
+                      aria-label="抽屉步骤切换"
+                      onWheel={(e) => {
+                        if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
+                          e.currentTarget.scrollLeft += e.deltaY;
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    >
+                      {branchList.map((r, idx) => {
+                        const active = r.result_id === drawerResultId;
+                        const itemMeta = describeResult(r);
+                        const step = describeSwimlaneStep(r, itemMeta);
+                        return (
+                          <div key={r.result_id} className="flex flex-none items-center gap-0.5">
+                            {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
+                            <Tip
+                              content={
+                                <div className="flex flex-col gap-0.5">
+                                  <div className="font-semibold">
+                                    {kindOf(r.node_id)}
+                                    {step.portLabel ? ` · ${step.portLabel}` : itemMeta.summary ? ` · ${itemMeta.summary}` : ""}
+                                  </div>
+                                  <div className="text-muted-foreground">
+                                    {itemMeta.badgeLabel}
+                                    {step.portResult && step.portKnown
+                                      ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
+                                      : itemMeta.known && itemMeta.kind
+                                        ? ` · ${resultCountText(itemMeta.kind, r, itemMeta.independent ? "不可计算" : undefined)}`
+                                        : ""}
+                                  </div>
+                                  {itemMeta.outcome && <div className="text-warn-fg">{itemMeta.outcome}</div>}
+                                </div>
+                              }
+                            >
+                              <button
+                                type="button"
+                                aria-current={active ? "step" : undefined}
+                                onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
+                                className={cn(
+                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md px-2 text-2xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                                  active
+                                    ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border"
+                                    : "text-muted-foreground hover:bg-card/70 hover:text-foreground",
+                                )}
+                              >
+                                <StatusDot tone={step.dotTone} />
+                                {step.isRouteOutlet ? (
+                                  <>
+                                    <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
+                                    <span className="max-w-[136px] truncate">{step.portLabel}</span>
+                                  </>
+                                ) : (
+                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
+                                )}
+                                <span className="font-mono text-2xs font-semibold tabular-nums">
+                                  {step.countText}
+                                </span>
+                              </button>
+                            </Tip>
+                          </div>
+                        );
+                      })}
+                    </nav>
+                    <div className="flex flex-none items-center gap-0.5">
+                      <Tip content="上一节点">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="size-6.5 p-0"
+                          aria-label="上一节点"
+                          disabled={drawerIndex <= 0}
+                          onClick={() => {
+                            if (drawerIndex <= 0) return;
+                            const prev = branchList[drawerIndex - 1]!;
+                            openDrawerFor(prev.result_id, activeBranch?.routePorts?.[prev.node_id]);
+                          }}
+                        >
+                          <ArrowLeft />
+                        </Button>
+                      </Tip>
+                      <Tip content="下一节点">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="size-6.5 p-0"
+                          aria-label="下一节点"
+                          disabled={drawerIndex < 0 || drawerIndex >= branchList.length - 1}
+                          onClick={() => {
+                            if (drawerIndex < 0 || drawerIndex >= branchList.length - 1) return;
+                            const next = branchList[drawerIndex + 1]!;
+                            openDrawerFor(next.result_id, activeBranch?.routePorts?.[next.node_id]);
+                          }}
+                        >
+                          <ArrowRight />
+                        </Button>
+                      </Tip>
                     </div>
+                  </>
+                ) : (
+                  <div className="flex-1" />
+                )}
+
+                <span className="h-3.5 w-px flex-none bg-border-soft" aria-hidden />
+                <Tip content={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉以容纳更多因子列"}>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉"}
+                    aria-pressed={drawerWide}
+                    className="size-7 text-muted-foreground hover:text-foreground"
+                    onClick={() => setDrawerWide((w) => !w)}
+                  >
+                    {drawerWide ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                  </Button>
+                </Tip>
+                <SheetClose
+                  aria-label="关闭抽屉"
+                  className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <X className="size-4" />
+                </SheetClose>
+              </div>
+
+              <SheetHeader showClose={false} className="bg-card px-3 py-2 sm:px-5 sm:py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 sm:gap-x-5 sm:gap-y-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {drawerMeta.kind && (
+                        <KindIcon kind={drawerMeta.kind} className="size-6 flex-none" />
+                      )}
+                      <SheetTitle>{kindOf(drawerResult.node_id)} · 成员明细</SheetTitle>
+                      <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.badgeTone === "live" || drawerMeta.badgeTone === "ok"}>
+                        {drawerMeta.badgeLabel}
+                      </Badge>
+                    </div>
+                    <SheetDescription className="mt-0.5 truncate">
+                      {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
+                      步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
+                      {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
+                    </SheetDescription>
                   </div>
 
-                  {/* 紧凑内联指标带：去掉重复截止时刻与多层套盒，释放纵向空间给成员明细。 */}
-                  <div className="flex flex-none flex-wrap items-center rounded-lg bg-inset/70 px-3 py-1.5">
+                  <div className="flex flex-none flex-wrap items-center divide-x divide-border-soft text-right">
                     {drawerMeta.known && (
-                      <div className="pr-3.5">
+                      <div className="pr-3">
                         <span className="block text-[10.5px] text-faint">输入成员</span>
                         <b className="font-mono text-xs font-semibold text-foreground tabular-nums">
                           {drawerResult.input_total}
@@ -3787,7 +3777,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           ? formatPortRatio(calcPortRatioPercent(scopedPort.total, drawerResult.input_total, scopedKnown))
                           : undefined;
                       return (
-                        <div className={cn(drawerMeta.known && "border-l border-border-soft pl-3.5")}>
+                        <div className={cn(drawerMeta.known && "pl-3", (drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0 || drawerMeta.trade) && "pr-3")}>
                           <span className="block text-[10.5px] text-faint">
                             {scopedPort ? "本出口输出" : "输出成员"}
                           </span>
@@ -3809,7 +3799,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                       );
                     })()}
                     {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
-                      <div className="ml-3.5 border-l border-border-soft pl-3.5">
+                      <div className={cn("pl-3", drawerMeta.trade && "pr-3")}>
                         <span className="block text-[10.5px] text-faint">不可计算</span>
                         <b className={cn("font-mono text-xs font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
                           {drawerResult.skipped_total ?? 0}
@@ -3817,7 +3807,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                       </div>
                     )}
                     {drawerMeta.trade && (
-                      <div className="ml-3.5 border-l border-border-soft pl-3.5">
+                      <div className="pl-3">
                         <span className="block text-[10.5px] text-faint">执行跳过</span>
                         <b className={cn("font-mono text-xs font-semibold tabular-nums", drawerMeta.skips.length > 0 ? "text-warn-fg" : "text-muted-foreground")}>
                           {drawerMeta.skips.length}
@@ -4197,15 +4187,15 @@ function Members({
   const showToolbar = multiPort || showTabs || showSearch;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-card">
+    <div className={cn("flex min-h-0 flex-1 flex-col bg-card", !traceExpanded && "overflow-y-auto")}>
       <ErrorBanner error={snaps.error} className="m-2.5" />
       {!traceExpanded && showToolbar && (
-        <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border-soft bg-card px-5 py-2">
+        <div className="flex flex-none flex-wrap items-center gap-1.5 border-b border-border-soft bg-card px-3 py-1.5 sm:gap-2 sm:px-5 sm:py-2">
           {multiPort &&
             (isSwimlaneScoped ? (
               <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border-soft bg-inset/70 px-2 text-2xs font-medium text-foreground">
                 <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
-                <span className="max-w-[200px] truncate">{outputPortLabel(node, resolvedPortId)}</span>
+                <span className="max-w-[140px] truncate sm:max-w-[200px]">{outputPortLabel(node, resolvedPortId)}</span>
                 <span className="font-mono font-semibold tabular-nums">
                   {activePortKnown && activePort ? activePort.total : "—"}
                 </span>
@@ -4330,7 +4320,7 @@ function Members({
               </DropdownMenu>
             )}
             {showSearch && (
-              <div className="relative w-44">
+              <div className="relative w-36 sm:w-44">
                 <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-faint" />
                 <Input
                   aria-label="筛选证券名称或代码"
@@ -4355,31 +4345,29 @@ function Members({
         </div>
       )}
       {!traceExpanded && configDetails && (
-        <div className="flex max-h-28 flex-none flex-wrap items-center gap-x-2 gap-y-1.5 overflow-y-auto border-b border-border-soft bg-inset/35 px-5 py-2 text-2xs">
+        <div className="flex max-h-16 flex-none flex-wrap items-center gap-x-2 gap-y-1 overflow-y-auto border-b border-border-soft bg-inset/30 px-3 py-1.5 text-2xs sm:max-h-24 sm:px-5">
           <span className="inline-flex shrink-0 items-center gap-1 font-medium text-muted-foreground">
             <SlidersHorizontal aria-hidden className="size-3 text-faint" />
             {configDetails.heading}
           </span>
           {configDetails.items.map((item, idx) => (
-            <span
-              key={idx}
-              className="rounded-md border border-border-soft bg-card px-2 py-0.5 font-sans text-body tabular-nums"
-            >
-              {item}
+            <span key={idx} className="inline-flex items-center gap-2 font-sans text-body tabular-nums">
+              {idx > 0 && <span aria-hidden className="text-faint">·</span>}
+              <span>{item}</span>
             </span>
           ))}
           {!isSwimlaneScoped && routeConfig?.match_mode === "independent" && (
-            <span className="text-2xs text-faint">独立匹配允许多路命中，占比合计可超过 100%</span>
+            <span className="text-2xs text-faint">· 独立匹配允许多路命中</span>
           )}
         </div>
       )}
       {/* 抽屉内由独立滚动容器同时承接纵横滚动，表头相对自身容器 top-0 吸顶，避免被横向滚动容器压住首行。 */}
       {!traceExpanded && (
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-[180px] flex-1 overflow-auto">
         {!!list.length && (
           <table className="w-full border-separate border-spacing-0 text-xs">
             <thead>
-              <tr className="text-2xs text-faint [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:h-8 [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border-soft [&>th]:bg-inset [&>th]:px-4 [&>th]:text-right [&>th]:font-medium">
+              <tr className="text-2xs text-faint [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:h-8 [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border-soft [&>th]:bg-inset [&>th]:px-3 [&>th]:text-right [&>th]:font-medium sm:[&>th]:px-4">
                 {showSeq && <th className="w-14 !text-left">顺位</th>}
                 <th className="!text-left">证券</th>
                 {hasSources && <th className="!text-left">来源策略</th>}
@@ -4454,7 +4442,7 @@ function Members({
                   aria-selected={isTraced || undefined}
                   onClick={() => onSelectMember?.(m)}
                   className={cn(
-                    "tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-4 [&>td]:text-right [&:last-child>td]:border-b-0",
+                    "tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:text-right sm:[&>td]:px-4 [&:last-child>td]:border-b-0",
                     onSelectMember && "cursor-pointer",
                     isTraced && "bg-info/[.08] hover:bg-info/[.11]",
                   )}
@@ -4661,7 +4649,7 @@ function Members({
       )}
       {tracePanel}
       {!traceExpanded && page && page.total > limit && (
-        <div className="flex flex-none items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-5 py-2 text-xs">
+        <div className="flex flex-none items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-3 py-2 text-xs sm:px-5">
           <span className="text-2xs text-muted-foreground tabular-nums">第 {offset + 1}–{offset + rawList.length} 项，共 {page.total} 项</span>
           <Button size="sm" disabled={!offset} onClick={() => setOffset(offset - limit)}>上一页</Button>
           <Button size="sm" disabled={offset + limit >= page.total} onClick={() => setOffset(offset + limit)}>下一页</Button>

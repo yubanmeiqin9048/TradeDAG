@@ -27,19 +27,19 @@ export function TerminalSessionBar({
   const canConnect = !capability.restart_required && sessionReady && !connect.pending;
 
   const guidance = capability.restart_required
-    ? "终端插件选择或配置已保存，请重启工作台后再连接"
+    ? "终端选择或配置已保存，请重启工作台后再连接"
     : !sessionReady
-      ? "当前未建立可用终端会话，请先选用并配置兼容终端插件后重启工作台"
-      : "人工启动并登录交易终端后，在此一键连接并核验原账户身份";
+      ? "请先选用并配置兼容终端插件后重启工作台"
+      : null;
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/60 px-3.5 py-2.5">
-      <div className="flex flex-col gap-2.5 @[480px]:flex-row @[480px]:items-center @[480px]:justify-between">
+    <div className="flex flex-col gap-2 rounded-lg bg-inset/60 px-3 py-2">
+      <div className="flex flex-col gap-2 @[440px]:flex-row @[440px]:items-center @[440px]:justify-between">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2 text-2xs">
-            <span className="font-semibold text-foreground">终端运行会话</span>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs">
+            <span className="font-medium text-foreground">终端运行会话</span>
             {sessionReady && (
-              <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                 <StatusDot tone="ok" />
                 会话就绪
               </span>
@@ -50,14 +50,16 @@ export function TerminalSessionBar({
               </Tip>
             )}
           </div>
-          <p className={cn("text-2xs leading-relaxed", capability.restart_required ? "text-warn-fg" : "text-muted-foreground")}>
-            {guidance}
-          </p>
+          {guidance && (
+            <p className={cn("text-2xs leading-relaxed", capability.restart_required ? "text-warn-fg" : "text-muted-foreground")}>
+              {guidance}
+            </p>
+          )}
         </div>
 
         <Button
           size="sm"
-          className="self-start @[480px]:self-center"
+          className="flex-none self-start @[440px]:self-center"
           variant={canConnect ? "primary" : "secondary"}
           disabled={!canConnect}
           pending={connect.pending}
