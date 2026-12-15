@@ -3,7 +3,7 @@
  */
 import { Separator as SeparatorPrimitive } from "@base-ui/react/separator";
 
-import { cn } from "@/lib/utils";
+import { cnState } from "@/lib/utils";
 
 export function Separator({
   className,
@@ -13,10 +13,10 @@ export function Separator({
   return (
     <SeparatorPrimitive
       orientation={orientation}
-      className={cn(
+      className={cnState(
+        className,
         "shrink-0 bg-border",
         orientation === "horizontal" ? "h-px w-full" : "h-4 w-px",
-        className,
       )}
       {...props}
     />

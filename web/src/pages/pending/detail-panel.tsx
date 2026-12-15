@@ -8,7 +8,7 @@ import { api, type Order, type Plan, type Unit } from "@/api/resources";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { CopyableId } from "@/components/ui/copy-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
@@ -539,10 +539,10 @@ export function PlanDetailSkeleton() {
 
 function DetailLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <Button render={<a href={href} />} variant="secondary" size="lg" className="w-full gap-1 text-[12.5px]">
+    <ButtonLink href={href} variant="secondary" size="lg" className="w-full gap-1 text-[12.5px]">
       {children}
       <ChevronRight className="size-3.5" />
-    </Button>
+    </ButtonLink>
   );
 }
 

@@ -141,6 +141,34 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
   expect(reservations).toHaveBeenLastCalledWith({ unit_id: next.unit_id, limit: 200 }, expect.any(AbortSignal));
 });
 
+it("在途预占筛选可切换仅看占用中与全部记录", async () => {
+  const reveal = mockIntersectionObserver();
+  const reservation = {
+    position: { unit_id: UNIT_A.unit_id, security: { market: "SH" as const, code: "600519" } },
+    cash: "1000", shares: 0,
+  };
+  vi.spyOn(api, "reservations").mockResolvedValue({
+    items: [
+      { ...reservation, reservation_id: "res1", order_id: "order1", status: "active" },
+      { ...reservation, reservation_id: "res2", order_id: "order2", status: "released" },
+    ],
+    total: 2,
+    refreshed_at: NOW,
+  });
+  render(<UnitDetail unit={UNIT_A}
+    unassigned={{ data: UNASSIGNED_DATA, loading: false, error: undefined, refresh: vi.fn() }}
+    onChanged={vi.fn()} onOpenAllocate={vi.fn()} />);
+  reveal(screen.getByRole("heading", { name: "在途预占" }));
+  const filter = await screen.findByRole("button", { name: "全部（2）", pressed: false });
+  expect(screen.getByText("已释放")).toBeInTheDocument();
+  fireEvent.click(filter);
+  expect(screen.getByRole("button", { name: "仅看占用中（1）", pressed: true })).toBeInTheDocument();
+  expect(screen.queryByText("已释放")).not.toBeInTheDocument();
+  expect(screen.getByText("占用中")).toBeInTheDocument();
+  fireEvent.click(filter);
+  expect(screen.getByText("已释放")).toBeInTheDocument();
+});
+
 it("人工成交归属进入视口后才读取，之后仍能刷新", async () => {
   const reveal = mockIntersectionObserver();
   const trades = vi.spyOn(api, "externalTrades").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -201,7 +229,11 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
 
   const entry = await screen.findByRole("button", { name: /A 股交易费用/ });
   expect(entry).toHaveTextContent("最低 5 元");
+  expect(entry).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(entry);
+  expect(entry).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(entry);
+  expect(entry).toHaveAttribute("aria-pressed", "true");
 
   expect(await screen.findByRole("heading", { name: "A 股交易费用" })).toBeInTheDocument();
   expect(screen.getByText(/对本账户所有交易单元生效/)).toBeInTheDocument();

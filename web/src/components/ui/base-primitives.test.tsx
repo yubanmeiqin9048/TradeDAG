@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { FormulaEditor } from "@/components/formula-editor";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Label } from "@/components/ui/label";
@@ -23,13 +23,13 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { activateTab, selectOption } from "@/test/ui";
+import { selectOption } from "@/test/ui";
 
 afterEach(() => {
   cleanup();
 });
 
-it("Select、Checkbox、Switch、NumberInput 与 Label 提供完整 Base UI 表单语义与受控交互", () => {
+it("Select、Checkbox、Switch、NumberInput 与 Label 提供完整 Base UI 表单语义与受控交互", async () => {
   function Demo() {
     const [period, setPeriod] = useState<string | null>("day");
     const [checked, setChecked] = useState(false);
@@ -66,7 +66,7 @@ it("Select、Checkbox、Switch、NumberInput 与 Label 提供完整 Base UI 表�
 
   render(<Demo />);
   expect(screen.getByRole("combobox", { name: "周期" })).toHaveTextContent("日线");
-  selectOption(screen.getByRole("combobox", { name: "周期" }), "5 分钟");
+  await selectOption(screen.getByRole("combobox", { name: "周期" }), "5 分钟");
   fireEvent.click(screen.getByRole("checkbox", { name: "含当前 K 线" }));
   fireEvent.click(screen.getByRole("switch", { name: "启用节点" }));
   fireEvent.change(screen.getByRole("textbox", { name: "数量" }), { target: { value: "25" } });
@@ -110,7 +110,7 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
 
         <Progress value={60} aria-label="成交进度" />
         <Separator orientation="vertical" />
-        <Button render={<a href="#/system" />}>前往系统</Button>
+        <ButtonLink href="#/system">前往系统</ButtonLink>
         <output data-testid="summary">{`${mode}|${tab}|${chips.join(",")}`}</output>
       </div>
     );
@@ -118,7 +118,7 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
 
   render(<Demo />);
   fireEvent.click(screen.getByRole("radio", { name: "按剩余名额" }));
-  activateTab(screen.getByRole("tab", { name: "明细" }));
+  fireEvent.click(screen.getByRole("tab", { name: "明细" }));
   expect(screen.getByText("明细内容")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "输出 Y" }));
@@ -131,6 +131,27 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
   expect(screen.getByRole("progressbar", { name: "成交进度" })).toHaveAttribute("aria-valuenow", "60");
   expect(screen.getByRole("separator")).toHaveAttribute("aria-orientation", "vertical");
   expect(screen.getByRole("link", { name: "前往系统" })).toHaveAttribute("href", "#/system");
+});
+
+it("Button 的 render 保留原生按钮类型、表单行为和状态样式", () => {
+  const submit = vi.fn((event) => event.preventDefault());
+  const view = (disabled: boolean) => (
+    <form onSubmit={submit}>
+      <Button render={<button />} disabled={disabled} className={(state) => state.disabled ? "opacity-50" : "h-7"}>
+        检查
+      </Button>
+    </form>
+  );
+  const { rerender } = render(view(false));
+  const button = screen.getByRole("button", { name: "检查" });
+  expect(button).toHaveAttribute("type", "button");
+  expect(button).toHaveClass("h-7");
+  expect(button).not.toHaveClass("h-8");
+  fireEvent.click(button);
+  expect(submit).not.toHaveBeenCalled();
+  rerender(view(true));
+  expect(button).toBeDisabled();
+  expect(button).toHaveClass("opacity-50");
 });
 
 it("ThemeSwitch 基于 Base UI RadioGroup 保持必选单选语义", () => {

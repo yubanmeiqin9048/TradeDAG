@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { App } from "@/App";
@@ -316,18 +316,35 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   expect(await screen.findByText(/1 项运行条件受限/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /插件与接入/ })).toHaveAttribute("href", "#/plugins");
 
+  const toolbar = within(screen.getByRole("toolbar", { name: "队列分类筛选" }));
+  const firstRow = screen.getByRole("row", { name: /600000/ });
+  fireEvent.keyDown(toolbar.getByRole("button", { name: /全部待办/ }), { key: "ArrowDown" });
+  fireEvent.keyDown(window, { key: "ArrowDown", ctrlKey: true });
+  expect(firstRow).toHaveAttribute("aria-current", "true");
+
   // 键盘 ArrowDown 切换到第二行（结果未知原单）
   fireEvent.keyDown(window, { key: "ArrowDown" });
   const detail = within(await screen.findByRole("complementary"));
   expect(await detail.findByText(/原单可能已发送/)).toBeInTheDocument();
 
+  const currentOrder = screen.getByRole("row", { name: /结果未知/ });
+  const orderButton = within(currentOrder).getByRole("button", { name: /查看原单/ });
+  act(() => orderButton.focus());
+  fireEvent.keyDown(orderButton, { key: "ArrowUp" });
+  const planButton = within(firstRow).getByRole("button", { name: /查看计划/ });
+  expect(planButton).toHaveFocus();
+  expect(firstRow).toHaveAttribute("aria-current", "true");
+  fireEvent.keyDown(planButton, { key: "ArrowDown" });
+  expect(orderButton).toHaveFocus();
+  expect(currentOrder).toHaveAttribute("aria-current", "true");
   fireEvent.click(detail.getByRole("button", { name: "按原身份查询" }));
   await waitFor(() => expect(queryOrder).toHaveBeenCalledWith(expect.any(String), UNKNOWN_ORDER.order_id));
   expect(await detail.findByText(/最新查询结果：已收到终端回报 · 券商编号 9901/)).toBeInTheDocument();
 
   // 点击筛选胶囊再点击可取消筛选
-  const toolbar = within(screen.getByRole("toolbar", { name: "队列分类筛选" }));
   fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
+  fireEvent.keyDown(toolbar.getByRole("button", { name: /结果未知/ }), { key: "Escape" });
+  expect(screen.queryByRole("row", { name: /600000/ })).not.toBeInTheDocument();
   fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
   expect(await screen.findByRole("row", { name: /600000/ })).toBeInTheDocument();
 });

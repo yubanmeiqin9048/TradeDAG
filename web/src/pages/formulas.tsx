@@ -919,10 +919,7 @@ function FormulaDetail({
                     !filterOnly && <span className="text-2xs text-faint">由文本自动识别</span>
                   ) : (
                     <Label className="flex cursor-pointer items-center gap-1.5">
-                      <Checkbox
-                        checked={filterOnly}
-                        onCheckedChange={(value) => setFilterMode(value === true)}
-                      />
+                      <Checkbox checked={filterOnly} onCheckedChange={setFilterMode} />
                       仅筛选
                     </Label>
                   )}

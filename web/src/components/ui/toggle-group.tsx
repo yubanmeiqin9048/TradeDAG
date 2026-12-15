@@ -5,15 +5,17 @@
 import { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
 import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group";
 
-import { cn } from "@/lib/utils";
+import { cnState } from "@/lib/utils";
 
-export function ToggleGroup({
+export const Toggle = TogglePrimitive;
+
+export function ToggleGroup<Value extends string>({
   className,
   ...props
-}: ToggleGroupPrimitive.Props) {
+}: ToggleGroupPrimitive.Props<Value>) {
   return (
     <ToggleGroupPrimitive
-      className={cn("inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5", className)}
+      className={cnState(className, "inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5")}
       {...props}
     />
   );
@@ -25,9 +27,9 @@ export function ToggleGroupItem({
 }: TogglePrimitive.Props) {
   return (
     <TogglePrimitive
-      className={cn(
-        "inline-flex cursor-pointer items-center justify-center gap-1 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-[color,background-color,box-shadow] duration-150 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 data-disabled:pointer-events-none data-disabled:opacity-45 data-pressed:bg-card data-pressed:font-medium data-pressed:text-foreground data-pressed:shadow-control",
+      className={cnState(
         className,
+        "inline-flex cursor-pointer items-center justify-center gap-1 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-[color,background-color,box-shadow] duration-150 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 data-disabled:pointer-events-none data-disabled:opacity-45 data-pressed:bg-card data-pressed:font-medium data-pressed:text-foreground data-pressed:shadow-control",
       )}
       {...props}
     />

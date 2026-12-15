@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, type UnitsTab } from "@/hooks/use-route";
@@ -116,55 +117,27 @@ export function UnitsPage({
 
       {/* 顶层二级视图导航：嵌入 Shell 时由顶栏统一承载，独立渲染时保留切换条 */}
       {!embedded && (
-        <div
+        <ToggleGroup
           role="toolbar"
           aria-label="交易单元与账户视图切换"
-          className="flex flex-none flex-wrap items-center gap-1.5 rounded-lg bg-muted p-0.5 self-start"
+          value={[activeTab]}
+          onValueChange={([next]) => {
+            if (next) switchTab(next);
+          }}
+          className="flex-none flex-wrap gap-1.5 self-start"
         >
-          <button
-            type="button"
-            aria-pressed={activeTab === "units"}
-            onClick={() => switchTab("units")}
-            className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
-              activeTab === "units"
-                ? "bg-card text-foreground shadow-control"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
+          <ToggleGroupItem value="units" className="h-7 gap-1.5 px-2.5 text-xs font-medium">
             <Layers className="size-3.5" />
             <span>交易单元</span>
             <span className="font-mono text-2xs text-muted-foreground">{visible.length}</span>
             {blockedCount > 0 && <Badge tone="warn">{blockedCount} 受阻</Badge>}
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={viewingUnassigned}
-            onClick={() => switchTab("unassigned")}
-            className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
-              viewingUnassigned
-                ? "bg-card text-foreground shadow-control"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
+          </ToggleGroupItem>
+          <ToggleGroupItem value="unassigned" className="h-7 gap-1.5 px-2.5 text-xs font-medium">
             <Wallet className="size-3.5" />
             <span>未分配资产与人工成交</span>
             {!!ua?.differences.length && <Badge tone="warn">待核对</Badge>}
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={viewingFee}
-            onClick={() => switchTab("fee-rule")}
-            className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
-              viewingFee
-                ? "bg-card text-foreground shadow-control"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
+          </ToggleGroupItem>
+          <ToggleGroupItem value="fee-rule" className="h-7 gap-1.5 px-2.5 text-xs font-medium">
             <Receipt className="size-3.5" />
             <span>A 股交易费用</span>
             {feeMissing ? (
@@ -174,8 +147,8 @@ export function UnitsPage({
                 佣金 {fee.data.commission_rate} · 最低 {fee.data.minimum_commission} 元
               </span>
             ) : null}
-          </button>
-        </div>
+          </ToggleGroupItem>
+        </ToggleGroup>
       )}
 
       {viewingUnassigned ? (
@@ -410,7 +383,7 @@ export function UnitsPage({
                     <Checkbox
                       className="size-3.5"
                       checked={showArchived}
-                      onCheckedChange={(v) => setShowArchived(v === true)}
+                      onCheckedChange={setShowArchived}
                     />
                     <span>显示已归档单元（{archivedCount}）</span>
                   </Label>

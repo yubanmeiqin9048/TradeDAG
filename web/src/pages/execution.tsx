@@ -10,7 +10,7 @@ import { api, type Unit } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -350,10 +350,10 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                       查看全部原单
                     </Button>
                   ) : (
-                    <Button render={<a href="#/pending" />} size="sm" variant="secondary" className="gap-1">
+                    <ButtonLink href="#/pending" size="sm" variant="secondary" className="gap-1">
                       前往待处理
                       <ArrowUpRight className="size-3" />
-                    </Button>
+                    </ButtonLink>
                   )
                 }
               />
@@ -401,10 +401,10 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                 title="选择一个原单查看执行与核对明细"
                 description="确认交易计划生成原单后，可在此跟踪终端回报、按原身份查询、请求撤单或补录券商证据"
                 action={
-                  <Button render={<a href="#/pending" />} variant="secondary">
+                  <ButtonLink href="#/pending" variant="secondary">
                     前往待处理队列
                     <ArrowUpRight className="size-3.5" />
-                  </Button>
+                  </ButtonLink>
                 }
               />
             </Card>

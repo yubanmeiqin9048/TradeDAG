@@ -23,7 +23,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
   api,
@@ -38,6 +38,15 @@ import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
@@ -115,6 +124,24 @@ function structureOf(g: Graph): string {
   });
 }
 
+function CanvasMenu({ x, y, label, onClose, children, className }: {
+  x: number;
+  y: number;
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+  className: string;
+}) {
+  const anchor = useMemo(() => ({ getBoundingClientRect: () => new DOMRect(x, y, 0, 0) }), [x, y]);
+  return (
+    <DropdownMenu open modal={false} onOpenChange={(open) => !open && onClose()}>
+      <DropdownMenuContent anchor={anchor} align="start" sideOffset={0} aria-label={label} className={className}>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /** 离开编辑器前的异步确认守卫：无未保存修改时立即执行，有修改时弹出确认弹窗。 */
 export type LeaveGuard = (proceed: () => void) => void;
 
@@ -177,16 +204,17 @@ export function GraphEditor({
     pos: { x: number; y: number };
     opts?: { connectFrom?: string; sourcePortId?: string; avoidOverlap?: boolean };
   } | null>(null);
-  const [quickAdd, setQuickAdd] = useState<{
-    screenX: number;
-    screenY: number;
+  const [menu, setMenu] = useState<CanvasContextMenuEvent | {
+    kind: "quick";
+    clientX: number;
+    clientY: number;
     worldPos?: { x: number; y: number };
     sourceId?: string;
     sourcePortId?: string;
-  } | null>(null);
-  const [contextMenu, setContextMenu] = useState<CanvasContextMenuEvent | null>(null);
+  } | "add" | null>(null);
+  const quickAdd = menu && menu !== "add" && menu.kind === "quick" ? menu : null;
+  const contextMenu = menu && menu !== "add" && menu.kind !== "quick" ? menu : null;
   const [checked, setChecked] = useState<string>();
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const [pendingRuleDelete, setPendingRuleDelete] = useState<{
     nodeId: string;
@@ -687,7 +715,7 @@ export function GraphEditor({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (pendingRoute) return;
+      if (pendingRoute || menu || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       const inField = Boolean(
         t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable),
@@ -704,11 +732,7 @@ export function GraphEditor({
       if (inField) return;
 
       if (e.key === "Escape") {
-        if (addMenuOpen || quickAdd || contextMenu) {
-          setAddMenuOpen(false);
-          setQuickAdd(null);
-          setContextMenu(null);
-        } else if (sel) {
+        if (sel) {
           setSel(undefined);
         }
         return;
@@ -787,19 +811,6 @@ export function GraphEditor({
 
   const selectedIds = selectedNodeIds(sel);
   const node = sel && "node" in sel ? graph.nodes.find((n) => n.node_id === sel.node) : undefined;
-
-  // 点击浮层外部时关闭添加节点下拉、快捷添加菜单与右键菜单。
-  useEffect(() => {
-    if (!addMenuOpen && !quickAdd && !contextMenu) return;
-    const closeMenus = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest("[data-editor-popover]")) return;
-      setAddMenuOpen(false);
-      setQuickAdd(null);
-      setContextMenu(null);
-    };
-    window.addEventListener("pointerdown", closeMenus);
-    return () => window.removeEventListener("pointerdown", closeMenus);
-  }, [addMenuOpen, contextMenu, quickAdd]);
 
   const quickAddSource = quickAdd?.sourceId
     ? graph.nodes.find((n) => n.node_id === quickAdd.sourceId)
@@ -974,52 +985,43 @@ export function GraphEditor({
             onRenameRouteRule={handleRenameRouteRule}
             onSelect={(next) => {
               setSel(next);
-              setAddMenuOpen(false);
-              setQuickAdd(null);
-              setContextMenu(null);
+              setMenu(null);
             }}
             onMoveNodes={moveNodes}
             onConnect={connect}
             onDeleteEdge={handleDeleteEdge}
             onDropLink={(sourceId, worldPos, screenPos, sourcePortId) => {
-              setAddMenuOpen(false);
-              setContextMenu(null);
-              setQuickAdd({
+              setMenu({
+                kind: "quick",
                 sourceId,
                 sourcePortId,
                 worldPos,
-                screenX: screenPos.x,
-                screenY: screenPos.y,
+                clientX: screenPos.x,
+                clientY: screenPos.y,
               });
             }}
             onQuickAddFrom={(sourceId, screenPos, sourcePortId) => {
-              setAddMenuOpen(false);
-              setContextMenu(null);
-              setQuickAdd({
+              setMenu({
+                kind: "quick",
                 sourceId,
                 sourcePortId,
-                screenX: screenPos.x,
-                screenY: screenPos.y,
+                clientX: screenPos.x,
+                clientY: screenPos.y,
               });
             }}
             onQuickAddAt={(worldPos, screenPos) => {
-              setAddMenuOpen(false);
-              setContextMenu(null);
-              setQuickAdd({
+              setMenu({
+                kind: "quick",
                 worldPos,
-                screenX: screenPos.x,
-                screenY: screenPos.y,
+                clientX: screenPos.x,
+                clientY: screenPos.y,
               });
             }}
             onDropNodeKind={(kind, worldPos) => {
-              setAddMenuOpen(false);
+              setMenu(null);
               createNodeAt(kind, worldPos, { avoidOverlap: false });
             }}
-            onContextMenu={(ev) => {
-              setAddMenuOpen(false);
-              setQuickAdd(null);
-              setContextMenu(ev);
-            }}
+            onContextMenu={setMenu}
           />
 
           {selectedIds.length > 1 && (
@@ -1060,72 +1062,47 @@ export function GraphEditor({
             </div>
           )}
 
-          <div
-            data-canvas-ui
-            data-editor-popover
-            className="absolute top-3 left-3 z-20 flex flex-col items-start"
-            onPointerDown={(e) => e.stopPropagation()}
+          <DropdownMenu
+            open={menu === "add"}
+            onOpenChange={(open) => setMenu(open ? "add" : null)}
+            modal={false}
           >
-            <button
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded={addMenuOpen}
-              onClick={() => {
-                setQuickAdd(null);
-                setContextMenu(null);
-                setAddMenuOpen((open) => !open);
-              }}
-              className={cn(
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 text-xs font-medium text-foreground shadow-control backdrop-blur-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                addMenuOpen && "bg-muted",
-              )}
+            <DropdownMenuTrigger
+              data-canvas-ui
+              className="group absolute top-3 left-3 z-20 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 text-xs font-medium text-foreground shadow-control backdrop-blur-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-popup-open:bg-muted"
             >
               <Plus aria-hidden className="size-3.5 text-muted-foreground" />
               <span>添加节点</span>
-              <ChevronDown
-                aria-hidden
-                className={cn("size-3.5 text-faint transition-transform", addMenuOpen && "rotate-180")}
-              />
-            </button>
-            {addMenuOpen && (
-              <div
-                role="menu"
-                aria-label="添加节点"
-                className="mt-1.5 flex max-h-[min(420px,calc(100vh-140px))] w-48 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
-              >
-                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-1.5">
-                  {groups.map(({ group, types }) => (
-                    <div key={group} className="flex flex-col gap-0.5">
-                      <div className="px-2 pt-1 pb-0.5 text-2xs font-medium tracking-[.06em] text-faint">
-                        {group}
-                      </div>
-                      {types.map((t) => (
-                        <button
-                          key={t.kind}
-                          type="button"
-                          role="menuitem"
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
-                            e.dataTransfer.effectAllowed = "copy";
-                          }}
-                          onDragEnd={() => setAddMenuOpen(false)}
-                          onClick={() => {
-                            addNode(t.kind as NodeKind);
-                            setAddMenuOpen(false);
-                          }}
-                          className="group flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-xs text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        >
-                          <KindIcon kind={t.kind} className="size-5" />
-                          <span className="min-w-0 flex-1 truncate">{t.name}</span>
-                        </button>
-                      ))}
-                    </div>
+              <ChevronDown aria-hidden className="size-3.5 text-faint transition-transform group-data-popup-open:rotate-180" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              aria-label="添加节点"
+              className="flex max-h-[min(420px,var(--available-height))] w-48 flex-col gap-2 rounded-xl p-1.5"
+            >
+              {groups.map(({ group, types }) => (
+                <DropdownMenuGroup key={group} className="flex flex-col gap-0.5">
+                  <DropdownMenuLabel>{group}</DropdownMenuLabel>
+                  {types.map((t) => (
+                    <DropdownMenuItem
+                      key={t.kind}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
+                        e.dataTransfer.effectAllowed = "copy";
+                      }}
+                      onDragEnd={() => setMenu(null)}
+                      onClick={() => addNode(t.kind as NodeKind)}
+                      className="h-8 rounded-lg px-2"
+                    >
+                      <KindIcon kind={t.kind} className="size-5" />
+                      <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                    </DropdownMenuItem>
                   ))}
-                </div>
-              </div>
-            )}
-          </div>
+                </DropdownMenuGroup>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         {node && (
@@ -1341,26 +1318,21 @@ export function GraphEditor({
       )}
 
       {quickAdd && (
-        <div
-          data-editor-popover
-          role="menu"
-          aria-label="快捷添加节点"
-          style={{
-            left: Math.max(8, Math.min(quickAdd.screenX, (typeof window !== "undefined" ? window.innerWidth : 1200) - 216)),
-            top: Math.max(8, Math.min(quickAdd.screenY, (typeof window !== "undefined" ? window.innerHeight : 800) - 300)),
-          }}
-          className="fixed z-50 flex max-h-72 w-52 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
+        <CanvasMenu
+          x={quickAdd.clientX}
+          y={quickAdd.clientY}
+          label="快捷添加节点"
+          onClose={() => setMenu(null)}
+          className="flex max-h-[min(18rem,var(--available-height))] w-52 flex-col rounded-xl p-0"
         >
           <div className="border-b border-border-soft bg-inset px-3 py-1.5 text-2xs font-semibold text-muted-foreground">
             {quickAddSource ? `连接到「${kindName(quickAddSource.config.kind)}」下游` : "在此添加节点"}
           </div>
           <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
             {quickAddTypes.map((t) => (
-              <button
+              <DropdownMenuItem
                 key={t.kind}
-                type="button"
-                role="menuitem"
-                className="flex h-8 items-center gap-2 rounded-lg px-2 text-left text-xs text-body transition-colors hover:bg-muted"
+                className="h-8 shrink-0 rounded-lg px-2"
                 onClick={() => {
                   const kind = t.kind as NodeKind;
                   if (quickAdd.sourceId) {
@@ -1374,179 +1346,136 @@ export function GraphEditor({
                     const pos = quickAdd.worldPos ?? canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
                     createNodeAt(kind, pos, { avoidOverlap: false });
                   }
-                  setQuickAdd(null);
                 }}
               >
                 <KindIcon kind={t.kind} className="size-5" />
                 <span className="truncate">{t.name}</span>
-              </button>
+              </DropdownMenuItem>
             ))}
             {quickAddTypes.length === 0 && (
               <p className="px-2 py-2 text-2xs text-faint">该节点没有可用的下游类型</p>
             )}
           </div>
-        </div>
+        </CanvasMenu>
       )}
 
       {contextMenu && (
-        <div
-          data-editor-popover
-          role="menu"
-          aria-label="画布快捷菜单"
-          style={{
-            left: Math.max(8, Math.min(contextMenu.clientX, (typeof window !== "undefined" ? window.innerWidth : 1200) - 208)),
-            top: Math.max(8, Math.min(contextMenu.clientY, (typeof window !== "undefined" ? window.innerHeight : 800) - 240)),
-          }}
-          className="fixed z-50 flex w-48 flex-col gap-0.5 rounded-xl border border-border bg-card p-1.5 shadow-popover"
+        <CanvasMenu
+          x={contextMenu.clientX}
+          y={contextMenu.clientY}
+          label="画布快捷菜单"
+          onClose={() => setMenu((current) => current === contextMenu ? null : current)}
+          className="flex w-48 flex-col gap-0.5 rounded-xl p-1.5"
         >
           {contextMenu.kind === "node" ? (
             <>
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+              <DropdownMenuItem
+                className="h-7 px-2"
                 onClick={() => {
                   const ids = selectedIds.includes(contextMenu.nodeId) ? selectedIds : [contextMenu.nodeId];
                   copyNodesToClipboard(ids);
-                  setContextMenu(null);
                 }}
               >
                 <Copy className="size-3.5 text-muted-foreground" />
                 <span className="flex-1">复制</span>
                 <span className="font-mono text-[10px] text-faint">Ctrl+C</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="h-7 px-2"
                 onClick={() => {
                   const ids = selectedIds.includes(contextMenu.nodeId) ? selectedIds : [contextMenu.nodeId];
                   duplicateNodes(ids);
-                  setContextMenu(null);
                 }}
               >
                 <Copy className="size-3.5 text-muted-foreground" />
                 <span className="flex-1">克隆</span>
                 <span className="font-mono text-[10px] text-faint">Ctrl+D</span>
-              </button>
-              <div className="my-0.5 h-px bg-border-soft" />
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
-                onClick={() => {
-                  selectDownstreamBranch(contextMenu.nodeId);
-                  setContextMenu(null);
-                }}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="h-7 px-2"
+                onClick={() => selectDownstreamBranch(contextMenu.nodeId)}
               >
                 <Network className="size-3.5 text-muted-foreground" />
                 <span>选中下游分支</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
-                onClick={() => {
-                  cloneDownstreamBranch(contextMenu.nodeId);
-                  setContextMenu(null);
-                }}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="h-7 px-2"
+                onClick={() => cloneDownstreamBranch(contextMenu.nodeId)}
               >
                 <GitBranch className="size-3.5 text-muted-foreground" />
                 <span>克隆为新分支</span>
-              </button>
-              <div className="my-0.5 h-px bg-border-soft" />
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-fail-fg hover:bg-destructive/10"
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                danger
+                className="h-7 px-2"
                 onClick={() => {
                   const ids = selectedIds.includes(contextMenu.nodeId) ? selectedIds : [contextMenu.nodeId];
                   update(removeNodes(graphRef.current, ids));
                   setSel(undefined);
-                  setContextMenu(null);
                 }}
               >
                 <Trash2 className="size-3.5" />
                 <span className="flex-1">删除</span>
                 <span className="font-mono text-[10px] opacity-70">Del</span>
-              </button>
+              </DropdownMenuItem>
             </>
           ) : contextMenu.kind === "edge" ? (
-            <button
-              type="button"
-              role="menuitem"
-              className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-fail-fg hover:bg-destructive/10"
-              onClick={() => {
-                handleDeleteEdge(contextMenu.edgeId);
-                setContextMenu(null);
-              }}
+            <DropdownMenuItem
+              danger
+              className="h-7 px-2"
+              onClick={() => handleDeleteEdge(contextMenu.edgeId)}
             >
               <Trash2 className="size-3.5" />
               <span className="flex-1">删除连线</span>
               <span className="font-mono text-[10px] opacity-70">Del</span>
-            </button>
+            </DropdownMenuItem>
           ) : (
             <>
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+              <DropdownMenuItem
+                className="h-7 px-2"
                 onClick={() => {
-                  setQuickAdd({
-                    screenX: contextMenu.clientX,
-                    screenY: contextMenu.clientY,
+                  setMenu({
+                    kind: "quick",
+                    clientX: contextMenu.clientX,
+                    clientY: contextMenu.clientY,
                     worldPos: { x: contextMenu.worldX, y: contextMenu.worldY },
                   });
-                  setContextMenu(null);
                 }}
               >
                 <Plus className="size-3.5 text-muted-foreground" />
                 <span>在此添加节点…</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 disabled={!clipboardRef.current?.nodes.length}
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted disabled:opacity-40"
-                onClick={() => {
-                  pasteClipboard({ x: contextMenu.worldX, y: contextMenu.worldY });
-                  setContextMenu(null);
-                }}
+                className="h-7 px-2"
+                onClick={() => pasteClipboard({ x: contextMenu.worldX, y: contextMenu.worldY })}
               >
                 <ClipboardPaste className="size-3.5 text-muted-foreground" />
                 <span className="flex-1">粘贴</span>
                 <span className="font-mono text-[10px] text-faint">Ctrl+V</span>
-              </button>
-              <div className="my-0.5 h-px bg-border-soft" />
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
-                onClick={() => {
-                  canvasRef.current?.fit();
-                  setContextMenu(null);
-                }}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="h-7 px-2"
+                onClick={() => canvasRef.current?.fit()}
               >
                 <Maximize className="size-3.5 text-muted-foreground" />
                 <span className="flex-1">适应画布</span>
                 <span className="font-mono text-[10px] text-faint">F</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 disabled={!graph.nodes.length}
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted disabled:opacity-40"
-                onClick={() => {
-                  handleAutoLayout();
-                  setContextMenu(null);
-                }}
+                className="h-7 px-2"
+                onClick={() => handleAutoLayout()}
               >
                 <LayoutGrid className="size-3.5 text-muted-foreground" />
                 <span>自动排版</span>
-              </button>
+              </DropdownMenuItem>
             </>
           )}
-        </div>
+        </CanvasMenu>
       )}
 
       <Dialog open={!!pendingRoute} onOpenChange={(open) => !open && setPendingRoute(null)}>

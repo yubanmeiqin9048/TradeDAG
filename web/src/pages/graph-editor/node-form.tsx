@@ -25,7 +25,7 @@ import { api, type Definition, type Preset, type StrategyGroup, type Unit } from
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Checkbox, CheckboxGroup } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Combobox,
@@ -216,12 +216,12 @@ export function Select<T extends string>({
     ...options.map(([v, label]) => ({ value: v, label })),
   ];
   return (
-    <SelectPrimitive
+    <SelectPrimitive<T>
       value={value || null}
       items={items}
       disabled={disabled}
       onValueChange={(next) => {
-        if (next != null) onChange(next as T);
+        if (next != null) onChange(next);
       }}
     >
       <SelectTrigger aria-label={ariaLabel} className="bg-card">
@@ -229,10 +229,7 @@ export function Select<T extends string>({
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
-          {value && !options.some(([v]) => v === value) && (
-            <SelectItem value={value}>{value}（不可用）</SelectItem>
-          )}
-          {options.map(([v, label]) => (
+          {items.map(({ value: v, label }) => (
             <SelectItem key={v} value={v}>
               {label}
             </SelectItem>
@@ -262,16 +259,16 @@ export function Segmented<T extends string>({
       aria-label={label}
       value={value}
       disabled={disabled}
-      onValueChange={(next) => onChange(next as T)}
+      onValueChange={onChange}
       className="grid h-8 min-w-0 auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-overlay/[.06] p-0.5"
     >
       {options.map(([v, text]) => (
         <RadioGroupItem
           key={v}
           value={v}
-          className="min-w-0 truncate rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-checked:bg-card data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-border"
+          className="flex min-w-0 items-center justify-center rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-checked:bg-card data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-border"
         >
-          {text}
+          <span className="truncate">{text}</span>
         </RadioGroupItem>
       ))}
     </RadioGroup>
@@ -283,46 +280,35 @@ function Check({
   checked,
   onChange,
   disabled,
-  chip = false,
 }: {
   label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
-  /** chip 样式用于公式多输出勾选，选中有高亮边框与底色。 */
-  chip?: boolean;
 }) {
-  if (chip) {
-    return (
-      <Label
-        className={cn(
-          "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-normal transition-colors has-disabled:opacity-45",
-          checked
-            ? "border-primary/40 bg-primary/10 font-medium text-info"
-            : "border-border-soft bg-card text-body hover:border-input",
-        )}
-      >
-        <Checkbox
-          className="size-3.5"
-          checked={checked}
-          disabled={disabled}
-          onCheckedChange={(v) => onChange(v === true)}
-        />
-        {label}
-      </Label>
-    );
-  }
   return (
     <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal text-body has-disabled:opacity-45">
       <Checkbox
         className="size-3.5"
         checked={checked}
         disabled={disabled}
-        onCheckedChange={(v) => onChange(v === true)}
+        onCheckedChange={onChange}
       />
       {label}
     </Label>
   );
+}
+
+function OutputOptions({ outputs }: { outputs: Definition["outputs"] }) {
+  return outputs.map(({ name, kind }) => (
+    <Label
+      key={name}
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-soft bg-card px-2.5 py-1 text-xs font-normal text-body transition-colors hover:border-input has-data-checked:border-primary/40 has-data-checked:bg-primary/10 has-data-checked:font-medium has-data-checked:text-info"
+    >
+      <Checkbox className="size-3.5" value={name} />
+      {kind === "signal" ? `${name} · 信号` : name}
+    </Label>
+  ));
 }
 
 /** 分组信息卡片：清晰界定配置块，标题右侧附带当前配置的实时摘要胶囊。 */
@@ -465,20 +451,31 @@ function Item({
   );
 }
 
-function AddButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  // 贴住检查器底部：条件或排序项较多时也随时可添加。
+function AddButtonRow({ children, nested = false }: { children: ReactNode; nested?: boolean }) {
+  // 整行共用检查器底部的渐变背景；嵌套组随内容滚动，避免多行吸附重叠。
   return (
-    <div className="sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5">
-      <Button
-        size="sm"
-        variant="ghost"
-        className="w-full rounded-lg border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
-        onClick={onClick}
-      >
-        <Plus />
-        {children}
-      </Button>
+    <div
+      className={cn(
+        "grid auto-cols-fr grid-flow-col gap-2",
+        !nested && "sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5",
+      )}
+    >
+      {children}
     </div>
+  );
+}
+
+function AddButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="w-full rounded-lg border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
+      onClick={onClick}
+    >
+      <Plus />
+      {children}
+    </Button>
   );
 }
 
@@ -850,7 +847,12 @@ export function NodeForm({
           aside={units.length ? `已选 ${c.unit_ids.length} / ${units.length}` : undefined}
         >
           {units.length ? (
-            <div className="flex flex-col gap-1.5">
+            <CheckboxGroup
+              aria-label="读取持仓范围"
+              className="flex flex-col gap-1.5"
+              value={c.unit_ids}
+              onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
+            >
               {units.map((u) => {
                 const checked = c.unit_ids.includes(u.unit_id);
                 return (
@@ -863,19 +865,7 @@ export function NodeForm({
                         : "border-border-soft bg-card hover:border-input",
                     )}
                   >
-                    <Checkbox
-                      className="size-3.5"
-                      checked={checked}
-                      onCheckedChange={(v) =>
-                        onChange({
-                          ...c,
-                          unit_ids:
-                            v === true
-                              ? [...c.unit_ids, u.unit_id]
-                              : c.unit_ids.filter((x) => x !== u.unit_id),
-                        })
-                      }
-                    />
+                    <Checkbox className="size-3.5" value={u.unit_id} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-foreground">
                         {u.config.name}
@@ -888,7 +878,7 @@ export function NodeForm({
                   </Label>
                 );
               })}
-            </div>
+            </CheckboxGroup>
           ) : (
             <Empty>尚无交易单元</Empty>
           )}
@@ -1326,10 +1316,10 @@ function ConditionGroupEditor({
           );
         })}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <AddButtonRow nested={depth > 0}>
         <AddButton onClick={addCondition}>添加条件</AddButton>
         <AddButton onClick={addSubGroup}>添加条件组</AddButton>
-      </div>
+      </AddButtonRow>
     </>
   );
 
@@ -1557,24 +1547,24 @@ function RouteForm({
                 )}
               >
                 <div className="flex items-center gap-1.5 px-2 py-1.5">
-                  <span
-                    role="button"
-                    tabIndex={-1}
-                    draggable
-                    aria-label={`拖动调整规则「${rule.name}」顺序`}
-                    title="拖动调整规则顺序"
-                    onDragStart={(e) => {
-                      draggingIdxRef.current = idx;
-                      e.dataTransfer?.setData("text/plain", rule.port_id);
-                    }}
-                    onDragEnd={() => {
-                      draggingIdxRef.current = null;
-                      setDropIdx(null);
-                    }}
-                    className="grid size-5 flex-none cursor-grab place-items-center rounded text-faint hover:bg-muted hover:text-foreground active:cursor-grabbing"
-                  >
-                    <GripVertical className="size-3.5" />
-                  </span>
+                  <Tip content="拖动调整规则顺序">
+                    <span
+                      role="img"
+                      draggable
+                      aria-label={`拖动调整规则「${rule.name}」顺序`}
+                      onDragStart={(e) => {
+                        draggingIdxRef.current = idx;
+                        e.dataTransfer?.setData("text/plain", rule.port_id);
+                      }}
+                      onDragEnd={() => {
+                        draggingIdxRef.current = null;
+                        setDropIdx(null);
+                      }}
+                      className="grid size-5 flex-none cursor-grab place-items-center rounded text-faint hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                    >
+                      <GripVertical className="size-3.5" />
+                    </span>
+                  </Tip>
                   <span className="inline-flex size-4 flex-none items-center justify-center rounded bg-muted font-mono text-[10px] font-semibold text-muted-foreground tabular-nums">
                     {idx + 1}
                   </span>
@@ -1600,23 +1590,24 @@ function RouteForm({
                       className="h-6 min-w-0 flex-1 rounded border border-primary bg-background px-1.5 text-xs font-medium text-foreground outline-none"
                     />
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => focusPort(rule.port_id)}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        setInlineRename({ portId: rule.port_id, draft: rule.name });
-                      }}
-                      title={`${rule.name}（双击自定义名称）`}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <span className="block truncate text-xs font-medium text-foreground">
-                        {rule.name}
-                      </span>
-                      <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
-                        {summaryText}
-                      </span>
-                    </button>
+                    <Tip content={`${rule.name}（双击自定义名称）`}>
+                      <button
+                        type="button"
+                        onClick={() => focusPort(rule.port_id)}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setInlineRename({ portId: rule.port_id, draft: rule.name });
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <span className="block truncate text-xs font-medium text-foreground">
+                          {rule.name}
+                        </span>
+                        <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
+                          {summaryText}
+                        </span>
+                      </button>
+                    </Tip>
                   )}
                   {missingScalars.length > 0 && (
                     <Badge tone="fail" className="h-4 flex-none px-1 text-[10px]">
@@ -1632,6 +1623,25 @@ function RouteForm({
                     <Badge className="h-4 flex-none px-1 text-[10px]">已连 {connCount}</Badge>
                   )}
                   <div className="flex flex-none items-center gap-0.5">
+                    {rule.custom_name && (
+                      <Tip content="恢复随条件自动命名">
+                        <button
+                          type="button"
+                          aria-label={`恢复自动命名 ${rule.name}`}
+                          onClick={() => {
+                            const nextRules = syncRuleAutoName(
+                              c.rules.map((r, i) => (i === idx ? { ...r, custom_name: false } : r)),
+                              idx,
+                              formulas,
+                            );
+                            onChange({ ...c, rules: nextRules });
+                          }}
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+                        >
+                          <RotateCcw className="size-3" />
+                        </button>
+                      </Tip>
+                    )}
                     {c.rules.length > 1 && (
                       <>
                         <button
@@ -1653,25 +1663,6 @@ function RouteForm({
                           <ArrowDown className="size-3" />
                         </button>
                       </>
-                    )}
-                    {rule.custom_name && (
-                      <Tip content="恢复随条件自动命名">
-                        <button
-                          type="button"
-                          aria-label={`恢复自动命名 ${rule.name}`}
-                          onClick={() => {
-                            const nextRules = syncRuleAutoName(
-                              c.rules.map((r, i) => (i === idx ? { ...r, custom_name: false } : r)),
-                              idx,
-                              formulas,
-                            );
-                            onChange({ ...c, rules: nextRules });
-                          }}
-                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
-                        >
-                          <RotateCcw className="size-3" />
-                        </button>
-                      </Tip>
                     )}
                     <Tip content="复制规则与参数到下一行（不复制连线）">
                       <button
@@ -2125,20 +2116,22 @@ function SortForm({
       </div>
 
       {c.method !== "single" && (
-        <AddButton
-          onClick={() => {
-            setOpen(c.terms.length);
-            onChange({
-              ...c,
-              terms: [
-                ...c.terms,
-                { use: emptyUse(), direction: "descending", weight: 1 },
-              ],
-            });
-          }}
-        >
-          添加排序项
-        </AddButton>
+        <AddButtonRow>
+          <AddButton
+            onClick={() => {
+              setOpen(c.terms.length);
+              onChange({
+                ...c,
+                terms: [
+                  ...c.terms,
+                  { use: emptyUse(), direction: "descending", weight: 1 },
+                ],
+              });
+            }}
+          >
+            添加排序项
+          </AddButton>
+        </AddButtonRow>
       )}
     </>
   );
@@ -2378,28 +2371,17 @@ function FormulaPicker({
                 : "在当前条件内比较所选输出，共用参数和 K 线输入。"
           }
         >
-          <div className="flex flex-wrap gap-1.5">
-            {def.outputs.map((o) => (
-              <Check
-                key={o.name}
-                chip
-                label={o.kind === "signal" ? `${o.name} · 信号` : o.name}
-                checked={use.outputs.includes(o.name)}
-                onChange={(checked) => {
-                  const nextOutputs = def.outputs
-                    .map((item) => item.name)
-                    .filter((name) =>
-                      name === o.name ? checked : use.outputs.includes(name),
-                    );
-                  onChange({
-                    ...use,
-                    outputs: nextOutputs,
-                    inputs: inputsFor(def, nextOutputs),
-                  });
-                }}
-              />
-            ))}
-          </div>
+          <CheckboxGroup
+            aria-label="公式输出"
+            className="flex flex-wrap gap-1.5"
+            value={use.outputs}
+            onValueChange={(selected) => {
+              const outputs = def.outputs.map((item) => item.name).filter((name) => selected.includes(name));
+              onChange({ ...use, outputs, inputs: inputsFor(def, outputs) });
+            }}
+          >
+            <OutputOptions outputs={def.outputs} />
+          </CheckboxGroup>
         </Field>
       )}
 
@@ -2408,21 +2390,9 @@ function FormulaPicker({
           <span className="text-2xs text-muted-foreground">
             同一公式的其他输出，勾选后一次性追加为新{addLabel ?? "项"}
           </span>
-          <div className="flex flex-wrap gap-1.5">
-            {otherOutputs.map((o) => (
-              <Check
-                key={o.name}
-                chip
-                label={o.kind === "signal" ? `${o.name} · 信号` : o.name}
-                checked={picked.includes(o.name)}
-                onChange={(checked) =>
-                  setPicked((prev) =>
-                    checked ? [...prev, o.name] : prev.filter((n) => n !== o.name),
-                  )
-                }
-              />
-            ))}
-          </div>
+          <CheckboxGroup aria-label="追加输出" className="flex flex-wrap gap-1.5" value={picked} onValueChange={setPicked}>
+            <OutputOptions outputs={otherOutputs} />
+          </CheckboxGroup>
           <Button
             size="sm"
             variant="ghost"
@@ -2665,7 +2635,7 @@ function RuleForm({
                   disabled={disabled}
                   onCheckedChange={(v) => {
                     if (item.id !== "continuous") {
-                      onChange({ ...rule, [item.id]: v === true });
+                      onChange({ ...rule, [item.id]: v });
                     }
                   }}
                 />

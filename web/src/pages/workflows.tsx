@@ -82,6 +82,9 @@ import {
 } from "@/components/ui/dialog";
 import {
   DropdownMenu,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuRadioItemIndicator,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -99,6 +102,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
+import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
@@ -437,7 +441,7 @@ function WorkflowSwitcher({
             <Checkbox
               className="size-3.5"
               checked={showArchived}
-              onCheckedChange={(v) => onShowArchived(v === true)}
+              onCheckedChange={onShowArchived}
             />
             显示已归档（{archivedCount}）
           </Label>
@@ -1350,21 +1354,10 @@ function RunHistoryPopover({
   onOpenChange: (open: boolean) => void;
   onSelect: (runId: string | undefined) => void;
 }) {
-  const [filterOpen, setFilterOpen] = useState(false);
   const unselected = !currentRun && !runId;
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next, eventDetails) => {
-        if (!next && filterOpen) {
-          eventDetails.cancel();
-          return;
-        }
-        onOpenChange(next);
-        if (!next) setFilterOpen(false);
-      }}
-    >
+    <Popover open={open} onOpenChange={onOpenChange}>
         <Tip content="轮次记录">
           <PopoverTrigger
             aria-label="轮次记录"
@@ -1405,8 +1398,6 @@ function RunHistoryPopover({
               <>
                 {hasEntryFilter && (
                   <Select
-                    open={filterOpen}
-                    onOpenChange={setFilterOpen}
                     value={entryFilter ?? null}
                     items={[
                       { value: null, label: "全部入口" },
@@ -1555,7 +1546,6 @@ function EntryRow({
     }
   });
   const busyRunId = trigger.error?.problem.current_run_id;
-  const [expanded, setExpanded] = useState(false);
 
   const canRun = !trigger.pending && (!!original || (!wf.archived && !wf.paused && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
@@ -1565,7 +1555,7 @@ function EntryRow({
       aria-label={entry.name}
       className="px-3 py-2 transition-colors hover:bg-inset/45"
     >
-      <Collapsible open={expanded} onOpenChange={setExpanded}>
+      <Collapsible>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <StatusDot tone={entry.paused ? "warn" : "ok"} />
@@ -1620,14 +1610,14 @@ function EntryRow({
                 </button>
               )}
               {entry.latest_skip && (
-                <CollapsibleTrigger className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 text-warn-fg hover:underline">
+                <CollapsibleTrigger className="group inline-flex min-w-0 cursor-pointer items-center gap-0.5 text-warn-fg hover:underline">
                   <span className="truncate">
                     跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}{" "}
                     {skipReason(entry.latest_skip)}
                   </span>
                   <ChevronRight
                     aria-hidden
-                    className={cn("size-3 flex-none transition-transform", expanded && "rotate-90")}
+                    className="size-3 flex-none transition-transform group-data-panel-open:rotate-90"
                   />
                 </CollapsibleTrigger>
               )}
@@ -1642,7 +1632,7 @@ function EntryRow({
               aria-label="允许提交"
               checked={entry.authorized}
               disabled={wf.archived || !canChangeSubmission}
-              onCheckedChange={(checked) => onSubmissionChange(checked)}
+              onCheckedChange={onSubmissionChange}
             />
             <span
               className={cn(
@@ -2143,7 +2133,7 @@ function MemberTracePanel({
   catalog,
   snaps,
   expanded,
-  onToggleExpand,
+  onExpandedChange,
   onClear,
   onJumpNode,
 }: {
@@ -2156,7 +2146,7 @@ function MemberTracePanel({
   catalog: NodeCatalog;
   snaps?: FormulaSnapshot[];
   expanded: boolean;
-  onToggleExpand: () => void;
+  onExpandedChange: (expanded: boolean) => void;
   onClear: () => void;
   onJumpNode: (resultId: string, portId?: string) => void;
 }) {
@@ -2207,16 +2197,15 @@ function MemberTracePanel({
         )}
         <div className="ml-auto flex items-center gap-1">
           <Tip content={expanded ? "还原分栏视图" : "展开追溯占满抽屉"}>
-            <Button
-              size="sm"
-              variant="ghost"
+            <Toggle
+              render={<Button size="sm" variant="ghost" className="h-6 px-1.5 text-2xs sm:px-2" />}
               aria-label={expanded ? "还原分栏视图" : "展开追溯面板"}
-              className="h-6 px-1.5 text-2xs sm:px-2"
-              onClick={onToggleExpand}
+              pressed={expanded}
+              onPressedChange={onExpandedChange}
             >
               {expanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
               <span className="hidden sm:inline">{expanded ? "还原分栏" : "全览追溯"}</span>
-            </Button>
+            </Toggle>
           </Tip>
           <Tip content="清除高亮">
             <Button size="sm" variant="ghost" aria-label="清除高亮" className="h-6 px-1.5 text-2xs sm:px-2" onClick={onClear}>
@@ -3066,6 +3055,18 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   };
 
   const attentionResults = list.filter((r) => describeResult(r).attention);
+  const drawerWidthToggle = (
+    <Tip content={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉以容纳更多因子列"}>
+      <Toggle
+        render={<Button size="icon" variant="ghost" />}
+        aria-label={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉"}
+        pressed={drawerWide}
+        onPressedChange={setDrawerWide}
+      >
+        {drawerWide ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+      </Toggle>
+    </Tip>
+  );
   const drawerOpen = drawerState.mode !== "closed";
   const drawerMeta = drawerResult ? describeResult(drawerResult) : undefined;
   const overviewFilter = drawerState.mode === "overview" ? drawerState.filter : "all";
@@ -3187,7 +3188,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
           <button
             type="button"
             aria-label="节点总览"
-            aria-pressed={drawerState.mode === "overview"}
+            aria-haspopup="dialog"
             onClick={() => setDrawerState({ mode: "overview", filter: "all" })}
             className={cn(
               "inline-flex h-7 flex-none items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:gap-2 sm:px-2.5",
@@ -3386,18 +3387,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         </TabsList>
                       </Tabs>
                     )}
-                    <Tip content={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉以容纳更多因子列"}>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        aria-label={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉"}
-                        aria-pressed={drawerWide}
-                        className="size-7 text-muted-foreground hover:text-foreground"
-                        onClick={() => setDrawerWide((w) => !w)}
-                      >
-                        {drawerWide ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-                      </Button>
-                    </Tip>
+                    {drawerWidthToggle}
                     <SheetClose
                       aria-label="关闭抽屉"
                       className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -3714,18 +3704,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                 )}
 
                 <span className="h-3.5 w-px flex-none bg-border-soft" aria-hidden />
-                <Tip content={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉以容纳更多因子列"}>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={drawerWide ? "恢复标准抽屉宽度" : "加宽抽屉"}
-                    aria-pressed={drawerWide}
-                    className="size-7 text-muted-foreground hover:text-foreground"
-                    onClick={() => setDrawerWide((w) => !w)}
-                  >
-                    {drawerWide ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-                  </Button>
-                </Tip>
+                {drawerWidthToggle}
                 <SheetClose
                   aria-label="关闭抽屉"
                   className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -3900,7 +3879,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         catalog={catalog}
                         snaps={runSnapshots}
                         expanded={traceExpanded}
-                        onToggleExpand={() => setTraceExpanded((v) => !v)}
+                        onExpandedChange={setTraceExpanded}
                         onClear={() => {
                           setTracedMember(undefined);
                           setTraceExpanded(false);
@@ -3977,7 +3956,7 @@ function Members({
   onActivePortChange?: (portId: string) => void;
   runSnapshots?: FormulaSnapshot[];
   selectedSubjectKey?: string;
-  onSelectMember?: (member: Member) => void;
+  onSelectMember: (member: Member) => void;
   traceExpanded?: boolean;
   tracePanel?: ReactNode;
 }) {
@@ -4182,6 +4161,13 @@ function Members({
         ? "排序值"
         : "得分";
 
+  const selectPort = (portId: string) => {
+    setActivePortId(portId);
+    onActivePortChange?.(portId);
+    if (portId === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
+    setOffset(0);
+    setSearch("");
+  };
   const showTabs = tabs.length > 1;
   const showSearch = rawList.length > 5;
   const showToolbar = multiPort || showTabs || showSearch;
@@ -4204,16 +4190,7 @@ function Members({
                 )}
               </span>
             ) : (
-              <Tabs
-                value={resolvedPortId}
-                onValueChange={(next) => {
-                  setActivePortId(next);
-                  onActivePortChange?.(next);
-                  if (next === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
-                  setOffset(0);
-                  setSearch("");
-                }}
-              >
+              <Tabs value={resolvedPortId} onValueChange={selectPort}>
                 <TabsList aria-label="输出端口">
                   {result.ports.map((p) => {
                     const connected = edges.some(
@@ -4283,39 +4260,37 @@ function Members({
                   <ChevronDown aria-hidden className="size-3 text-faint" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-[200px]">
-                  {result.ports.map((p) => {
-                    const connected = edges.some(
-                      (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
-                    );
-                    const portKnown = p.status === "succeeded" || p.status === "partial";
-                    const ratio = formatPortRatio(calcPortRatioPercent(p.total, result.input_total, portKnown));
-                    const active = p.port_id === resolvedPortId;
-                    return (
-                      <DropdownMenuItem
-                        key={p.port_id}
-                        onClick={() => {
-                          setActivePortId(p.port_id);
-                          onActivePortChange?.(p.port_id);
-                          if (p.port_id === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
-                          setOffset(0);
-                          setSearch("");
-                        }}
-                        className="justify-between gap-3"
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <Check aria-hidden className={cn("size-3 shrink-0 text-info", !active && "opacity-0")} />
-                          <span className="truncate">
-                            {outputPortLabel(node, p.port_id)}
-                            {!connected ? "（未连接）" : ""}
+                  <DropdownMenuRadioGroup aria-label="输出端口" value={resolvedPortId} onValueChange={selectPort}>
+                    {result.ports.map((p) => {
+                      const connected = edges.some(
+                        (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
+                      );
+                      const portKnown = p.status === "succeeded" || p.status === "partial";
+                      const ratio = formatPortRatio(calcPortRatioPercent(p.total, result.input_total, portKnown));
+                      return (
+                        <DropdownMenuRadioItem
+                          key={p.port_id}
+                          value={p.port_id}
+                          closeOnClick
+                          className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs text-body outline-none select-none transition-colors data-highlighted:bg-overlay/[.06]"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <DropdownMenuRadioItemIndicator keepMounted className="shrink-0 text-info data-unchecked:invisible">
+                              <Check aria-hidden className="size-3.5" />
+                            </DropdownMenuRadioItemIndicator>
+                            <span className="truncate">
+                              {outputPortLabel(node, p.port_id)}
+                              {!connected ? "（未连接）" : ""}
+                            </span>
                           </span>
-                        </span>
-                        <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-                          {portKnown ? p.total : "—"}
-                          {portKnown && result.input_total > 0 && ratio !== "—" ? ` · ${ratio}` : ""}
-                        </span>
-                      </DropdownMenuItem>
-                    );
-                  })}
+                          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                            {portKnown ? p.total : "—"}
+                            {portKnown && result.input_total > 0 && ratio !== "—" ? ` · ${ratio}` : ""}
+                          </span>
+                        </DropdownMenuRadioItem>
+                      );
+                    })}
+                  </DropdownMenuRadioGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -4440,10 +4415,9 @@ function Members({
                   key={i}
                   data-member-row={mKey}
                   aria-selected={isTraced || undefined}
-                  onClick={() => onSelectMember?.(m)}
+                  onClick={() => onSelectMember(m)}
                   className={cn(
-                    "tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:text-right sm:[&>td]:px-4 [&:last-child>td]:border-b-0",
-                    onSelectMember && "cursor-pointer",
+                    "cursor-pointer tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:text-right sm:[&>td]:px-4 [&:last-child>td]:border-b-0",
                     isTraced && "bg-info/[.08] hover:bg-info/[.11]",
                   )}
                 >
@@ -4453,10 +4427,14 @@ function Members({
                     </td>
                   )}
                   <td className="!text-left text-body">
-                    <span className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <span className="sr-only">追溯成员 </span>
                       {isTraced && <StatusDot tone="live" />}
                       <MemberSecurity member={m} catalog={catalog} />
-                    </span>
+                    </button>
                   </td>
                   {hasSources && (
                     <td className="!text-left text-2xs text-muted-foreground">

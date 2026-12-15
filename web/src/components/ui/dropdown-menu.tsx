@@ -3,20 +3,24 @@
  */
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 
-import { cn } from "@/lib/utils";
+import { cnState } from "@/lib/utils";
 
 export const DropdownMenu = MenuPrimitive.Root;
 export const DropdownMenuTrigger = MenuPrimitive.Trigger;
 export const DropdownMenuGroup = MenuPrimitive.Group;
+export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup;
+export const DropdownMenuRadioItem = MenuPrimitive.RadioItem;
+export const DropdownMenuRadioItemIndicator = MenuPrimitive.RadioItemIndicator;
 
-export type DropdownMenuContentProps = MenuPrimitive.Popup.Props &
-  Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">;
+type DropdownMenuContentProps = MenuPrimitive.Popup.Props &
+  Pick<MenuPrimitive.Positioner.Props, "anchor" | "align" | "alignOffset" | "side" | "sideOffset">;
 
 export function DropdownMenuContent({
   className,
+  anchor,
   align = "end",
-  alignOffset = 0,
-  side = "bottom",
+  alignOffset,
+  side,
   sideOffset = 6,
   ...props
 }: DropdownMenuContentProps) {
@@ -24,6 +28,7 @@ export function DropdownMenuContent({
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
         positionMethod="fixed"
+        anchor={anchor}
         align={align}
         alignOffset={alignOffset}
         side={side}
@@ -31,9 +36,10 @@ export function DropdownMenuContent({
         className="isolate z-50 outline-none"
       >
         <MenuPrimitive.Popup
-          className={cn(
-            "z-50 min-w-44 origin-(--transform-origin) overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-popover outline-none transition-[opacity,transform] duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0",
+          className={cnState(
             className,
+            "max-h-(--available-height) min-w-44 origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-lg border bg-popover p-1 text-popover-foreground shadow-popover outline-none",
+            "transition-[opacity,scale] duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 data-instant:transition-none motion-reduce:transition-none",
           )}
           {...props}
         />
@@ -49,10 +55,10 @@ export function DropdownMenuItem({
 }: MenuPrimitive.Item.Props & { danger?: boolean }) {
   return (
     <MenuPrimitive.Item
-      className={cn(
+      className={cnState(
+        className,
         "flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-body outline-none select-none transition-colors data-highlighted:bg-overlay/[.06] data-disabled:pointer-events-none data-disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0",
         danger && "text-fail-fg data-highlighted:bg-destructive/10 data-highlighted:text-fail-fg",
-        className,
       )}
       {...props}
     />
@@ -65,7 +71,7 @@ export function DropdownMenuLabel({
 }: MenuPrimitive.GroupLabel.Props) {
   return (
     <MenuPrimitive.GroupLabel
-      className={cn("px-2.5 py-1 text-2xs font-semibold text-faint", className)}
+      className={cnState(className, "px-2.5 py-1 text-2xs font-semibold text-faint")}
       {...props}
     />
   );
@@ -75,5 +81,5 @@ export function DropdownMenuSeparator({
   className,
   ...props
 }: MenuPrimitive.Separator.Props) {
-  return <MenuPrimitive.Separator className={cn("-mx-1 my-1 h-px bg-border-soft", className)} {...props} />;
+  return <MenuPrimitive.Separator className={cnState(className, "-mx-1 my-1 h-px bg-border-soft")} {...props} />;
 }
