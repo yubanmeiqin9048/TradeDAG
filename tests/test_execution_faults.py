@@ -236,3 +236,61 @@ def test_does_not_replace_failed_first_target_or_rebalance(tmp_path: Path):
     c = s.intent("600003", "c", 2)
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (a, b, c)))
     assert p.position == b.position and p.shares == 2900
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_code", "expected_message"),
+    [
+        ("quote_security", "missing_input", "行情或证券状态与目标证券不一致"),
+        ("facts_security", "missing_input", "行情或证券状态与目标证券不一致"),
+        ("facts_expired", "expired", "证券状态依据已过期或非当日数据"),
+        ("quote_other_day", "expired", "当日行情依据非当日数据或时点无效"),
+        ("non_a_share", "unsupported", "证券不属于支持的沪深普通股票"),
+        ("missing_ordinary", "missing_input", "缺少证券分类依据，无法确认普通 A 股身份"),
+        ("suspended", "blocked", "证券处于停牌状态"),
+        ("missing_suspended", "missing_input", "缺少证券停牌状态依据"),
+        ("missing_st", "missing_input", "缺少证券风险警示（ST）状态依据"),
+    ],
+)
+def test_price_at_reports_specific_rejection_reasons(case: str, expected_code: str, expected_message: str) -> None:
+    """
+    定价前前置核验逐项返回明确拒绝原因，避免把停牌、身份缺失与过期混为同一文案。
+    """
+    clock = Clock()
+    market = Market(clock)
+    security = Security("SZ", "003032")
+    other = Security("SH", "600001")
+    rule = TradeRule(1, Pricing("fixed", price=D(10)), "auto")
+    quote = market.quote(security, clock.now())
+    facts = market.facts(security, clock.now())
+    now = clock.now()
+
+    if case == "quote_security":
+        quote = replace(quote, security=other)
+    elif case == "facts_security":
+        facts = replace(facts, security=other)
+    elif case == "facts_expired":
+        facts = replace(facts, stamp=replace(facts.stamp, received_at=now - timedelta(seconds=6)))
+    elif case == "quote_other_day":
+        quote = replace(
+            quote,
+            stamp=replace(
+                quote.stamp,
+                received_at=now - timedelta(days=1),
+                trading_date=(now - timedelta(days=1)).date(),
+            ),
+        )
+    elif case == "non_a_share":
+        facts = replace(facts, ordinary_a_share=False)
+    elif case == "missing_ordinary":
+        facts = replace(facts, ordinary_a_share=None)
+    elif case == "suspended":
+        facts = replace(facts, suspended=True)
+    elif case == "missing_suspended":
+        facts = replace(facts, suspended=None)
+    elif case == "missing_st":
+        facts = replace(facts, st=None)
+
+    with pytest.raises(Rejected) as caught:
+        price_at(security, rule, quote, facts, now)
+    assert (caught.value.problem.code, caught.value.problem.message) == (expected_code, expected_message)

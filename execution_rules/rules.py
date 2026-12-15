@@ -102,16 +102,22 @@ def price_at(
         age = (now - stamp.received_at).total_seconds()
         return stamp.trading_date == now.astimezone(BEIJING).date() and age >= 0 and (not realtime or age <= 5)
 
-    if (
-        quote.security != security
-        or facts.security != security
-        or facts.ordinary_a_share is not True
-        or facts.suspended is not False
-        or facts.st is None
-        or not current(facts.stamp, True)
-        or not current(quote.stamp, False)
-    ):
-        raise Rejected(Problem("missing_input", "证券身份、交易状态或当日行情依据无效"))
+    if quote.security != security or facts.security != security:
+        raise Rejected(Problem("missing_input", "行情或证券状态与目标证券不一致"))
+    if not current(facts.stamp, True):
+        raise Rejected(Problem("expired", "证券状态依据已过期或非当日数据"))
+    if not current(quote.stamp, False):
+        raise Rejected(Problem("expired", "当日行情依据非当日数据或时点无效"))
+    if facts.ordinary_a_share is False:
+        raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票"))
+    if facts.ordinary_a_share is None:
+        raise Rejected(Problem("missing_input", "缺少证券分类依据，无法确认普通 A 股身份"))
+    if facts.suspended is True:
+        raise Rejected(Problem("blocked", "证券处于停牌状态"))
+    if facts.suspended is None:
+        raise Rejected(Problem("missing_input", "缺少证券停牌状态依据"))
+    if facts.st is None:
+        raise Rejected(Problem("missing_input", "缺少证券风险警示（ST）状态依据"))
     pricing = rule.pricing
     ids = [facts.stamp.input_id, quote.stamp.input_id]
     if pricing.mode in ("ask", "bid"):
