@@ -224,6 +224,7 @@ def open_workbench(
 
         def tick() -> datetime:
             now = clock.now()
+            execution.settle_simulated_sessions(now)
             if (
                 execution.has_simulated_work()
                 or collection.lifecycle_due(now)

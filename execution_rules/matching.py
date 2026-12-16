@@ -1,16 +1,19 @@
 """
-模拟委托的连续竞价五档撮合：在调用方短写事务内完成逐档成交、单元内去重、累计费用核算与撮合依据持久化。
+模拟委托的实时撮合与恢复：在调用方短写事务内完成连续竞价五档撮合、开收盘集合竞价撮合、
+单元内去重、累计费用核算、撮合依据持久化与日终/重启恢复。
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from contracts.data import MarketData, MarketDemand, MarketUpdate
+from contracts.common import Security
+from contracts.data import AuctionSession, MarketData, MarketDemand, MarketUpdate, auction_at
 from contracts.execution import BookedFill, Order, SimulatedMatch, SimulatedMatchLevel
 from contracts.ledger import Ledger
 from contracts.runtime import ReadTx, WriteTx
@@ -20,6 +23,96 @@ from .rules import BEIJING, is_continuous_trading
 
 INITIAL_WAITING_REASON = "等待生效后的新有效行情"
 _ZERO = Decimal(0)
+type AuctionMode = Literal["open_auction", "close_auction"]
+
+
+def auction_match_id(order_id: str, mode: AuctionMode, trading_date: date) -> str:
+    """
+    按原单、竞价场次与北京交易日生成确定性撮合依据身份，确保同场至多撮合或跳过一次。
+    """
+    return uuid5(NAMESPACE_URL, json.dumps(["sim_match", order_id, mode, trading_date.isoformat()])).hex
+
+
+def _active_simulated_origins(
+    tx: ReadTx,
+    store: ExecutionStore,
+    ledger: Ledger,
+    *,
+    security: Security | None = None,
+    trading_date: date | None = None,
+) -> tuple[OrderOrigin, ...]:
+    origins = store.list_open_simulated_origins(tx, security=security, trading_date=trading_date)
+    if not origins:
+        return ()
+    units = {u.unit_id: u for u in ledger.units(tx, tuple({o.plan.position.unit_id for o in origins}))}
+    result: list[OrderOrigin] = []
+    for origin in origins:
+        unit = units.get(origin.plan.position.unit_id)
+        if (
+            unit is None
+            or unit.archived
+            or unit.environment != "simulated"
+            or unit.cycle_id != origin.plan.cycle_id
+            or origin.order.effective_at is None
+            or origin.plan.cycle_id is None
+        ):
+            continue
+        result.append(origin)
+    return tuple(result)
+
+
+def matching_demands(
+    tx: ReadTx,
+    store: ExecutionStore,
+    ledger: Ledger,
+    market: MarketData,
+    now: datetime,
+) -> tuple[MarketDemand, ...]:
+    """
+    按北京时间交易日历与时段汇总当前活动模拟委托的集合竞价与连续竞价行情需求；
+    非交易日、休市或无开放委托时返回空元组，不产生额外采集。
+
+    :param tx: 调用方活动只读或写事务句柄。
+    :param store: 执行域类型化存储接口。
+    :param ledger: 资产账本接口，用于校验单元及模拟周期仍处于活动状态。
+    :param market: 行情与交易日历接口。
+    :param now: 当前调度时刻。
+    :return: 按竞价优先、连续竞价其次排列的行情需求元组。
+    """
+    local = now.astimezone(BEIJING)
+    today = local.date()
+    if market.trading_day(today) != "open":
+        return ()
+    origins = _active_simulated_origins(tx, store, ledger, trading_date=today)
+    if not origins:
+        return ()
+    open_at = auction_at(today, "open")
+    close_at = auction_at(today, "close")
+    demands: list[MarketDemand] = []
+    if local >= open_at:
+        for origin in origins:
+            effective_at = origin.order.effective_at
+            assert effective_at is not None
+            if (
+                effective_at < open_at
+                and store.find_sim_match(tx, auction_match_id(origin.order.order_id, "open_auction", today)) is None
+            ):
+                demands.append(MarketDemand(origin.plan.position.security, effective_at, "open"))
+    if local >= close_at:
+        for origin in origins:
+            effective_at = origin.order.effective_at
+            assert effective_at is not None
+            if (
+                effective_at < close_at
+                and store.find_sim_match(tx, auction_match_id(origin.order.order_id, "close_auction", today)) is None
+            ):
+                demands.append(MarketDemand(origin.plan.position.security, effective_at, "close"))
+    if is_continuous_trading(now):
+        for origin in origins:
+            effective_at = origin.order.effective_at
+            assert effective_at is not None
+            demands.append(MarketDemand(origin.plan.position.security, effective_at))
+    return tuple(demands)
 
 
 def continuous_demands(
@@ -348,21 +441,591 @@ def consume_continuous_update(
     local = update.observed_at.astimezone(BEIJING)
     if market.trading_day(local.date()) != "open" or not is_continuous_trading(update.observed_at):
         return ()
-    origins = store.list_open_simulated_origins(tx, security=update.security, trading_date=local.date())
+    origins = _active_simulated_origins(tx, store, ledger, security=update.security, trading_date=local.date())
     if not origins:
         return ()
-    units = {u.unit_id: u for u in ledger.units(tx, tuple({o.plan.position.unit_id for o in origins}))}
+    return tuple(_match_order(tx, store, ledger, origin, update) for origin in origins)
+
+
+def _terminate_eod(tx: WriteTx, store: ExecutionStore, ledger: Ledger, order: Order) -> Order:
+    ledger.release_remainder(tx, order.order_id)
+    terminated = replace(
+        order,
+        termination="remainder_cancelled",
+        cancel_state="none",
+        reconciliation="reconciled",
+        remaining_shares=0,
+        waiting_reason=None,
+    )
+    store.save_order(tx, terminated)
+    return terminated
+
+
+def _record_recovery_note(
+    tx: WriteTx,
+    store: ExecutionStore,
+    order: Order,
+    remaining: int,
+    effective_at: datetime,
+    observed_at: datetime,
+    reason: str,
+) -> Order:
+    existing = store.list_sim_matches(tx, order_id=order.order_id)
+    if existing:
+        last = existing[-1]
+        if (
+            last.mode == "continuous"
+            and last.outcome == "waiting"
+            and last.update_id is None
+            and last.waiting_reason == reason
+            and last.remaining_shares == remaining
+        ):
+            if observed_at > last.observed_at:
+                store.save_sim_match(tx, replace(last, observed_at=observed_at))
+        else:
+            store.save_sim_match(
+                tx,
+                SimulatedMatch(
+                    match_id=uuid4().hex,
+                    order_id=order.order_id,
+                    mode="continuous",
+                    outcome="waiting",
+                    update_id=None,
+                    effective_at=effective_at,
+                    observed_at=observed_at,
+                    quote_received_at=None,
+                    quote_source_time=None,
+                    quote_sequence=None,
+                    levels=(),
+                    filled_shares=0,
+                    filled_amount=_ZERO,
+                    fee_delta=_ZERO,
+                    cumulative_filled_shares=order.filled_shares,
+                    remaining_shares=remaining,
+                    waiting_reason=reason,
+                ),
+            )
+    else:
+        store.save_sim_match(
+            tx,
+            SimulatedMatch(
+                match_id=uuid4().hex,
+                order_id=order.order_id,
+                mode="continuous",
+                outcome="waiting",
+                update_id=None,
+                effective_at=effective_at,
+                observed_at=observed_at,
+                quote_received_at=None,
+                quote_source_time=None,
+                quote_sequence=None,
+                levels=(),
+                filled_shares=0,
+                filled_amount=_ZERO,
+                fee_delta=_ZERO,
+                cumulative_filled_shares=order.filled_shares,
+                remaining_shares=remaining,
+                waiting_reason=reason,
+            ),
+        )
+    if order.waiting_reason != reason:
+        updated = replace(order, waiting_reason=reason)
+        store.save_order(tx, updated)
+        return updated
+    return order
+
+
+def _match_auction_order(
+    tx: WriteTx,
+    store: ExecutionStore,
+    ledger: Ledger,
+    origin: OrderOrigin,
+    update: MarketUpdate,
+    session: AuctionSession,
+    at: datetime,
+) -> Order:
+    order = origin.order
+    plan = origin.plan
+    effective_at = order.effective_at
+    assert effective_at is not None and plan.cycle_id is not None
+    if effective_at >= at:
+        return order
+    remaining = plan.shares - order.filled_shares
+    if remaining <= 0:
+        return order
+
+    mode: AuctionMode = "open_auction" if session == "open" else "close_auction"
+    session_label = "开盘集合竞价" if session == "open" else "收盘集合竞价"
+    match_id = auction_match_id(order.order_id, mode, origin.trading_date)
+
+    if store.find_sim_match(tx, match_id) is not None:
+        if session == "close" and order.termination == "open":
+            return _terminate_eod(tx, store, ledger, order)
+        return order
+
+    if update.status == "duplicate":
+        if session == "close" and order.termination == "open":
+            reason = f"{session_label}已处理，重复分发不再次消耗；余单日终终结并释放预占"
+            store.save_sim_match(
+                tx,
+                SimulatedMatch(
+                    match_id=match_id,
+                    order_id=order.order_id,
+                    mode=mode,
+                    outcome="skipped",
+                    update_id=update.update_id,
+                    effective_at=effective_at,
+                    observed_at=update.observed_at,
+                    quote_received_at=update.stamp.received_at if update.stamp else None,
+                    quote_source_time=update.stamp.source_time if update.stamp else None,
+                    quote_sequence=update.stamp.sequence if update.stamp else None,
+                    levels=(),
+                    auction_price=update.auction.price if update.auction else None,
+                    auction_shares=update.auction.shares if update.auction else None,
+                    filled_shares=0,
+                    filled_amount=_ZERO,
+                    fee_delta=_ZERO,
+                    cumulative_filled_shares=order.filled_shares,
+                    remaining_shares=remaining,
+                    waiting_reason=reason,
+                ),
+            )
+            return _terminate_eod(tx, store, ledger, order)
+        return order
+
+    stamp = update.stamp
+    auction = update.auction
+    invalid_auction = (
+        update.status == "unavailable"
+        or update.update_id is None
+        or stamp is None
+        or stamp.trading_date != origin.trading_date
+        or auction is None
+        or auction.price is None
+        or auction.shares is None
+        or not update.eligible_after(effective_at)
+    )
+    if invalid_auction:
+        if update.problem is not None:
+            base_reason = update.problem.message
+        elif stamp is None or stamp.trading_date != origin.trading_date:
+            base_reason = "竞价交易日或采集依据无效"
+        elif auction is None or auction.price is None or auction.shares is None:
+            base_reason = "缺少可靠的最终竞价价格或成交股数"
+        else:
+            base_reason = "不满足该场集合竞价时间资格"
+        suffix = "未成交余量等待连续竞价" if session == "open" else "余单日终终结并释放预占"
+        reason = f"{session_label}跳过：{base_reason}；{suffix}"
+        store.save_sim_match(
+            tx,
+            SimulatedMatch(
+                match_id=match_id,
+                order_id=order.order_id,
+                mode=mode,
+                outcome="skipped",
+                update_id=update.update_id,
+                effective_at=effective_at,
+                observed_at=update.observed_at,
+                quote_received_at=stamp.received_at if stamp else None,
+                quote_source_time=stamp.source_time if stamp else None,
+                quote_sequence=stamp.sequence if stamp else None,
+                levels=(),
+                auction_price=auction.price if auction else None,
+                auction_shares=auction.shares if auction else None,
+                filled_shares=0,
+                filled_amount=_ZERO,
+                fee_delta=_ZERO,
+                cumulative_filled_shares=order.filled_shares,
+                remaining_shares=remaining,
+                waiting_reason=reason,
+            ),
+        )
+        if session == "close":
+            return _terminate_eod(tx, store, ledger, order)
+        updated = replace(order, waiting_reason=reason)
+        store.save_order(tx, updated)
+        return updated
+
+    assert stamp is not None and auction is not None and auction.price is not None and auction.shares is not None
+    assert update.update_id is not None
+    auction_price = auction.price
+    auction_shares = auction.shares
+    unit_id = plan.position.unit_id
+    cycle_id = plan.cycle_id
+
+    price_ok = plan.limit_price >= auction_price if plan.side == "buy" else plan.limit_price <= auction_price
+    consumed = store.get_sim_consumption(tx, unit_id, cycle_id, update.update_id, "auction", 0)
+    available = max(0, auction_shares - consumed)
+    fill_shares = min(remaining, available) if price_ok and available > 0 else 0
+
+    if fill_shares == 0:
+        if not price_ok:
+            detail = (
+                f"买入限价 {plan.limit_price} 低于{session_label}最终成交价 {auction_price}，未成交"
+                if plan.side == "buy"
+                else f"卖出限价 {plan.limit_price} 高于{session_label}最终成交价 {auction_price}，未成交"
+            )
+        elif auction_shares == 0:
+            detail = f"{session_label}最终成交量为 0 股，未成交"
+        else:
+            detail = f"同单元已消耗本场{session_label}全部可用成交量，余量未成交"
+        suffix = (
+            f"余量 {remaining} 股进入连续竞价等待" if session == "open" else f"余量 {remaining} 股日终终结并释放预占"
+        )
+        reason = f"{detail}，{suffix}"
+        store.save_sim_match(
+            tx,
+            SimulatedMatch(
+                match_id=match_id,
+                order_id=order.order_id,
+                mode=mode,
+                outcome="waiting",
+                update_id=update.update_id,
+                effective_at=effective_at,
+                observed_at=update.observed_at,
+                quote_received_at=stamp.received_at,
+                quote_source_time=stamp.source_time,
+                quote_sequence=stamp.sequence,
+                levels=(),
+                auction_price=auction_price,
+                auction_shares=auction_shares,
+                filled_shares=0,
+                filled_amount=_ZERO,
+                fee_delta=_ZERO,
+                cumulative_filled_shares=order.filled_shares,
+                remaining_shares=remaining,
+                waiting_reason=reason,
+            ),
+        )
+        if session == "close":
+            return _terminate_eod(tx, store, ledger, order)
+        updated = replace(order, waiting_reason=reason)
+        store.save_order(tx, updated)
+        return updated
+
+    previous_shares = order.filled_shares
+    previous_amount = order.filled_amount
+    previous_fee = order.calculated_fee
+    fill_amount = auction_price * fill_shares
+    fill_id = uuid5(NAMESPACE_URL, json.dumps(["sim_fill", order.order_id, update.update_id, "auction"])).hex
+    if store.find_fill(tx, fill_id) is None:
+        booked = BookedFill(
+            fill_id=fill_id,
+            order_id=order.order_id,
+            external_order_id="",
+            trading_date=origin.trading_date,
+            shares=fill_shares,
+            amount=fill_amount,
+            broker_fill_id="",
+        )
+        store.save_fill(tx, booked)
+        ledger.apply_fill(tx, plan, booked, previous_shares, previous_amount)
+        store.add_sim_consumption(tx, unit_id, cycle_id, update.update_id, "auction", 0, fill_shares)
+
+    new_shares = previous_shares + fill_shares
+    new_amount = previous_amount + fill_amount
+    new_remaining = plan.shares - new_shares
+    new_fee = ledger.cumulative_fee(plan.fee_rule, plan.side, new_amount)
+    fee_delta = new_fee - previous_fee
+
+    if new_remaining == 0:
+        outcome: Literal["filled", "partial"] = "filled"
+        match_waiting_reason: str | None = None
+        updated = replace(
+            order,
+            filled_shares=new_shares,
+            filled_amount=new_amount,
+            calculated_fee=new_fee,
+            remaining_shares=0,
+            termination="filled",
+            reconciliation="reconciled",
+            waiting_reason=None,
+        )
+    else:
+        outcome = "partial"
+        if session == "open":
+            match_waiting_reason = f"开盘集合竞价部分成交，余量 {new_remaining} 股进入连续竞价等待"
+            updated = replace(
+                order,
+                filled_shares=new_shares,
+                filled_amount=new_amount,
+                calculated_fee=new_fee,
+                remaining_shares=new_remaining,
+                waiting_reason=match_waiting_reason,
+            )
+        else:
+            match_waiting_reason = f"收盘集合竞价部分成交，余量 {new_remaining} 股日终终结并释放预占"
+            updated = replace(
+                order,
+                filled_shares=new_shares,
+                filled_amount=new_amount,
+                calculated_fee=new_fee,
+                remaining_shares=new_remaining,
+                waiting_reason=match_waiting_reason,
+            )
+
+    store.save_sim_match(
+        tx,
+        SimulatedMatch(
+            match_id=match_id,
+            order_id=order.order_id,
+            mode=mode,
+            outcome=outcome,
+            update_id=update.update_id,
+            effective_at=effective_at,
+            observed_at=update.observed_at,
+            quote_received_at=stamp.received_at,
+            quote_source_time=stamp.source_time,
+            quote_sequence=stamp.sequence,
+            levels=(),
+            auction_price=auction_price,
+            auction_shares=auction_shares,
+            filled_shares=fill_shares,
+            filled_amount=fill_amount,
+            fee_delta=fee_delta,
+            cumulative_filled_shares=new_shares,
+            remaining_shares=new_remaining,
+            waiting_reason=match_waiting_reason,
+        ),
+    )
+    if session == "close" and new_remaining > 0:
+        return _terminate_eod(tx, store, ledger, updated)
+    store.save_order(tx, updated)
+    return updated
+
+
+def consume_auction_update(
+    tx: WriteTx,
+    store: ExecutionStore,
+    ledger: Ledger,
+    market: MarketData,
+    update: MarketUpdate,
+) -> tuple[Order, ...]:
+    """
+    在统一行情调度的短写事务内消费一次开收盘集合竞价更新：
+    按证券、交易日、场次唯一识别且同场至多撮合一次；收盘竞价处理后立即终结当日剩余模拟委托并释放预占。
+
+    :param tx: 行情调度持有的活动写事务句柄。
+    :param store: 执行域类型化存储接口。
+    :param ledger: 资产账本接口。
+    :param market: 行情与交易日历接口。
+    :param update: 宿主判断后的集合竞价更新事件。
+    :return: 本次处理后的相关模拟原单元组。
+    """
+    session = update.session
+    if session is None:
+        return ()
+    local = update.observed_at.astimezone(BEIJING)
+    today = local.date()
+    if market.trading_day(today) != "open":
+        return ()
+    at = auction_at(today, session)
+    if local < at:
+        return ()
+    origins = _active_simulated_origins(tx, store, ledger, security=update.security, trading_date=today)
+    if not origins:
+        return ()
+    return tuple(_match_auction_order(tx, store, ledger, origin, update, session, at) for origin in origins)
+
+
+def consume_market_update(
+    tx: WriteTx,
+    store: ExecutionStore,
+    ledger: Ledger,
+    market: MarketData,
+    update: MarketUpdate,
+) -> tuple[Order, ...]:
+    """
+    统一消费连续竞价盘口或开收盘集合竞价更新事件。
+
+    :param tx: 行情调度持有的活动写事务句柄。
+    :param store: 执行域类型化存储接口。
+    :param ledger: 资产账本接口。
+    :param market: 行情与交易日历接口。
+    :param update: 宿主判断后的市场行情更新事件。
+    :return: 本次处理后的相关模拟原单元组。
+    """
+    if update.session is None:
+        return consume_continuous_update(tx, store, ledger, market, update)
+    return consume_auction_update(tx, store, ledger, market, update)
+
+
+def recover_simulated_orders(
+    tx: WriteTx,
+    store: ExecutionStore,
+    ledger: Ledger,
+    now: datetime,
+    *,
+    on_startup: bool,
+) -> tuple[Order, ...]:
+    """
+    在重启恢复或跨日推进时处理未终结模拟委托：
+    - 跨交易日：先终结前日剩余模拟委托、记录跳过原因并释放冻结资金及股份，绝不补算；
+    - 同日重启：若停机跨过开盘或收盘竞价则直接记录跳过（收盘后同步日终终结释放预占），
+      否则保留委托与预占并记录简洁中断恢复说明，仅等待恢复后的新有效行情。
+
+    :param tx: 调用方活动写事务句柄。
+    :param store: 执行域类型化存储接口。
+    :param ledger: 资产账本接口。
+    :param now: 当前恢复或推进时刻。
+    :param on_startup: 是否为工作台启动恢复阶段。
+    :return: 本次处理并更新的模拟原单元组。
+    """
+    local = now.astimezone(BEIJING)
+    today = local.date()
+    origins = _active_simulated_origins(tx, store, ledger)
+    if not origins:
+        return ()
     results: list[Order] = []
     for origin in origins:
-        unit = units.get(origin.plan.position.unit_id)
-        if (
-            unit is None
-            or unit.archived
-            or unit.environment != "simulated"
-            or unit.cycle_id != origin.plan.cycle_id
-            or origin.order.effective_at is None
-            or origin.plan.cycle_id is None
-        ):
+        order = origin.order
+        plan = origin.plan
+        effective_at = order.effective_at
+        assert effective_at is not None
+        remaining = plan.shares - order.filled_shares
+        if remaining <= 0:
+            done = replace(
+                order, termination="filled", reconciliation="reconciled", remaining_shares=0, waiting_reason=None
+            )
+            store.save_order(tx, done)
+            results.append(done)
             continue
-        results.append(_match_order(tx, store, ledger, origin, update))
+
+        if origin.trading_date < today:
+            close_id = auction_match_id(order.order_id, "close_auction", origin.trading_date)
+            if store.find_sim_match(tx, close_id) is None:
+                reason = (
+                    "跨交易日恢复，跳过前日收盘集合竞价且不补算，终结前日余单并释放预占"
+                    if on_startup
+                    else "跨交易日自动终结前日余单并释放预占，不补算前日收盘集合竞价"
+                )
+                store.save_sim_match(
+                    tx,
+                    SimulatedMatch(
+                        match_id=close_id,
+                        order_id=order.order_id,
+                        mode="close_auction",
+                        outcome="skipped",
+                        update_id=None,
+                        effective_at=effective_at,
+                        observed_at=now,
+                        quote_received_at=None,
+                        quote_source_time=None,
+                        quote_sequence=None,
+                        levels=(),
+                        auction_price=None,
+                        auction_shares=None,
+                        filled_shares=0,
+                        filled_amount=_ZERO,
+                        fee_delta=_ZERO,
+                        cumulative_filled_shares=order.filled_shares,
+                        remaining_shares=remaining,
+                        waiting_reason=reason,
+                    ),
+                )
+            results.append(_terminate_eod(tx, store, ledger, order))
+            continue
+
+        if not on_startup or origin.trading_date != today:
+            continue
+
+        open_at = auction_at(today, "open")
+        close_at = auction_at(today, "close")
+
+        if local > close_at:
+            if effective_at < open_at:
+                open_id = auction_match_id(order.order_id, "open_auction", today)
+                if store.find_sim_match(tx, open_id) is None:
+                    store.save_sim_match(
+                        tx,
+                        SimulatedMatch(
+                            match_id=open_id,
+                            order_id=order.order_id,
+                            mode="open_auction",
+                            outcome="skipped",
+                            update_id=None,
+                            effective_at=effective_at,
+                            observed_at=now,
+                            quote_received_at=None,
+                            quote_source_time=None,
+                            quote_sequence=None,
+                            levels=(),
+                            auction_price=None,
+                            auction_shares=None,
+                            filled_shares=0,
+                            filled_amount=_ZERO,
+                            fee_delta=_ZERO,
+                            cumulative_filled_shares=order.filled_shares,
+                            remaining_shares=remaining,
+                            waiting_reason="停机期间错过开盘集合竞价，跳过撮合且不补算",
+                        ),
+                    )
+            close_id = auction_match_id(order.order_id, "close_auction", today)
+            if store.find_sim_match(tx, close_id) is None:
+                store.save_sim_match(
+                    tx,
+                    SimulatedMatch(
+                        match_id=close_id,
+                        order_id=order.order_id,
+                        mode="close_auction",
+                        outcome="skipped",
+                        update_id=None,
+                        effective_at=effective_at,
+                        observed_at=now,
+                        quote_received_at=None,
+                        quote_source_time=None,
+                        quote_sequence=None,
+                        levels=(),
+                        auction_price=None,
+                        auction_shares=None,
+                        filled_shares=0,
+                        filled_amount=_ZERO,
+                        fee_delta=_ZERO,
+                        cumulative_filled_shares=order.filled_shares,
+                        remaining_shares=remaining,
+                        waiting_reason="停机期间错过收盘集合竞价，跳过撮合且不补算，余单日终终结并释放预占",
+                    ),
+                )
+            results.append(_terminate_eod(tx, store, ledger, order))
+            continue
+
+        if local > open_at and effective_at < open_at:
+            open_id = auction_match_id(order.order_id, "open_auction", today)
+            if store.find_sim_match(tx, open_id) is None:
+                reason = "停机期间错过开盘集合竞价，跳过撮合且不补算，余量等待后续新有效行情"
+                store.save_sim_match(
+                    tx,
+                    SimulatedMatch(
+                        match_id=open_id,
+                        order_id=order.order_id,
+                        mode="open_auction",
+                        outcome="skipped",
+                        update_id=None,
+                        effective_at=effective_at,
+                        observed_at=now,
+                        quote_received_at=None,
+                        quote_source_time=None,
+                        quote_sequence=None,
+                        levels=(),
+                        auction_price=None,
+                        auction_shares=None,
+                        filled_shares=0,
+                        filled_amount=_ZERO,
+                        fee_delta=_ZERO,
+                        cumulative_filled_shares=order.filled_shares,
+                        remaining_shares=remaining,
+                        waiting_reason=reason,
+                    ),
+                )
+                updated = replace(order, waiting_reason=reason)
+                store.save_order(tx, updated)
+                results.append(updated)
+                continue
+
+        recovery_reason = (
+            "工作台重启恢复跟踪，停机期间不撮合且不补算，等待 09:25 开盘集合竞价最终结果"
+            if local <= open_at and effective_at < open_at
+            else "工作台同日重启恢复跟踪，停机期间不撮合且不补算，等待新有效行情"
+        )
+        results.append(_record_recovery_note(tx, store, order, remaining, effective_at, now, recovery_reason))
     return tuple(results)
