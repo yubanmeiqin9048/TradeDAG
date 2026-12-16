@@ -1396,9 +1396,16 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         original = s.call("GET", f"reservations?order_id={oid}")["items"]
         assert Decimal(original[0]["cash"]) == 5005
         source_store = SourceStore()
-        with WorkbenchDatabase.open(scene.path).read() as tx:
-            publications = source_store.list_publications(tx)
-        assert publications
+        database = WorkbenchDatabase.open(scene.path)
+        s.wake_scheduler()
+        deadline = monotonic() + 15
+        while True:
+            with database.read() as tx:
+                publications = source_store.list_publications(tx)
+            if any(key[3] == "half_past_ten" for key, _ in publications):
+                break
+            assert monotonic() < deadline, (publications, s.call("GET", f"runs/{wrun}"))
+            sleep(0.005)
         saved = s.call("POST", "backups")["backup_id"]
         copy = tmp_path / "restored"
         s.call("POST", f"backups/{saved}/restore", {"directory": str(copy)})

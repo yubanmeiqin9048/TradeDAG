@@ -232,7 +232,7 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
     ["账户推算可用现金", "100,000.00"],
     ["单元可用现金", "60,060.00"],
   ]) {
-    expect((await screen.findByText(label)).parentElement).toHaveTextContent(value);
+    await waitFor(() => expect(screen.getByText(label).parentElement).toHaveTextContent(value));
   }
 });
 

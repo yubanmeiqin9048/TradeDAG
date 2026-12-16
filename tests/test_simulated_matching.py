@@ -477,13 +477,11 @@ def test_cross_unit_independence_deduplication_reliable_sequence_and_invalid_eve
         assert s.call("GET", f"orders/{o1}")["filled_shares"] == 2000
         assert "倒退" in (s.call("GET", f"orders/{o1}")["waiting_reason"] or "")
 
-        s.sequence[STOCK] = 12
         s.source_time[STOCK] = s.clock.now() - timedelta(seconds=10)
+        s.sequence[STOCK] = 12
         s.tick_market()
         assert s.call("GET", f"orders/{o1}")["filled_shares"] == 2000
         assert "有效窗口" in (s.call("GET", f"orders/{o1}")["waiting_reason"] or "")
-
-        s.source_time[STOCK] = None
 
         def wrong_day_quote(security: Security, deadline: datetime) -> Quote:
             now = s.clock.now()
@@ -509,7 +507,6 @@ def test_cross_unit_independence_deduplication_reliable_sequence_and_invalid_eve
 
         s.quote_override = wrong_day_quote
         s.tick_market()
-        s.quote_override = None
         assert s.call("GET", f"orders/{o1}")["filled_shares"] == 2000
         assert s.call("GET", f"orders/{o2}")["filled_shares"] == 2000
 
