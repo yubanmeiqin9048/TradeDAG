@@ -76,12 +76,36 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
                 初始 {yuan(cycle.initial_cash)} 元 · 净调整 {signedYuan(cycle.net_adjustment)} 元 · 现金 {yuan(cycle.cash)} 元 · 成交 {cycle.trades.length} 笔
               </span>
             </summary>
+            <div className="mt-1 mb-1.5 flex flex-wrap items-center gap-3 text-2xs">
+              <a
+                href={`#/execution?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`}
+                className="font-medium text-info-fg hover:underline"
+              >
+                查看本周期委托
+              </a>
+              <a
+                href={`#/fills?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`}
+                className="font-medium text-info-fg hover:underline"
+              >
+                查看本周期成交
+              </a>
+            </div>
             <ul className="max-h-52 overflow-y-auto bg-inset/40 px-3 leading-6 tabular-nums">
               {cycle.adjustments.map((entry, index) => (
                 <li key={index}>{beijingDateTime(entry.adjusted_at)} · {entry.amount.startsWith("-") ? "减少" : "追加"} {yuan(entry.amount.replace(/^-/, ""))} 元 · 余额 {yuan(entry.balance)} 元</li>
               ))}
               {cycle.trades.map((trade) => (
-                <li key={trade.fill_id}>{trade.trading_date} · {trade.security.market}{trade.security.code} · {trade.side === "buy" ? "买入" : "卖出"} {trade.shares} 股 · 成交 {yuan(trade.amount)} 元 · 费用 {yuan(trade.fee)} 元</li>
+                <li key={trade.fill_id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {trade.trading_date} · {trade.security.market}{trade.security.code} · {trade.side === "buy" ? "买入" : "卖出"} {trade.shares} 股 · 成交 {yuan(trade.amount)} 元 · 费用 {yuan(trade.fee)} 元
+                  </span>
+                  <a
+                    href={`#/execution/orders/${encodeURIComponent(trade.order_id)}`}
+                    className="font-mono text-2xs text-info-fg hover:underline"
+                  >
+                    原单详情
+                  </a>
+                </li>
               ))}
             </ul>
           </details>

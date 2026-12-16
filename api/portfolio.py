@@ -15,9 +15,11 @@ from contracts.ledger import (
     Position,
     Reservation,
     SimulationCycle,
+    TradingEnvironment,
     Unit,
     UnitConfig,
 )
+from contracts.runtime import ReadTx
 from portfolio.ledger import WorkbenchLedger
 
 Offset = Annotated[int, Query(ge=0)]
@@ -37,10 +39,27 @@ def _page[T](ledger: WorkbenchLedger, items: tuple[T, ...], offset: int, limit: 
     return Page(items[offset : offset + limit], len(items), ledger.clock.now())
 
 
+def _scoped_unit_ids(
+    ledger: WorkbenchLedger, tx: ReadTx, unit_id: str | None, environment: TradingEnvironment | None
+) -> tuple[str, ...] | None:
+    """
+    结合 unit_id 与 environment 解析需查询的单元身份集合；返回 None 表示匹配结果为空集。
+    """
+    if environment is None:
+        return () if unit_id is None else (unit_id,)
+    matched = tuple(u.unit_id for u in ledger.units(tx, () if unit_id is None else (unit_id,), environment=environment))
+    return matched if matched else None
+
+
 @router.get("/units", operation_id="list_units")
-def list_units(ledger: LedgerDep, offset: Offset = 0, limit: Limit = 50) -> Page[Unit]:
+def list_units(
+    ledger: LedgerDep,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    environment: TradingEnvironment | None = None,
+) -> Page[Unit]:
     with ledger.uow.read() as tx:
-        return _page(ledger, ledger.units(tx, ()), offset, limit)
+        return _page(ledger, ledger.units(tx, (), environment=environment), offset, limit)
 
 
 @router.post("/units", operation_id="create_unit")
@@ -105,23 +124,34 @@ def return_unit_cash(ledger: LedgerDep, unit_id: str, body: ReturnCash) -> Unit:
 
 @router.get("/positions", operation_id="list_positions")
 def list_positions(
-    ledger: LedgerDep, unit_id: str | None = None, offset: Offset = 0, limit: Limit = 50
+    ledger: LedgerDep,
+    unit_id: str | None = None,
+    environment: TradingEnvironment | None = None,
+    offset: Offset = 0,
+    limit: Limit = 50,
 ) -> Page[Position]:
     with ledger.uow.read() as tx:
-        return _page(ledger, ledger.positions(tx, () if unit_id is None else (unit_id,)), offset, limit)
+        unit_ids = _scoped_unit_ids(ledger, tx, unit_id, environment)
+        if unit_ids is None:
+            return _page(ledger, (), offset, limit)
+        return _page(ledger, ledger.positions(tx, unit_ids), offset, limit)
 
 
 @router.get("/lots", operation_id="list_lots")
 def list_lots(
     ledger: LedgerDep,
     unit_id: str | None = None,
+    environment: TradingEnvironment | None = None,
     market: str | None = None,
     code: str | None = None,
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Lot]:
     with ledger.uow.read() as tx:
-        lots = ledger.lots(tx, () if unit_id is None else (unit_id,))
+        unit_ids = _scoped_unit_ids(ledger, tx, unit_id, environment)
+        if unit_ids is None:
+            return _page(ledger, (), offset, limit)
+        lots = ledger.lots(tx, unit_ids)
         return _page(
             ledger,
             tuple(
@@ -139,12 +169,16 @@ def list_lots(
 def list_reservations(
     ledger: LedgerDep,
     unit_id: str | None = None,
+    environment: TradingEnvironment | None = None,
     order_id: str | None = None,
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Reservation]:
     with ledger.uow.read() as tx:
-        rs = ledger.reservations(tx, () if unit_id is None else (unit_id,))
+        unit_ids = _scoped_unit_ids(ledger, tx, unit_id, environment)
+        if unit_ids is None:
+            return _page(ledger, (), offset, limit)
+        rs = ledger.reservations(tx, unit_ids)
         return _page(ledger, tuple(r for r in rs if order_id is None or r.order_id == order_id), offset, limit)
 
 

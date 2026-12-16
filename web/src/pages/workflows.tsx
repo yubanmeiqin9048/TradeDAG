@@ -66,6 +66,7 @@ import {
 } from "@/api/resources";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
+import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -3900,9 +3901,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                             key={plan.plan_id}
                             className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border-soft bg-inset px-2.5 py-1.5 text-2xs"
                           >
-                            <Badge tone={plan.environment === "live" ? "live" : "mute"}>
-                              {ENVIRONMENT_LABEL[plan.environment]}
-                            </Badge>
+                            <EnvironmentPill environment={plan.environment} />
                             <span className="font-medium text-foreground">
                               {unitLabel(plan.position.unit_id, catalog)}
                             </span>

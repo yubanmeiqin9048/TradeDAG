@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Literal
 
@@ -464,17 +465,67 @@ class WorkflowCommands:
         """
         return self.store.list_workflow_summaries_slice(tx, offset=offset, limit=limit)
 
-    def runs_in_tx(self, tx: ReadTx, *, status: str | None = None, offset: int = 0, limit: int = 50) -> tuple[Run, ...]:
+    def runs_in_tx(
+        self, tx: ReadTx, *, status: str | None = None, offset: int = 0, limit: int | None = 50
+    ) -> tuple[Run, ...]:
         """
-        在已有只读事务内按接纳倒序读取全部工作流的轮次列表。
+        在已有只读事务内按接纳倒序读取全部工作流的轮次列表；limit 为空时返回全部匹配轮次。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param status: 可选轮次状态过滤；为空时返回全部状态。
         :param offset: 偏移条数。
-        :param limit: 返回条数上限。
+        :param limit: 返回条数上限；为空时不限制。
         :return: 轮次元组。
         """
         return self.store.list_runs_slice(tx, status=status, offset=offset, limit=limit)
+
+    def workflow_activity_counts_in_tx(self, tx: ReadTx) -> tuple[int, int]:
+        """
+        在已有只读事务内统计全部工作流中的未归档数与运行中（未归档且未暂停）数量。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: `(未归档工作流数, 运行中工作流数)`。
+        """
+        all_workflows = self.store.list_all_workflows(tx)
+        active = [w for w in all_workflows if not w.archived]
+        running = sum(1 for w in active if not w.paused)
+        return len(active), running
+
+    def run_environments_in_tx(
+        self,
+        tx: ReadTx,
+        runs: Sequence[Run],
+        unit_env: Mapping[str, TradingEnvironment],
+    ) -> dict[str, frozenset[TradingEnvironment]]:
+        """
+        根据各轮次所依据修订的入口覆盖节点与交易单元归属，判定每个轮次涉及的交易环境集合。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param runs: 待判定交易环境的轮次序列。
+        :param unit_env: 交易单元身份到交易环境的映射。
+        :return: run_id 到涉及交易环境集合（空、单环境或双环境）的映射。
+        """
+        revisions: dict[tuple[str, str], Revision | None] = {}
+        result: dict[str, frozenset[TradingEnvironment]] = {}
+        for run in runs:
+            key = (run.workflow_id, run.revision_id)
+            if key not in revisions:
+                revisions[key] = self.store.get_revision(tx, run.workflow_id, run.revision_id)
+            rev = revisions[key]
+            if rev is None:
+                result[run.run_id] = frozenset()
+                continue
+            node_set = set(run.node_ids)
+            envs: set[TradingEnvironment] = set()
+            for node in rev.graph.nodes:
+                if node.node_id not in node_set:
+                    continue
+                for uid in unit_ids(node.config):
+                    env = unit_env.get(uid)
+                    if env is not None:
+                        envs.add(env)
+            result[run.run_id] = frozenset(envs)
+        return result
 
     def list_workflows(self, offset: int = 0, limit: int = 50) -> Page[Workflow]:
         """

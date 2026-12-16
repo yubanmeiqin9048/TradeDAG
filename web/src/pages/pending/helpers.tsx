@@ -3,9 +3,9 @@
  */
 import type { ReactNode } from "react";
 
-import type { Order, Plan, Run, ServiceStatus, TradingEnvironment } from "@/api/resources";
+import type { Order, Plan, Run, ServiceStatus } from "@/api/resources";
 import { beijingDateTime, beijingTime, secondsLeft } from "@/lib/format";
-import { ENVIRONMENT_LABEL, SIDE, type Tone } from "@/lib/labels";
+import { SIDE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export type PlanMode = "pending" | "authorized" | "invalid" | "submitted";
@@ -79,29 +79,7 @@ export function deadlineText(iso: string, now: number): string {
   return beijingDay(iso) === beijingDay(new Date(now).toISOString()) ? beijingTime(iso) : beijingDateTime(iso);
 }
 
-export function EnvironmentPill({
-  environment,
-  muted,
-  full = false,
-}: {
-  environment: TradingEnvironment;
-  muted?: boolean;
-  full?: boolean;
-}) {
-  return (
-    <span
-      className={cn(
-        "inline-flex h-[18px] items-center rounded border px-1.5 text-2xs font-semibold",
-        environment === "live"
-          ? "border-primary/30 bg-primary/10 text-primary"
-          : "border-border-soft bg-inset text-body",
-        muted && "opacity-70",
-      )}
-    >
-      {full ? `${ENVIRONMENT_LABEL[environment]}交易` : ENVIRONMENT_LABEL[environment]}
-    </span>
-  );
-}
+export { EnvironmentPill } from "@/components/environment-pill";
 
 export function SidePill({ side, muted }: { side: Plan["side"]; muted?: boolean }) {
   return (

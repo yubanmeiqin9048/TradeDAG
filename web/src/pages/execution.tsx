@@ -1,17 +1,20 @@
 /**
  * 执行与核对：
- * - 以单个 `GET /orders/summary` 聚合计数接口取代原先 4 个并发 `/orders` 分页轮询；
+ * - 共用全站「全部 / 实盘 / 模拟」筛选并跨页持久化，联动 `GET /orders` 与 `GET /orders/summary` 完整筛选范围计数；
+ * - 支持从模拟周期深链按 `unit_id` / `cycle_id` 查看历史或当前周期原单；
  * - 接入统一类型化路由、带驻留确认手感的 `RefreshButton`、原位反馈 `CopyableId` 与半屏自适应布局。
  */
 import { ArrowUpRight, CheckCircle2, ClipboardCheck, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { api, type Unit } from "@/api/resources";
-import { CountBadge } from "@/components/ui/count-badge";
+import { EnvironmentFilterControl } from "@/components/environment-filter";
+import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { CountBadge } from "@/components/ui/count-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { RefreshButton } from "@/components/ui/refresh-button";
@@ -19,10 +22,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
+import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { shares, shortId, yuan } from "@/lib/format";
-import { ENVIRONMENT_LABEL, SEND_STATE } from "@/lib/labels";
+import { SEND_STATE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import {
@@ -32,18 +36,28 @@ import {
   ORDER_CHANGES,
   OrderDetailSkeleton,
   OrderListSkeleton,
+  orderTerminationLabel,
   RECON,
-  TERMINATION,
   type FilterKey,
 } from "./execution/helpers";
 import { OrderDetail } from "./execution/order-detail";
 
-export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
+export function ExecutionPage({
+  orderId,
+  unitId,
+  cycleId,
+}: {
+  orderId?: string;
+  unitId?: string;
+  cycleId?: string;
+} = {}) {
   const route = useRoute();
   const routedId = orderId ?? route.orderId;
-  const [selected, setSelected] = useState<string | undefined>(
-    routedId,
-  );
+  const scopedUnitId = unitId ?? route.filterUnitId;
+  const scopedCycleId = cycleId ?? route.filterCycleId;
+  const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(route.filterEnv);
+
+  const [selected, setSelected] = useState<string | undefined>(routedId);
 
   useEffect(() => {
     setSelected(routedId);
@@ -53,11 +67,25 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
   const [search, setSearch] = useState("");
 
   const orders = usePoll(
-    (s) => api.orders({ reconciliation: filter === "all" ? undefined : filter, limit: 200 }, s),
-    [filter],
+    (s) =>
+      api.orders(
+        {
+          reconciliation: filter === "all" ? undefined : filter,
+          environment,
+          unit_id: scopedUnitId,
+          cycle_id: scopedCycleId,
+          limit: 200,
+        },
+        s,
+      ),
+    [filter, environment, scopedUnitId, scopedCycleId],
     ORDER_CHANGES,
   );
-  const summary = usePoll((s) => api.orderSummary(s), [], ORDER_CHANGES);
+  const summary = usePoll(
+    (s) => api.orderSummary({ environment, unit_id: scopedUnitId, cycle_id: scopedCycleId }, s),
+    [environment, scopedUnitId, scopedCycleId],
+    ORDER_CHANGES,
+  );
   const units = usePoll((s) => api.units({ limit: 200 }, s), [], { topics: ["account"] });
   const detail = usePoll(
     (signal) => (selected ? api.order(selected, signal) : Promise.resolve(undefined)),
@@ -112,13 +140,23 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
   };
 
   const initialLoading = orders.loading && !orders.data;
+  const hasScopedQuery = Boolean(scopedUnitId || scopedCycleId);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden px-5 py-4">
       {summary.error && (
-        <Banner tone="warn" variant="inline" role="alert"
-          action={<Button size="sm" variant="secondary" onClick={() => void summary.reload()}>重试统计</Button>}>
-          原单统计读取失败（{summary.error.problem.message}），{sum ? "分类数量保留上次成功结果，可能已过时" : "分类数量暂不可用"}。
+        <Banner
+          tone="warn"
+          variant="inline"
+          role="alert"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void summary.reload()}>
+              重试统计
+            </Button>
+          }
+        >
+          原单统计读取失败（{summary.error.problem.message}），
+          {sum ? "分类数量保留上次成功结果，可能已过时" : "分类数量暂不可用"}。
         </Banner>
       )}
       {orders.error && (
@@ -137,7 +175,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
         </Banner>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-[324px_minmax(0,1fr)] lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-[332px_minmax(0,1fr)] lg:overflow-hidden">
         <Card className="flex min-h-[260px] flex-col overflow-hidden lg:h-full lg:min-h-0">
           <CardHeader
             title={
@@ -146,7 +184,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                 <CountBadge value={orders.data?.total ?? 0} />
               </>
             }
-            hint="结果未知不重发，只按原身份查询"
+            hint={envFilter === "simulated" ? "模拟委托按实时盘口与集合竞价撮合" : "结果未知不重发，只按原身份查询"}
             aside={
               <RefreshButton
                 tip="刷新原单列表"
@@ -157,7 +195,42 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
             }
           />
 
-          <div className="flex-none border-b border-border-soft p-2.5">
+          <div className="flex-none space-y-2 border-b border-border-soft p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <EnvironmentFilterControl
+                value={envFilter}
+                size="compact"
+                onChange={(next) => {
+                  setEnvFilter(next);
+                  setSelected(undefined);
+                }}
+              />
+              {hasScopedQuery && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-1.5 text-2xs"
+                  onClick={() => {
+                    setSelected(undefined);
+                    navigateHash("#/execution");
+                  }}
+                >
+                  <X className="size-3" />
+                  清除周期
+                </Button>
+              )}
+            </div>
+            {hasScopedQuery && (
+              <div className="flex flex-wrap items-center gap-1 text-2xs">
+                {scopedUnitId && (
+                  <Badge tone="live">
+                    单元：{unitMap.get(scopedUnitId)?.config.name ?? shortId(scopedUnitId, "U-")}
+                  </Badge>
+                )}
+                {scopedCycleId && <Badge tone="warn">周期：{shortId(scopedCycleId, "C-")}</Badge>}
+              </div>
+            )}
+
             <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
               <TabsList
                 aria-label="原单核对状态筛选"
@@ -221,7 +294,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
             </Tabs>
 
             {(list.length > 0 || search !== "") && (
-              <div className="relative mt-2">
+              <div className="relative">
                 <Search
                   aria-hidden
                   className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
@@ -256,6 +329,10 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                   const [label, tone] = RECON[o.reconciliation];
                   const on = current?.order_id === o.order_id;
                   const uncertainSend = o.send_state === "possibly_sent";
+                  const isSim = o.environment === "simulated";
+                  const statusSummary = isSim
+                    ? `${o.termination === "open" ? "模拟撮合中" : "模拟已终结"} · ${orderTerminationLabel(o)}`
+                    : `${SEND_STATE[o.send_state]} · ${orderTerminationLabel(o)}`;
                   return (
                     <li key={o.order_id}>
                       <button
@@ -268,13 +345,11 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                         )}
                       >
                         <div className="flex items-center gap-1.5">
-                          <Badge tone={o.environment === "live" ? "live" : "mute"}>
-                            {ENVIRONMENT_LABEL[o.environment]}
-                          </Badge>
+                          <EnvironmentPill environment={o.environment} />
                           <span className="font-mono text-xs font-semibold text-foreground">
                             {shortId(o.order_id, "O-")}
                           </span>
-                          {o.external_order_id && (
+                          {!isSim && o.external_order_id && (
                             <span className="truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                               #{o.external_order_id}
                             </span>
@@ -288,10 +363,13 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                           <span
                             className={cn("truncate", uncertainSend ? "font-medium text-warn-fg" : "text-muted-foreground")}
                           >
-                            {SEND_STATE[o.send_state]} · {TERMINATION[o.termination]}
+                            {statusSummary}
                           </span>
-                          {o.cancel_state !== "none" && (
+                          {!isSim && o.cancel_state !== "none" && (
                             <span className="flex-none text-2xs text-faint">撤单 {CANCEL[o.cancel_state]}</span>
+                          )}
+                          {isSim && o.remaining_shares != null && o.remaining_shares > 0 && (
+                            <span className="flex-none font-mono text-2xs text-faint">余 {shares(o.remaining_shares)} 股</span>
                           )}
                         </div>
 
@@ -402,7 +480,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
               <EmptyState
                 icon={ClipboardCheck}
                 title="选择一个原单查看执行与核对明细"
-                description="确认交易计划生成原单后，可在此跟踪终端回报、按原身份查询、请求撤单或补录券商证据"
+                description="确认交易计划生成原单后，实盘可在此跟踪终端回报、按原身份查询或补录证据；模拟可查看实时撮合依据与余量状态"
                 action={
                   <ButtonLink href="#/pending" variant="secondary">
                     前往待处理队列

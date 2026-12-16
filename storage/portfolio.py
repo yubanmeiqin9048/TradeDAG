@@ -243,12 +243,19 @@ class PortfolioStore:
     资产归属、账本记账与预占的类型化存储访问接口；封装明细查询、稳定排序、十进制聚合与多行原子写入，不暴露表名、SQL 或底层连接。
     """
 
-    def list_units(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[UnitRecord, ...]:
+    def list_units(
+        self,
+        tx: ReadTx,
+        unit_ids: tuple[str, ...] = (),
+        *,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[UnitRecord, ...]:
         """
-        按稳定入库顺序返回交易单元基础记录；unit_ids 为空时返回账户内全部单元。
+        按稳定入库顺序返回交易单元基础记录；unit_ids 为空时返回账户内全部单元，可按交易环境筛选。
 
         :param tx: 调用方提供的活动只读或写事务句柄。
         :param unit_ids: 可选的单元身份过滤元组；空元组表示不过滤。
+        :param environment: 可选的交易环境筛选（live 或 simulated）。
         :return: 按创建顺序排列的 UnitRecord 元组。
         """
         conn = _read_conn(tx)
@@ -258,16 +265,16 @@ class PortfolioStore:
                 _UNIT_CONFIG.validate_json(config),
                 bool(archived),
                 Decimal(cash),
-                environment,
+                unit_env,
                 _FEE_RULE.validate_json(fee) if fee else None,
                 cycle_id,
                 bool(paused),
             )
-            for uid, config, archived, cash, environment, fee, cycle_id, paused in conn.execute(
+            for uid, config, archived, cash, unit_env, fee, cycle_id, paused in conn.execute(
                 "SELECT u.id,u.config,u.archived,u.cash,u.environment,u.fee_rule,c.id,c.paused FROM wb_unit u "
                 "LEFT JOIN wb_cycle c ON c.unit_id=u.id AND c.ended IS NULL ORDER BY u.rowid"
             )
-            if not unit_ids or uid in unit_ids
+            if (not unit_ids or uid in unit_ids) and (environment is None or unit_env == environment)
         )
 
     def get_unit_cash(self, tx: ReadTx, unit_id: str) -> Decimal:
@@ -484,6 +491,23 @@ class PortfolioStore:
             conn.execute(
                 "UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(external[0]) + returned_amount),)
             )
+
+    def list_fill_fees(self, tx: ReadTx, fill_ids: Sequence[str] = ()) -> dict[str, Decimal]:
+        """
+        读取已入账成交对应的累计费用增量映射（元）；fill_ids 为空时返回全部记账成交费用。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param fill_ids: 可选的本地成交身份过滤序列。
+        :return: fill_id 到费用金额（元）的映射。
+        """
+        conn = _read_conn(tx)
+        if not fill_ids:
+            rows = conn.execute("SELECT fill_id, fee FROM wb_posting")
+        else:
+            unique = tuple(dict.fromkeys(fill_ids))
+            placeholders = ",".join("?" for _ in unique)
+            rows = conn.execute(f"SELECT fill_id, fee FROM wb_posting WHERE fill_id IN ({placeholders})", unique)
+        return {str(fid): Decimal(fee) for fid, fee in rows}
 
     def list_active_lots(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Lot, ...]:
         """

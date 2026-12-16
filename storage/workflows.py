@@ -780,24 +780,27 @@ class WorkflowStore:
         workflow_id: str | None = None,
         status: str | None = None,
         offset: int = 0,
-        limit: int = 50,
+        limit: int | None = 50,
     ) -> tuple[Run, ...]:
         """
-        按接纳倒序读取轮次切片，供共享只读快照聚合使用。
+        按接纳倒序读取轮次切片，供共享只读快照聚合使用；limit 为空时返回全部匹配轮次。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param workflow_id: 可选工作流标识。
         :param status: 可选轮次状态过滤。
         :param offset: 偏移条数。
-        :param limit: 返回条数上限。
+        :param limit: 返回条数上限；为空时不限制。
         :return: 符合条件的轮次元组。
         """
         conn = _read_conn(tx)
         where_sql, args = self._runs_where(workflow_id=workflow_id, status=status)
-        rows = conn.execute(
-            f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid DESC LIMIT ? OFFSET ?",
-            (*args, limit, offset),
-        )
+        if limit is None:
+            rows = conn.execute(f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid DESC", args)
+        else:
+            rows = conn.execute(
+                f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                (*args, limit, offset),
+            )
         return tuple(_load(Run, row[0]) for row in rows)
 
     def list_runs_page(

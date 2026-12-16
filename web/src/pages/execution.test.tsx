@@ -3,7 +3,16 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { App } from "@/App";
 import { ApiError } from "@/api/client";
-import { api, type BookedFill, type Evidence, type EvidenceInput, type Order, type Plan, type Unit } from "@/api/resources";
+import {
+  api,
+  type BookedFill,
+  type Evidence,
+  type EvidenceInput,
+  type Order,
+  type Plan,
+  type SimulatedMatch,
+  type Unit,
+} from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { mockIntersectionObserver } from "@/test/intersection";
 
@@ -464,5 +473,234 @@ it("汇总失败不会把分页结果推算成分类总数，刷新失败也不�
   fireEvent.click(screen.getByRole("button", { name: "刷新原单列表" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("分类数量保留上次成功结果，可能已过时");
   expect(screen.getByRole("tab", { name: /250\s*跟踪中/ })).toBeInTheDocument();
+});
+
+it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间、完整溯源链，并隔离实盘核对与补证", async () => {
+  const reveal = mockIntersectionObserver();
+  const simUnit: Unit = {
+    unit_id: "unit-sim-01",
+    config: { name: "五档模拟仓", max_holdings: 3, allocation: "equal_batch" },
+    archived: false,
+    cash: "80000.00",
+    reserved_cash: "12000.00",
+    environment: "simulated",
+    cycle_id: "cycle-sim-01",
+    submission_paused: false,
+    occupied_holding_quota: 1,
+    blockers: [],
+  };
+  const simPlan: Plan = {
+    ...SAMPLE_PLAN,
+    plan_id: "plan-sim-01",
+    batch_id: "batch-sim-01",
+    main_node_id: "buy-sim",
+    position: { unit_id: simUnit.unit_id, security: { market: "SZ", code: "000001" } },
+    limit_price: "10.03",
+    shares: 3000,
+    estimated_fee: "10.20",
+    cycle_id: "cycle-sim-01",
+    environment: "simulated",
+  };
+  const simOrder: Order = {
+    order_id: "ord-sim-01",
+    plan_id: simPlan.plan_id,
+    external_order_id: null,
+    send_state: "not_sent",
+    acceptance: "accepted",
+    termination: "open",
+    cancel_state: "none",
+    filled_shares: 1800,
+    filled_amount: "18016.00",
+    calculated_fee: "5.18",
+    reconciliation: "tracking",
+    environment: "simulated",
+    effective_at: "2026-11-20T01:18:00+00:00",
+    remaining_shares: 1200,
+    waiting_reason: "对手盘不足，余量 1,200 股继续挂单等待",
+  };
+  const matches: SimulatedMatch[] = [
+    {
+      match_id: "m-open-skip",
+      order_id: simOrder.order_id,
+      mode: "open_auction",
+      outcome: "skipped",
+      update_id: null,
+      effective_at: "2026-11-20T01:18:00+00:00",
+      observed_at: "2026-11-20T01:25:05+00:00",
+      quote_received_at: "2026-11-20T01:25:05+00:00",
+      quote_source_time: null,
+      quote_sequence: null,
+      levels: [],
+      auction_price: null,
+      auction_shares: null,
+      filled_shares: 0,
+      filled_amount: "0",
+      fee_delta: "0",
+      cumulative_filled_shares: 0,
+      remaining_shares: 3000,
+      waiting_reason: "开盘集合竞价跳过：缺少可靠的最终竞价价格或成交股数；未成交余量等待连续竞价",
+    },
+    {
+      match_id: "m-cont-partial",
+      order_id: simOrder.order_id,
+      mode: "continuous",
+      outcome: "partial",
+      update_id: "upd-50",
+      effective_at: "2026-11-20T01:18:00+00:00",
+      observed_at: "2026-11-20T01:31:01+00:00",
+      quote_received_at: "2026-11-20T01:31:01+00:00",
+      quote_source_time: "2026-11-20T01:31:01+00:00",
+      quote_sequence: 50,
+      levels: [
+        {
+          rank: 1,
+          price: "10.00",
+          visible_shares: 1000,
+          available_shares: 1000,
+          filled_shares: 1000,
+          amount: "10000.00",
+          fill_id: "sim-fill-1",
+        },
+        {
+          rank: 2,
+          price: "10.02",
+          visible_shares: 800,
+          available_shares: 800,
+          filled_shares: 800,
+          amount: "8016.00",
+          fill_id: "sim-fill-2",
+        },
+      ],
+      auction_price: null,
+      auction_shares: null,
+      filled_shares: 1800,
+      filled_amount: "18016.00",
+      fee_delta: "5.18",
+      cumulative_filled_shares: 1800,
+      remaining_shares: 1200,
+      waiting_reason: "对手盘不足，余量 1,200 股继续挂单等待",
+    },
+  ];
+  const simFills: BookedFill[] = [
+    {
+      fill_id: "sim-fill-1",
+      broker_fill_id: "",
+      order_id: simOrder.order_id,
+      external_order_id: "",
+      trading_date: "2026-11-20",
+      shares: 1000,
+      amount: "10000.00",
+    },
+  ];
+
+  vi.spyOn(api, "orders").mockResolvedValue({ ...EMPTY_PAGE, items: [simOrder], total: 1 });
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 1,
+    tracking: 1,
+    needs_evidence: 0,
+    reconciled: 0,
+    possibly_sent: 0,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plan").mockResolvedValue(simPlan);
+  vi.spyOn(api, "batch").mockResolvedValue({
+    batch_id: simPlan.batch_id,
+    workflow_id: "wf-sim-01",
+    run_id: "run-sim-01",
+    intents: [],
+    plan_seconds: 60,
+  });
+  vi.spyOn(api, "workflows").mockResolvedValue({
+    items: [
+      {
+        workflow_id: "wf-sim-01",
+        name: "五档实时模拟策略",
+        revision_id: "rev-1",
+        paused: false,
+        archived: false,
+        live_authorized: false,
+        simulated_authorized: true,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "units").mockResolvedValue({ ...EMPTY_PAGE, items: [simUnit], total: 1 });
+  vi.spyOn(api, "fills").mockResolvedValue({ ...EMPTY_PAGE, items: simFills, total: 1 });
+  const evidenceSpy = vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
+  const matchesSpy = vi.spyOn(api, "orderMatches").mockResolvedValue({
+    ...EMPTY_PAGE,
+    items: matches,
+    total: matches.length,
+  });
+  const cancelSpy = vi.spyOn(api, "cancelOrder").mockResolvedValue({
+    ...simOrder,
+    termination: "remainder_cancelled",
+    cancel_state: "confirmed",
+    reconciliation: "reconciled",
+    remaining_shares: 0,
+    waiting_reason: null,
+  });
+
+  render(<ExecutionPage />);
+
+  expect(await screen.findByText("SZ000001")).toBeInTheDocument();
+  // 严格隐藏实盘专属操作与券商证据区，不触发 api.evidence。
+  expect(screen.queryByRole("button", { name: /按原身份查询/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /补录证据/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/券商编号/)).not.toBeInTheDocument();
+  expect(evidenceSpy).not.toHaveBeenCalled();
+
+  // 展示模拟等待原因与完整上游溯源链（工作流、轮次、节点、批次、计划、周期）。
+  expect(screen.getByText(/对手盘不足，余量 1,200 股继续挂单等待/)).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "五档实时模拟策略" })).toHaveAttribute("href", "#/workflows/wf-sim-01");
+  expect(screen.getByText("buy-sim")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /模拟周期 C-CYCL/i })).toBeInTheDocument();
+
+  // 展开模拟撮合依据卡，验证竞价跳过、行情时间不可用与连续两档明细。
+  reveal(screen.getByRole("heading", { name: "模拟撮合依据" }));
+  expect(await screen.findByText(/开盘集合竞价跳过：缺少可靠的最终竞价价格或成交股数/)).toBeInTheDocument();
+  expect(screen.getByText("行情时间不可用")).toBeInTheDocument();
+  expect(screen.getByText("10.02")).toBeInTheDocument();
+  expect(screen.getByText("序号 50")).toBeInTheDocument();
+  expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { limit: 200 }, expect.any(AbortSignal));
+
+  // 模拟撤单确认弹窗明确说明本地撤销、释放虚拟预占且不访问终端。
+  fireEvent.click(screen.getByRole("button", { name: "撤销余单" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByText(/不会访问交易终端/)).toBeInTheDocument();
+  expect(dialog.queryByText(/券商编号/)).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: "确认撤销模拟余单" }));
+  await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith(expect.any(String), simOrder.order_id));
+});
+
+it("原单页支持全部/实盘/模拟筛选并同步请求列表与统计摘要", async () => {
+  const ordersSpy = vi.spyOn(api, "orders").mockResolvedValue(EMPTY_PAGE);
+  const summarySpy = vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 0,
+    tracking: 0,
+    needs_evidence: 0,
+    reconciled: 0,
+    possibly_sent: 0,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
+
+  render(<ExecutionPage />);
+  await waitFor(() => expect(ordersSpy).toHaveBeenCalledTimes(1));
+
+  const filterGroup = screen.getByRole("group", { name: "交易类型筛选" });
+  fireEvent.click(within(filterGroup).getByRole("button", { name: "模拟" }));
+
+  await waitFor(() =>
+    expect(ordersSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ environment: "simulated" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(summarySpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({ environment: "simulated" }),
+    expect.any(AbortSignal),
+  );
 });
 

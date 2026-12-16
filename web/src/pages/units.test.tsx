@@ -711,3 +711,80 @@ it("展示大额现金同步差额醒目提示，并在亏空受阻时允许将�
 
   await waitFor(() => expect(returnedRequests).toEqual([{ path: "/api/workbench/units/u-blocked-01/return-cash", body: { amount: "0.02" } }]));
 });
+
+it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持跳转历史周期委托、成交与原单详情", async () => {
+  const seenEnvParams: (string | null)[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = new URL(input, "http://localhost");
+    if (url.pathname.endsWith("/units")) {
+      const env = url.searchParams.get("environment");
+      seenEnvParams.push(env);
+      const all = [UNIT_A, VIRTUAL];
+      const items = env ? all.filter((u) => u.environment === env) : all;
+      return Response.json({ items, total: items.length, refreshed_at: NOW });
+    }
+    if (url.pathname.endsWith("/cycles")) {
+      return Response.json({
+        items: [
+          {
+            cycle_id: "second",
+            started_at: NOW,
+            ended_at: null,
+            initial_cash: "1000000",
+            cash: "1000000",
+            net_adjustment: "0",
+            realized_pnl: "0",
+            adjustments: [],
+            trades: [],
+          },
+          {
+            cycle_id: "first",
+            started_at: NOW,
+            ended_at: NOW,
+            initial_cash: "50000",
+            cash: "51000",
+            net_adjustment: "0",
+            realized_pnl: "1000",
+            adjustments: [],
+            trades: [
+              {
+                order_id: "ord-hist-01",
+                fill_id: "fill-hist-01",
+                trading_date: "2026-11-20",
+                security: { market: "SZ", code: "000001" },
+                side: "buy",
+                shares: 500,
+                amount: "5000.00",
+                fee: "5.05",
+              },
+            ],
+          },
+        ],
+        total: 2,
+        refreshed_at: NOW,
+      });
+    }
+    if (url.pathname.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+    return Response.json({ items: [], total: 0, refreshed_at: NOW });
+  }));
+
+  const firstView = render(<UnitsPage embedded />);
+  expect(await screen.findByRole("heading", { name: "动量主仓" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "模拟" }));
+
+  await waitFor(() => expect(seenEnvParams).toContain("simulated"));
+  expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
+
+  // 历史周期支持直接按 cycle_id 跳转委托页、成交页及原单详情。
+  const orderCycleLinks = await screen.findAllByRole("link", { name: "查看本周期委托" });
+  expect(orderCycleLinks.some((el) => el.getAttribute("href") === "#/execution?unit_id=sim&cycle_id=first")).toBe(true);
+  const fillCycleLinks = screen.getAllByRole("link", { name: "查看本周期成交" });
+  expect(fillCycleLinks.some((el) => el.getAttribute("href") === "#/fills?unit_id=sim&cycle_id=first")).toBe(true);
+  expect(screen.getByRole("link", { name: "原单详情" })).toHaveAttribute("href", "#/execution/orders/ord-hist-01");
+
+  // 重新挂载后仍保留「模拟」筛选条件（跨页/重开持久化）。
+  firstView.unmount();
+  render(<UnitsPage embedded />);
+  expect(await screen.findByRole("button", { name: "模拟" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText("动量主仓")).not.toBeInTheDocument();
+});

@@ -170,9 +170,31 @@ class TerminalRuntimeView(Form):
     restart_required: bool = Field(description="已保存的终端插件选择或配置与本次启动配置是否不同")
 
 
+class PendingCounts(Form):
+    """
+    待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。
+    """
+
+    pending_plans: int = Field(description="当前筛选范围内全部待确认固定计划总数")
+    authorized_plans: int = Field(description="当前筛选范围内全部等待账户证据的已授权计划总数")
+    invalid_plans: int = Field(description="当前筛选范围内全部失效固定计划总数")
+    unknown_orders: int = Field(description="当前筛选范围内全部发送结果未知的在途原单总数")
+    evidence_orders: int = Field(description="当前筛选范围内全部需补录证据的原单总数")
+    failed_runs: int = Field(description="当前筛选范围内北京时间当日失败轮次总数")
+    timed_out_runs: int = Field(description="当前筛选范围内北京时间当日超时轮次总数")
+    units: int = Field(description="当前筛选范围内交易单元总数")
+    active_units: int = Field(description="当前筛选范围内未归档活跃单元总数")
+    active_unit_cash: Decimal = Field(
+        description="活跃单元现金合计（元）；筛选模拟时统计模拟单元，筛选实盘或全部时仅统计实盘单元，不混算虚拟资金"
+    )
+    active_cash_units: int = Field(description="计入活跃单元现金合计的未归档单元数")
+    active_workflows: int = Field(description="未归档工作流总数")
+    running_workflows: int = Field(description="运行中（未归档且未暂停）工作流总数")
+
+
 class PendingOverview(Form):
     """
-    待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。
+    待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次、关联目录与完整范围统计，消除跨接口撕裂。
     """
 
     pending_plans: tuple[Plan, ...] = Field(description="待确认固定计划，按截止时间升序，最多 200 条")
@@ -185,4 +207,8 @@ class PendingOverview(Form):
     recent_runs: tuple[Run, ...] = Field(description="最近接纳的轮次，最多 6 条")
     units: tuple[Unit, ...] = Field(description="单元目录，供首屏展示名称与活跃单元资金，最多 200 条")
     workflows: tuple[Workflow, ...] = Field(description="工作流目录，供首屏展示名称，最多 200 条")
+    counts: PendingCounts = Field(description="当前筛选条件下的完整范围计数，不受快照切片上限截断")
+    environment: TradingEnvironment | None = Field(
+        default=None, description="本份快照使用的交易环境筛选；为空表示全部环境"
+    )
     refreshed_at: datetime = Field(description="本份快照的读取时刻")
