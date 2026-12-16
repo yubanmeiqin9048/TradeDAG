@@ -17536,6 +17536,14 @@
             "title": "Invalid Plans",
             "description": "最近失效固定计划，按原截止时间倒序，最多 6 条"
           },
+          "plan_security_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Plan Security Names",
+            "description": "按计划编号索引的证券名称；未知时省略"
+          },
           "unknown_orders": {
             "items": {
               "$ref": "#/components/schemas/Order"

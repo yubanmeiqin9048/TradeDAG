@@ -83,6 +83,9 @@ def pending_overview(
             all_unknown = execution.unknown_orders_in_tx(tx, environment=environment)
             all_evidence = execution.evidence_orders_in_tx(tx, environment=environment)
 
+        visible_plans = all_pending[:QUEUE_LIMIT] + all_authorized[:QUEUE_LIMIT] + all_invalid[:INVALID_LIMIT]
+        batch_runs = execution.batch_run_ids_in_tx(tx, visible_plans)
+        plan_names = workflows.plan_names_in_tx(tx, visible_plans, batch_runs)
         all_units = ledger.units(tx, ())
         unit_env = {u.unit_id: u.environment for u in all_units}
         scoped_units = all_units if environment is None else tuple(u for u in all_units if u.environment == environment)
@@ -117,6 +120,7 @@ def pending_overview(
         active_workflows, running_workflows = workflows.workflow_activity_counts_in_tx(tx)
 
     return PendingOverview(
+        plan_security_names=plan_names,
         pending_plans=all_pending[:QUEUE_LIMIT],
         authorized_plans=all_authorized[:QUEUE_LIMIT],
         invalid_plans=all_invalid[:INVALID_LIMIT],

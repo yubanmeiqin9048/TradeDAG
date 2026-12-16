@@ -4682,6 +4682,13 @@ export interface components {
              */
             invalid_plans: components["schemas"]["Plan"][];
             /**
+             * Plan Security Names
+             * @description 按计划编号索引的证券名称；未知时省略
+             */
+            plan_security_names?: {
+                [key: string]: string;
+            };
+            /**
              * Unknown Orders
              * @description 发送结果未知的在途原单，最多 200 条
              */

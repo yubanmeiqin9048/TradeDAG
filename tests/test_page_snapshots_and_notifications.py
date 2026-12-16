@@ -128,6 +128,9 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
             assert len(terminal_account_reads) == reads_before_queries
             assert [p["plan_id"] for p in overview["invalid_plans"]] == list(reversed(cancelled_ids))[:INVALID_LIMIT]
             pending_plans = overview["pending_plans"]
+            assert overview["plan_security_names"] == {
+                plan["plan_id"]: "样本" for plan in pending_plans + overview["invalid_plans"]
+            }
             assert len(pending_plans) == 2
             assert pending_plans[0]["deadline"] < pending_plans[1]["deadline"]
             assert [u["unit_id"] for u in overview["units"]] == [unit]

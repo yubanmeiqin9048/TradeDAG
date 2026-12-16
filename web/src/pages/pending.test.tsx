@@ -140,6 +140,7 @@ function mockQueue(
     const failedRuns = allRuns.filter((run) => run.status === "failed");
     const timedOutRuns = allRuns.filter((run) => run.status === "timed_out");
     return {
+      plan_security_names: { [EXPIRED.plan_id]: "浦发银行" },
       pending_plans: pendingPlans,
       authorized_plans: authorizedPlans,
       invalid_plans: invalidPlans,
@@ -270,7 +271,9 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
   expect(toolbar.parentElement?.className).toContain("flex-wrap");
   expect(toolbar.parentElement?.className).not.toContain("overflow-x-auto");
   expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("row", { name: /固定计划已过期/ }));
+  fireEvent.change(screen.getByLabelText("搜索待处理事项"), { target: { value: "浦发" } });
+  fireEvent.click(await screen.findByRole("row", { name: /浦发银行.*SH600000.*固定计划已过期/ }));
+  expect(await detail.findByRole("heading", { name: /浦发银行.*SH600000/ })).toBeInTheDocument();
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ })).not.toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();

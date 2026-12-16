@@ -30,6 +30,7 @@
   - `GET /plans`、`GET /orders`、`GET /orders/summary` 与 `GET /fills` 均支持按 `cycle_id` 筛选历史或当前模拟周期记录；`GET /orders` 另支持 `open_only=true` 筛选未终结原单。
   - `GET /fills` 按成交入账倒序分页返回工作台已入账成交 `Page[FillRecord]`（含 `environment`、`position`、`side`、`price`、`shares`、`amount`、`fee`、`filled_at` 及 `order_id` / `plan_id` / `batch_id` / `workflow_id` / `run_id` / `main_node_id` / `cycle_id` 全链路溯源；缺失成交时刻时 `filled_at` 为空不造假），严格排除实盘外部人工成交（`GET /account/external-trades` 独立展示）。
   - `GET /pending` 返回 `PendingOverview.counts`（`PendingCounts`），提供当前筛选范围下的完整计划、原单、当日异常轮次、单元与活跃工作流计数；其中 `active_unit_cash` 在筛选 `simulated` 时仅统计未归档虚拟单元，筛选 `live` 或全部时仅统计未归档实盘单元，不混算实盘与虚拟资金。
+  - `GET /pending` 的 `plan_security_names` 按本页计划编号提供证券名称，优先使用该轮买卖节点的成员快照，缺失时查询本地行情缓存，仍未知则省略。名称只用于展示与搜索。
   - 实盘专属边界：终端账户核对（`POST /account/refresh`）、外部人工成交（`GET /account/external-trades`）与原单补录证据（`POST /orders/{order_id}/evidence`）仅适用于实盘，对模拟委托提交实盘证据一律以 `blocked` 拒绝；无终端插件时仍可查询模拟记录并撤销允许撤单的模拟余单，且零终端调用。
 - 最终发送许可复查通过后，并发暂停、撤销授权或重连不保证阻止本次发送。这些操作成功不表示原单未发送或已撤销；原单及预占继续按既定流程核对，处理时沿用原单身份。发送许可与事务边界见[通用插件开发指南](plugin-development.md#发送许可时序与事务边界)与 [ADR-0012](adr/0012-generic-plugin-framework.md)。
 - 保存修订（包括调整节点目标单元）保留已有入口的暂停状态与实盘、模拟两类提交许可。新建或复制入口默认暂停且两类提交许可均为关闭。删除入口会中断其活动轮次并使未发送计划失效。暂停入口作用于该入口的全部环境；暂停、计划过期或撤销提交许可均不终结已提交的原单。手动启动时提交预期修订，遇忙可按响应中的当前轮次查看进度。同一键重发已接纳的手动触发返回该轮次的当前状态（`run_id` 不变）；被拒绝的触发不记录，换键或同键重发都会重新判断。历史结果按轮次保存的入口和原修订解释。

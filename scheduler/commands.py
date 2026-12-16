@@ -10,7 +10,7 @@ from typing import Literal
 
 from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected, Subject
 from contracts.data import MarketData, Sources
-from contracts.execution import Execution
+from contracts.execution import Execution, Plan
 from contracts.formulas import Dependencies, Formulas
 from contracts.ledger import Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
@@ -478,6 +478,23 @@ class WorkflowCommands:
         :return: 轮次元组。
         """
         return self.store.list_runs_slice(tx, status=status, offset=offset, limit=limit)
+
+    def plan_names_in_tx(self, tx: ReadTx, plans: Sequence[Plan], runs: Mapping[str, str]) -> dict[str, str]:
+        """
+        按批次所属轮次与主节点匹配证券名称，缺失时只查本地行情缓存。
+        """
+        nodes = tuple(
+            dict.fromkeys((runs[plan.batch_id], plan.main_node_id) for plan in plans if plan.batch_id in runs)
+        )
+        snapshots = self.store.trade_member_names(tx, nodes)
+        names: dict[str, str] = {}
+        for plan in plans:
+            security = plan.position.security
+            key = (runs.get(plan.batch_id, ""), plan.main_node_id, security)
+            name = snapshots.get(key) or self.market.cached_name(security)
+            if name and name.strip():
+                names[plan.plan_id] = name.strip()
+        return names
 
     def workflow_activity_counts_in_tx(self, tx: ReadTx) -> tuple[int, int]:
         """

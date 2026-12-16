@@ -221,6 +221,19 @@ class ExecutionStore:
             (batch.batch_id, _BATCH.dump_json(batch).decode()),
         )
 
+    def batch_run_ids(self, tx: ReadTx, batch_ids: tuple[str, ...]) -> dict[str, str]:
+        """
+        批量读取指定交易批次所属轮次，不加载整批意图。未找到的批次不返回。
+        """
+        if not batch_ids:
+            return {}
+        marks = ",".join("?" for _ in batch_ids)
+        return dict(
+            _read_conn(tx).execute(
+                f"SELECT id,json_extract(body,'$.run_id') FROM ex_batch WHERE id IN ({marks})", batch_ids
+            )
+        )
+
     def find_batch(self, tx: ReadTx, batch_id: str) -> Batch | None:
         """
         按批次身份查询交易批次，不存在时返回 None。

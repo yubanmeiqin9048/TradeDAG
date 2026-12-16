@@ -37,6 +37,7 @@ const RESOURCE_CHANGES = { topics: ["plans", "orders", "account"] } as const;
 
 export function PlanDetail({
   plan,
+  securityName,
   mode: planState,
   now,
   unit,
@@ -46,6 +47,7 @@ export function PlanDetail({
   onDone,
 }: {
   plan: Plan;
+  securityName?: string;
   mode: PlanMode;
   now: number;
   unit: Unit | undefined;
@@ -149,8 +151,9 @@ export function PlanDetail({
           )}
         </div>
 
-        <h2 className="mt-3 flex items-center gap-2 text-lg leading-snug font-semibold">
+        <h2 className="mt-3 flex flex-wrap items-center gap-2 text-lg leading-snug font-semibold">
           <SidePill side={plan.side} muted={mode === "invalid"} />
+          {securityName && <span>{securityName}</span>}
           <span className="font-mono text-[19px] tracking-tight text-foreground">{securityCode}</span>
         </h2>
         <p className="mt-1 text-2xs text-faint">

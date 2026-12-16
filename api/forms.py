@@ -200,6 +200,9 @@ class PendingOverview(Form):
     pending_plans: tuple[Plan, ...] = Field(description="待确认固定计划，按截止时间升序，最多 200 条")
     authorized_plans: tuple[Plan, ...] = Field(description="等待账户证据的已授权计划，按截止时间升序，最多 200 条")
     invalid_plans: tuple[Plan, ...] = Field(description="最近失效固定计划，按原截止时间倒序，最多 6 条")
+    plan_security_names: dict[str, str] = Field(
+        default_factory=dict, description="按计划编号索引的证券名称；未知时省略"
+    )
     unknown_orders: tuple[Order, ...] = Field(description="发送结果未知的在途原单，最多 200 条")
     evidence_orders: tuple[Order, ...] = Field(description="需补充证据的原单，最多 200 条")
     failed_runs: tuple[Run, ...] = Field(description="最近失败轮次，最近接纳在前，最多 50 条")
