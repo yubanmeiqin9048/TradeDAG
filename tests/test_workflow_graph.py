@@ -94,7 +94,7 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
     route_type = next(item for item in palette if item.kind == "route")
     assert route_type.name == "条件分流"
     assert [port.port_id for port in route_type.ports] == ["in", "rule-1", "other", "incomputable"]
-    assert node_ports(BuyNode("buy", "unit", RULE)) == (
+    assert node_ports(BuyNode("buy", ("unit",), RULE)) == (
         PortDescriptor("in", "in", "data", "候选输入", ("candidate",), min_edges=1, max_edges=1),
     )
     assert node_ports(SellNode("sell", RULE)) == (
@@ -107,8 +107,8 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
     [
         ((SRC, POS, JOIN), ((0, "out", 2, "in"), (1, "out", 2, "in")), "2", None),
         ((SRC, SellNode("sell", RULE)), ((0, "out", 1, "in"),), "1", "e0"),
-        ((POS, BuyNode("buy", "unit", RULE)), ((0, "out", 1, "in"),), "1", "e0"),
-        ((SRC, BuyNode("buy", "unit", RULE), KEEP), ((0, "out", 1, "in"), (1, "out", 2, "in")), "1", "e1"),
+        ((POS, BuyNode("buy", ("unit",), RULE)), ((0, "out", 1, "in"),), "1", "e0"),
+        ((SRC, BuyNode("buy", ("unit",), RULE), KEEP), ((0, "out", 1, "in"), (1, "out", 2, "in")), "1", "e1"),
         ((KEEP, KEEP), ((0, "out", 1, "in"), (1, "out", 0, "in")), "0", None),
         ((SRC, KEEP), ((0, "out", 1, "in"), (0, "out", 1, "in")), None, "e1"),
         ((SRC, KEEP), ((0, "out", 2, "in"),), None, "e0"),
@@ -224,7 +224,7 @@ def test_graph_rejects_cross_entry_join_with_edge_and_port_location():
 
 
 def test_revision_impact_tracks_port_role_changes_independent_of_edge_order():
-    wf = Workflow("w1", "差集策略", "r1", True, False, False)
+    wf = Workflow("w1", "差集策略", "r1", True, False, False, False)
     nodes = (
         Node("t1", 0, 0, True, TRG),
         Node("a", 0, 0, True, SRC),
@@ -583,7 +583,7 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
         "route", (RouteRule("rule-1", "纯常量", ConditionGroup("all", (const_cond,))),), match_mode="exclusive"
     )
     sell = SellNode("sell", RULE)
-    buy = BuyNode("buy", "unit", RULE)
+    buy = BuyNode("buy", ("unit",), RULE)
     const_sort = SortNode("sort", "single", (SortTerm(const_use, "descending", 1),))
 
     # 1. 直连卖出 / 买入
@@ -916,7 +916,7 @@ def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
         ),
         edges,
     )
-    wf = Workflow("w1", "阶梯策略", "rev-1", True, False, False)
+    wf = Workflow("w1", "阶梯策略", "rev-1", True, False, False, False)
     assert revision_impact(wf, before, hidden_other, analyze(hidden_other)) == ()
     impact = revision_impact(wf, before, reordered, analyze(reordered))
     assert [(i.entry_id, i.change) for i in impact] == [("trg", "updated")]

@@ -551,7 +551,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "ten-missing-ma60")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
@@ -681,7 +681,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "mixed-union-const")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
@@ -958,7 +958,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "nested-incomp-no-leak")
     _finished(svc, run.run_id)
 
@@ -1027,7 +1027,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
             _n("i_definitive_exclude", SetNode("set", "intersection")),
             _n("diff_all_unknown", SetNode("set", "difference")),
             _n("u_after_diff", SetNode("set", "union")),
-            _n("buy_union", BuyNode("buy", "u1", buy_rule)),
+            _n("buy_union", BuyNode("buy", ("u1",), buy_rule)),
         ),
         (
             Edge("e0", "s1", "out", "r1", "in", "data"),
@@ -1046,7 +1046,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "all-unknown-set-take")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
@@ -1115,7 +1115,7 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "diff-sub-unknown")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
@@ -1240,7 +1240,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             _n("d_same", SetNode("set", "difference")),
             # 零命中嵌套出口 + 空来源出口 + 非空出口汇合
             _n("u_with_empties", SetNode("set", "union")),
-            _n("buy", BuyNode("buy", "u1", buy_rule)),
+            _n("buy", BuyNode("buy", ("u1",), buy_rule)),
         ),
         (
             Edge("e0", "src_main", "out", "r1", "in", "data"),
@@ -1261,7 +1261,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "same-route-multi-set")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
@@ -1368,7 +1368,7 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "multipath-pos-distinct-units")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
@@ -1501,7 +1501,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "take-slots-and-inter-restrict")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}

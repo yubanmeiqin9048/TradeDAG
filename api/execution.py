@@ -21,6 +21,7 @@ from contracts.execution import (
     PlanningSkip,
     PlanResources,
 )
+from contracts.ledger import TradingEnvironment
 from execution_rules.service import WorkbenchExecution
 
 type Offset = Annotated[int, Query(ge=0)]
@@ -93,15 +94,18 @@ def list_plans(
     unit_id: str | None = None,
     status: str | None = None,
     expired: bool = False,
+    environment: TradingEnvironment | None = None,
 ) -> Page[Plan]:
     execution.expire_due_plans(execution.clock.now())
-    plan_status: Literal["pending", "authorized", "invalid", "submitted"] | None = None
+    plan_status: Literal["preview", "pending", "authorized", "invalid", "submitted"] | None = None
     if not expired and status is not None:
-        if status not in ("pending", "authorized", "invalid", "submitted"):
+        if status not in ("preview", "pending", "authorized", "invalid", "submitted"):
             return _page(execution, (), offset, limit)
         plan_status = status
     with execution.uow.read() as tx:
-        plans = execution.plans_in_tx(tx, batch_id=batch_id, unit_id=unit_id, status=plan_status, expired=expired)
+        plans = execution.plans_in_tx(
+            tx, batch_id=batch_id, unit_id=unit_id, status=plan_status, expired=expired, environment=environment
+        )
         return _page(execution, plans, offset, limit)
 
 
@@ -139,11 +143,14 @@ def list_orders(
     plan_id: str | None = None,
     unit_id: str | None = None,
     reconciliation: str | None = None,
+    environment: TradingEnvironment | None = None,
 ) -> Page[Order]:
     if reconciliation is not None and reconciliation not in ("tracking", "needs_evidence", "reconciled"):
         return _page(execution, (), offset, limit)
     with execution.uow.read() as tx:
-        orders = execution.orders_in_tx(tx, plan_id=plan_id, unit_id=unit_id, reconciliation=reconciliation)
+        orders = execution.orders_in_tx(
+            tx, plan_id=plan_id, unit_id=unit_id, reconciliation=reconciliation, environment=environment
+        )
         return _page(execution, orders, offset, limit)
 
 

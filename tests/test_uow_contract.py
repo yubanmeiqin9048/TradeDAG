@@ -332,7 +332,16 @@ def test_savepoint_partial_rollback_reverts_data_revision_and_notifications(kind
             assert resource_revision(tx) == 0
             with tx.savepoint("keep_workflow"):
                 workflows.insert_workflow(
-                    tx, Workflow("w1", "保留工作流", "r1", paused=False, authorized=False, archived=False)
+                    tx,
+                    Workflow(
+                        "w1",
+                        "保留工作流",
+                        "r1",
+                        paused=False,
+                        live_authorized=False,
+                        simulated_authorized=False,
+                        archived=False,
+                    ),
                 )
 
         assert published == [("plans", "workflows")]
@@ -368,7 +377,9 @@ def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit
     plan = _sample_plan("p1")
     order = _sample_order("o1", "p1")
     batch = Batch("b1", "w1", "r1", ())
-    wf = Workflow("w1", "工作流", "rev1", paused=False, authorized=False, archived=False)
+    wf = Workflow(
+        "w1", "工作流", "rev1", paused=False, live_authorized=False, simulated_authorized=False, archived=False
+    )
     formula = _sample_formula("f1")
     try:
         with uow.write() as tx:

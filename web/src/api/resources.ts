@@ -13,6 +13,7 @@ export type Order = S["Order"];
 export type OrderSummary = S["OrderSummary"];
 export type Run = S["Run"];
 export type Unit = S["Unit"];
+export type TradingEnvironment = S["TradingEnvironment"];
 export type Workflow = S["Workflow"];
 export type Batch = S["Batch"];
 export type PlanningSkip = S["PlanningSkip"];
@@ -163,8 +164,8 @@ export const api = {
     write<Workflow>("POST", `/workflows/${seg(id)}/copy`, { name }),
   workflowAction: (id: string, action: "archive" | "restore" | "pause" | "resume") =>
     write<Workflow>("POST", `/workflows/${seg(id)}/${action}`),
-  authorizeWorkflow: (id: string, authorized: boolean) =>
-    write<Workflow>("PUT", `/workflows/${seg(id)}/authorization`, { authorized }),
+  authorizeWorkflow: (id: string, environment: TradingEnvironment, authorized: boolean) =>
+    write<Workflow>("PUT", `/workflows/${seg(id)}/authorization`, { environment, authorized }),
   revision: (wid: string, rid: string, signal?: AbortSignal) =>
     get<Revision>(`/workflows/${seg(wid)}/revisions/${seg(rid)}`, undefined, signal),
   validateGraph: (id: string, graph: GraphInput) =>
@@ -179,8 +180,8 @@ export const api = {
     get<Page<ScheduleSkip>>(`/workflows/${seg(id)}/entries/${seg(entry)}/skips`, q, signal),
   entryAction: (id: string, entry: string, action: "pause" | "resume") =>
     write<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`),
-  authorizeEntry: (id: string, entry: string, authorized: boolean) =>
-    write<Entry>("PUT", `/workflows/${seg(id)}/entries/${seg(entry)}/authorization`, { authorized }),
+  authorizeEntry: (id: string, entry: string, environment: TradingEnvironment, authorized: boolean) =>
+    write<Entry>("PUT", `/workflows/${seg(id)}/entries/${seg(entry)}/authorization`, { environment, authorized }),
   triggerRun: (key: string, id: string, entry: string, revisionId: string) =>
     command<Run>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/runs`, key, { revision_id: revisionId }),
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),

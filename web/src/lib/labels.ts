@@ -1,12 +1,27 @@
 /**
  * 枚举到界面文案与状态色的映射。状态色：live 进行中、warn 需关注、fail 失败、ok 完成、mute 中性。
  */
-import type { NodeResult, Order, Plan, Pricing, ResultStatus, RouteStopReason, Run, ServiceStatus } from "@/api/resources";
+import type {
+  NodeResult,
+  Order,
+  Plan,
+  Pricing,
+  ResultStatus,
+  RouteStopReason,
+  Run,
+  ServiceStatus,
+  TradingEnvironment,
+} from "@/api/resources";
 import type { NodeKind, TradeRule } from "@/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
 
 export const SIDE: Record<Plan["side"], string> = { buy: "买入", sell: "卖出" };
+export const ENVIRONMENT_LABEL: Record<TradingEnvironment, string> = { live: "实盘", simulated: "模拟" };
+export const ENVIRONMENT_TRADE_LABEL: Record<TradingEnvironment, string> = {
+  live: "实盘交易",
+  simulated: "模拟交易",
+};
 
 export const SERVICE: Record<ServiceStatus["service"], string> = {
   sources: "选股来源",

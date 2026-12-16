@@ -21,11 +21,12 @@ from contracts.ledger import (
     Position,
     ProjectedAccountHolding,
     Reservation,
+    TradingEnvironment,
     Unit,
     UnitConfig,
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from contracts.workflows import Pricing, TradeRule
+from contracts.workflows import Pricing, SubmissionPermissions, TradeRule
 from execution_rules import WorkbenchExecution
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
@@ -197,7 +198,18 @@ class Books(Ledger):
 class Gate:
     authorized = True
 
-    def require_submission(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> None:
+    def require_planning(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> SubmissionPermissions:
+        return SubmissionPermissions(live=self.authorized, simulated=self.authorized)
+
+    def require_submission(
+        self,
+        tx: ReadTx,
+        workflow_id: str,
+        run_id: str,
+        now: datetime,
+        *,
+        environment: TradingEnvironment = "live",
+    ) -> None:
         if not self.authorized:
             raise Rejected(Problem("unauthorized", "本轮未获授权"))
 

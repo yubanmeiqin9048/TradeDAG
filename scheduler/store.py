@@ -9,7 +9,9 @@ from uuid import uuid4
 
 from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import Reference
+from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx
+from contracts.workflows import SubmissionPermissions
 from scheduler.graph import analyze, dump, entry_scopes, unit_ids, uses
 from storage.workflows import WorkflowStore
 
@@ -82,21 +84,23 @@ class WorkflowReferences:
 
 class SubmissionGate:
     """
-    在交易执行发送前同一短事务内重验工作流控制状态、入口授权与本轮许可；保存新修订不撤销旧轮。
+    在交易执行规划与发送前同一短事务内重验工作流控制状态、入口按环境授权与本轮许可；保存新修订不撤销旧轮。
     """
 
     def __init__(self, store: WorkflowStore | None = None) -> None:
         self._store = store if store is not None else WorkflowStore()
 
-    def require_submission(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> None:
+    def require_planning(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> SubmissionPermissions:
         """
-        校验指定轮次在当前时刻是否仍具备提交资格；关闭授权后再开启不恢复任何旧轮。
+        校验指定轮次在当前时刻是否仍可生成交易批次及计划，并返回实盘与模拟两项独立提交许可。
+        未获授权时仍允许预览规划，仅当工作流或入口已暂停、归档、删除或轮次过期时拒绝。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param workflow_id: 工作流标识。
         :param run_id: 轮次标识。
         :param now: 当前判定时刻。
-        :raises Rejected: 资源缺失、工作流或入口暂停/归档、未授权或轮次依据已失效时抛出。
+        :return: 本轮在实盘与模拟两个交易环境上的提交许可状态。
+        :raises Rejected: 资源缺失、工作流或入口暂停/归档、入口删除或轮次依据已失效时抛出。
         """
         w = self._store.get_workflow(tx, workflow_id)
         if w is None:
@@ -107,9 +111,45 @@ class SubmissionGate:
         if w.archived or w.paused:
             raise Rejected(Problem("paused", "工作流已暂停或归档"))
         gate = self._store.get_submission_gate_state(tx, workflow_id, run_id)
-        if gate is None or not gate.entry_authorized or not gate.run_permitted:
-            raise Rejected(Problem("unauthorized", "本轮未获提交授权", workflow_id, entry_id=r.entry_id))
+        if gate is None:
+            raise Rejected(Problem("paused", "入口已删除", workflow_id, entry_id=r.entry_id))
         if gate.entry_paused:
             raise Rejected(Problem("paused", "入口已暂停", workflow_id, entry_id=r.entry_id))
         if now >= r.deadline or r.status not in ("running", "succeeded", "partial"):
             raise Rejected(Problem("expired", "轮次依据已失效"))
+        return SubmissionPermissions(
+            live=gate.entry_live_authorized and gate.run_live_permitted,
+            simulated=gate.entry_simulated_authorized and gate.run_simulated_permitted,
+        )
+
+    def require_submission(
+        self,
+        tx: ReadTx,
+        workflow_id: str,
+        run_id: str,
+        now: datetime,
+        *,
+        environment: TradingEnvironment = "live",
+    ) -> None:
+        """
+        校验指定轮次在当前时刻及目标交易环境下是否仍具备提交资格；关闭授权后再开启不恢复任何旧轮。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param run_id: 轮次标识。
+        :param now: 当前判定时刻。
+        :param environment: 目标交易环境（live 或 simulated）。
+        :raises Rejected: 资源缺失、工作流或入口暂停/归档、该环境未授权或轮次依据已失效时抛出。
+        """
+        perms = self.require_planning(tx, workflow_id, run_id, now)
+        if not perms.allows(environment):
+            r = self._store.get_run(tx, run_id)
+            env_name = "实盘" if environment == "live" else "模拟"
+            raise Rejected(
+                Problem(
+                    "unauthorized",
+                    f"本轮未获{env_name}提交授权",
+                    workflow_id,
+                    entry_id=r.entry_id if r is not None else None,
+                )
+            )

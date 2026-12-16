@@ -39,7 +39,7 @@ import { usePoll } from "@/hooks/use-poll";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { sumDecimal } from "@/lib/decimal";
 import { beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
-import { RUN_STATUS, SEND_STATE, SERVICE, SIDE, type Tone } from "@/lib/labels";
+import { ENVIRONMENT_LABEL, RUN_STATUS, SEND_STATE, SERVICE, SIDE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import { OtherDetail, PlanDetail, PlanDetailSkeleton } from "./pending/detail-panel";
@@ -47,6 +47,7 @@ import {
   beijingDay,
   countdown,
   deadlineText,
+  EnvironmentPill,
   isServiceBlocked,
   PLAN_ORDER,
   planBadge,
@@ -157,7 +158,7 @@ export function PendingPage({ planId }: { planId?: string }) {
     if (!keyword) return true;
     if ("plan" in item) {
       const p = item.plan;
-      const hay = `${p.plan_id} ${shortId(p.plan_id, "P-")} ${p.position.security.market}${p.position.security.code} ${unitName(p.position.unit_id)} ${SIDE[p.side]} ${p.reason ?? ""}`.toLowerCase();
+      const hay = `${p.plan_id} ${shortId(p.plan_id, "P-")} ${ENVIRONMENT_LABEL[p.environment]} ${p.position.security.market}${p.position.security.code} ${unitName(p.position.unit_id)} ${SIDE[p.side]} ${p.reason ?? ""}`.toLowerCase();
       return hay.includes(keyword);
     }
     if (item.kind === "run") {
@@ -760,7 +761,12 @@ function QueueRow({
             {label}
           </Badge>
         </td>
-        <td className="truncate text-body">{unitName(p.position.unit_id)}</td>
+        <td className="truncate text-body">
+          <span className="inline-flex max-w-full items-center gap-1.5">
+            <EnvironmentPill environment={p.environment} muted={isInvalid} />
+            <span className="truncate">{unitName(p.position.unit_id)}</span>
+          </span>
+        </td>
         <td className="truncate">
           <span className="inline-flex items-center gap-1.5">
             <SidePill side={p.side} muted={isInvalid} />

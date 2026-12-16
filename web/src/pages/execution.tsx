@@ -22,7 +22,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { shares, shortId, yuan } from "@/lib/format";
-import { SEND_STATE } from "@/lib/labels";
+import { ENVIRONMENT_LABEL, SEND_STATE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import {
@@ -268,6 +268,9 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                         )}
                       >
                         <div className="flex items-center gap-1.5">
+                          <Badge tone={o.environment === "live" ? "live" : "mute"}>
+                            {ENVIRONMENT_LABEL[o.environment]}
+                          </Badge>
                           <span className="font-mono text-xs font-semibold text-foreground">
                             {shortId(o.order_id, "O-")}
                           </span>

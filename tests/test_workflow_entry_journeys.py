@@ -121,9 +121,9 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
         assert s.call("GET", path + "/entries?offset=2&limit=1")["items"] == []
         controls = s.call("GET", path + "/entries")["items"]
         assert {e["entry_id"] for e in controls} == {"slow", "fast"}
-        assert all(e["paused"] and not e["authorized"] for e in controls)
+        assert all(e["paused"] and not e["live_authorized"] and not e["simulated_authorized"] for e in controls)
         s.call("POST", path + "/resume")
-        s.call("PUT", path + "/authorization", {"authorized": True})
+        s.call("PUT", path + "/authorization", {"environment": "live", "authorized": True})
 
         def trigger(entry, key, revision):
             return s.http.post(
@@ -172,7 +172,13 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
         copied = s.call("POST", path + "/copy", {"name": "副本"})
         copies = s.call("GET", f"workflows/{copied['workflow_id']}/entries")["items"]
         assert {e["name"] for e in copies} == {"等待", "检查"}
-        assert all(e["entry_id"] not in {"fast", "slow"} and e["paused"] and not e["authorized"] for e in copies)
+        assert all(
+            e["entry_id"] not in {"fast", "slow"}
+            and e["paused"]
+            and not e["live_authorized"]
+            and not e["simulated_authorized"]
+            for e in copies
+        )
 
 
 def test_closed_trading_date_is_recorded_in_manual_source_result(tmp_path: Path):
@@ -222,10 +228,13 @@ def test_graph_save_identifies_changed_shared_paths_and_entry_lifecycle(tmp_path
             ("four", "created"),
         }
         assert s.call("GET", f"runs/{active}")["status"] == "interrupted"
-        assert {(e["entry_id"], e["paused"], e["authorized"]) for e in s.call("GET", path + "/entries")["items"]} == {
-            ("one", False, True),
-            ("three", False, True),
-            ("four", True, False),
+        assert {
+            (e["entry_id"], e["paused"], e["live_authorized"], e["simulated_authorized"])
+            for e in s.call("GET", path + "/entries")["items"]
+        } == {
+            ("one", False, True, True),
+            ("three", False, True, True),
+            ("four", True, False, False),
         }
 
 
@@ -826,7 +835,7 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         s.call("POST", path + "/resume")
         for eid in ("entry-buy", "entry-sell"):
             s.call("POST", path + f"/entries/{eid}/resume")
-            s.call("PUT", path + f"/entries/{eid}/authorization", {"authorized": True})
+            s.call("PUT", path + f"/entries/{eid}/authorization", {"environment": "live", "authorized": True})
 
     # 重开工作台数据库后核对修订中的显式端口身份完整保留，并触发两条入口核对实际差集与买卖结果。
     with scene.open() as s:
@@ -834,7 +843,7 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         assert reopened == saved_graph
         assert reopened["edges"] == graph["edges"]
         for eid in ("entry-buy", "entry-sell"):
-            s.call("PUT", path + f"/entries/{eid}/authorization", {"authorized": True})
+            s.call("PUT", path + f"/entries/{eid}/authorization", {"environment": "live", "authorized": True})
 
         buy_run = s.call("POST", f"{path}/entries/entry-buy/runs", {"revision_id": rev_id})
         s.wait_run(buy_run["run_id"])
@@ -1187,7 +1196,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
         rev_id = saved["revision_id"]
         s.call("POST", path + "/resume")
         s.call("POST", path + "/entries/entry/resume")
-        s.call("PUT", path + "/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", path + "/entries/entry/authorization", {"environment": "live", "authorized": True})
 
         run = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev_id})
         s.wait_run(run["run_id"], expected_status="partial")
@@ -1456,13 +1465,13 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
         saved_graph = saved["graph"]
         s.call("POST", path + "/resume")
         s.call("POST", path + "/entries/entry/resume")
-        s.call("PUT", path + "/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", path + "/entries/entry/authorization", {"environment": "live", "authorized": True})
 
     # 重开数据库核对多端口连线完整持久化，并执行整轮核对结果与交易批次裁决。
     with scene.open() as s:
         reopened = s.call("GET", f"{path}/revisions/{rev_id}")["graph"]
         assert reopened == saved_graph
-        s.call("PUT", path + "/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", path + "/entries/entry/authorization", {"environment": "live", "authorized": True})
 
         run = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev_id})
         s.wait_run(run["run_id"], expected_status="partial")
@@ -1823,12 +1832,12 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         saved1_graph = saved1["graph"]
         s.call("POST", f"{path}/resume")
         s.call("POST", f"{path}/entries/entry/resume")
-        s.call("PUT", f"{path}/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
 
     # 重开工作台验证配置完整持久化，并执行第 1 轮（未重排并集）、第 2 轮（显式重排）与第 3 轮（排序全员不可计算阻断）
     with scene.open() as s:
         assert s.call("GET", f"{path}/revisions/{rev1}")["graph"] == saved1_graph
-        s.call("PUT", f"{path}/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
         run1 = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev1})
         s.wait_run(run1["run_id"], expected_status="succeeded")
         res1 = {r["node_id"]: r for r in s.call("GET", f"runs/{run1['run_id']}/results")["items"]}
@@ -1858,7 +1867,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
             f"{path}/revisions",
             {"expected_revision_id": rev1, "graph": build_graph(resort_before_buy=True)},
         )["revision_id"]
-        s.call("PUT", f"{path}/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
         run2 = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev2})
         s.wait_run(run2["run_id"], expected_status="succeeded")
         res2 = {r["node_id"]: r for r in s.call("GET", f"runs/{run2['run_id']}/results")["items"]}
@@ -1877,7 +1886,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
             f"{path}/revisions",
             {"expected_revision_id": rev2, "graph": build_graph(resort_before_buy=True, sort_use=ma5_use)},
         )["revision_id"]
-        s.call("PUT", f"{path}/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
         fail_all_history["enabled"] = True
         run3 = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev3})
         s.wait_run(run3["run_id"], expected_status="partial")

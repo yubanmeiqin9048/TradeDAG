@@ -223,7 +223,12 @@ def open_workbench(
 
         def tick() -> datetime:
             now = clock.now()
-            if collection.lifecycle_due(now) or execution.resource_retry_due(now) or collection.tracking_due(now):
+            if (
+                execution.has_simulated_work()
+                or collection.lifecycle_due(now)
+                or execution.resource_retry_due(now)
+                or collection.tracking_due(now)
+            ):
                 reconciliation_wake.set()
             workflows.tick(now)
             execution.expire_due_plans(now)
@@ -231,6 +236,7 @@ def open_workbench(
             return now
 
         def reconcile() -> datetime | Literal["idle"] | None:
+            orchestrator.retry_simulated_plans()
             lifecycle = collection.run_lifecycle(clock.now())
             tracking = collection.tracking_due(clock.now())
             if not (tracking or execution.has_pending_work()):

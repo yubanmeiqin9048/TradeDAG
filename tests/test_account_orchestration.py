@@ -76,11 +76,11 @@ def _seed_run(uow, now: datetime, workflow_id: str, run_id: str) -> None:
     rev_id = f"rev-{workflow_id}"
     with uow.write() as tx:
         if wf_store.get_workflow(tx, workflow_id) is None:
-            wf_store.insert_workflow(tx, Workflow(workflow_id, "工作流", rev_id, False, True, False))
+            wf_store.insert_workflow(tx, Workflow(workflow_id, "工作流", rev_id, False, True, False, False))
             wf_store.insert_revision(tx, Revision(workflow_id, rev_id, graph))
             wf_store.upsert_entry(tx, workflow_id, "e1", trigger)
             wf_store.set_entry_paused(tx, workflow_id, "e1", False)
-            wf_store.set_entry_authorized(tx, workflow_id, "e1", True)
+            wf_store.set_entry_authorized(tx, workflow_id, "e1", "live", True)
         wf_store.insert_run(
             tx,
             Run(
@@ -98,7 +98,8 @@ def _seed_run(uow, now: datetime, workflow_id: str, run_id: str) -> None:
                 ended_at=None,
                 status="running",
             ),
-            permitted=True,
+            live_permitted=True,
+            simulated_permitted=False,
         )
 
 

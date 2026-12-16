@@ -2089,7 +2089,7 @@ export interface components {
         };
         /**
          * BuyNode
-         * @description 终止候选路径，引用唯一交易单元。
+         * @description 终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
          */
         "BuyNode-Input": {
             /**
@@ -2097,13 +2097,16 @@ export interface components {
              * @constant
              */
             kind: "buy";
-            /** Unit Id */
-            unit_id: string;
+            /**
+             * Unit Ids
+             * @description 待独立规划买入的交易单元标识列表，支持实盘与虚拟混选
+             */
+            unit_ids: string[];
             rule: components["schemas"]["TradeRule-Input"];
         };
         /**
          * BuyNode
-         * @description 终止候选路径，引用唯一交易单元。
+         * @description 终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
          */
         "BuyNode-Output": {
             /**
@@ -2111,8 +2114,11 @@ export interface components {
              * @constant
              */
             kind: "buy";
-            /** Unit Id */
-            unit_id: string;
+            /**
+             * Unit Ids
+             * @description 待独立规划买入的交易单元标识列表，支持实盘与虚拟混选
+             */
+            unit_ids: string[];
             rule: components["schemas"]["TradeRule-Output"];
         };
         /**
@@ -2579,7 +2585,7 @@ export interface components {
         };
         /**
          * Entry
-         * @description 当前修订中一个触发入口的名称及运行控制。
+         * @description 当前修订中一个触发入口的名称及运行控制；实盘与模拟提交授权相互独立。
          */
         Entry: {
             /**
@@ -2598,10 +2604,15 @@ export interface components {
              */
             paused: boolean;
             /**
-             * Authorized
-             * @description 是否允许新轮提交
+             * Live Authorized
+             * @description 是否允许新轮提交实盘委托
              */
-            authorized: boolean;
+            live_authorized: boolean;
+            /**
+             * Simulated Authorized
+             * @description 是否允许新轮提交模拟委托
+             */
+            simulated_authorized: boolean;
         };
         /**
          * EntryImpact
@@ -2656,10 +2667,15 @@ export interface components {
              */
             paused: boolean;
             /**
-             * Authorized
-             * @description 是否允许新轮提交
+             * Live Authorized
+             * @description 是否允许新轮提交实盘委托
              */
-            authorized: boolean;
+            live_authorized: boolean;
+            /**
+             * Simulated Authorized
+             * @description 是否允许新轮提交模拟委托
+             */
+            simulated_authorized: boolean;
             /** @description 入口独立调度规则 */
             schedule: components["schemas"]["EntrySchedule"];
             /**
@@ -3096,6 +3112,11 @@ export interface components {
              * Format: date-time
              */
             deadline: string;
+            /**
+             * @description 意图所属交易环境：实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
         };
         /**
          * IntervalSchedule
@@ -3582,6 +3603,11 @@ export interface components {
              * @enum {string}
              */
             reconciliation: "tracking" | "needs_evidence" | "reconciled";
+            /**
+             * @description 委托所属交易环境：实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
         };
         /**
          * OrderEvidence
@@ -4138,12 +4164,14 @@ export interface components {
         };
         /**
          * Permission
-         * @description 单图显式切换真实提交许可。
+         * @description 按交易环境显式切换实盘或模拟提交授权。
          */
         Permission: {
+            /** @description 目标交易环境：实盘或模拟 */
+            environment: components["schemas"]["TradingEnvironment"];
             /**
              * Authorized
-             * @description 是否允许从新轮次提交
+             * @description 是否允许该环境从新轮次提交
              */
             authorized: boolean;
         };
@@ -4187,7 +4215,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "authorized" | "invalid" | "submitted";
+            status: "preview" | "pending" | "authorized" | "invalid" | "submitted";
             /** Reason */
             reason: string | null;
             /**
@@ -4195,6 +4223,11 @@ export interface components {
              * @description 固定计划所属模拟周期，实盘为空
              */
             cycle_id?: string | null;
+            /**
+             * @description 固定计划所属交易环境：实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
         };
         /**
          * PlanCancellationConflict
@@ -4298,6 +4331,11 @@ export interface components {
              * @description 账户扣除在途预占后该证券可卖股数，证据不足时为空
              */
             account_sellable_shares: number | null;
+            /**
+             * @description 计划所属交易环境：实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
         };
         /**
          * PlanningSkip
@@ -5990,7 +6028,7 @@ export interface components {
         };
         /**
          * Workflow
-         * @description 当前保存身份及控制状态；整图提交许可只是入口状态汇总。
+         * @description 当前保存身份及控制状态；整图实盘与模拟提交授权只是入口状态汇总。
          */
         Workflow: {
             /** Workflow Id */
@@ -6002,10 +6040,15 @@ export interface components {
             /** Paused */
             paused: boolean;
             /**
-             * Authorized
-             * @description 是否至少有一个入口且所有入口均允许提交；仅用于汇总
+             * Live Authorized
+             * @description 是否至少有一个入口且所有入口均允许实盘提交；仅用于汇总
              */
-            authorized: boolean;
+            live_authorized: boolean;
+            /**
+             * Simulated Authorized
+             * @description 是否至少有一个入口且所有入口均允许模拟提交；仅用于汇总
+             */
+            simulated_authorized: boolean;
             /** Archived */
             archived: boolean;
         };
@@ -13562,6 +13605,7 @@ export interface operations {
                 unit_id?: string | null;
                 status?: string | null;
                 expired?: boolean;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
             };
             header?: never;
             path?: never;
@@ -13991,6 +14035,7 @@ export interface operations {
                 plan_id?: string | null;
                 unit_id?: string | null;
                 reconciliation?: string | null;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
             };
             header?: never;
             path?: never;

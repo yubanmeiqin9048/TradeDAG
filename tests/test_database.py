@@ -116,7 +116,7 @@ def test_crash_inside_write_leaves_journal_that_reopen_rolls_back(tmp_path: Path
         assert FormulaStore().get_snapshot(view, "snap-0") is None
 
 
-@pytest.mark.parametrize("version", [13, 14, 99])
+@pytest.mark.parametrize("version", [13, 14, 15, 99])
 def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Path, version: int) -> None:
     WorkbenchDatabase.initialize(tmp_path)
     with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:
@@ -186,7 +186,12 @@ def test_extended_change_topics_cover_account_workflows_formulas_and_status(tmp_
     with db.write() as tx:
         portfolio.create_unit(tx, "u1", UnitConfig("甲", 2, "equal_batch"))
     with db.write() as tx:
-        workflows.insert_workflow(tx, Workflow("w1", "工作流", "r1", paused=False, authorized=False, archived=False))
+        workflows.insert_workflow(
+            tx,
+            Workflow(
+                "w1", "工作流", "r1", paused=False, live_authorized=False, simulated_authorized=False, archived=False
+            ),
+        )
     with db.write() as tx:
         formulas.save_definition(tx, _sample_formula("custom_f1"))
     with db.write() as tx:

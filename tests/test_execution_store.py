@@ -314,6 +314,7 @@ def _seed_authorized_run(
     entry_id: str = "entry-1",
     authorized: bool = True,
     permitted: bool = True,
+    paused: bool = False,
 ) -> None:
     trigger = TriggerNode("trigger", "手动入口", ManualSchedule("manual"))
     graph = Graph(
@@ -324,7 +325,15 @@ def _seed_authorized_run(
         edges=(Edge("e1", entry_id, "start", "src", "start", "start"),),
     )
     rev_id = f"rev-{workflow_id}"
-    wf = Workflow(workflow_id, "工作流", rev_id, paused=False, authorized=authorized, archived=False)
+    wf = Workflow(
+        workflow_id,
+        "工作流",
+        rev_id,
+        paused=paused,
+        live_authorized=authorized,
+        simulated_authorized=False,
+        archived=False,
+    )
     rev = Revision(workflow_id, rev_id, graph)
     run = Run(
         run_id=run_id,
@@ -346,9 +355,9 @@ def _seed_authorized_run(
             wf_store.insert_workflow(tx, wf)
             wf_store.insert_revision(tx, rev)
             wf_store.upsert_entry(tx, workflow_id, entry_id, trigger)
-            wf_store.set_entry_paused(tx, workflow_id, entry_id, False)
-        wf_store.set_entry_authorized(tx, workflow_id, entry_id, authorized)
-        wf_store.insert_run(tx, run, permitted=permitted)
+            wf_store.set_entry_paused(tx, workflow_id, entry_id, paused)
+        wf_store.set_entry_authorized(tx, workflow_id, entry_id, "live", authorized)
+        wf_store.insert_run(tx, run, live_permitted=permitted, simulated_permitted=False)
 
 
 def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_supports_read_tx_queries() -> None:
@@ -377,19 +386,32 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=40000)
 
-        # 未授权轮次接纳失败时整体回滚，不残留批次、计划或决策。
+        # 已暂停工作流接纳失败时整体回滚，不残留批次、计划或决策。
+        _seed_authorized_run(
+            uow, wf_store, workflow_id="wf-paused", run_id="run-paused", authorized=False, permitted=False, paused=True
+        )
+        paused_intent = Intent(
+            "i-paused", "r-p", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+        )
+        with pytest.raises(Rejected) as refused:
+            execution.plan_batch(Batch("batch-paused", "wf-paused", "run-paused", (paused_intent,)))
+        assert refused.value.problem.code == "paused"
+        with uow.read() as tx:
+            assert execution.batches_in_tx(tx) == ()
+            assert execution.plans_in_tx(tx) == ()
+
+        # 未授权但未暂停的轮次生成仅供预览的计划，不进入待确认队列，且确认时被拒绝。
         _seed_authorized_run(
             uow, wf_store, workflow_id="wf-unauth", run_id="run-unauth", authorized=False, permitted=False
         )
         unauth_intent = Intent(
             "i-unauth", "r-u", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
         )
+        (preview_plan,) = execution.plan_batch(Batch("batch-unauth", "wf-unauth", "run-unauth", (unauth_intent,)))
+        assert preview_plan.status == "preview"
         with pytest.raises(Rejected) as refused:
-            execution.plan_batch(Batch("batch-unauth", "wf-unauth", "run-unauth", (unauth_intent,)))
+            execution.confirm_plan(preview_plan.plan_id)
         assert refused.value.problem.code == "unauthorized"
-        with uow.read() as tx:
-            assert execution.batches_in_tx(tx) == ()
-            assert execution.plans_in_tx(tx) == ()
 
         # 已授权轮次一次提交批次、固定计划和同批跳过决策，且不建立预占。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-ok", authorized=True, permitted=True)

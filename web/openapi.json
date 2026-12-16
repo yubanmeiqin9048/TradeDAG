@@ -9803,6 +9803,22 @@
               "default": false,
               "title": "Expired"
             }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
           }
         ],
         "responses": {
@@ -10374,6 +10390,22 @@
                 }
               ],
               "title": "Reconciliation"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           }
         ],
@@ -12194,9 +12226,13 @@
             "const": "buy",
             "title": "Kind"
           },
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id"
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "待独立规划买入的交易单元标识列表，支持实盘与虚拟混选"
           },
           "rule": {
             "$ref": "#/components/schemas/TradeRule-Input"
@@ -12206,11 +12242,11 @@
         "type": "object",
         "required": [
           "kind",
-          "unit_id",
+          "unit_ids",
           "rule"
         ],
         "title": "BuyNode",
-        "description": "终止候选路径，引用唯一交易单元。"
+        "description": "终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。"
       },
       "BuyNode-Output": {
         "properties": {
@@ -12219,9 +12255,13 @@
             "const": "buy",
             "title": "Kind"
           },
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id"
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "待独立规划买入的交易单元标识列表，支持实盘与虚拟混选"
           },
           "rule": {
             "$ref": "#/components/schemas/TradeRule-Output"
@@ -12231,11 +12271,11 @@
         "type": "object",
         "required": [
           "kind",
-          "unit_id",
+          "unit_ids",
           "rule"
         ],
         "title": "BuyNode",
-        "description": "终止候选路径，引用唯一交易单元。"
+        "description": "终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。"
       },
       "CapabilitySummaryView": {
         "properties": {
@@ -13076,10 +13116,15 @@
             "title": "Paused",
             "description": "是否暂停接纳新轮"
           },
-          "authorized": {
+          "live_authorized": {
             "type": "boolean",
-            "title": "Authorized",
-            "description": "是否允许新轮提交"
+            "title": "Live Authorized",
+            "description": "是否允许新轮提交实盘委托"
+          },
+          "simulated_authorized": {
+            "type": "boolean",
+            "title": "Simulated Authorized",
+            "description": "是否允许新轮提交模拟委托"
           }
         },
         "type": "object",
@@ -13087,10 +13132,11 @@
           "entry_id",
           "name",
           "paused",
-          "authorized"
+          "live_authorized",
+          "simulated_authorized"
         ],
         "title": "Entry",
-        "description": "当前修订中一个触发入口的名称及运行控制。"
+        "description": "当前修订中一个触发入口的名称及运行控制；实盘与模拟提交授权相互独立。"
       },
       "EntryImpact": {
         "properties": {
@@ -13153,10 +13199,15 @@
             "title": "Paused",
             "description": "是否暂停接纳新轮"
           },
-          "authorized": {
+          "live_authorized": {
             "type": "boolean",
-            "title": "Authorized",
-            "description": "是否允许新轮提交"
+            "title": "Live Authorized",
+            "description": "是否允许新轮提交实盘委托"
+          },
+          "simulated_authorized": {
+            "type": "boolean",
+            "title": "Simulated Authorized",
+            "description": "是否允许新轮提交模拟委托"
           },
           "schedule": {
             "$ref": "#/components/schemas/EntrySchedule",
@@ -13221,7 +13272,8 @@
           "entry_id",
           "name",
           "paused",
-          "authorized",
+          "live_authorized",
+          "simulated_authorized",
           "schedule",
           "next_scheduled_at",
           "schedule_problem",
@@ -13987,6 +14039,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Deadline"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "意图所属交易环境：实盘或模拟",
+            "default": "live"
           }
         },
         "type": "object",
@@ -15090,6 +15147,11 @@
               "reconciled"
             ],
             "title": "Reconciliation"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "委托所属交易环境：实盘或模拟",
+            "default": "live"
           }
         },
         "additionalProperties": false,
@@ -16173,19 +16235,24 @@
       },
       "Permission": {
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "目标交易环境：实盘或模拟"
+          },
           "authorized": {
             "type": "boolean",
             "title": "Authorized",
-            "description": "是否允许从新轮次提交"
+            "description": "是否允许该环境从新轮次提交"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "environment",
           "authorized"
         ],
         "title": "Permission",
-        "description": "单图显式切换真实提交许可。"
+        "description": "按交易环境显式切换实盘或模拟提交授权。"
       },
       "Plan": {
         "properties": {
@@ -16253,6 +16320,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "preview",
               "pending",
               "authorized",
               "invalid",
@@ -16282,6 +16350,11 @@
             ],
             "title": "Cycle Id",
             "description": "固定计划所属模拟周期，实盘为空"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "固定计划所属交易环境：实盘或模拟",
+            "default": "live"
           }
         },
         "additionalProperties": false,
@@ -16614,6 +16687,11 @@
             ],
             "title": "Account Sellable Shares",
             "description": "账户扣除在途预占后该证券可卖股数，证据不足时为空"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "计划所属交易环境：实盘或模拟",
+            "default": "live"
           }
         },
         "type": "object",
@@ -19791,10 +19869,15 @@
             "type": "boolean",
             "title": "Paused"
           },
-          "authorized": {
+          "live_authorized": {
             "type": "boolean",
-            "title": "Authorized",
-            "description": "是否至少有一个入口且所有入口均允许提交；仅用于汇总"
+            "title": "Live Authorized",
+            "description": "是否至少有一个入口且所有入口均允许实盘提交；仅用于汇总"
+          },
+          "simulated_authorized": {
+            "type": "boolean",
+            "title": "Simulated Authorized",
+            "description": "是否至少有一个入口且所有入口均允许模拟提交；仅用于汇总"
           },
           "archived": {
             "type": "boolean",
@@ -19808,11 +19891,12 @@
           "name",
           "revision_id",
           "paused",
-          "authorized",
+          "live_authorized",
+          "simulated_authorized",
           "archived"
         ],
         "title": "Workflow",
-        "description": "当前保存身份及控制状态；整图提交许可只是入口状态汇总。"
+        "description": "当前保存身份及控制状态；整图实盘与模拟提交授权只是入口状态汇总。"
       }
     }
   }

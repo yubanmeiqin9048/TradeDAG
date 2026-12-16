@@ -181,7 +181,7 @@ function historyPage() {
   };
   vi.spyOn(api, "workflows").mockResolvedValue(page([{
     workflow_id: old.workflow_id, name: "两轮历史", revision_id: current.revision_id,
-    paused: true, authorized: false, archived: false,
+    paused: true, live_authorized: false, simulated_authorized: false, archived: false,
   }]));
   const revision = vi.spyOn(api, "revision").mockImplementation(async (_, id) => id === old.revision_id ? original : current);
   vi.spyOn(api, "workflowRuns").mockResolvedValue(page([recent, old]));
@@ -210,88 +210,98 @@ function historyPage() {
 
 function entryControl(id: string): EntryOverview {
   return {
-    entry_id: id, name: id, paused: false, authorized: false, schedule: {mode: "manual"},
+    entry_id: id, name: id, paused: false, live_authorized: false, simulated_authorized: false, schedule: {mode: "manual"},
     next_scheduled_at: null, schedule_problem: null, current_run_id: null,
     latest_skip: null, skip_count: 0,
   };
 }
 
-it("总览按全部入口分页显示提交许可，部分允许时可批量允许或禁止", async () => {
+it("总览按全部入口分页显示实盘与模拟提交许可，部分允许时可按环境批量允许或禁止", async () => {
   historyPage();
-  const items = [entryControl("首页入口"), { ...entryControl("第二页入口"), authorized: true }];
+  const items = [entryControl("首页入口"), { ...entryControl("第二页入口"), live_authorized: true }];
   vi.mocked(api.entries).mockImplementation(async (_, query) => ({
     items: [items[query?.offset ?? 0]], total: items.length, refreshed_at: NOW,
   }));
   render(<WorkflowsPage />);
-  expect(await screen.findByText("提交：部分允许")).toBeInTheDocument();
+  expect(await screen.findByText("实盘：部分允许")).toBeInTheDocument();
+  expect(screen.getByText("模拟：全禁止")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
-  expect(await screen.findByRole("region", { name: "第二页入口" })).toHaveTextContent("允许提交");
-  expect(screen.getByRole("region", { name: "首页入口" })).toHaveTextContent("禁止提交");
+  expect(within(await screen.findByRole("region", { name: "第二页入口" })).getByRole("switch", { name: "允许实盘提交" })).toBeChecked();
+  expect(within(screen.getByRole("region", { name: "首页入口" })).getByRole("switch", { name: "允许实盘提交" })).not.toBeChecked();
   const batchBtn = screen.getByRole("button", { name: "提交许可" });
   expect(batchBtn).toBeEnabled();
   fireEvent.click(batchBtn);
-  expect(await screen.findByRole("menuitem", { name: "全部允许提交" })).toBeInTheDocument();
-  expect(screen.getByRole("menuitem", { name: "全部禁止提交" })).toBeInTheDocument();
+  expect(await screen.findByRole("menuitem", { name: "全部允许实盘提交" })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "全部禁止实盘提交" })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "全部允许模拟提交" })).toBeInTheDocument();
 });
 
-it("批量允许需确认，两种批量操作都会立即同步入口开关与工作流状态", async () => {
+it("按环境批量允许需确认，两种批量操作都会立即同步入口开关与工作流状态且互不干扰", async () => {
   historyPage();
-  let items = [entryControl("甲"), { ...entryControl("乙"), authorized: true }];
+  let items = [entryControl("甲"), { ...entryControl("乙"), live_authorized: true }];
   const workflow = {
-    workflow_id: "wf-1", name: "两轮历史", revision_id: "rev-2", paused: false, archived: false, authorized: false,
+    workflow_id: "wf-1", name: "两轮历史", revision_id: "rev-2", paused: false, archived: false,
+    live_authorized: false, simulated_authorized: false,
   };
   vi.mocked(api.workflows).mockImplementation(async () => ({ items: [workflow], total: 1, refreshed_at: NOW }));
   vi.mocked(api.entries).mockImplementation(async () => ({ items, total: items.length, refreshed_at: NOW }));
-  const authorize = vi.spyOn(api, "authorizeWorkflow").mockImplementation(async (_, authorized) => {
-    items = items.map((entry) => ({ ...entry, authorized }));
-    workflow.authorized = authorized;
+  const authorize = vi.spyOn(api, "authorizeWorkflow").mockImplementation(async (_, environment, authorized) => {
+    items = items.map((entry) =>
+      environment === "live"
+        ? { ...entry, live_authorized: authorized }
+        : { ...entry, simulated_authorized: authorized },
+    );
+    if (environment === "live") workflow.live_authorized = authorized;
+    else workflow.simulated_authorized = authorized;
     return workflow;
   });
   const authorizeEntry = vi.spyOn(api, "authorizeEntry");
   render(<WorkflowsPage />);
-  await screen.findByText("提交：部分允许");
+  await screen.findByText("实盘：部分允许");
   const batchBtn = screen.getByRole("button", { name: "提交许可" });
   fireEvent.click(batchBtn);
-  fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许提交" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许实盘提交" }));
   const dialog = within(await screen.findByRole("alertdialog"));
-  expect(dialog.getByText("允许「两轮历史」的全部入口提交？")).toBeInTheDocument();
-  expect(dialog.getByText(/自动提交节点可直接发送原单/)).toBeInTheDocument();
+  expect(dialog.getByText("允许「两轮历史」的全部入口实盘提交？")).toBeInTheDocument();
+  expect(dialog.getByText(/自动提交节点将直接执行/)).toBeInTheDocument();
   fireEvent.click(dialog.getByRole("button", { name: "取消" }));
   expect(authorize).not.toHaveBeenCalled();
 
   fireEvent.click(batchBtn);
-  fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许提交" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许实盘提交" }));
   const workflowReads = vi.mocked(api.workflows).mock.calls.length;
-  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认允许提交" }));
-  expect(await screen.findByText("提交：全允许")).toBeInTheDocument();
-  expect(authorize).toHaveBeenCalledWith("wf-1", true);
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认允许实盘提交" }));
+  expect(await screen.findByText("实盘：全允许")).toBeInTheDocument();
+  expect(screen.getByText("模拟：全禁止")).toBeInTheDocument();
+  expect(authorize).toHaveBeenCalledWith("wf-1", "live", true);
   expect(vi.mocked(api.workflows).mock.calls.length).toBeGreaterThan(workflowReads);
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
-  (await screen.findAllByRole("switch", { name: "允许提交" })).forEach((permission) => expect(permission).toBeChecked());
+  (await screen.findAllByRole("switch", { name: "允许实盘提交" })).forEach((permission) => expect(permission).toBeChecked());
+  (screen.getAllByRole("switch", { name: "允许模拟提交" })).forEach((permission) => expect(permission).not.toBeChecked());
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
 
-  fireEvent.click(screen.getByRole("button", { name: "全部禁止提交" }));
-  expect(await screen.findByText("提交：全禁止")).toBeInTheDocument();
-  expect(authorize).toHaveBeenCalledWith("wf-1", false);
+  fireEvent.click(batchBtn);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "全部禁止实盘提交" }));
+  expect(await screen.findByText("实盘：全禁止")).toBeInTheDocument();
+  expect(authorize).toHaveBeenCalledWith("wf-1", "live", false);
   expect(authorizeEntry).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
-  (await screen.findAllByRole("switch", { name: "允许提交" })).forEach((permission) => expect(permission).not.toBeChecked());
+  (await screen.findAllByRole("switch", { name: "允许实盘提交" })).forEach((permission) => expect(permission).not.toBeChecked());
 });
 
-it("空图显示全禁止，但不能批量变更提交许可", async () => {
+it("空图显示实盘与模拟全禁止，但不能批量变更提交许可", async () => {
   historyPage();
   render(<WorkflowsPage />);
-  expect(await screen.findByText("提交：全禁止")).toBeInTheDocument();
+  expect(await screen.findByText("实盘：全禁止")).toBeInTheDocument();
+  expect(screen.getByText("模拟：全禁止")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "提交许可" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "全部允许提交" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "全部禁止提交" })).not.toBeInTheDocument();
 });
 
 it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身份重试", async () => {
   historyPage();
   let revision = "r1";
   vi.mocked(api.workflows).mockImplementation(async () => ({
-    items: [{workflow_id: "wf-1", name: "买卖", paused: false, authorized: false, archived: false, revision_id: revision}],
+    items: [{workflow_id: "wf-1", name: "买卖", paused: false, live_authorized: false, simulated_authorized: false, archived: false, revision_id: revision}],
     total: 1, refreshed_at: NOW,
   }));
   vi.mocked(api.entries).mockResolvedValue({items: [entryControl("甲"), entryControl("乙")], total: 2, refreshed_at: NOW});
@@ -671,7 +681,7 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
 
 it("未授权时买入节点显示没有提交及其原因", async () => {
   const node: GraphNode = {
-    node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE },
+    node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE },
   };
   vi.spyOn(api, "runResults").mockResolvedValue({
     items: [{
@@ -700,8 +710,8 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
 
 it("买卖节点区分计算和执行，合并计划也显示在参与节点上", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE } },
-    { node_id: "buy-merged", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE } },
+    { node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
+    { node_id: "buy-merged", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
     { node_id: "sell", x: 0, y: 0, enabled: true, config: { kind: "sell", rule: RULE } },
   ];
   const results: NodeResult[] = nodes.map(({ node_id }) => ({
@@ -738,6 +748,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       deadline: RUN.deadline,
       status: "pending",
       reason: null,
+      environment: "live",
     },
   ];
   plans.push(
@@ -757,7 +768,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       intents: [...results, results[2], results[0], results[2]].map((r, i) => ({
         intent_id: ["buy", "buy-merged", "sell", "sell-submitted", "blocked-buy", "blocked-sell"][i],
         result_id: r.result_id, node_id: r.node_id, sequence: i,
-        position, side: r.node_id === "sell" ? "sell" : "buy", rule: RULE, deadline: RUN.deadline,
+        position, side: r.node_id === "sell" ? "sell" : "buy", rule: RULE, deadline: RUN.deadline, environment: "live" as const,
       })),
     }],
     total: 1,
@@ -776,8 +787,8 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   fireEvent.click(screen.getByRole("button", { name: "节点总览" }));
   const drawer = within(await screen.findByRole("dialog"));
 
-  expect(await drawer.findAllByText("待人工确认（1）")).toHaveLength(2);
-  expect(drawer.getByText(/未提交 · 计划已失效：固定计划已过期（1）.*已生成原单（1）/)).toBeInTheDocument();
+  expect(await drawer.findAllByText("实盘 · 待人工确认（1）")).toHaveLength(2);
+  expect(drawer.getByText(/实盘 · 未提交 · 计划已失效：固定计划已过期（1）.*实盘 · 已生成原单（1）/)).toBeInTheDocument();
   expect(screen.getAllByText("计算成功").length).toBeGreaterThan(0);
   const overview = within(drawer.getByRole("list", { name: "本轮节点总览" }));
   expect(overview.getAllByText("意图已计算")).toHaveLength(3);
@@ -795,7 +806,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
 });
 
 it("从画布连接一个新入口，保存后手动运行并查看归属", async () => {
-  const wf = {workflow_id:"graph", name:"同图检查", revision_id:"r1", paused:false, authorized:false, archived:false};
+  const wf = {workflow_id:"graph", name:"同图检查", revision_id:"r1", paused:false, live_authorized:false, simulated_authorized:false, archived:false};
   const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",plugin_id:"niulai",strategy_id:"auction_long"}};
   const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
   let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
@@ -821,7 +832,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
       mode:"interval", seconds:45,
       windows:[{start:"09:30:00",end:"11:30:00"},{start:"13:01:05",end:"15:00:00"}],
     });
-    control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,authorized:false,
+    control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,live_authorized:false,simulated_authorized:false,
       schedule:entry.config.schedule,next_scheduled_at:null,schedule_problem:null,current_run_id:null,
       latest_skip:null,skip_count:0}];
     rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:entry.config}],edges:body.graph.edges}};
@@ -837,8 +848,12 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     control=[{...control[0],paused:false,next_scheduled_at:NOW,latest_skip:skip,skip_count:1}];
     return control[0];
   });
-  const authorize = vi.spyOn(api, "authorizeEntry").mockImplementation(async (_wid, _entry, authorized) => {
-    control = [{ ...control[0], authorized }];
+  const authorize = vi.spyOn(api, "authorizeEntry").mockImplementation(async (_wid, _entry, environment, authorized) => {
+    control = [
+      environment === "live"
+        ? { ...control[0], live_authorized: authorized }
+        : { ...control[0], simulated_authorized: authorized },
+    ];
     return control[0];
   });
   const trigger = vi.spyOn(api,"triggerRun").mockImplementation(async (_key,wid,entry_id,revision_id)=>{
@@ -889,25 +904,25 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
   expect(row.getByText(/13:01:05/)).toBeInTheDocument();
   expect(row.getByRole("button",{name:"立即运行"})).toBeDisabled();
-  const permission = row.getByRole("switch", { name: "允许提交" });
+  const permission = row.getByRole("switch", { name: "允许实盘提交" });
   expect(permission).not.toBeChecked();
   fireEvent.click(permission);
   const authDialog = await screen.findByRole("alertdialog");
-  expect(authDialog).toHaveTextContent("允许入口「开盘检查」提交？");
-  expect(authDialog).toHaveTextContent("自动提交节点可直接发送原单");
+  expect(authDialog).toHaveTextContent("允许入口「开盘检查」实盘提交？");
+  expect(authDialog).toHaveTextContent("自动提交节点将直接执行");
   expect(confirm).not.toHaveBeenCalled();
   fireEvent.click(within(authDialog).getByRole("button", { name: "取消" }));
   expect(authorize).not.toHaveBeenCalled();
   expect(permission).not.toBeChecked();
   fireEvent.click(permission);
-  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认允许提交" }));
-  expect(await screen.findByText("提交：全允许")).toBeInTheDocument();
-  expect(authorize).toHaveBeenCalledWith("graph", entryId, true);
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认允许实盘提交" }));
+  expect(await screen.findByText("实盘：全允许")).toBeInTheDocument();
+  expect(authorize).toHaveBeenCalledWith("graph", entryId, "live", true);
   expect(permission).toBeChecked();
   expect(row.getByRole("button", { name: "立即运行" })).toBeDisabled();
   fireEvent.click(permission);
-  expect(await screen.findByText("提交：全禁止")).toBeInTheDocument();
-  expect(authorize).toHaveBeenCalledWith("graph", entryId, false);
+  expect(await screen.findByText("实盘：全禁止")).toBeInTheDocument();
+  expect(authorize).toHaveBeenCalledWith("graph", entryId, "live", false);
   expect(permission).not.toBeChecked();
   fireEvent.click(row.getByRole("button",{name:"恢复入口"}));
   await waitFor(()=>expect(row.getByRole("button",{name:"立即运行"})).toBeEnabled());
@@ -925,7 +940,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
 });
 
 it("复制入口并删除原入口时，在同一次保存前说明两者的运行影响", async () => {
-  const wf = { workflow_id: "w", name: "盘中", revision_id: "r", paused: false, authorized: true, archived: false };
+  const wf = { workflow_id: "w", name: "盘中", revision_id: "r", paused: false, live_authorized: true, simulated_authorized: false, archived: false };
   const source: GraphNode = { node_id: "src", x: 240, y: 0, enabled: true,
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } };
   const entry: GraphNode = { node_id: "original", x: 0, y: 0, enabled: true,
@@ -1056,7 +1071,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
     { ...SORT_NODE, node_id: "n-sort" },
     { node_id: "n-take", x: 200, y: 0, enabled: true, config: { kind: "take", count: 2 } },
     { ...FILTER_NODE, node_id: "n-filter-2" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
     { ...FILTER_NODE, node_id: "n-filter-pending" },
   ];
   const counts = [8, 8, 8, 2, 2, 2, 0];
@@ -1152,7 +1167,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
   const nodes: GraphNode[] = [
     { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     { ...FILTER_NODE, node_id: "n-main-flt" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
     { ...SORT_NODE, node_id: "n-var-sort" },
     { node_id: "n-var-take", x: 300, y: 120, enabled: true, config: { kind: "take", count: 2 } },
   ];
@@ -1354,7 +1369,7 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 });
 
 it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {
-  const wf = { workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, authorized: false, archived: false };
+  const wf = { workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, live_authorized: false, simulated_authorized: false, archived: false };
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "units").mockResolvedValue(empty);
@@ -1393,14 +1408,16 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
     name: "多入口策略",
     revision_id: "r1",
     paused: false,
-    authorized: false,
+    live_authorized: false,
+    simulated_authorized: false,
     archived: false,
   };
   const makeEntry = (idx: number): EntryOverview => ({
     entry_id: `e-${idx}`,
     name: `入口${idx}`,
     paused: false,
-    authorized: false,
+    live_authorized: false,
+    simulated_authorized: false,
     schedule: { mode: "manual" },
     next_scheduled_at: null,
     schedule_problem: null,
@@ -1450,14 +1467,16 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     name: "多入口策略",
     revision_id: "r1",
     paused: false,
-    authorized: false,
+    live_authorized: false,
+    simulated_authorized: false,
     archived: false,
   };
   const entriesList: EntryOverview[] = Array.from({ length: 6 }, (_, idx) => ({
     entry_id: `e-${idx + 1}`,
     name: idx === 0 ? "早盘竞价买入" : idx === 5 ? "尾盘止盈卖出" : `盘中检查${idx + 1}`,
     paused: idx === 2,
-    authorized: idx === 0,
+    live_authorized: idx === 0,
+    simulated_authorized: false,
     schedule: { mode: "manual" },
     next_scheduled_at: null,
     schedule_problem: null,
@@ -1487,7 +1506,7 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
   render(<WorkflowsPage />);
   fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const entryPanel = within(await screen.findByRole("region", { name: "触发入口" }));
-  expect(entryPanel.getByText(/1 允许 · 1 暂停/)).toBeInTheDocument();
+  expect(entryPanel.getByText(/1 实盘允许 · 1 暂停/)).toBeInTheDocument();
 
   // 6 个及以上入口时展示名称筛选输入框
   const searchInput = entryPanel.getByRole("textbox", { name: "筛选触发入口" });
@@ -1658,7 +1677,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     x: 200,
     y: 0,
     enabled: true,
-    config: { kind: "buy", unit_id: "u1", rule: RULE },
+    config: { kind: "buy", unit_ids: ["u1"], rule: RULE },
   };
   const results: NodeResult[] = [
     {
@@ -1790,6 +1809,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
         side: "buy",
         rule: RULE,
         deadline: RUN.deadline,
+        environment: "live",
       }],
     }],
     total: 1,
@@ -2664,7 +2684,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
 
   const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
   vi.spyOn(api, "workflows").mockResolvedValue(
-    page([{ workflow_id: "wf-1", name: "历史复盘", revision_id: "rev-new", paused: false, authorized: false, archived: false }]),
+    page([{ workflow_id: "wf-1", name: "历史复盘", revision_id: "rev-new", paused: false, live_authorized: false, simulated_authorized: false, archived: false }]),
   );
   vi.spyOn(api, "entries").mockResolvedValue(page([]));
   vi.spyOn(api, "workflowRuns").mockResolvedValue(page([oldRun]));
@@ -2844,4 +2864,145 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   }
   expect(trace.queryByText(/新修改公式/)).not.toBeInTheDocument();
   expect(trace.queryByText(/新改名一档/)).not.toBeInTheDocument();
+});
+
+it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显示授权计划与未授权预览计划", async () => {
+  const mixedCatalog: NodeCatalog = {
+    ...CATALOG,
+    units: [
+      {
+        unit_id: "u-live",
+        config: { name: "实盘主仓", max_holdings: 2, allocation: "remaining_holding_quota" },
+        archived: false,
+        cash: "10000",
+        reserved_cash: "0",
+        environment: "live",
+        submission_paused: false,
+        occupied_holding_quota: 0,
+        blockers: [],
+      },
+      {
+        unit_id: "u-sim",
+        config: { name: "模拟对照", max_holdings: 2, allocation: "remaining_holding_quota" },
+        archived: false,
+        cash: "20000",
+        reserved_cash: "0",
+        environment: "simulated",
+        submission_paused: false,
+        occupied_holding_quota: 0,
+        blockers: [],
+      },
+    ],
+  };
+  const buyNode: GraphNode = {
+    node_id: "buy-mixed",
+    x: 0,
+    y: 0,
+    enabled: true,
+    config: { kind: "buy", unit_ids: ["u-live", "u-sim"], rule: RULE },
+  };
+  const result: NodeResult = {
+    result_id: "res-buy-mixed",
+    run_id: RUN.run_id,
+    node_id: buyNode.node_id,
+    status: "succeeded",
+    total: 1,
+    skipped_total: 0,
+    input_total: 1,
+    deadline: RUN.deadline,
+    inputs: [],
+    snapshot_ids: [],
+    problem: null,
+    submission_problem: null,
+    ports: [],
+  };
+  const livePlan: Plan = {
+    plan_id: "plan-live-1",
+    batch_id: "batch-mix",
+    main_node_id: buyNode.node_id,
+    intent_ids: ["i-live"],
+    position: { unit_id: "u-live", security: { market: "SH", code: "600000" } },
+    side: "buy",
+    limit_price: "10.00",
+    shares: 200,
+    estimated_fee: "5.00",
+    fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0" },
+    rule: RULE,
+    input_ids: [],
+    generated_at: NOW,
+    deadline: RUN.deadline,
+    status: "preview",
+    reason: "未获实盘提交授权，仅供预览",
+    environment: "live",
+  };
+  const simPlan: Plan = {
+    ...livePlan,
+    plan_id: "plan-sim-1",
+    intent_ids: ["i-sim"],
+    position: { unit_id: "u-sim", security: { market: "SH", code: "600000" } },
+    shares: 500,
+    status: "pending",
+    reason: null,
+    environment: "simulated",
+  };
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "batches").mockResolvedValue({
+    items: [
+      {
+        batch_id: "batch-mix",
+        workflow_id: RUN.workflow_id,
+        run_id: RUN.run_id,
+        plan_seconds: 60,
+        intents: [
+          {
+            intent_id: "i-live",
+            result_id: result.result_id,
+            node_id: buyNode.node_id,
+            sequence: 0,
+            position: livePlan.position,
+            side: "buy",
+            rule: RULE,
+            deadline: RUN.deadline,
+            environment: "live",
+          },
+          {
+            intent_id: "i-sim",
+            result_id: result.result_id,
+            node_id: buyNode.node_id,
+            sequence: 0,
+            position: simPlan.position,
+            side: "buy",
+            rule: RULE,
+            deadline: RUN.deadline,
+            environment: "simulated",
+          },
+        ],
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [livePlan, simPlan], total: 2, refreshed_at: NOW });
+  vi.spyOn(api, "batchSkips").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "members").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+  render(
+    <RunDetail
+      run={{ ...RUN, node_ids: [buyNode.node_id] }}
+      graph={{ nodes: [buyNode], edges: [] }}
+      kindName={(k) => (k === "buy" ? "买入" : k)}
+      catalog={mixedCatalog}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "节点总览" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(
+    await drawer.findByText(/实盘 · 仅预览（未授权）：未获实盘提交授权，仅供预览（1）；模拟 · 待人工确认（1）/),
+  ).toBeInTheDocument();
+
+  fireEvent.click(drawer.getByRole("button", { name: "查看买入成员" }));
+  expect(await drawer.findByText("实盘主仓")).toBeInTheDocument();
+  expect(drawer.getByText("模拟对照")).toBeInTheDocument();
+  expect(drawer.getByText("仅预览（未授权）")).toBeInTheDocument();
+  expect(drawer.getByText("待人工确认")).toBeInTheDocument();
 });

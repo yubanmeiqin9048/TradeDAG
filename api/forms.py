@@ -36,10 +36,11 @@ class Name(Form):
 
 class Permission(Form):
     """
-    单图显式切换真实提交许可。
+    按交易环境显式切换实盘或模拟提交授权。
     """
 
-    authorized: bool = Field(description="是否允许从新轮次提交")
+    environment: TradingEnvironment = Field(description="目标交易环境：实盘或模拟")
+    authorized: bool = Field(description="是否允许该环境从新轮次提交")
 
 
 class Trigger(Form):

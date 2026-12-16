@@ -444,33 +444,58 @@ class Round:
             for sequence, m in enumerate(
                 (m for m in rows[n.node_id, ""] if m.problem is None and not m.trade_restricted), 1
             ):
-                # 图校验保证买入只接候选、卖出只接持仓。
-                pos = (
-                    PositionKey(cfg.unit_id, cast(Security, m.subject))
-                    if isinstance(cfg, BuyNode)
-                    else cast(PositionKey, m.subject)
-                )
-                intents.append(
-                    Intent(identity(), state.result_id, n.node_id, sequence, pos, cfg.kind, cfg.rule, state.deadline)
-                )
-        if intents:
-            with svc.uow.read() as tx:
-                permitted = svc.store.is_run_active_and_permitted(tx, r.run_id)
-            if self.stop.is_set():
-                raise _Interrupted
-            problem = None
-            if not permitted:
-                problem = Problem("unauthorized", "本轮未获提交授权")
-            else:
-                try:
-                    svc.execution.plan_batch(
-                        Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.run.plan_seconds)
+                # 图校验保证买入只接候选、卖出只接持仓；买入多选单元按同一有序候选独立展开意图。
+                if isinstance(cfg, BuyNode):
+                    sec = cast(Security, m.subject)
+                    intents.extend(
+                        Intent(
+                            identity(),
+                            state.result_id,
+                            n.node_id,
+                            sequence,
+                            PositionKey(uid, sec),
+                            cfg.kind,
+                            cfg.rule,
+                            state.deadline,
+                        )
+                        for uid in cfg.unit_ids
                     )
-                except Rejected as exc:
-                    # 排队期间控制事务可能已撤回许可，计算历史不因此变为失败。
-                    if exc.problem.code not in ("unauthorized", "paused"):
-                        raise
-                    problem = exc.problem
+                else:
+                    intents.append(
+                        Intent(
+                            identity(),
+                            state.result_id,
+                            n.node_id,
+                            sequence,
+                            cast(PositionKey, m.subject),
+                            cfg.kind,
+                            cfg.rule,
+                            state.deadline,
+                        )
+                    )
+        if intents:
+            unit_ids = tuple(dict.fromkeys(intent.position.unit_id for intent in intents))
+            with svc.uow.read() as tx:
+                active = svc.store.is_run_active(tx, r.run_id)
+                units = {u.unit_id: u for u in svc.ledger.units(tx, unit_ids)}
+            if self.stop.is_set() or not active:
+                raise _Interrupted
+            typed_intents = tuple(
+                replace(intent, environment=units[intent.position.unit_id].environment)
+                if intent.position.unit_id in units
+                else intent
+                for intent in intents
+            )
+            problem = None
+            try:
+                svc.execution.plan_batch(
+                    Batch(identity(), r.workflow_id, r.run_id, typed_intents, self.run.plan_seconds)
+                )
+            except Rejected as exc:
+                # 排队期间控制事务可能已暂停、删除入口或到期，计算历史不因此变为失败。
+                if exc.problem.code not in ("unauthorized", "paused", "expired"):
+                    raise
+                problem = exc.problem
             if problem is not None:
                 for node_id in dict.fromkeys(intent.node_id for intent in intents):
                     state = self.states[node_id]

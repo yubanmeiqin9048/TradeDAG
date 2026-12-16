@@ -381,7 +381,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
             "enabled": True,
             "config": {
                 "kind": "buy",
-                "unit_id": unit_id,
+                "unit_ids": [unit_id],
                 "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "ask", "rank": 1}},
             },
         },
@@ -448,7 +448,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
         {"expected_revision_id": wf["revision_id"], "graph": {"nodes": nodes, "edges": edges}},
     )["revision_id"]
     _call(http, "POST", f"workflows/{wid}/resume")
-    _call(http, "PUT", f"workflows/{wid}/authorization", {"authorized": True})
+    _call(http, "PUT", f"workflows/{wid}/authorization", {"environment": "live", "authorized": True})
     _call(http, "POST", f"workflows/{wid}/entries/entry/resume")
     return wid, rev
 

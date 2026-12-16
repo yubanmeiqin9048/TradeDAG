@@ -235,7 +235,7 @@ export function defaultConfig(
     case "take":
       return { kind, count: 5 };
     case "buy":
-      return { kind, unit_id: "", rule: defaultRule() };
+      return { kind, unit_ids: [], rule: defaultRule() };
     case "sell":
       return { kind, rule: defaultRule() };
   }
@@ -1320,12 +1320,14 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
     if (!Number.isInteger(c.count) || c.count < 0)
       at("截取数量不能为负", "count");
   } else if (c.kind === "buy" || c.kind === "sell") {
-    if (
-      (c.kind === "buy" &&
-        (prev.context !== "candidate" || !c.unit_id.trim())) ||
-      (c.kind === "sell" && prev.context !== "position")
-    ) {
+    if ((c.kind === "buy" && prev.context !== "candidate") || (c.kind === "sell" && prev.context !== "position")) {
       at("买入须选单元并输入候选，卖出须输入持仓", "edges");
+    }
+    if (c.kind === "buy") {
+      const ids = c.unit_ids;
+      if (!ids.length || new Set(ids).size !== ids.length || ids.some((u) => !u.trim())) {
+        at("买入须明确选择不同的交易单元", "unit_ids");
+      }
     }
     const r = c.rule;
     const p = r.pricing;
