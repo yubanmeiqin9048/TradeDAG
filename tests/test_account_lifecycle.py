@@ -72,35 +72,21 @@ def test_each_reconnect_reconciles_and_daily_uses_beijing_calendar(tmp_path: Pat
             rounds.append((start_date.isoformat(), end_date.isoformat()))
             return super().reconciliation(start_date, end_date, context)
 
-    def advance(s: Scene, at: str) -> None:
-        parsed = datetime.fromisoformat(at)
-        assert parsed.tzinfo is not None
-        scene.clock.at = parsed
-        s.wake_scheduler()
-        end = monotonic() + 2
-        while monotonic() < end:
-            row = next(r for r in s.call("GET", "status") if r["service"] == "scheduler")
-            if row["checked_at"] and datetime.fromisoformat(row["checked_at"]) == scene.clock.at:
-                return
-            s.wake_scheduler()
-            sleep(0.005)
-        raise AssertionError("后台调度未观察到新的时钟")
-
     scene.plugin = RecordingPlugin
     with scene.open() as s:
         initial = _reconciliation(s, "2026-11-20")
-        advance(s, "2026-11-20T01:00:00+00:00")
+        s.advance(datetime.fromisoformat("2026-11-20T01:00:00+00:00"))
         assert s.call("GET", "account/reconciliation") == initial
         for _ in range(2):
             s.call("POST", "terminal/connect")
             result = _reconciliation(s, "2026-11-20")
             assert result["snapshot"]["account_snapshot_id"] != initial["snapshot"]["account_snapshot_id"]
             initial = result
-        advance(s, "2026-11-21T01:00:00+00:00")
+        s.advance(datetime.fromisoformat("2026-11-21T01:00:00+00:00"))
         assert s.call("GET", "account/reconciliation") == initial
-        advance(s, "2026-11-23T00:59:59+00:00")
+        s.advance(datetime.fromisoformat("2026-11-23T00:59:59+00:00"))
         assert s.call("GET", "account/reconciliation") == initial
-        advance(s, "2026-11-23T01:00:00+00:00")
+        s.advance(datetime.fromisoformat("2026-11-23T01:00:00+00:00"))
         _reconciliation(s, "2026-11-23")
         assert rounds == [("2026-11-20", "2026-11-20")] * 3 + [("2026-11-20", "2026-11-23")]
 
@@ -361,15 +347,7 @@ def test_incomplete_history_waits_for_evidence_and_keeps_successful_coverage(tmp
         assert failure["covered_through"] == "2026-11-20"
         assert failure["checks"]["activity"]["reason"] == "历史委托缺页，须补充证据"
 
-        scene.clock.at += timedelta(minutes=1)
-        s.wake_scheduler()
-        end = monotonic() + 2
-        while monotonic() < end:
-            status = next(r for r in s.call("GET", "status") if r["service"] == "scheduler")
-            if status["checked_at"] and datetime.fromisoformat(status["checked_at"]) == scene.clock.at:
-                break
-            s.wake_scheduler()
-            sleep(0.005)
+        s.advance(scene.clock.at + timedelta(minutes=1))
         assert ranges == [("2026-11-20", "2026-11-20"), ("2026-11-20", "2026-11-23")]
         missing = False
         assert s.call("POST", "account/refresh")["complete"]

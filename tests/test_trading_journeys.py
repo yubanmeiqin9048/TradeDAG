@@ -358,6 +358,24 @@ class Scene:
         """
         self.scheduler_wake.set()
 
+    def advance(self, at: datetime, *, timeout: float = 8.0) -> None:
+        """
+        固定模拟时刻，等待调度完成该时刻的检查；异步业务结果仍须单独核实。
+        """
+        assert at.utcoffset() is not None
+        self.clock.at = at
+        deadline = monotonic() + timeout
+        self.wake_scheduler()
+        while True:
+            status = next(row for row in self.call("GET", "status") if row["service"] == "scheduler")
+            if status["checked_at"] and datetime.fromisoformat(status["checked_at"]) == at:
+                assert status["state"] == "available", status
+                return
+            if monotonic() >= deadline:
+                raise AssertionError(f"调度未完成 {at.isoformat()} 的检查，最后状态：{status}")
+            self.wake_scheduler()
+            sleep(0.005)
+
     def call(self, method, path, body=None):
         response = self.http.request(
             method, path, headers={"Idempotency-Key": uuid4().hex}, **({"json": body} if body is not None else {})
@@ -436,10 +454,13 @@ class Scene:
             self.call("POST", f"{path}/entries/{entry}/resume")
         return w["workflow_id"], rev["revision_id"]
 
-    def run(self, w, rev, wait=True, *, entry="entry"):
+    def run(self, w: str, rev: str, wait: bool = True, *, entry: str = "entry", advance_clock: bool = True) -> str:
+        """
+        启动指定入口；等待完成时可固定模拟钟，避免实际耗时跨过业务截止点。
+        """
         rid = self.call("POST", f"workflows/{w}/entries/{entry}/runs", {"revision_id": rev})["run_id"]
         if wait:
-            self.wait_run(rid)
+            self.wait_run(rid, advance_clock=advance_clock)
         return rid
 
     def wait_run(self, rid: str, expected_status: str = "succeeded", *, advance_clock: bool = True) -> None:

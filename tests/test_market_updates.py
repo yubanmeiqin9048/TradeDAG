@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any
 from unittest.mock import Mock
 
@@ -76,7 +76,8 @@ class Feed:
                 latest = _call(self.http, "GET", "market/updates/SZ/000001")
                 if not self.demand or latest and datetime.fromisoformat(latest["observed_at"]) == self.clock.now():
                     return latest
-        raise AssertionError("行情调度未完成")
+            sleep(0.005)
+        raise AssertionError(f"行情调度未完成：{self.clock.now()}，最后状态：{status}")
 
 
 def test_unavailable_suspension_status_prevents_matching(tmp_path: Path) -> None:
@@ -293,8 +294,12 @@ def test_same_scheduled_auction_batch_can_finish_after_the_trigger_second(tmp_pa
         end = monotonic() + 5
         while monotonic() < end:
             result = _call(feed.http, "GET", "market/updates/SZ/000001")
-            if result:
+            event = next((item for item in reversed(feed.events) if item.security == STOCK), None)
+            if result and event and event.observed_at == datetime.fromisoformat(result["observed_at"]) >= closing:
                 break
+            sleep(0.005)
+        else:
+            raise AssertionError(f"收盘竞价未完成：{closing}，最后行情：{result}")
         assert result["status"] == "new" and result["auction"]["shares"] == 3000
-        assert feed.events[-1].eligible_after(closing - timedelta(seconds=1))
-        assert not feed.events[-1].eligible_after(closing)
+        assert event.eligible_after(closing - timedelta(seconds=1))
+        assert not event.eligible_after(closing)

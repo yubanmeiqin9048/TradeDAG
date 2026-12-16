@@ -330,20 +330,6 @@ def test_formula_save_fixes_all_current_entries_and_preserves_old_run_and_plan(t
         assert not s.window.commands
 
 
-def _wait_for_tick(s: Scene, at: datetime) -> None:
-    s.clock.at = at
-    s.wake_scheduler()
-    until = monotonic() + 8
-    while monotonic() < until:
-        status = next(v for v in s.call("GET", "status") if v["service"] == "scheduler")
-        if status["checked_at"] and datetime.fromisoformat(status["checked_at"]) == at:
-            assert status["state"] == "available", status
-            return
-        s.wake_scheduler()
-        sleep(0.005)
-    raise AssertionError(f"宿主未检查 {at}")
-
-
 def test_shared_positions_use_admitting_entry_deadlines(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
     scene.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
@@ -388,7 +374,7 @@ def test_shared_positions_use_admitting_entry_deadlines(tmp_path: Path) -> None:
         )
         start = s.clock.at
         actual = start + timedelta(seconds=1, milliseconds=350)
-        _wait_for_tick(s, actual)
+        s.advance(actual)
         (auto,) = s.call("GET", f"workflows/{wid}/runs")["items"]
         s.wait_run(auto["run_id"], advance_clock=False)
         assert auto["entry_id"] == "auto"
@@ -485,7 +471,8 @@ def test_source_wait_deadline_and_completed_result_deadline(tmp_path: Path, publ
         if publishes:
             s.auction_codes.append("000002")
             s.clock.at = start + timedelta(seconds=10)
-            s.wait_run(rid)
+            s.wake_scheduler()
+            s.wait_run(rid, advance_clock=False)
             ready = results(rid)
             assert ready["src"]["total"] == 2
             assert ready["src"]["deadline"] == ready["take"]["deadline"] == (start + timedelta(seconds=80)).isoformat()
@@ -495,7 +482,8 @@ def test_source_wait_deadline_and_completed_result_deadline(tmp_path: Path, publ
             assert received_at < cutoff
         else:
             s.clock.at = cutoff
-            s.wait_run(rid, expected_status="failed")
+            s.wake_scheduler()
+            s.wait_run(rid, expected_status="failed", advance_clock=False)
             failed = results(rid)["src"]
             assert failed["problem"]["code"] == "timeout"
             assert failed["deadline"] == cutoff.isoformat()
@@ -537,9 +525,9 @@ def test_waiting_confirmation_expires_on_original_plan_deadline_after_save(tmp_p
             },
             [("src", "buy")],
         )
-        _wait_for_tick(s, start + timedelta(seconds=1))
+        s.advance(start + timedelta(seconds=1))
         (run,) = s.call("GET", f"workflows/{wid}/runs")["items"]
-        _wait_for_tick(s, start + timedelta(seconds=2))
+        s.advance(start + timedelta(seconds=2))
         assert s.call("GET", f"workflows/{wid}/entries")["items"][0]["latest_skip"]["current_run_id"] == run["run_id"]
         revision_path = f"workflows/{wid}/revisions"
         graph = s.call("GET", f"{revision_path}/{rev}")["graph"]
@@ -610,6 +598,7 @@ def test_short_round_ends_source_wait_at_its_own_deadline(tmp_path: Path, monkey
             sleep(0.02)
         assert waiting["problem"]["code"] == "read_failed"
         s.clock.at += timedelta(seconds=12)
+        s.wake_scheduler()
         s.wait_run(rid, expected_status="timed_out", advance_clock=False)
         (result,) = s.call("GET", f"runs/{rid}/results")["items"]
         assert result["deadline"] == s.clock.at.isoformat()
@@ -639,13 +628,13 @@ def test_daily_entry_runs_at_its_beijing_second(tmp_path: Path):
         assert entry["schedule"] == schedule
         assert entry["next_scheduled_at"] == due.isoformat()
         actual = (due + timedelta(milliseconds=350)).astimezone(UTC)
-        _wait_for_tick(s, actual)
+        s.advance(actual)
         (run,) = s.call("GET", path + "/runs")["items"]
         assert (datetime.fromisoformat(run["scheduled_at"]), datetime.fromisoformat(run["started_at"])) == (due, actual)
         s.wait_run(run["run_id"])
         rev = s.call("GET", path)["revision_id"]
         s.call("POST", path + "/revisions", {"expected_revision_id": rev, "graph": graph})
-        _wait_for_tick(s, due + timedelta(milliseconds=875))
+        s.advance(due + timedelta(milliseconds=875))
         assert s.call("GET", path + "/runs")["total"] == 1
         assert s.call("GET", path + "/entries")["items"][0]["skip_count"] == 0
 
@@ -676,7 +665,7 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         s.call("POST", path + "/resume")
         for eid in ("buy", "sell"):
             s.call("POST", path + f"/entries/{eid}/resume")
-        _wait_for_tick(s, start + timedelta(seconds=5))
+        s.advance(start + timedelta(seconds=5))
         runs = {r["entry_id"]: r for r in s.call("GET", path + "/runs")["items"]}
         assert set(runs) == {"buy", "sell"}
         s.wait_run(runs["sell"]["run_id"])
@@ -684,7 +673,7 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         # 等待中的入口改为同一间隔；当前格点已处理，新修订只从未来格点接纳。
         graph["nodes"][0]["config"]["schedule"] = schedule
         s.call("POST", path + "/revisions", {"expected_revision_id": rev["revision_id"], "graph": graph})
-        _wait_for_tick(s, start + timedelta(seconds=35))
+        s.advance(start + timedelta(seconds=35))
         assert s.call("GET", path + "/runs")["total"] == 3
         buy, sell = s.call("GET", path + "/entries")["items"]
         assert buy["current_run_id"] == runs["buy"]["run_id"]
@@ -694,19 +683,19 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         assert sell["skip_count"] == 0
         assert sell["next_scheduled_at"] == start.replace(hour=13, minute=0, second=7).isoformat()
         for at in [start + timedelta(seconds=65), start.replace(hour=12), start.replace(hour=13)]:
-            _wait_for_tick(s, at)
+            s.advance(at)
             assert s.call("GET", path + "/runs")["total"] == 3
-        _wait_for_tick(s, start.replace(hour=13, second=7))
+        s.advance(start.replace(hour=13, second=7))
         assert s.call("GET", path + "/runs")["total"] == 5
     scene.clock.at = start.replace(hour=13, second=38)
     with scene.open() as s:
         assert s.call("GET", path + "/runs")["total"] == 5
         (skip,) = s.call("GET", path + "/entries/buy/skips")["items"]
         assert skip == skipped
-        _wait_for_tick(s, start.replace(hour=13, second=39))
+        s.advance(start.replace(hour=13, second=39))
 
         assert s.call("GET", path + "/runs")["total"] == 5
-        _wait_for_tick(s, start.replace(hour=14))
+        s.advance(start.replace(hour=14))
         manual = s.call("POST", path + "/entries/sell/runs", {"revision_id": s.call("GET", path)["revision_id"]})
         assert manual["scheduled_at"] is None
 
@@ -730,14 +719,14 @@ def test_schedule_validation_and_calendar_coverage(tmp_path: Path):
         s.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
         s.call("POST", path + "/resume")
         s.call("POST", path + "/entries/entry/resume")
-        _wait_for_tick(s, start.replace(hour=11, minute=30))
+        s.advance(start.replace(hour=11, minute=30))
         assert s.call("GET", path + "/entries")["items"][0]["next_scheduled_at"] == start.replace(hour=13).isoformat()
         saturday = start.replace(hour=11, minute=29, second=30) + timedelta(days=1)
-        _wait_for_tick(s, saturday)
+        s.advance(saturday)
         (entry,) = s.call("GET", path + "/entries")["items"]
         assert entry["next_scheduled_at"] == (saturday + timedelta(days=2)).isoformat()
         assert entry["latest_skip"] is None and s.call("GET", path + "/runs")["total"] == 0
-        _wait_for_tick(s, start.replace(year=2099, hour=11, minute=29, second=30))
+        s.advance(start.replace(year=2099, hour=11, minute=29, second=30))
         (entry,) = s.call("GET", path + "/entries")["items"]
         assert "交易日历" in entry["schedule_problem"] and entry["next_scheduled_at"] is None
         assert entry["latest_skip"]["reason"] == "calendar_unknown"

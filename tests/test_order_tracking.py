@@ -76,18 +76,6 @@ class TrackingScene(Scene):
 
         self.plugin = RecordingPlugin
 
-    def advance(self, at: datetime) -> None:
-        self.clock.at = at
-        self.wake_scheduler()
-        end = monotonic() + 1.5
-        while monotonic() < end:
-            row = next(r for r in self.call("GET", "status") if r["service"] == "scheduler")
-            if row["checked_at"] and datetime.fromisoformat(row["checked_at"]) == at:
-                return
-            self.wake_scheduler()
-            sleep(0.005)
-        raise AssertionError("后台调度未观察到新的时钟")
-
     def wait_for(self, condition: Callable[[], bool], *, timeout: float = 1.5) -> None:
         end = monotonic() + timeout
         while monotonic() < end:

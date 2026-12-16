@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import path from "node:path";
 
 import tailwindcss from "@tailwindcss/vite";
@@ -56,6 +57,8 @@ export default defineConfig({
     },
   },
   test: {
+    minWorkers: 1,
+    maxWorkers: Math.min(4, availableParallelism()),
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test/setup.ts",

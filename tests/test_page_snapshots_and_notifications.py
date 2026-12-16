@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -100,25 +101,37 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
         # 追踪事务序列，确认未到期时不开启写事务；到期时写阶段先于只读快照执行，绝无读内嵌套写。
         tx_events: list[str] = []
         real_uow = app.state.execution.uow
+        trace_request = ContextVar("trace_request", default=False)
+
+        def traced_get(path: str) -> dict[str, Any]:
+            token = trace_request.set(True)
+            try:
+                return s.call("GET", path)
+            finally:
+                trace_request.reset(token)
+
+        def record(event: str) -> None:
+            if trace_request.get():
+                tx_events.append(event)
 
         class TrackingUow:
             @contextmanager
             def read(self):
-                tx_events.append("read_enter")
+                record("read_enter")
                 with real_uow.read() as tx:
                     yield tx
-                tx_events.append("read_exit")
+                record("read_exit")
 
             @contextmanager
             def write(self):
-                tx_events.append("write_enter")
+                record("write_enter")
                 with real_uow.write() as tx:
                     yield tx
-                tx_events.append("write_exit")
+                record("write_exit")
 
         app.state.execution.uow = TrackingUow()
         try:
-            overview = s.call("GET", "pending")
+            overview = traced_get("pending")
             assert len(terminal_account_reads) == reads_before_queries
             assert [p["plan_id"] for p in overview["invalid_plans"]] == list(reversed(cancelled_ids))[:INVALID_LIMIT]
             pending_plans = overview["pending_plans"]
@@ -142,7 +155,7 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
                 stream = event_stream(feed, heartbeat_seconds=0.15)
                 try:
                     assert await anext(stream) == ": connected\n\n"
-                    result = s.call("GET", "pending")
+                    result = traced_get("pending")
                     await _wait_sse_topics(stream, {"plans"})
                     return result
                 finally:
@@ -165,7 +178,7 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
             # 推进时钟令第二条计划到期，验证 GET /plans/{plan_id} 同样在读事务外独立完成到期写阶段。
             s.clock.at = datetime.fromisoformat(pending_plans[1]["deadline"])
             tx_events.clear()
-            expired_single = s.call("GET", f"plans/{second_plan_id}")
+            expired_single = traced_get(f"plans/{second_plan_id}")
             assert (expired_single["status"], expired_single["reason"]) == ("invalid", "固定计划已过期")
             assert tx_events == ["read_enter", "read_exit", "write_enter", "write_exit"]
             assert len(terminal_account_reads) == reads_before_queries
@@ -648,7 +661,7 @@ def test_pending_overview_exposes_authorized_plans_unknown_and_evidence_orders(t
         )
 
         # 1. 构造跟踪中且发送结果未知（tracking + possibly_sent）的原单，验证 unknown_orders 与 order_summary.possibly_sent。
-        s.run(wid_a, rev_a)
+        s.run(wid_a, rev_a, advance_clock=False)
         (plan_a,) = s.call("GET", f"plans?unit_id={unit_a}&status=pending")["items"]
         tracking_order = s.call("POST", f"plans/{plan_a['plan_id']}/confirm")
         assert tracking_order["reconciliation"] == "tracking"
@@ -658,17 +671,17 @@ def test_pending_overview_exposes_authorized_plans_unknown_and_evidence_orders(t
 
         # 2. 发送回报超时，原单进入 needs_evidence，应出现在 evidence_orders 与 order_summary.needs_evidence。
         fail_send = True
-        s.run(wid_b, rev_b)
+        s.run(wid_b, rev_b, advance_clock=False)
         (plan_b,) = s.call("GET", f"plans?unit_id={unit_b}&status=pending")["items"]
         evidence_order = s.call("POST", f"plans/{plan_b['plan_id']}/confirm")
         assert evidence_order["reconciliation"] == "needs_evidence"
 
         # 3. 构造两条不同截止时间的已授权待发计划，验证 authorized_plans 按 deadline 升序返回。
         app.state.execution.notify_authorized_plans = None
+        s.run(wid_c1, rev_c1, advance_clock=False)
         s.clock.at += timedelta(seconds=1)
-        s.run(wid_c1, rev_c1)
-        s.clock.at += timedelta(seconds=3)
-        s.run(wid_c2, rev_c2)
+        s.run(wid_c2, rev_c2, advance_clock=False)
+        s.advance(s.clock.at)
 
         overview = s.call("GET", "pending")
         summary = s.call("GET", "orders/summary")

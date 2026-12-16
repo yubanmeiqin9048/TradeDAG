@@ -633,7 +633,7 @@ def test_shared_read_tx_query_interfaces_do_not_nest_transactions(workflow_setup
 
 def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tick(tmp_path: Path, monkeypatch) -> None:
     from tests.test_trading_journeys import Scene, source, trade
-    from tests.test_workflow_entry_journeys import _wait_for_tick, edge, node
+    from tests.test_workflow_entry_journeys import edge, node
 
     scene = Scene(tmp_path / "workbench-wf")
     with scene.open() as s:
@@ -757,7 +757,7 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
             return real_snapshot(tx, run_id, use)
 
         monkeypatch.setattr(app.state.formulas, "snapshot", fail_on_bad)
-        _wait_for_tick(s, due)
+        s.advance(due)
 
         runs = s.call("GET", path + "/runs")["items"]
         auto_runs = [item for item in runs if item["entry_id"] != "manual"]
