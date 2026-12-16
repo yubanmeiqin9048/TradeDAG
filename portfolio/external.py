@@ -93,7 +93,10 @@ class ExternalSettlement(Settlement):
         owned: Counter[Security] = Counter()
         mature: Counter[Security] = Counter()
         today = account.received_at.astimezone(BEIJING).date()
+        live_ids = self.store.list_unit_cashes(tx)
         for lot in self.lots(tx, ()):
+            if lot.position.unit_id not in live_ids:
+                continue
             owned[lot.position.security] += lot.remaining_shares
             if lot.trading_date < today:
                 mature[lot.position.security] += lot.remaining_shares

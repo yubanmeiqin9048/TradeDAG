@@ -38,6 +38,8 @@ class Settlement(Book):
         """
         remaining = plan.shares - previous_shares - fill.shares
         pos = plan.position
+        if plan.cycle_id is not None and not self.store.current_simulation_order(tx, fill.order_id, plan):
+            raise Rejected(Problem("blocked", "模拟成交不属于当前周期的活动委托"))
         total = previous_amount + fill.amount
         total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total)
         fee = total_fee - self.cumulative_fee(plan.fee_rule, plan.side, previous_amount)

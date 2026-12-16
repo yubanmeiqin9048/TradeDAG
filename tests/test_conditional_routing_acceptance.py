@@ -128,8 +128,12 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
                 "stamp_tax_rate": "0.001",
             },
         )
-        unit_a = s.call("POST", "units", {"name": "单元甲", "max_holdings": 5, "allocation": "equal_batch"})["unit_id"]
-        unit_b = s.call("POST", "units", {"name": "单元乙", "max_holdings": 5, "allocation": "equal_batch"})["unit_id"]
+        unit_a = s.call(
+            "POST", "units", {"environment": "live", "name": "单元甲", "max_holdings": 5, "allocation": "equal_batch"}
+        )["unit_id"]
+        unit_b = s.call(
+            "POST", "units", {"environment": "live", "name": "单元乙", "max_holdings": 5, "allocation": "equal_batch"}
+        )["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         # 600001 现价 10.50：单元甲成本 8.40（+25%）、单元乙成本 10.00（+5%）
         # 600002 现价 11.50：单元甲成本 10.00（+15%）

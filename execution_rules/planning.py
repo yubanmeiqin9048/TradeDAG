@@ -135,7 +135,6 @@ class Planner:
                     continue
                 selected[u.unit_id] += 1
             chosen.append(sources)
-        fee = self.ledger.fee_rule(tx)
         plans = []
         for sources in chosen:
             main = sources[0]
@@ -144,6 +143,7 @@ class Planner:
             sec = pos.security
             reason = PLANNED_REASON
             try:
+                fee = u.fee_rule or self.ledger.fee_rule(tx)
                 end = min(
                     phase_end(now, main.rule),
                     min(i.deadline for i in sources),
@@ -160,7 +160,9 @@ class Planner:
                         else u.config.max_holdings - u.occupied_holding_quota
                     )
                     budget = (u.cash - u.reserved_cash) / divisor
-                    shares = buy_quantity(budget, price, sec, lambda amt: self.ledger.cumulative_fee(fee, "buy", amt))
+                    shares = buy_quantity(
+                        budget, price, sec, lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt)
+                    )
                 else:
                     shares = positions[pos].sellable_shares if pos in positions else 0
                     # 零股例外先按本地归属判断；账户层总量由实际发送时复核。
@@ -187,6 +189,7 @@ class Planner:
                     end,
                     "pending" if main.rule.confirmation == "manual" else "authorized",
                     None,
+                    cycle_id=u.cycle_id,
                 )
                 self.store.save_plan(tx, plan)
                 plans.append(plan)
@@ -228,6 +231,28 @@ class Planner:
             batch = self.store.get_batch(tx, p.batch_id)
             if batch.workflow_id == workflow_id and (run_ids is None or batch.run_id in run_ids):
                 self.store.save_plan(tx, replace(p, status="invalid", reason=reason))
+
+    def end_simulation_cycle(self, tx: WriteTx, unit_id: str, cycle_id: str) -> None:
+        """
+        随单元重置失效本期计划、终结模拟余单，保留已成交部分和原工作流引用。
+        """
+        for plan in self.store.list_plans(tx, unit_id=unit_id):
+            if plan.cycle_id != cycle_id:
+                continue
+            if plan.status in ("pending", "authorized"):
+                self.store.save_plan(tx, replace(plan, status="invalid", reason="模拟周期已结束"))
+            elif plan.status == "submitted":
+                order = self.store.find_order_by_plan(tx, plan.plan_id)
+                if order and order.reconciliation != "reconciled":
+                    self.store.save_order(
+                        tx,
+                        replace(
+                            order,
+                            termination="remainder_cancelled",
+                            cancel_state="confirmed",
+                            reconciliation="reconciled",
+                        ),
+                    )
 
     def unit_references(self, tx: ReadTx, unit_id: str) -> tuple[str, ...]:
         """

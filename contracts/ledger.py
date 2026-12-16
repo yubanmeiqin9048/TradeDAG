@@ -29,6 +29,7 @@ class AccountRefreshNeeded(Rejected):
 
 
 type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_shortfall"]
+type TradingEnvironment = Literal["live", "simulated"]
 
 # 现金类差异只限制买入；卖出的证据依赖见 ADR-0010。
 CASH_DIFFERENCES: frozenset[DifferenceCode] = frozenset(("cash_unavailable", "cash_deficit"))
@@ -90,6 +91,54 @@ class Unit:
     reserved_cash: Decimal
     occupied_holding_quota: Annotated[int, Field(description="已占用的持股名额数：持仓证券与在途买单证券去重计数")]
     blockers: Annotated[tuple[UnitBlocker, ...], Field(description="待核对的账户差异；存在时受影响方向不得新委托")]
+    environment: Annotated[TradingEnvironment, Field(description="创建时确定的交易环境，实盘或模拟")] = "live"
+    fee_rule: Annotated[FeeRule | None, Field(description="虚拟单元独立费用规则，实盘统一使用账户规则")] = None
+    cycle_id: Annotated[str | None, Field(description="当前模拟周期身份，实盘为空")] = None
+    submission_paused: Annotated[bool, Field(description="重置后暂停本单元新委托，直至主动恢复")] = False
+
+
+@dataclass(frozen=True)
+class CashAdjustment:
+    """
+    模拟资金流水，金额均为元。
+    """
+
+    adjusted_at: Annotated[datetime, Field(description="资金调整时间")]
+    amount: Annotated[Decimal, Field(description="正数追加、负数减少的金额（元）")]
+    balance: Annotated[Decimal, Field(description="调整后的现金余额（元）")]
+
+
+@dataclass(frozen=True)
+class SimulationTrade:
+    """
+    一笔已入账模拟成交，金额与费用均为元。
+    """
+
+    order_id: Annotated[str, Field(description="原单身份")]
+    fill_id: Annotated[str, Field(description="成交身份")]
+    trading_date: Annotated[date, Field(description="成交交易日")]
+    security: Annotated[Security, Field(description="成交证券")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    shares: Annotated[int, Field(description="成交股数")]
+    amount: Annotated[Decimal, Field(description="成交金额（元）")]
+    fee: Annotated[Decimal, Field(description="本次成交费用增量（元）")]
+
+
+@dataclass(frozen=True)
+class SimulationCycle:
+    """
+    单元一次独立模拟的现金与盈亏，净追加资金排除在交易盈亏外。
+    """
+
+    cycle_id: Annotated[str, Field(description="模拟周期身份")]
+    started_at: Annotated[datetime, Field(description="创建或重置单元的时间")]
+    ended_at: Annotated[datetime | None, Field(description="周期结束时间，当前周期为空")]
+    initial_cash: Annotated[Decimal, Field(description="初始资金（元）")]
+    cash: Annotated[Decimal, Field(description="当前或期末现金（元）")]
+    net_adjustment: Annotated[Decimal, Field(description="本期净追加金额（元）")]
+    realized_pnl: Annotated[Decimal, Field(description="卖出净收入扣除已售含费成本的已实现盈亏（元）")]
+    adjustments: Annotated[tuple[CashAdjustment, ...], Field(description="按入账顺序列出的资金调整流水")]
+    trades: Annotated[tuple[SimulationTrade, ...], Field(description="按入账顺序列出的模拟成交")]
 
 
 @dataclass(frozen=True)
@@ -340,7 +389,7 @@ class Ledger(Protocol):
     ) -> PositionContext: ...
     def fee_rule(self, tx: ReadTx) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
-    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> Reservation: ...
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation: ...
     def check_reserved_submission(
         self, tx: ReadTx, order_id: str, plan: Plan, account: AccountResources
     ) -> AccountResources:

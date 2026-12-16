@@ -162,6 +162,17 @@ class AccountService:
         pos = plan.position
         unit = self.ledger.get_unit(tx, pos.unit_id)
         holding = next((p for p in self.ledger.positions(tx, (pos.unit_id,)) if p.position == pos), None)
+        if unit.environment == "simulated":
+            return PlanResources(
+                plan.limit_price * plan.shares,
+                max(ZERO, unit.cash - unit.reserved_cash),
+                holding.sellable_shares if holding else 0,
+                max(0, unit.config.max_holdings - unit.occupied_holding_quota),
+                None,
+                (),
+                None,
+                None,
+            )
         account = self.account_resources(tx)
         account_holding = next((h for h in account.holdings if h.security == pos.security), None)
         holdings_unknown = account.baseline is None or any(
@@ -210,12 +221,14 @@ class AccountService:
             if snapshot is None:
                 raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
             return self.ledger.unassigned_from_snapshot(tx, snapshot)
-        units = self.ledger.units(tx, ())
-        unit_cash = sum((unit.cash - unit.reserved_cash for unit in units), ZERO)
+        units = {unit.unit_id: unit for unit in self.ledger.units(tx, ()) if unit.environment == "live"}
+        unit_cash = sum((unit.cash - unit.reserved_cash for unit in units.values()), ZERO)
         cash = None if account.available_cash is None else max(ZERO, account.available_cash - unit_cash)
         owned: Counter[Security] = Counter()
         sellable: Counter[Security] = Counter()
-        for position in self.ledger.positions(tx, (), as_of=account.baseline.covered_through):
+        for position in (
+            self.ledger.positions(tx, tuple(units), as_of=account.baseline.covered_through) if units else ()
+        ):
             owned[position.position.security] += position.shares
             sellable[position.position.security] += position.sellable_shares
         holdings = []
@@ -229,7 +242,7 @@ class AccountService:
                         security, remaining, min(remaining, max(0, holding.sellable_shares - sellable[security]))
                     )
                 )
-        differences = {blocker.message for unit in units for blocker in unit.blockers}
+        differences = {blocker.message for unit in units.values() for blocker in unit.blockers}
         differences.update(issue.reason for issue in account.issues)
         return Unassigned(
             account_snapshot_id=account.baseline.account_snapshot_id,

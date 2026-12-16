@@ -437,7 +437,9 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
 
                 # 1. account 主题：创建交易单元，收到通知后立刻通过 GET /units 读到新单元。
                 created_unit = s.call(
-                    "POST", "units", {"name": "通知单元", "max_holdings": 1, "allocation": "equal_batch"}
+                    "POST",
+                    "units",
+                    {"environment": "live", "name": "通知单元", "max_holdings": 1, "allocation": "equal_batch"},
                 )
                 assert "account" in await next_topics_until({"account"})
                 assert any(u["unit_id"] == created_unit["unit_id"] for u in s.call("GET", "units")["items"])

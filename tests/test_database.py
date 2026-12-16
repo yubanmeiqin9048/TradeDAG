@@ -116,14 +116,15 @@ def test_crash_inside_write_leaves_journal_that_reopen_rolls_back(tmp_path: Path
         assert FormulaStore().get_snapshot(view, "snap-0") is None
 
 
-def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [13, 99])
+def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Path, version: int) -> None:
     WorkbenchDatabase.initialize(tmp_path)
     with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:
         tx.execute("CREATE TABLE original(id TEXT PRIMARY KEY, value TEXT)")
         tx.execute("INSERT INTO original VALUES('order','preserved')")
-        tx.execute("PRAGMA user_version=99")
+        tx.execute(f"PRAGMA user_version={version}")
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match=f"数据库版本 {version} .*不兼容"):
         WorkbenchDatabase.open(tmp_path)
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 

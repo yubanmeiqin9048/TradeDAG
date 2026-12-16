@@ -883,7 +883,11 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
                 "stamp_tax_rate": "0.001",
             },
         )
-        unit = s.call("POST", "units", {"name": "重判单元", "max_holdings": 10, "allocation": "equal_batch"})["unit_id"]
+        unit = s.call(
+            "POST",
+            "units",
+            {"environment": "live", "name": "重判单元", "max_holdings": 10, "allocation": "equal_batch"},
+        )["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
             "POST",
@@ -1250,7 +1254,9 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
             },
         )
         # max_holdings=3（已占 2 份：000001 与 600000，剩余 1 个买入名额）
-        unit = s.call("POST", "units", {"name": "汇合单元", "max_holdings": 3, "allocation": "equal_batch"})["unit_id"]
+        unit = s.call(
+            "POST", "units", {"environment": "live", "name": "汇合单元", "max_holdings": 3, "allocation": "equal_batch"}
+        )["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
             "POST",
@@ -1559,9 +1565,11 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
             },
         )
         # max_holdings=1：用来清晰观测集合运算后与显式重排后的买入优先级归属
-        unit = s.call("POST", "units", {"name": "名次测试单元", "max_holdings": 1, "allocation": "equal_batch"})[
-            "unit_id"
-        ]
+        unit = s.call(
+            "POST",
+            "units",
+            {"environment": "live", "name": "名次测试单元", "max_holdings": 1, "allocation": "equal_batch"},
+        )["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
             "POST",

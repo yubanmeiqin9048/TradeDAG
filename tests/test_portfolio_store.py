@@ -45,6 +45,8 @@ CONFIG = UnitConfig("测试单元", 2, "equal_batch")
 RULE = FeeRule(D("0.002"), D(5), D(0), D("0.001"))
 EXPECTED_PORTFOLIO_TABLES = (
     "wb_unit",
+    "wb_cycle",
+    "wb_adjustment",
     "wb_lot",
     "wb_reservation",
     "wb_posting",
@@ -94,7 +96,7 @@ def _manual_fill(
     )
 
 
-def test_portfolio_schema_is_registered_and_owns_all_twelve_tables() -> None:
+def test_portfolio_schema_is_registered_and_owns_all_ledger_tables() -> None:
     assert PORTFOLIO_SCHEMA in SCHEMA_COMPONENTS
     assert PORTFOLIO_SCHEMA.tables == EXPECTED_PORTFOLIO_TABLES
     assert tuple(trigger.table for trigger in PORTFOLIO_SCHEMA.resource_triggers) == (

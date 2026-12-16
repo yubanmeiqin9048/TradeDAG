@@ -42,9 +42,109 @@ const UNIT_A: Unit = {
   archived: false,
   cash: "50000.00",
   reserved_cash: "1000.00",
+  environment: "live",
+  submission_paused: false,
   occupied_holding_quota: 2,
   blockers: [],
 };
+
+const VIRTUAL: Unit = {
+  ...UNIT_A, unit_id: "sim", environment: "simulated", cycle_id: "first", fee_rule: FEE,
+  config: { ...UNIT_A.config, name: "模拟策略" }, occupied_holding_quota: 0, reserved_cash: "0", cash: "1000000",
+};
+
+it("无终端可复制实盘配置到虚拟单元，按类型筛选并隔离账户操作", async () => {
+  const units = [UNIT_A];
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/units")) return Response.json({ items: units, total: units.length, refreshed_at: NOW });
+    if (path.endsWith("/unit-alpha-01/copy")) {
+      writes.push(JSON.parse(init?.body as string));
+      units.push(VIRTUAL);
+      return Response.json(VIRTUAL);
+    }
+    if (path.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+    return Response.json({ items: [], total: 0, refreshed_at: NOW });
+  }));
+  render(<UnitsPage embedded />);
+  fireEvent.click(await screen.findByRole("button", { name: "复制单元" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("radio", { name: /虚拟/ }));
+  expect(dialog.getByLabelText("初始资金（元）")).toHaveValue("1000000");
+  fireEvent.change(dialog.getByLabelText("单元名称"), { target: { value: "模拟策略" } });
+  fireEvent.click(dialog.getByRole("button", { name: "确认复制" }));
+  expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
+  expect(writes).toEqual([{ name: "模拟策略", environment: "simulated", initial_cash: "1000000" }]);
+  expect(screen.queryByRole("button", { name: /归属未分配资产|转回未分配/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "模拟" }));
+  expect(screen.queryByText("动量主仓")).toBeNull();
+});
+
+it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水和重置恢复", async () => {
+  let unit = { ...VIRTUAL, cash: "500", reserved_cash: "200" };
+  const writes: unknown[] = [];
+  const adjustments: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/units")) return Response.json({ items: [unit], total: 1, refreshed_at: NOW });
+    if (path.endsWith("/cycles")) {
+      const cycle = { cycle_id: "first", started_at: NOW, ended_at: null, initial_cash: "500", cash: unit.cash,
+        net_adjustment: adjustments.length ? "-300" : "0", realized_pnl: "0", adjustments, trades: [] };
+      return Response.json({ items: [cycle], total: 1, refreshed_at: NOW });
+    }
+    if (init?.body) {
+      const body = JSON.parse(init.body as string);
+      writes.push([path.split("/units/")[1], body]);
+      if (path.endsWith("/fee-rule")) unit = { ...unit, fee_rule: body };
+      if (path.endsWith("/adjustments")) {
+        unit = { ...unit, cash: "200" };
+        adjustments.push({ adjusted_at: NOW, amount: "-300", balance: "200" });
+      }
+      if (path.endsWith("/reset")) unit = { ...unit, cash: "700", reserved_cash: "0", cycle_id: "second", submission_paused: true };
+      if (path.endsWith("/resume")) unit = { ...unit, submission_paused: false };
+      return Response.json(unit);
+    }
+    if (path.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+    return Response.json({ items: [], total: 0, refreshed_at: NOW });
+  }));
+  render(<UnitsPage embedded />);
+  const amount = await screen.findByLabelText("调整金额（元）");
+  fireEvent.change(amount, { target: { value: "300.01" } });
+  expect(screen.getByRole("button", { name: "减少资金" })).toBeDisabled();
+  fireEvent.change(amount, { target: { value: "300" } });
+  fireEvent.click(screen.getByRole("button", { name: "减少资金" }));
+  expect(await screen.findByText(/减少 300.00 元/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("单元费用规则"));
+  fireEvent.change(screen.getByLabelText(/最低佣金（元）/), { target: { value: "8" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存 A 股交易费用" }));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  fireEvent.click(screen.getByRole("button", { name: "重置周期" }));
+  fireEvent.change(await screen.findByLabelText("新周期初始资金（元）"), { target: { value: "700" } });
+  fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
+  fireEvent.click(await screen.findByRole("button", { name: "恢复模拟提交" }));
+  await waitFor(() => expect(writes).toEqual([
+    ["sim/adjustments", { cycle_id: "first", amount: "-300" }],
+    ["sim/fee-rule", { ...FEE, minimum_commission: "8" }],
+    ["sim/reset", { cycle_id: "first", initial_cash: "700" }],
+    ["sim/resume", { cycle_id: "second" }],
+  ]));
+});
+
+it("单元列表跨页筛选，超过一页仍可选择虚拟单元", async () => {
+  const first = Array.from({ length: 200 }, (_, index) => ({ ...UNIT_A, unit_id: String(index) }));
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = new URL(input, "http://localhost");
+    if (url.pathname.endsWith("/units")) {
+      const items = url.searchParams.get("offset") === "200" ? [VIRTUAL] : first;
+      return Response.json({ items, total: 201, refreshed_at: NOW });
+    }
+    return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+  }));
+  render(<UnitsPage embedded />);
+  fireEvent.click(screen.getByRole("button", { name: "模拟" }));
+  expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
+});
 
 it("分开展示账户实测与本地推算，普通读取只发出 GET", async () => {
   const fetch = vi.fn(async (input: string, options?: RequestInit) => {
@@ -236,7 +336,7 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
   expect(entry).toHaveAttribute("aria-pressed", "true");
 
   expect(await screen.findByRole("heading", { name: "A 股交易费用" })).toBeInTheDocument();
-  expect(screen.getByText(/对本账户所有交易单元生效/)).toBeInTheDocument();
+  expect(screen.getByText(/对本账户所有实盘交易单元生效/)).toBeInTheDocument();
   expect(screen.getByText("每笔委托")).toBeInTheDocument();
   expect(screen.getByText(/仅卖出/)).toBeInTheDocument();
   expect(screen.getAllByText(/买卖双向/)).toHaveLength(2);
@@ -298,6 +398,8 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
           archived: false,
           cash: "0.00",
           reserved_cash: "0.00",
+          environment: "live",
+          submission_paused: false,
           occupied_holding_quota: 0,
           blockers: [],
         };
@@ -336,13 +438,14 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   // 空状态点击新建打开 Dialog
   fireEvent.click(await screen.findByRole("button", { name: "新建" }));
   const createDialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(createDialog.getByRole("radio", { name: /实盘/ }));
   fireEvent.change(createDialog.getByLabelText("单元名称"), { target: { value: "趋势轮动" } });
   fireEvent.change(createDialog.getByLabelText("持股名额上限"), { target: { value: "8" } });
   fireEvent.click(createDialog.getByRole("radio", { name: /按剩余名额/ }));
   fireEvent.click(createDialog.getByRole("button", { name: "创建单元" }));
 
   await waitFor(() =>
-    expect(createdPayloads).toEqual([{ name: "趋势轮动", max_holdings: 8, allocation: "remaining_holding_quota" }]),
+    expect(createdPayloads).toEqual([{ name: "趋势轮动", environment: "live", max_holdings: 8, allocation: "remaining_holding_quota" }]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动" })).toBeInTheDocument();
 
@@ -557,6 +660,8 @@ it("展示大额现金同步差额醒目提示，并在亏空受阻时允许将�
     archived: false,
     cash: "60000.00",
     reserved_cash: "10000.00",
+    environment: "live",
+    submission_paused: false,
     occupied_holding_quota: 1,
     blockers: [{ code: "cash_deficit", security: null, message: "账户资金少于已归属现金" }],
   };

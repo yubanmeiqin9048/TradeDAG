@@ -12,7 +12,7 @@ from contracts.common import Subject
 from contracts.data import Stamp
 from contracts.execution import Order, Plan
 from contracts.formulas import Definition, FormulaUse
-from contracts.ledger import Unit
+from contracts.ledger import TradingEnvironment, Unit
 from contracts.workbench import Form
 from contracts.workflows import Graph, GraphWarning, PortDescriptor, Run, Workflow
 
@@ -92,6 +92,48 @@ class TrialValue(Form):
     use: FormulaUse = Field(description="本次实际输入规范及参数")
     inputs: tuple[Stamp, ...] = Field(description="已固定输入的采集依据")
     matched: bool | None = Field(default=None, description="仅筛选公式是否通过；命名输出试算不适用")
+
+
+class CopyUnit(Name):
+    """
+    创建时明确交易环境，只有虚拟单元可指定初始资金。
+    """
+
+    environment: TradingEnvironment = Field(description="实盘或模拟，创建后固定")
+    initial_cash: Decimal | None = Field(default=None, ge=0, decimal_places=2, description="虚拟初始资金，默认一百万元")
+
+
+class CreateUnit(CopyUnit):
+    """
+    新建单元时指定持股和分配规则。
+    """
+
+    max_holdings: int = Field(ge=1, description="最大持股数")
+    allocation: Literal["equal_batch", "remaining_holding_quota"] = Field(description="资金分配规则")
+
+
+class CurrentCycle(Form):
+    """
+    绑定用户正在操作的模拟周期，防止过期页面修改新周期。
+    """
+
+    cycle_id: str = Field(min_length=1, description="当前模拟周期身份")
+
+
+class ResetSimulation(CurrentCycle):
+    """
+    以指定的初始资金重开空仓模拟周期。
+    """
+
+    initial_cash: Decimal = Field(ge=0, decimal_places=2, description="新周期初始金额（元）")
+
+
+class AdjustCash(CurrentCycle):
+    """
+    模拟资金增减指令。
+    """
+
+    amount: Decimal = Field(decimal_places=2, description="资金变动（元），正数追加，负数减少")
 
 
 class ReturnCash(Form):

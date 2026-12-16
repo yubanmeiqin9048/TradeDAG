@@ -310,9 +310,9 @@ def _setup_unit_and_position(http: TestClient, *, cash: str, with_holding: bool 
         "stamp_tax_rate": "0.001",
     }
     _call(http, "PUT", "account/fee-rule", fee_rule)
-    unit_id = _call(http, "POST", "units", {"name": "单元甲", "max_holdings": 2, "allocation": "equal_batch"})[
-        "unit_id"
-    ]
+    unit_id = _call(
+        http, "POST", "units", {"environment": "live", "name": "单元甲", "max_holdings": 2, "allocation": "equal_batch"}
+    )["unit_id"]
     account = _call(http, "POST", "account/refresh")["snapshot"]
     lots = (
         [

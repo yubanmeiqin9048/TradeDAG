@@ -609,6 +609,12 @@ class WorkbenchExecution(Planner):
                 raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
             if self.clock.now() >= p.deadline:
                 raise Rejected(Problem("expired", EXPIRED_REASON))
+            if p.cycle_id is not None:
+                with self.uow.read() as tx:
+                    (unit,) = self.ledger.units(tx, (p.position.unit_id,))
+                if unit.submission_paused:
+                    raise Rejected(Problem("blocked", "模拟单元重置后尚未恢复提交"))
+                raise Rejected(Problem("blocked", "模拟计划不能通过实盘终端提交"))
             if p.status == "authorized":
                 with self.uow.read() as tx:
                     batch = self.store.get_batch(tx, p.batch_id)
