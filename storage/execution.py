@@ -1200,6 +1200,12 @@ class ExecutionStore:
             (order_id, _SIM_BASELINE.dump_json(baseline).decode()),
         )
 
+    def clear_sim_baseline(self, tx: WriteTx, order_id: str) -> None:
+        """
+        首次确认新有效盘口后移除该单提交基线，此后由行情游标识别连续重复盘口。
+        """
+        _write_conn(tx).execute("DELETE FROM ex_sim_baseline WHERE order_id=?", (order_id,))
+
     def find_sim_baseline(self, tx: ReadTx, order_id: str) -> SimulatedBaseline | None:
         """
         读取模拟原单提交生效时的盘口基线，不存在时返回 None。

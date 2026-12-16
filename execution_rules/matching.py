@@ -13,7 +13,7 @@ from typing import Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from contracts.common import Security
-from contracts.data import AuctionSession, MarketData, MarketDemand, MarketUpdate, auction_at
+from contracts.data import AuctionSession, MarketData, MarketDemand, MarketUpdate, auction_at, continuous_session_start
 from contracts.execution import BookedFill, Order, SimulatedMatch, SimulatedMatchLevel
 from contracts.ledger import Ledger
 from contracts.runtime import ReadTx, WriteTx
@@ -59,6 +59,14 @@ def _active_simulated_origins(
             continue
         result.append(origin)
     return tuple(result)
+
+
+def _continuous_demands(origins: tuple[OrderOrigin, ...]) -> tuple[MarketDemand, ...]:
+    return tuple(
+        MarketDemand(origin.plan.position.security, origin.order.effective_at)
+        for origin in origins
+        if origin.order.effective_at is not None
+    )
 
 
 def matching_demands(
@@ -108,10 +116,7 @@ def matching_demands(
             ):
                 demands.append(MarketDemand(origin.plan.position.security, effective_at, "close"))
     if is_continuous_trading(now):
-        for origin in origins:
-            effective_at = origin.order.effective_at
-            assert effective_at is not None
-            demands.append(MarketDemand(origin.plan.position.security, effective_at))
+        demands.extend(_continuous_demands(origins))
     return tuple(demands)
 
 
@@ -135,24 +140,7 @@ def continuous_demands(
     local = now.astimezone(BEIJING)
     if market.trading_day(local.date()) != "open" or not is_continuous_trading(now):
         return ()
-    origins = store.list_open_simulated_origins(tx, trading_date=local.date())
-    if not origins:
-        return ()
-    units = {u.unit_id: u for u in ledger.units(tx, tuple({o.plan.position.unit_id for o in origins}))}
-    demands: list[MarketDemand] = []
-    for origin in origins:
-        unit = units.get(origin.plan.position.unit_id)
-        effective_at = origin.order.effective_at
-        if (
-            unit is None
-            or unit.archived
-            or unit.environment != "simulated"
-            or unit.cycle_id != origin.plan.cycle_id
-            or effective_at is None
-        ):
-            continue
-        demands.append(MarketDemand(origin.plan.position.security, effective_at))
-    return tuple(demands)
+    return _continuous_demands(_active_simulated_origins(tx, store, ledger, trading_date=local.date()))
 
 
 def _is_after_baseline(update: MarketUpdate, baseline: SimulatedBaseline | None) -> bool:
@@ -162,15 +150,9 @@ def _is_after_baseline(update: MarketUpdate, baseline: SimulatedBaseline | None)
     if stamp is None:
         return False
     if stamp.sequence is not None and baseline.sequence is not None:
-        if stamp.sequence > baseline.sequence:
-            return True
-        if stamp.sequence <= baseline.sequence:
-            return False
+        return stamp.sequence > baseline.sequence
     if stamp.source_time is not None and baseline.source_time is not None:
-        if stamp.source_time > baseline.source_time:
-            return True
-        if stamp.source_time <= baseline.source_time:
-            return False
+        return stamp.source_time > baseline.source_time
     return (update.bids, update.asks) != (baseline.bids, baseline.asks)
 
 
@@ -281,6 +263,9 @@ def _match_order(
     if store.find_sim_match(tx, match_id) is not None:
         return order
 
+    if baseline is not None:
+        store.clear_sim_baseline(tx, order.order_id)
+
     book_side: SimBookSide = "ask" if plan.side == "buy" else "bid"
     side_levels = tuple(sorted(update.asks if plan.side == "buy" else update.bids, key=lambda lv: lv.rank))
     unit_id = plan.position.unit_id
@@ -298,10 +283,10 @@ def _match_order(
             break
         if plan.side == "sell" and level.price < plan.limit_price:
             break
+        had_price_eligible = True
         visible = int(level.shares)
         if visible <= 0:
             continue
-        had_price_eligible = True
         consumed = store.get_sim_consumption(tx, unit_id, cycle_id, update.update_id, book_side, level.rank)
         available = visible - consumed
         if available <= 0:
@@ -439,7 +424,11 @@ def consume_continuous_update(
     if update.session is not None:
         return ()
     local = update.observed_at.astimezone(BEIJING)
-    if market.trading_day(local.date()) != "open" or not is_continuous_trading(update.observed_at):
+    session_start = continuous_session_start(local)
+    if market.trading_day(local.date()) != "open" or session_start is None:
+        return ()
+    stamp = update.stamp
+    if update.status == "new" and stamp and (stamp.source_time or stamp.received_at) < session_start:
         return ()
     origins = _active_simulated_origins(tx, store, ledger, security=update.security, trading_date=local.date())
     if not origins:
@@ -471,40 +460,17 @@ def _record_recovery_note(
     reason: str,
 ) -> Order:
     existing = store.list_sim_matches(tx, order_id=order.order_id)
-    if existing:
-        last = existing[-1]
-        if (
-            last.mode == "continuous"
-            and last.outcome == "waiting"
-            and last.update_id is None
-            and last.waiting_reason == reason
-            and last.remaining_shares == remaining
-        ):
-            if observed_at > last.observed_at:
-                store.save_sim_match(tx, replace(last, observed_at=observed_at))
-        else:
-            store.save_sim_match(
-                tx,
-                SimulatedMatch(
-                    match_id=uuid4().hex,
-                    order_id=order.order_id,
-                    mode="continuous",
-                    outcome="waiting",
-                    update_id=None,
-                    effective_at=effective_at,
-                    observed_at=observed_at,
-                    quote_received_at=None,
-                    quote_source_time=None,
-                    quote_sequence=None,
-                    levels=(),
-                    filled_shares=0,
-                    filled_amount=_ZERO,
-                    fee_delta=_ZERO,
-                    cumulative_filled_shares=order.filled_shares,
-                    remaining_shares=remaining,
-                    waiting_reason=reason,
-                ),
-            )
+    last = existing[-1] if existing else None
+    if (
+        last is not None
+        and last.mode == "continuous"
+        and last.outcome == "waiting"
+        and last.update_id is None
+        and last.waiting_reason == reason
+        and last.remaining_shares == remaining
+    ):
+        if observed_at > last.observed_at:
+            store.save_sim_match(tx, replace(last, observed_at=observed_at))
     else:
         store.save_sim_match(
             tx,
@@ -563,66 +529,17 @@ def _match_auction_order(
             return _terminate_eod(tx, store, ledger, order)
         return order
 
-    if update.status == "duplicate":
-        if session == "close" and order.termination == "open":
-            reason = f"{session_label}已处理，重复分发不再次消耗；余单日终终结并释放预占"
-            store.save_sim_match(
-                tx,
-                SimulatedMatch(
-                    match_id=match_id,
-                    order_id=order.order_id,
-                    mode=mode,
-                    outcome="skipped",
-                    update_id=update.update_id,
-                    effective_at=effective_at,
-                    observed_at=update.observed_at,
-                    quote_received_at=update.stamp.received_at if update.stamp else None,
-                    quote_source_time=update.stamp.source_time if update.stamp else None,
-                    quote_sequence=update.stamp.sequence if update.stamp else None,
-                    levels=(),
-                    auction_price=update.auction.price if update.auction else None,
-                    auction_shares=update.auction.shares if update.auction else None,
-                    filled_shares=0,
-                    filled_amount=_ZERO,
-                    fee_delta=_ZERO,
-                    cumulative_filled_shares=order.filled_shares,
-                    remaining_shares=remaining,
-                    waiting_reason=reason,
-                ),
-            )
-            return _terminate_eod(tx, store, ledger, order)
-        return order
-
     stamp = update.stamp
     auction = update.auction
-    invalid_auction = (
-        update.status == "unavailable"
-        or update.update_id is None
-        or stamp is None
-        or stamp.trading_date != origin.trading_date
-        or auction is None
-        or auction.price is None
-        or auction.shares is None
-        or not update.eligible_after(effective_at)
-    )
-    if invalid_auction:
-        if update.problem is not None:
-            base_reason = update.problem.message
-        elif stamp is None or stamp.trading_date != origin.trading_date:
-            base_reason = "竞价交易日或采集依据无效"
-        elif auction is None or auction.price is None or auction.shares is None:
-            base_reason = "缺少可靠的最终竞价价格或成交股数"
-        else:
-            base_reason = "不满足该场集合竞价时间资格"
-        suffix = "未成交余量等待连续竞价" if session == "open" else "余单日终终结并释放预占"
-        reason = f"{session_label}跳过：{base_reason}；{suffix}"
+
+    def record_unfilled(outcome: Literal["skipped", "waiting"], reason: str) -> Order:
         store.save_sim_match(
             tx,
             SimulatedMatch(
                 match_id=match_id,
                 order_id=order.order_id,
                 mode=mode,
-                outcome="skipped",
+                outcome=outcome,
                 update_id=update.update_id,
                 effective_at=effective_at,
                 observed_at=update.observed_at,
@@ -645,6 +562,33 @@ def _match_auction_order(
         updated = replace(order, waiting_reason=reason)
         store.save_order(tx, updated)
         return updated
+
+    if update.status == "duplicate":
+        if session == "close" and order.termination == "open":
+            return record_unfilled("skipped", f"{session_label}已处理，重复分发不再次消耗；余单日终终结并释放预占")
+        return order
+
+    invalid_auction = (
+        update.status == "unavailable"
+        or update.update_id is None
+        or stamp is None
+        or stamp.trading_date != origin.trading_date
+        or auction is None
+        or auction.price is None
+        or auction.shares is None
+        or not update.eligible_after(effective_at)
+    )
+    if invalid_auction:
+        if update.problem is not None:
+            base_reason = update.problem.message
+        elif stamp is None or stamp.trading_date != origin.trading_date:
+            base_reason = "竞价交易日或采集依据无效"
+        elif auction is None or auction.price is None or auction.shares is None:
+            base_reason = "缺少可靠的最终竞价价格或成交股数"
+        else:
+            base_reason = "不满足该场集合竞价时间资格"
+        suffix = "未成交余量等待连续竞价" if session == "open" else "余单日终终结并释放预占"
+        return record_unfilled("skipped", f"{session_label}跳过：{base_reason}；{suffix}")
 
     assert stamp is not None and auction is not None and auction.price is not None and auction.shares is not None
     assert update.update_id is not None
@@ -672,36 +616,7 @@ def _match_auction_order(
         suffix = (
             f"余量 {remaining} 股进入连续竞价等待" if session == "open" else f"余量 {remaining} 股日终终结并释放预占"
         )
-        reason = f"{detail}，{suffix}"
-        store.save_sim_match(
-            tx,
-            SimulatedMatch(
-                match_id=match_id,
-                order_id=order.order_id,
-                mode=mode,
-                outcome="waiting",
-                update_id=update.update_id,
-                effective_at=effective_at,
-                observed_at=update.observed_at,
-                quote_received_at=stamp.received_at,
-                quote_source_time=stamp.source_time,
-                quote_sequence=stamp.sequence,
-                levels=(),
-                auction_price=auction_price,
-                auction_shares=auction_shares,
-                filled_shares=0,
-                filled_amount=_ZERO,
-                fee_delta=_ZERO,
-                cumulative_filled_shares=order.filled_shares,
-                remaining_shares=remaining,
-                waiting_reason=reason,
-            ),
-        )
-        if session == "close":
-            return _terminate_eod(tx, store, ledger, order)
-        updated = replace(order, waiting_reason=reason)
-        store.save_order(tx, updated)
-        return updated
+        return record_unfilled("waiting", f"{detail}，{suffix}")
 
     previous_shares = order.filled_shares
     previous_amount = order.filled_amount

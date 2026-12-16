@@ -13,7 +13,7 @@ from contracts.data import Stamp
 from contracts.execution import Order, Plan
 from contracts.formulas import Definition, FormulaUse
 from contracts.ledger import TradingEnvironment, Unit
-from contracts.workbench import Form
+from contracts.workbench import Form, OverviewLiveAccount, OverviewUnit
 from contracts.workflows import Graph, GraphWarning, PortDescriptor, Run, Workflow
 
 
@@ -214,32 +214,6 @@ class PendingOverview(Form):
     refreshed_at: datetime = Field(description="本份快照的读取时刻")
 
 
-class OverviewLiveAccount(Form):
-    """
-    真实证券账户四项资产概览；严格排除虚拟交易单元，未连接或证据/行情缺失时字段为空并附中文原因，绝不以零替代未知。
-    """
-
-    connected: bool = Field(description="实盘终端当前是否已连接且最近核验可用")
-    terminal_state: Literal["available", "limited", "failed", "unknown"] = Field(description="实盘终端能力状态")
-    status_reason: str | None = Field(default=None, description="终端未连接、受限或无核对基准时的中文说明")
-    total_asset: Decimal | None = Field(
-        default=None, description="实盘总资产（总现金加实盘持仓市值，单位元）；未知时为空"
-    )
-    total_asset_reason: str | None = Field(default=None, description="实盘总资产未知时的中文原因")
-    available_cash: Decimal | None = Field(default=None, description="实盘账户推算可用资金（单位元）；未知时为空")
-    available_cash_reason: str | None = Field(default=None, description="实盘可用资金未知时的中文原因")
-    market_value: Decimal | None = Field(
-        default=None, description="实盘持仓总市值（单位元）；零持仓为 0，持仓或行情未知时为空"
-    )
-    market_value_reason: str | None = Field(default=None, description="实盘持仓市值未知时的中文原因")
-    daily_pnl: Decimal | None = Field(
-        default=None, description="实盘当日盈亏（含老仓涨跌与当日实盘买卖及费用，单位元）；未知时为空"
-    )
-    daily_pnl_reason: str | None = Field(default=None, description="实盘当日盈亏未知时的中文原因")
-    snapshot_received_at: datetime | None = Field(default=None, description="最近账户核对基准快照的采集时间")
-    covered_through: date | None = Field(default=None, description="账户核对连续覆盖的北京时间交易日")
-
-
 class OverviewCounts(Form):
     """
     工作台全范围工作状态统计，不受分页上限截断，与各对应业务页范围保持一致。
@@ -254,33 +228,6 @@ class OverviewCounts(Form):
     evidence_orders: int = Field(description="需补充证据的原单总数")
     failed_runs: int = Field(description="北京时间当日失败轮次总数")
     timed_out_runs: int = Field(description="北京时间当日超时轮次总数")
-
-
-class OverviewUnit(Form):
-    """
-    总览交易单元表行视图；口径与单元管理页相同范围（活跃单元、可用现金、持仓数及交易盈亏）保持一致。
-    """
-
-    unit_id: str = Field(description="交易单元稳定身份")
-    name: str = Field(description="交易单元名称")
-    environment: TradingEnvironment = Field(description="交易环境：live（实盘）或 simulated（模拟）")
-    archived: bool = Field(description="是否已归档")
-    cash: Decimal = Field(description="单元现金余额（元）")
-    reserved_cash: Decimal = Field(description="在途买入预占现金（元）")
-    available_cash: Decimal = Field(description="单元可用资金（现金扣减在途预占，不低于零，单位元）")
-    position_count: int = Field(description="当前仍有剩余份额的不同持仓证券只数")
-    market_value: Decimal | None = Field(default=None, description="持仓市值（元）；无持仓为 0，缺行情时为空")
-    total_asset: Decimal | None = Field(default=None, description="单元总资产（现金加持仓市值，元）；缺行情时为空")
-    realized_pnl: Decimal = Field(description="已实现盈亏（卖出净收入扣已售含费成本，排除资金调整，单位元）")
-    unrealized_pnl: Decimal | None = Field(default=None, description="当前持仓浮动盈亏（元）；无持仓为 0，缺行情时为空")
-    pnl: Decimal | None = Field(
-        default=None, description="单元盈亏合计（已实现加浮动盈亏，排除资金调整，单位元）；缺行情时为空"
-    )
-    valuation_reason: str | None = Field(default=None, description="总资产或盈亏因缺少有效行情而未知时的中文说明")
-    occupied_holding_quota: int = Field(description="已占用的持股名额数（持仓与在途买单去重）")
-    max_holdings: int = Field(description="最大持股名额上限")
-    has_blockers: bool = Field(description="是否存在待核对的账户差异阻断")
-    submission_paused: bool = Field(description="虚拟单元重置后是否暂停接受新委托")
 
 
 class OverviewFill(Form):

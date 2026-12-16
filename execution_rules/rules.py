@@ -7,7 +7,7 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from contracts.common import Problem, Rejected, Security, market_for
-from contracts.data import Quote, SecurityFacts, Stamp
+from contracts.data import Quote, SecurityFacts, Stamp, continuous_session_start
 from contracts.workflows import TradeRule
 
 BEIJING = timezone(timedelta(hours=8))
@@ -52,8 +52,7 @@ def is_continuous_trading(now: datetime) -> bool:
     """
     返回北京时间是否处于连续竞价撮合时段（09:30–11:30 或 13:00–14:57，左闭右开）。
     """
-    t = now.astimezone(BEIJING).time()
-    return time(9, 30) <= t < time(11, 30) or time(13) <= t < time(14, 57)
+    return continuous_session_start(now) is not None
 
 
 def initial_waiting_reason(now: datetime) -> str:
