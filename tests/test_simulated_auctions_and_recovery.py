@@ -866,7 +866,6 @@ def test_market_outage_deduplicated_record_and_recovery_without_replay(tmp_path:
         s.tick_at(_at(DAY1, 10, 2, 0))
         s.tick_at(_at(DAY1, 10, 2, 5))
         s.tick_at(_at(DAY1, 10, 2, 10))
-        s.quote_override = None
 
         during = s.call("GET", f"orders/{oid}")
         assert during["filled_shares"] == 500 and during["termination"] == "open"
@@ -878,6 +877,7 @@ def test_market_outage_deduplicated_record_and_recovery_without_replay(tmp_path:
         # 中断恢复后若重读旧序号 10 -> 重复不成交；新序号 11 -> 正常成交剩余 1,500 股。
         s.sequence[MORNING_STOCK] = 10
         s.source_time[MORNING_STOCK] = _at(DAY1, 10, 3, 0)
+        s.quote_override = None
         s.tick_at(_at(DAY1, 10, 3, 0))
         assert s.call("GET", f"orders/{oid}")["filled_shares"] == 500
 

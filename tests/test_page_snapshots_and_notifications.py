@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -55,11 +54,6 @@ def _open_quiet_scene(scene: Scene, *, change_feed: ChangeFeed | None = None):
     ):
         scene.http = http
         yield scene
-
-
-def _read_sse_topics(chunk: str) -> list[str]:
-    assert chunk.startswith("event: change\ndata: "), f"期望变更事件帧，实际收到：{chunk!r}"
-    return cast(list[str], json.loads(chunk.split("data: ", 1)[1]))
 
 
 def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry(tmp_path: Path) -> None:
@@ -429,24 +423,13 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
             try:
                 assert await anext(stream) == ": connected\n\n"
 
-                async def next_topics_until(expected: set[str]) -> set[str]:
-                    collected: set[str] = set()
-                    for _ in range(10):
-                        frame = await asyncio.wait_for(anext(stream), timeout=3)
-                        if frame == ": heartbeat\n\n":
-                            continue
-                        collected.update(_read_sse_topics(frame))
-                        if expected <= collected:
-                            return collected
-                    raise AssertionError(f"未在预期窗口收到全部主题 {expected}，实际收到：{collected}")
-
                 # 1. account 主题：创建交易单元，收到通知后立刻通过 GET /units 读到新单元。
                 created_unit = s.call(
                     "POST",
                     "units",
                     {"environment": "live", "name": "通知单元", "max_holdings": 1, "allocation": "equal_batch"},
                 )
-                assert "account" in await next_topics_until({"account"})
+                await _wait_sse_topics(stream, {"account"})
                 assert any(u["unit_id"] == created_unit["unit_id"] for u in s.call("GET", "units")["items"])
 
                 # 2. formulas 主题：保存自定义公式，收到通知后立刻通过 GET /formulas/{id} 读到新公式。
@@ -458,17 +441,17 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
                     "outputs": [{"name": "值", "kind": "number"}],
                 }
                 s.call("PUT", "formulas/notify_score", formula_body)
-                assert "formulas" in await next_topics_until({"formulas"})
+                await _wait_sse_topics(stream, {"formulas"})
                 assert s.call("GET", "formulas/notify_score")["name"] == "通知测试公式"
 
                 # 3. workflows 主题：创建并保存工作流，收到通知后立刻通过 GET /workflows/{id} 读到已授权图。
                 wid, rev = s.graph({"source": source("auction_long"), "buy": trade(base_unit)}, [("source", "buy")])
-                assert "workflows" in await next_topics_until({"workflows"})
+                await _wait_sse_topics(stream, {"workflows"})
                 assert s.call("GET", f"workflows/{wid}")["live_authorized"] is True
 
                 # 4. runs + plans 主题：执行工作流产出计划，收到通知后立刻通过 GET /pending 读到轮次与待确认计划。
                 run_id = s.run(wid, rev)
-                assert {"runs", "plans"} <= await next_topics_until({"runs", "plans"})
+                await _wait_sse_topics(stream, {"runs", "plans"})
                 pending = s.call("GET", "pending")
                 assert any(r["run_id"] == run_id for r in pending["recent_runs"])
                 assert len(pending["pending_plans"]) == 1
@@ -476,14 +459,14 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
 
                 # 5. orders + plans + account 主题：确认计划生成原单与预占，收到通知后立刻从 HTTP 读到新状态。
                 order = s.call("POST", f"plans/{plan_id}/confirm")
-                assert {"orders", "plans", "account"} <= await next_topics_until({"orders", "plans", "account"})
+                await _wait_sse_topics(stream, {"orders", "plans", "account"})
                 assert s.call("GET", f"orders/{order['order_id']}")["plan_id"] == plan_id
                 assert s.call("GET", f"plans/{plan_id}")["status"] == "submitted"
                 assert Decimal(s.call("GET", "account/resources")["available_cash"]) < Decimal(60000)
 
                 # 6. status 主题：刷新服务状态，收到通知后立刻通过 GET /status 读到服务状态列表。
                 s.call("POST", "status/refresh")
-                assert "status" in await next_topics_until({"status"})
+                await _wait_sse_topics(stream, {"status"})
                 assert s.call("GET", "status")
             finally:
                 await stream.aclose()
