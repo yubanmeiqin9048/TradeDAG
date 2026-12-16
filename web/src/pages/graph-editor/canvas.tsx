@@ -623,10 +623,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     const boxH =
       Math.max(...list.map((n) => n.y + nodeHeight(n, graphRef.current.edges, Boolean(ov?.get(n.node_id)?.ports)))) -
       minY;
-    const ratio = Math.min(vw / (boxW + 2 * MARGIN), vh / (boxH + 2 * MARGIN));
+    // 底部为左下快切条与右下缩放控制条预留安全区，避免适应视口时底排节点贴边被遮挡。
+    const bottomInset = 44;
+    const availH = Math.max(120, vh - bottomInset);
+    const ratio = Math.min(vw / (boxW + 2 * MARGIN), availH / (boxH + 2 * MARGIN));
     const z = Math.min(1, Math.max(MIN_ZOOM, Math.floor(ratio * 100) / 100));
     const x = Math.round((vw - boxW * z) / 2 - minX * z);
-    const y = Math.round((vh - boxH * z) / 2 - minY * z);
+    const y = Math.round((availH - boxH * z) / 2 - minY * z);
     const next: Camera = { x, y, zoom: z };
     cameraRef.current = next;
     setCamera(next);

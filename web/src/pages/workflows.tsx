@@ -67,10 +67,10 @@ import {
 import { StatusDot } from "@/components/ui/status-dot";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { EnvironmentPill } from "@/components/environment-pill";
+import { WorkflowDock } from "@/components/workflow-dock";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { CopyableId } from "@/components/ui/copy-button";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -143,6 +143,7 @@ import {
   type Tone,
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+import { useWorkflowPrefs } from "@/lib/workflow-prefs";
 
 import { GraphEditor, type LeaveGuard } from "./graph-editor";
 import {
@@ -218,6 +219,7 @@ export function WorkflowsPage(props?: {
   statusFilter?: WorkflowStatusParam;
 }) {
   const route = useRoute();
+  const { recentIds, recordVisit } = useWorkflowPrefs();
   const workflows = usePoll((s) => loadAllWorkflows(s), [], { topics: ["workflows"] });
   const link = useDeepLink(props);
   const statusFilter = props?.statusFilter ?? route.workflowStatus;
@@ -233,25 +235,30 @@ export function WorkflowsPage(props?: {
     return showArchived || !w.archived;
   });
   const archivedCount = all.filter((w) => w.archived).length;
-  const current = all.find((w) => w.workflow_id === link.workflow) ?? list[0];
+  const remembered = !link.workflow && !runningOnly
+    ? recentIds.map((id) => list.find((w) => w.workflow_id === id)).find(Boolean)
+    : undefined;
+  const current = all.find((w) => w.workflow_id === link.workflow) ?? remembered ?? list[0];
+
+  useEffect(() => {
+    if (current?.workflow_id) recordVisit(current.workflow_id);
+  }, [current?.workflow_id, recordVisit]);
 
   const guarded = (proceed: () => void) => {
     if (leaveGuard.current) leaveGuard.current(proceed);
     else proceed();
   };
 
+  const handleSelectWorkflow = (w: Workflow) => guarded(() => go(w.workflow_id));
+
   const switcher = (
     <div className="flex min-w-0 items-center gap-1.5">
-      <WorkflowSwitcher
-        list={list}
-        current={current}
-        archivedCount={runningOnly ? 0 : archivedCount}
-        showArchived={showArchived}
-        onShowArchived={setShowArchived}
-        poll={workflows}
-        onSelect={(w) => guarded(() => go(w.workflow_id))}
-        onCreate={() => setCreateOpen(true)}
-      />
+      <div className="flex min-w-0 items-center gap-2 pr-1">
+        <WorkflowIcon aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+        <span className="max-w-[220px] truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
+          {current?.name ?? "工作流"}
+        </span>
+      </div>
       {runningOnly && (
         <span className="inline-flex items-center gap-1 rounded-md border border-ok/25 bg-ok/8 px-2 py-0.5 text-2xs font-medium text-ok-fg">
           <span>仅看运行中（{list.length}）</span>
@@ -266,6 +273,19 @@ export function WorkflowsPage(props?: {
         </span>
       )}
     </div>
+  );
+
+  const dock = (
+    <WorkflowDock
+      list={list}
+      current={current}
+      archivedCount={runningOnly ? 0 : archivedCount}
+      showArchived={showArchived}
+      onShowArchived={setShowArchived}
+      poll={workflows}
+      onSelect={handleSelectWorkflow}
+      onCreate={() => setCreateOpen(true)}
+    />
   );
 
   const createDialog = (
@@ -294,6 +314,7 @@ export function WorkflowsPage(props?: {
           editing={link.edit}
           onChanged={workflows.refresh}
           switcher={switcher}
+          dock={dock}
           leaveGuard={leaveGuard}
         />
         {createDialog}
@@ -367,129 +388,6 @@ function StudioBodySkeleton() {
         <Skeleton className="h-14 w-44 rounded-xl" />
       </div>
     </div>
-  );
-}
-
-/** 顶栏左侧的工作流切换器（Base UI Popover）：带搜索过滤、状态概览、新建弹窗入口与归档开关。 */
-function WorkflowSwitcher({
-  list,
-  current,
-  archivedCount,
-  showArchived,
-  onShowArchived,
-  poll,
-  onSelect,
-  onCreate,
-}: {
-  list: Workflow[];
-  current?: Workflow;
-  archivedCount: number;
-  showArchived: boolean;
-  onShowArchived: (v: boolean) => void;
-  poll: { error: ApiError | undefined; loading: boolean };
-  onSelect: (w: Workflow) => void;
-  onCreate: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const filtered = needle ? list.filter((w) => w.name.toLowerCase().includes(needle)) : list;
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setQuery("");
-      }}
-    >
-      <PopoverTrigger
-        aria-label="切换工作流"
-        className="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border-soft bg-inset/75 py-1 pr-2 pl-2 transition-colors hover:border-border hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <WorkflowIcon aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-        <span className="max-w-[200px] truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-          {current?.name ?? "工作流"}
-        </span>
-        <ChevronDown aria-hidden className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-180")} />
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-0">
-        <div className="flex h-10 items-center gap-2 border-b px-3">
-          <span className="text-xs font-semibold">工作流</span>
-          <CountBadge value={list.length} />
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ml-auto h-6 px-2"
-            onClick={() => {
-              setOpen(false);
-              onCreate();
-            }}
-          >
-            <Plus />
-            新建
-          </Button>
-        </div>
-        {list.length > 3 && (
-          <div className="relative border-b p-2">
-            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-faint" />
-            <Input
-              aria-label="搜索工作流"
-              placeholder="按名称筛选…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="h-7 pl-7 text-2xs"
-            />
-          </div>
-        )}
-        <ul className="max-h-80 overflow-y-auto py-1">
-          {filtered.map((w) => {
-            const on = current?.workflow_id === w.workflow_id;
-            const [sched, schedTone] = scheduleState(w);
-            return (
-              <li key={w.workflow_id}>
-                <button
-                  type="button"
-                  aria-current={on || undefined}
-                  onClick={() => {
-                    setOpen(false);
-                    onSelect(w);
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-overlay/[.04]",
-                    on && "bg-muted/80",
-                    w.archived && "opacity-60",
-                  )}
-                >
-                  <StatusDot tone={schedTone} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-medium">{w.name}</span>
-                    <span className="block text-2xs text-faint">{sched}</span>
-                  </span>
-                  {on && <Check aria-hidden className="size-3.5 flex-none text-foreground" />}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        <PollStatus
-          poll={poll}
-          compact
-          empty={needle ? "没有匹配的工作流" : "尚无工作流 · 点右上角「新建」创建"}
-          count={filtered.length}
-        />
-        {archivedCount > 0 && (
-          <Label className="flex cursor-pointer items-center gap-2 border-t px-3 py-2 text-2xs font-normal text-faint hover:text-muted-foreground">
-            <Checkbox
-              className="size-3.5"
-              checked={showArchived}
-              onCheckedChange={onShowArchived}
-            />
-            显示已归档（{archivedCount}）
-          </Label>
-        )}
-      </PopoverContent>
-    </Popover>
   );
 }
 
@@ -615,6 +513,7 @@ function WorkflowStudio({
   editing,
   onChanged,
   switcher,
+  dock,
   leaveGuard,
 }: {
   wf: Workflow;
@@ -624,6 +523,8 @@ function WorkflowStudio({
   onChanged: () => void;
   /** 顶栏左侧的工作流切换器。 */
   switcher: ReactNode;
+  /** 画布左下角浮空快切条（非编辑态展示）。 */
+  dock?: ReactNode;
   /** 编辑器登记的离开守卫，切换模式或工作流前调用。 */
   leaveGuard: RefObject<LeaveGuard | null>;
 }) {
@@ -1082,9 +983,10 @@ function WorkflowStudio({
               catalog={catalog}
               currentRevisionId={wf.revision_id}
               onClearRun={() => go(id)}
+              dock={dock}
             />
           ) : runId ? (
-            <div className="grid flex-1 place-items-center p-6">
+            <div className="relative grid flex-1 place-items-center p-6">
               {selectedRun.loading ? (
                 <RunSkeleton />
               ) : (
@@ -1100,6 +1002,7 @@ function WorkflowStudio({
                   }
                 />
               )}
+              {dock}
             </div>
           ) : (
             <CurrentGraph
@@ -1112,6 +1015,7 @@ function WorkflowStudio({
               leaveGuard={leaveGuard}
               latestRun={latest}
               runsLoading={runs.loading}
+              dock={dock}
             />
           )}
         </div>
@@ -1808,7 +1712,7 @@ function RunSkeleton() {
 }
 
 /** 当前修订：编辑模式下进入图编辑器；运行模式下只读展示当前修订画布与未接入口的节点。 */
-function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leaveGuard, latestRun, runsLoading }: {
+function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leaveGuard, latestRun, runsLoading, dock }: {
   wf: Workflow;
   editing: boolean;
   nodeTypes?: NodeType[];
@@ -1819,6 +1723,8 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
   /** 最近一轮（无论当前修订或旧修订），用于在上下文条提供快捷跳转。 */
   latestRun?: Run;
   runsLoading?: boolean;
+  /** 画布左下角浮空工作流快切条。 */
+  dock?: ReactNode;
 }) {
   const revision = usePoll((s) => api.revision(wf.workflow_id, wf.revision_id, s), [wf.workflow_id, wf.revision_id]);
   if (editing && revision.data && nodeTypes) {
@@ -1919,9 +1825,10 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
             summary={(id) => nodeSummary(graph.nodes.find((n) => n.node_id === id)!.config, catalog)}
             overlay={overlay}
           />
+          {dock}
         </section>
       ) : (
-        <div className="grid flex-1 place-items-center p-6">
+        <div className="relative grid flex-1 place-items-center p-6">
           <EmptyState
             icon={Layers}
             tone="primary"
@@ -1936,6 +1843,7 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
               )
             }
           />
+          {dock}
         </div>
       )}
     </div>
@@ -2740,6 +2648,8 @@ interface RunViewProps {
   currentRevisionId?: string;
   /** 退出轮次视图、回到未选轮次的当前修订画布。 */
   onClearRun?: () => void;
+  /** 画布左下角浮空工作流快切条。 */
+  dock?: ReactNode;
 }
 
 function RunHistory(props: RunViewProps) {
@@ -2802,7 +2712,7 @@ function BranchSelect({
   );
 }
 
-export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, onClearRun }: RunViewProps & { graph: Revision["graph"] }) {
+export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, onClearRun, dock }: RunViewProps & { graph: Revision["graph"] }) {
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
   const nodes = graph.nodes;
   const results = usePoll(
@@ -3252,6 +3162,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             else setDrawerState({ mode: "closed" });
           }}
         />
+        {dock}
         {tracedMember && (
           <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-info/40 bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
             <StatusDot tone="live" />

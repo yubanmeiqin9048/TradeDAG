@@ -26,6 +26,7 @@ import {
 import { useState, type ReactNode } from "react";
 
 import { api, type ServiceStatus } from "@/api/resources";
+import { QuickSwitcher } from "@/components/quick-switcher";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
@@ -389,6 +390,7 @@ export function Shell({
             </div>
 
             <div className="ml-auto flex flex-none items-center gap-2 whitespace-nowrap sm:gap-3">
+              <QuickSwitcher compact={mobile} />
               <SystemPulse status={status} route={route} compact={mobile} />
               <Separator orientation="vertical" className="hidden h-3.5 md:block" />
               <span className="hidden text-2xs text-faint lg:inline">{DATE.format(now)}</span>
