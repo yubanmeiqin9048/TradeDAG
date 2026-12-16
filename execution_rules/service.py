@@ -41,9 +41,23 @@ from storage.execution import (
 )
 
 from .evidence import apply_evidence
-from .matching import INITIAL_WAITING_REASON, consume_continuous_update, continuous_demands
+from .matching import (
+    consume_market_update,
+    matching_demands,
+    recover_simulated_orders,
+)
 from .planning import EXPIRED_REASON, PLANNED_REASON, Planner
-from .rules import BEIJING, cancellable, phase_end, price_at, quantity_rule, sell_quantity, tracks_stable_orders
+from .rules import (
+    BEIJING,
+    cancel_rejection_reason,
+    cancellable,
+    initial_waiting_reason,
+    phase_end,
+    price_at,
+    quantity_rule,
+    sell_quantity,
+    tracks_stable_orders,
+)
 
 CANCELLED_REASON = "用户已取消计划"
 _RETRY_DELAY = timedelta(seconds=2)
@@ -405,22 +419,36 @@ class WorkbenchExecution(Planner):
 
     def market_demands(self, now: datetime) -> tuple[MarketDemand, ...]:
         """
-        汇总当前待连续竞价撮合的开放模拟委托行情需求，供宿主统一行情调度去重采集。
+        汇总当前待集合竞价与连续竞价撮合的开放模拟委托行情需求，供宿主统一行情调度去重采集。
 
         :param now: 当前调度时刻。
         :return: 待采集的行情需求元组。
         """
         with self.uow.read() as tx:
-            return continuous_demands(tx, self.store, self.ledger, self.market, now)
+            return matching_demands(tx, self.store, self.ledger, self.market, now)
 
     def consume_market_update(self, tx: WriteTx, update: MarketUpdate) -> None:
         """
-        在统一行情调度传入的短写事务内消费一次市场行情更新并撮合所有相关模拟委托。
+        在统一行情调度传入的短写事务内消费一次市场行情更新（盘口或集合竞价）并撮合所有相关模拟委托。
 
         :param tx: 行情调度持有的活动写事务句柄。
         :param update: 宿主判断后的市场行情更新事件。
         """
-        consume_continuous_update(tx, self.store, self.ledger, self.market, update)
+        consume_market_update(tx, self.store, self.ledger, self.market, update)
+
+    def settle_simulated_sessions(self, now: datetime) -> None:
+        """
+        推进跨交易日遗留的未终结模拟委托：仅在检测到前日开放模拟委托时取得写锁，
+        记录跳过前日收盘竞价并释放冻结资金及股份，不触碰实盘原单。
+
+        :param now: 当前调度时刻。
+        """
+        today = now.astimezone(BEIJING).date()
+        with self.uow.read() as tx:
+            stale = any(origin.trading_date < today for origin in self.store.list_open_simulated_origins(tx))
+        if stale:
+            with self.uow.write() as tx:
+                recover_simulated_orders(tx, self.store, self.ledger, now, on_startup=False)
 
     def pending_plans_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Plan, ...]:
         """
@@ -774,7 +802,7 @@ class WorkbenchExecution(Planner):
                     environment="simulated",
                     effective_at=now,
                     remaining_shares=p.shares,
-                    waiting_reason=INITIAL_WAITING_REASON,
+                    waiting_reason=initial_waiting_reason(now),
                 )
                 self.ledger.reserve(tx, order.order_id, p, None)
                 self.store.save_order(tx, order)
@@ -1235,13 +1263,13 @@ class WorkbenchExecution(Planner):
                 order = self.store.get_order(tx, order_id)
                 if self.store.has_cancel_command(tx, order_id, key):
                     return order
-                if (
-                    order.reconciliation == "reconciled"
-                    or not open_day
-                    or day != now.astimezone(BEIJING).date()
-                    or not cancellable(self.clock.now())
-                ):
-                    raise Rejected(Problem("blocked", "当前时段、原单状态或身份不支持撤单"))
+                cancel_now = self.clock.now()
+                if order.reconciliation == "reconciled":
+                    raise Rejected(Problem("blocked", "模拟原单已终结，不支持撤单"))
+                if not open_day or day != cancel_now.astimezone(BEIJING).date():
+                    raise Rejected(Problem("blocked", "非原委托交易日，不支持撤单"))
+                if not cancellable(cancel_now):
+                    raise Rejected(Problem("blocked", cancel_rejection_reason(cancel_now)))
                 self.store.record_cancel_command(tx, order_id, key)
                 self.ledger.release_remainder(tx, order_id)
                 cancelled = replace(
@@ -1365,10 +1393,13 @@ class WorkbenchExecution(Planner):
 
     def recover(self) -> None:
         """
-        重启失效所有未发计划，保留既有原单和占用，供启动账户核对恢复证据。
+        重启失效所有未发计划，恢复既有原单与预占：实盘原单继续由启动账户核对恢复证据，
+        模拟原单按同日恢复或跨日终结规则处理，不重放也不补算历史行情或竞价。
         """
+        now = self.clock.now()
         with self.uow.write() as tx:
-            self.store.prune_commands(tx, self.clock.now().astimezone(BEIJING).date())
+            self.store.prune_commands(tx, now.astimezone(BEIJING).date())
             self.store.reset_checking_resource_rejections(tx)
             for p in self.store.list_unsent_plans(tx):
                 self.store.save_plan(tx, replace(p, status="invalid", reason="重启后原计划失效"))
+            recover_simulated_orders(tx, self.store, self.ledger, now, on_startup=True)

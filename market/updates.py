@@ -35,7 +35,9 @@ def _valid_side(levels: tuple[BookLevel, ...], *, bids: bool) -> bool:
     return True
 
 
-def _book_problem(quote: Quote, now: datetime, state: MarketCursor) -> Problem | None:
+def _book_problem(
+    quote: Quote, now: datetime, state: MarketCursor, *, started_at: datetime | None = None
+) -> Problem | None:
     stamp = quote.book_stamp
     if stamp is None or not (quote.bids or quote.asks):
         return next((p for p in quote.problems if p.field in {"bids", "asks"}), None) or Problem(
@@ -53,6 +55,8 @@ def _book_problem(quote: Quote, now: datetime, state: MarketCursor) -> Problem |
             or now - stamp.source_time > timedelta(seconds=5)
         ):
             return Problem("expired", "盘口市场时间不在有效窗口。", subject=quote.security)
+        if started_at is not None and stamp.source_time < started_at:
+            return Problem("expired", "盘口市场时间早于工作台本次恢复时刻。", subject=quote.security)
         if state.source_time is not None and stamp.source_time < state.source_time:
             return Problem("invalid", "盘口市场时间倒退。", subject=quote.security)
     if stamp.sequence is not None and (
@@ -186,7 +190,7 @@ class MarketUpdates:
                         source_time=cached.book_stamp.source_time,
                     )
                 if quote and problem is None:
-                    problem = _book_problem(quote, now, state)
+                    problem = _book_problem(quote, now, state, started_at=self._started_at)
                 if problem or stamp is None or quote is None:
                     update = replace(missing, problem=problem)
                     self._consume(tx, update)
@@ -195,11 +199,13 @@ class MarketUpdates:
                 prior = state.book
                 sequence = state.sequence
                 source_time = state.source_time
+                same_sequence = stamp.sequence is not None and sequence is not None and stamp.sequence == sequence
                 advanced = (
                     stamp.sequence is not None
                     and sequence is not None
                     and stamp.sequence > sequence
-                    or stamp.source_time is not None
+                    or not same_sequence
+                    and stamp.source_time is not None
                     and source_time is not None
                     and stamp.source_time > source_time
                 )
@@ -268,7 +274,7 @@ class MarketUpdates:
                 security,
                 self.market.clock.now(),
                 "unavailable" if problem else "new",
-                None if problem else f"{security.market}:{security.code}:{now.date()}:{session}",
+                None if problem else f"{security.market}:{security.code}:{scheduled.date()}:{session}",
                 result.stamp if result else None,
                 auction=result,
                 session=session,
