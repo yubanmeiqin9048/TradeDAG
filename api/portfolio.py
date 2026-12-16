@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from api.forms import ReturnCash
+from api.forms import AdjustCash, CopyUnit, CreateUnit, CurrentCycle, ResetSimulation, ReturnCash
 from contracts.common import Page
 from contracts.ledger import (
     ExternalTrade,
@@ -14,6 +14,7 @@ from contracts.ledger import (
     Lot,
     Position,
     Reservation,
+    SimulationCycle,
     Unit,
     UnitConfig,
 )
@@ -43,8 +44,14 @@ def list_units(ledger: LedgerDep, offset: Offset = 0, limit: Limit = 50) -> Page
 
 
 @router.post("/units", operation_id="create_unit")
-def create_unit(ledger: LedgerDep, body: UnitConfig) -> Unit:
-    return ledger.create_unit(body)
+def create_unit(ledger: LedgerDep, body: CreateUnit) -> Unit:
+    config = UnitConfig(body.name, body.max_holdings, body.allocation)
+    return ledger.create_unit(config, environment=body.environment, initial_cash=body.initial_cash)
+
+
+@router.post("/units/{unit_id}/copy", operation_id="copy_unit")
+def copy_unit(ledger: LedgerDep, unit_id: str, body: CopyUnit) -> Unit:
+    return ledger.copy_unit(unit_id, body.name, body.environment, body.initial_cash)
 
 
 @router.get("/units/{unit_id}", operation_id="get_unit")
@@ -56,6 +63,34 @@ def get_unit(ledger: LedgerDep, unit_id: str) -> Unit:
 @router.put("/units/{unit_id}", operation_id="edit_unit")
 def edit_unit(ledger: LedgerDep, unit_id: str, body: UnitConfig) -> Unit:
     return ledger.edit_unit(unit_id, body)
+
+
+@router.post("/units/{unit_id}/reset", operation_id="reset_simulation")
+def reset_simulation(ledger: LedgerDep, unit_id: str, body: ResetSimulation) -> Unit:
+    return ledger.reset_simulation(unit_id, body.cycle_id, body.initial_cash)
+
+
+@router.post("/units/{unit_id}/resume", operation_id="resume_simulation")
+def resume_simulation(ledger: LedgerDep, unit_id: str, body: CurrentCycle) -> Unit:
+    return ledger.resume_simulation(unit_id, body.cycle_id)
+
+
+@router.post("/units/{unit_id}/adjustments", operation_id="adjust_simulation_cash")
+def adjust_simulation_cash(ledger: LedgerDep, unit_id: str, body: AdjustCash) -> Unit:
+    return ledger.adjust_cash(unit_id, body.cycle_id, body.amount)
+
+
+@router.get("/units/{unit_id}/cycles", operation_id="list_simulation_cycles")
+def list_simulation_cycles(
+    ledger: LedgerDep, unit_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[SimulationCycle]:
+    with ledger.uow.read() as tx:
+        return _page(ledger, ledger.cycles(tx, unit_id), offset, limit)
+
+
+@router.put("/units/{unit_id}/fee-rule", operation_id="set_unit_fee")
+def set_unit_fee(ledger: LedgerDep, unit_id: str, body: FeeRule) -> Unit:
+    return ledger.set_unit_fee(unit_id, body)
 
 
 @router.post("/units/{unit_id}/archive", operation_id="archive_unit")

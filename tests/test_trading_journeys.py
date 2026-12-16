@@ -374,7 +374,9 @@ class Scene:
         }
         assert self.call("PUT", "account/fee-rule", fee_rule) == fee_rule
         assert self.call("GET", "account/fee-rule") == fee_rule
-        unit = self.call("POST", "units", {"name": name, "max_holdings": 2, "allocation": "equal_batch"})["unit_id"]
+        unit = self.call(
+            "POST", "units", {"environment": "live", "name": name, "max_holdings": 2, "allocation": "equal_batch"}
+        )["unit_id"]
         account = self.call("POST", "account/refresh")["snapshot"]
         aid = self.call(
             "POST",

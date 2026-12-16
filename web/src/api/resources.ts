@@ -218,7 +218,14 @@ export const api = {
   snapshot: (id: string, signal?: AbortSignal) =>
     get<FormulaSnapshot>(`/snapshots/${seg(id)}`, undefined, signal),
 
-  createUnit: (config: UnitConfig) => write<Unit>("POST", "/units", config),
+  copyUnit: (id: string, body: S["CopyUnit"]) => write<Unit>("POST", `/units/${seg(id)}/copy`, body),
+  cycles: (id: string, q: Paging, signal?: AbortSignal) =>
+    get<Page<S["SimulationCycle"]>>(`/units/${seg(id)}/cycles`, q, signal),
+  adjustCash: (id: string, body: S["AdjustCash"]) => write<Unit>("POST", `/units/${seg(id)}/adjustments`, body),
+  resetSimulation: (id: string, body: S["ResetSimulation"]) => write<Unit>("POST", `/units/${seg(id)}/reset`, body),
+  resumeSimulation: (id: string, body: S["CurrentCycle"]) => write<Unit>("POST", `/units/${seg(id)}/resume`, body),
+  saveUnitFee: (id: string, rule: FeeRule) => write<Unit>("PUT", `/units/${seg(id)}/fee-rule`, rule),
+  createUnit: (config: S["CreateUnit"]) => write<Unit>("POST", "/units", config),
   updateUnit: (id: string, config: UnitConfig) => write<Unit>("PUT", `/units/${seg(id)}`, config),
   archiveUnit: (id: string) => write<Unit>("POST", `/units/${seg(id)}/archive`),
   returnUnitCash: (id: string, amount: string) => write<Unit>("POST", `/units/${seg(id)}/return-cash`, { amount }),

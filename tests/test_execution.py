@@ -166,7 +166,8 @@ class Books(Ledger):
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
         return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
 
-    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation:
+        assert account is not None
         if plan.side == "buy" and account.available_cash is None:
             raise Rejected(Problem("read_failed", "现金证据不可用"))
         if plan.side == "buy" and plan.limit_price * plan.shares + plan.estimated_fee > min(

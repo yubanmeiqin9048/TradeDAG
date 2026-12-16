@@ -7,7 +7,7 @@
 import { Layers, Plus, Receipt, RefreshCw, Search, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { api } from "@/api/resources";
+import { api, type Unit } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -33,6 +33,17 @@ import { AllocationSheet } from "./units/allocation-sheet";
 import { ACCOUNT_CHANGES, NEW_LOT, type AllocationPreset } from "./units/shared";
 import { UnitConfigDialog, UnitDetail } from "./units/unit-detail";
 
+async function loadUnits(signal: AbortSignal) {
+  const first = await api.units({ limit: 200 }, signal);
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const next = await api.units({ limit: 200, offset: items.length }, signal);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
 export function UnitsPage({
   tab = "units",
   unitId,
@@ -43,7 +54,7 @@ export function UnitsPage({
   embedded?: boolean;
 } = {}) {
   const [activeTab, setActiveTab] = useState<UnitsTab>(tab);
-  const units = usePoll((s) => api.units({ limit: 200 }, s), [], ACCOUNT_CHANGES);
+  const units = usePoll(loadUnits, [], ACCOUNT_CHANGES);
   const account = usePoll((s) => api.account(s), [], ACCOUNT_CHANGES);
   const unassigned = usePoll((s) => api.unassigned(s), [], ACCOUNT_CHANGES);
   const fee = usePoll((s) => api.feeRule(s), [], {
@@ -54,6 +65,8 @@ export function UnitsPage({
 
   const [selectedUnitId, setSelectedUnitId] = useState<string | undefined>(unitId);
   const [createOpen, setCreateOpen] = useState(false);
+  const [copyFrom, setCopyFrom] = useState<Unit>();
+  const [filter, setFilter] = useState("all");
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [allocationSheet, setAllocationSheet] = useState<AllocationPreset | null>(null);
@@ -68,9 +81,11 @@ export function UnitsPage({
   }, [unitId]);
 
   const all = units.data?.items ?? [];
-  const activeUnits = useMemo(() => all.filter((u) => !u.archived), [all]);
-  const archivedCount = all.length - activeUnits.length;
-  const visible = useMemo(() => all.filter((u) => showArchived || !u.archived), [all, showArchived]);
+  const live = all.filter((u) => u.environment === "live");
+  const activeUnits = live.filter((u) => !u.archived);
+  const matching = all.filter((u) => filter === "all" || u.environment === filter);
+  const archivedCount = matching.filter((u) => u.archived).length;
+  const visible = matching.filter((u) => showArchived || !u.archived);
 
   const keyword = search.trim().toLowerCase();
   const list = useMemo(() => {
@@ -86,7 +101,7 @@ export function UnitsPage({
   const current =
     viewingUnassigned || viewingFee
       ? undefined
-      : (all.find((u) => u.unit_id === selectedUnitId) ?? list[0] ?? visible[0]);
+      : (list.find((u) => u.unit_id === selectedUnitId) ?? list[0]);
 
   const ua = unassigned.data;
   const feeMissing = !fee.data && fee.error?.problem.code === "missing_input";
@@ -94,7 +109,8 @@ export function UnitsPage({
   const blockedCount = visible.filter((u) => u.blockers.length > 0).length;
   const totalOccupied = visible.reduce((n, u) => n + u.occupied_holding_quota, 0);
   const totalMax = visible.reduce((n, u) => n + u.config.max_holdings, 0);
-  const totalUnitCash = sumDecimal(visible.map((u) => u.cash));
+  const cashLabel = filter === "simulated" ? "模拟现金" : "实盘现金";
+  const totalUnitCash = sumDecimal(visible.filter((u) => filter !== "all" || u.environment === "live").map((u) => u.cash));
 
   const switchTab = (next: UnitsTab) => {
     const hash = next === "units" ? "#/units" : `#/units/${next}`;
@@ -172,7 +188,7 @@ export function UnitsPage({
               })
             }
           />
-          <ExternalTrades units={all} />
+          <ExternalTrades units={live} />
         </section>
       ) : viewingFee ? (
         <section className="flex flex-none flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
@@ -180,7 +196,7 @@ export function UnitsPage({
             <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refresh()} />
           ) : fee.loading ? (
             <Card className="mx-auto w-full max-w-4xl overflow-hidden">
-              <CardHeader title="A 股交易费用" hint="对本账户所有交易单元生效" />
+              <CardHeader title="A 股交易费用" hint="实盘统一费率与虚拟单元初始费率" />
               <div className="grid grid-cols-2 gap-4 p-4">
                 <Skeleton className="h-24 w-full rounded-lg" />
                 <Skeleton className="h-24 w-full rounded-lg" />
@@ -225,6 +241,11 @@ export function UnitsPage({
               }
             />
 
+            <ToggleGroup aria-label="交易类型筛选" className="mx-3 mb-2" value={[filter]} onValueChange={([kind]) => kind && setFilter(kind)}>
+              <ToggleGroupItem value="all">全部</ToggleGroupItem>
+              <ToggleGroupItem value="live">实盘</ToggleGroupItem>
+              <ToggleGroupItem value="simulated">模拟</ToggleGroupItem>
+            </ToggleGroup>
             {(visible.length > 4 || search !== "") && (
               <div className="flex-none border-b border-border-soft bg-inset/50 px-3 py-2">
                 <div className="relative">
@@ -296,6 +317,7 @@ export function UnitsPage({
                           )}
                         >
                           <div className="flex items-center gap-1.5">
+                            <Badge tone={u.environment === "live" ? "live" : "mute"}>{u.environment === "live" ? "实盘" : "模拟"}</Badge>
                             <span className="truncate text-xs font-semibold text-foreground">{u.config.name}</span>
                             {u.archived && <Badge>已归档</Badge>}
                             {!!u.blockers.length && (
@@ -355,7 +377,7 @@ export function UnitsPage({
                   compact
                   icon={Layers}
                   title="尚无交易单元"
-                  description="创建交易单元并归属资金后，工作流即可独立核算仓位"
+                  description="可新建实盘或虚拟交易单元"
                   action={
                     <Button size="sm" variant="secondary" onClick={() => setCreateOpen(true)}>
                       <Plus />
@@ -371,7 +393,7 @@ export function UnitsPage({
                 {visible.length > 0 && (
                   <div className="flex items-center justify-between">
                     <span>
-                      合计现金 <b className="font-mono font-medium text-body">{yuan(totalUnitCash)}</b> 元
+                      {cashLabel} <b className="font-mono font-medium text-body">{yuan(totalUnitCash)}</b> 元
                     </span>
                     <span>
                       名额 <b className="font-mono font-medium text-body">{totalOccupied}/{totalMax}</b>
@@ -395,8 +417,9 @@ export function UnitsPage({
           <section className="flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-y-auto lg:pr-0.5">
             {current ? (
               <UnitDetail
-                key={`${current.unit_id}-${allocationEpoch}`}
+                key={`${current.unit_id}-${current.cycle_id}-${allocationEpoch}`}
                 unit={current}
+                onCopy={() => setCopyFrom(current)}
                 unassigned={unassigned}
                 onChanged={() => {
                   void units.refresh();
@@ -420,8 +443,8 @@ export function UnitsPage({
                 <EmptyState
                   icon={Layers}
                   tone="primary"
-                  title="创建第一个交易单元"
-                  description="为策略分配独立的现金、持仓批次与持股名额上限；创建后即可查看持仓、预占并归属未分配资产。"
+                  title={all.length ? "当前筛选下没有单元" : "创建第一个交易单元"}
+                  description="实盘使用账户分配的资产，虚拟单元可直接指定初始资金。"
                   action={
                     <Button variant="primary" onClick={() => setCreateOpen(true)}>
                       <Plus />
@@ -436,13 +459,18 @@ export function UnitsPage({
       )}
 
       <UnitConfigDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        title="新建交易单元"
-        description="设置单元名称、持股名额上限与买入资金分配方式；创建后可在右侧归属现金与持仓。"
-        submitLabel="创建单元"
-        action={api.createUnit}
+        open={createOpen || !!copyFrom}
+        copyFrom={copyFrom}
+        onOpenChange={(open) => {
+          if (!open) setCopyFrom(undefined);
+          setCreateOpen(open);
+        }}
+        title={copyFrom ? "复制交易单元" : "新建交易单元"}
+        description={copyFrom ? "只复制配置。新单元独立建账，类型保存后固定。" : "创建后类型固定。实盘使用账户分配的资产，虚拟单元从空仓开始，无需连接终端。"}
+        submitLabel={copyFrom ? "确认复制" : "创建单元"}
         onDone={(u) => {
+          setFilter("all");
+          setSearch("");
           setSelectedUnitId(u.unit_id);
           void units.refresh();
           toast.success("已创建交易单元", u.config.name);

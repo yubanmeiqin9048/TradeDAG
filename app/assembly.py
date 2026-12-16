@@ -58,7 +58,14 @@ def assemble(
     def references(tx: ReadTx, unit_id: str) -> tuple[str, ...]:
         return refs.unit_references(tx, unit_id) + execution.unit_references(tx, unit_id)
 
-    ledger = WorkbenchLedger(uow, market, clock, store=PortfolioStore(), unit_references=references)
+    ledger = WorkbenchLedger(
+        uow,
+        market,
+        clock,
+        store=PortfolioStore(),
+        unit_references=references,
+        end_simulation_cycle=lambda tx, uid, cycle: execution.end_simulation_cycle(tx, uid, cycle),
+    )
     account = AccountService(uow, ledger, clock, store=AccountStore())
     readiness = AccountReadiness(account, clock)
     execution = WorkbenchExecution(

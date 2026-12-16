@@ -101,6 +101,7 @@ class Plan:
     deadline: datetime
     status: Literal["pending", "authorized", "invalid", "submitted"]
     reason: str | None
+    cycle_id: Annotated[str | None, Field(description="固定计划所属模拟周期，实盘为空")] = None
 
 
 @dataclass(frozen=True)

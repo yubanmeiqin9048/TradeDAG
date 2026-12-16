@@ -93,7 +93,9 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
     with open_workbench(live, port=9001, plugins=(_SecretPlugin,), synchronous="OFF") as app, client(app) as http:
         reply = http.put("plugins/demo_secret/config", json={"values": {"token": "offline-only"}})
         assert reply.status_code == 200
-        unit = http.post("units", json={"name": "第一单元", "max_holdings": 2, "allocation": "equal_batch"}).json()
+        unit = http.post(
+            "units", json={"environment": "live", "name": "第一单元", "max_holdings": 2, "allocation": "equal_batch"}
+        ).json()
         backup = http.post("backups").json()["backup_id"]
         assert http.post(f"backups/{backup}/verify").is_success
         assert http.post(f"backups/{backup}/restore", json={"directory": str(restored)}).is_success

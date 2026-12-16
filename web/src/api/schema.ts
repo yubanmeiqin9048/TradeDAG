@@ -951,6 +951,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/units/{unit_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy Unit */
+        post: operations["copy_unit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/units/{unit_id}": {
         parameters: {
             query?: never;
@@ -962,6 +979,91 @@ export interface paths {
         get: operations["get_unit"];
         /** Edit Unit */
         put: operations["edit_unit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Simulation */
+        post: operations["reset_simulation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume Simulation */
+        post: operations["resume_simulation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adjust Simulation Cash */
+        post: operations["adjust_simulation_cash"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/cycles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Simulation Cycles */
+        get: operations["list_simulation_cycles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/fee-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Unit Fee */
+        put: operations["set_unit_fee"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1691,6 +1793,22 @@ export interface components {
             order_freezes: components["schemas"]["AccountFreeze"][];
         };
         /**
+         * AdjustCash
+         * @description 模拟资金增减指令。
+         */
+        AdjustCash: {
+            /**
+             * Cycle Id
+             * @description 当前模拟周期身份
+             */
+            cycle_id: string;
+            /**
+             * Amount
+             * @description 资金变动（元），正数追加，负数减少
+             */
+            amount: number | string;
+        };
+        /**
          * AllocateLot
          * @description 已有持仓归属须提供可核对的原始批次依据。
          */
@@ -2013,6 +2131,28 @@ export interface components {
             reason: string | null;
         };
         /**
+         * CashAdjustment
+         * @description 模拟资金流水，金额均为元。
+         */
+        CashAdjustment: {
+            /**
+             * Adjusted At
+             * Format: date-time
+             * @description 资金调整时间
+             */
+            adjusted_at: string;
+            /**
+             * Amount
+             * @description 正数追加、负数减少的金额（元）
+             */
+            amount: string;
+            /**
+             * Balance
+             * @description 调整后的现金余额（元）
+             */
+            balance: string;
+        };
+        /**
          * CashSync
          * @description 以终端实测总现金同步未分配现金的核对记录；差额不直接认定为手续费、结息或其他单一原因。
          */
@@ -2253,6 +2393,64 @@ export interface components {
              * @enum {string}
              */
             kind: "constant";
+        };
+        /**
+         * CopyUnit
+         * @description 创建时明确交易环境，只有虚拟单元可指定初始资金。
+         */
+        CopyUnit: {
+            /**
+             * Name
+             * @description 展示名称
+             */
+            name: string;
+            /** @description 实盘或模拟，创建后固定 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Initial Cash
+             * @description 虚拟初始资金，默认一百万元
+             */
+            initial_cash?: number | string | null;
+        };
+        /**
+         * CreateUnit
+         * @description 新建单元时指定持股和分配规则。
+         */
+        CreateUnit: {
+            /**
+             * Name
+             * @description 展示名称
+             */
+            name: string;
+            /** @description 实盘或模拟，创建后固定 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Initial Cash
+             * @description 虚拟初始资金，默认一百万元
+             */
+            initial_cash?: number | string | null;
+            /**
+             * Max Holdings
+             * @description 最大持股数
+             */
+            max_holdings: number;
+            /**
+             * Allocation
+             * @description 资金分配规则
+             * @enum {string}
+             */
+            allocation: "equal_batch" | "remaining_holding_quota";
+        };
+        /**
+         * CurrentCycle
+         * @description 绑定用户正在操作的模拟周期，防止过期页面修改新周期。
+         */
+        CurrentCycle: {
+            /**
+             * Cycle Id
+             * @description 当前模拟周期身份
+             */
+            cycle_id: string;
         };
         /**
          * DailySchedule
@@ -2870,6 +3068,33 @@ export interface components {
              * @description 互不重叠的交易时间窗口
              */
             windows: components["schemas"]["ScheduleWindow"][];
+        };
+        /**
+         * LimitBasis
+         * @description 收盘封板推算依据。价格为未复权元价，比例用百分数，参考价已处理当日权益变动。
+         */
+        LimitBasis: {
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Trading Date
+             * Format: date
+             */
+            trading_date: string;
+            /**
+             * Previous Date
+             * Format: date
+             */
+            previous_date: string;
+            /** Reference */
+            reference: string;
+            /** Ratio Pct */
+            ratio_pct: number;
+            /** Upper Limit */
+            upper_limit: string;
+            /** Close */
+            close: string;
+            /** Adjusted */
+            adjusted: boolean;
         };
         /**
          * Lot
@@ -3695,6 +3920,21 @@ export interface components {
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
+        Page_SimulationCycle_: {
+            /** Items */
+            items: components["schemas"]["SimulationCycle"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
         Page_Unit_: {
             /** Items */
             items: components["schemas"]["Unit"][];
@@ -3856,6 +4096,11 @@ export interface components {
             status: "pending" | "authorized" | "invalid" | "submitted";
             /** Reason */
             reason: string | null;
+            /**
+             * Cycle Id
+             * @description 固定计划所属模拟周期，实盘为空
+             */
+            cycle_id?: string | null;
         };
         /**
          * PlanCancellationConflict
@@ -4553,6 +4798,22 @@ export interface components {
             status: "active" | "released" | "consumed";
         };
         /**
+         * ResetSimulation
+         * @description 以指定的初始资金重开空仓模拟周期。
+         */
+        ResetSimulation: {
+            /**
+             * Cycle Id
+             * @description 当前模拟周期身份
+             */
+            cycle_id: string;
+            /**
+             * Initial Cash
+             * @description 新周期初始金额（元）
+             */
+            initial_cash: number | string;
+        };
+        /**
          * RestoreTarget
          * @description 恢复仅允许独立的新目录，不覆盖旧现场。
          */
@@ -5012,6 +5273,99 @@ export interface components {
         /** @enum {string} */
         Side: "buy" | "sell";
         /**
+         * SimulationCycle
+         * @description 单元一次独立模拟的现金与盈亏，净追加资金排除在交易盈亏外。
+         */
+        SimulationCycle: {
+            /**
+             * Cycle Id
+             * @description 模拟周期身份
+             */
+            cycle_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             * @description 创建或重置单元的时间
+             */
+            started_at: string;
+            /**
+             * Ended At
+             * @description 周期结束时间，当前周期为空
+             */
+            ended_at: string | null;
+            /**
+             * Initial Cash
+             * @description 初始资金（元）
+             */
+            initial_cash: string;
+            /**
+             * Cash
+             * @description 当前或期末现金（元）
+             */
+            cash: string;
+            /**
+             * Net Adjustment
+             * @description 本期净追加金额（元）
+             */
+            net_adjustment: string;
+            /**
+             * Realized Pnl
+             * @description 卖出净收入扣除已售含费成本的已实现盈亏（元）
+             */
+            realized_pnl: string;
+            /**
+             * Adjustments
+             * @description 按入账顺序列出的资金调整流水
+             */
+            adjustments: components["schemas"]["CashAdjustment"][];
+            /**
+             * Trades
+             * @description 按入账顺序列出的模拟成交
+             */
+            trades: components["schemas"]["SimulationTrade"][];
+        };
+        /**
+         * SimulationTrade
+         * @description 一笔已入账模拟成交，金额与费用均为元。
+         */
+        SimulationTrade: {
+            /**
+             * Order Id
+             * @description 原单身份
+             */
+            order_id: string;
+            /**
+             * Fill Id
+             * @description 成交身份
+             */
+            fill_id: string;
+            /**
+             * Trading Date
+             * Format: date
+             * @description 成交交易日
+             */
+            trading_date: string;
+            /** @description 成交证券 */
+            security: components["schemas"]["Security-Output"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Shares
+             * @description 成交股数
+             */
+            shares: number;
+            /**
+             * Amount
+             * @description 成交金额（元）
+             */
+            amount: string;
+            /**
+             * Fee
+             * @description 本次成交费用增量（元）
+             */
+            fee: string;
+        };
+        /**
          * SingleCapabilitySelection
          * @description 单选能力的插件选择提交体；传空值表示取消选用。
          */
@@ -5128,6 +5482,11 @@ export interface components {
             trading_date: string;
             /** Source */
             source: string;
+            /**
+             * Limit Basis
+             * @default []
+             */
+            limit_basis: components["schemas"]["LimitBasis"][];
         };
         /**
          * Strategy
@@ -5321,6 +5680,8 @@ export interface components {
              */
             pre_submit: boolean;
         };
+        /** @enum {string} */
+        TradingEnvironment: "live" | "simulated";
         /**
          * Trial
          * @description 当前编辑定义的单对象试算，不产生轮次或计划。
@@ -5461,6 +5822,24 @@ export interface components {
              * @description 待核对的账户差异；存在时受影响方向不得新委托
              */
             blockers: components["schemas"]["UnitBlocker"][];
+            /**
+             * @description 创建时确定的交易环境，实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 虚拟单元独立费用规则，实盘统一使用账户规则 */
+            fee_rule?: components["schemas"]["FeeRule-Output"] | null;
+            /**
+             * Cycle Id
+             * @description 当前模拟周期身份，实盘为空
+             */
+            cycle_id?: string | null;
+            /**
+             * Submission Paused
+             * @description 重置后暂停本单元新委托，直至主动恢复
+             * @default false
+             */
+            submission_paused: boolean;
         };
         /**
          * UnitBlocker
@@ -10663,7 +11042,96 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UnitConfig"];
+                "application/json": components["schemas"]["CreateUnit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    copy_unit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyUnit"];
             };
         };
         responses: {
@@ -10838,6 +11306,450 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UnitConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reset_simulation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetSimulation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resume_simulation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentCycle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    adjust_simulation_cash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustCash"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_simulation_cycles: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SimulationCycle_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_unit_fee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeeRule-Input"];
             };
         };
         responses: {

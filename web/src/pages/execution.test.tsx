@@ -49,6 +49,8 @@ const SAMPLE_UNIT: Unit = {
   archived: false,
   cash: "50000.00",
   reserved_cash: "0.00",
+  environment: "live",
+  submission_paused: false,
   occupied_holding_quota: 1,
   blockers: [],
 };

@@ -166,7 +166,9 @@ def test_two_confirmations_share_refresh_and_recheck_latest_ownership(tmp_path: 
     scene, reads = _scene(tmp_path / "live", pause=(pause, entered, release))
     with scene.open(), ThreadPoolExecutor(max_workers=3) as pool:
         first = scene.setup_unit("甲", 10000)
-        second = scene.call("POST", "units", {"name": "乙", "max_holdings": 2, "allocation": "equal_batch"})["unit_id"]
+        second = scene.call(
+            "POST", "units", {"environment": "live", "name": "乙", "max_holdings": 2, "allocation": "equal_batch"}
+        )["unit_id"]
         assets = scene.call("GET", "account/unassigned")
         paths = []
         for unit in (first, second):
