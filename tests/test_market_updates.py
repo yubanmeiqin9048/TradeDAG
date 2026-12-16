@@ -295,8 +295,11 @@ def test_same_scheduled_auction_batch_can_finish_after_the_trigger_second(tmp_pa
         while monotonic() < end:
             result = _call(feed.http, "GET", "market/updates/SZ/000001")
             event = next((item for item in reversed(feed.events) if item.security == STOCK), None)
-            if result and event and event.observed_at == datetime.fromisoformat(result["observed_at"]) >= closing:
-                break
+            if result and event:
+                observed_at = datetime.fromisoformat(result["observed_at"])
+                assert observed_at.tzinfo is not None, result
+                if event.observed_at == observed_at and observed_at >= closing:
+                    break
             sleep(0.005)
         else:
             raise AssertionError(f"收盘竞价未完成：{closing}，最后行情：{result}")
