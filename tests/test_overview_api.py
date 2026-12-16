@@ -7,8 +7,11 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
+from unittest.mock import patch
 from uuid import uuid4
 
+from app.plugin_api.terminal import CommandContext
 from contracts.common import Security
 from contracts.data import BookLevel, Quote, Stamp
 from tests.terminal_fake import position_fact
@@ -507,16 +510,32 @@ def test_overview_before_connect_makes_zero_terminal_calls_and_counts_anomalies(
     同时当日失败轮次计入异常事项并与 GET /pending 计数保持一致。
     """
     scene = MatchingScene(tmp_path / "overview_anomalies")
-    with scene.open(plugin_available=True) as s:
-        # 尚未连接/核对前读取总览：零终端命令，实盘四指标全部为空。
-        initial = s.call("GET", "overview")
-        assert initial["live_account"]["connected"] is False
-        assert initial["live_account"]["terminal_state"] == "unknown"
-        assert initial["live_account"]["total_asset"] is None
-        assert initial["live_account"]["available_cash"] is None
-        assert initial["live_account"]["market_value"] is None
-        assert initial["live_account"]["daily_pnl"] is None
-        assert s.window.commands == []
+    checking = Event()
+    release = Event()
+    identity = scene.window.identity
+
+    def wait_for_overview(context: CommandContext) -> str:
+        checking.set()
+        assert release.wait(timeout=10)
+        return identity(context)
+
+    with (
+        patch.object(scene.window, "identity", side_effect=wait_for_overview) as checks,
+        scene.open(plugin_available=True) as s,
+    ):
+        try:
+            assert checking.wait(timeout=5)
+            initial = s.call("GET", "overview")
+            assert initial["live_account"]["connected"] is False
+            assert initial["live_account"]["terminal_state"] == "unknown"
+            assert initial["live_account"]["total_asset"] is None
+            assert initial["live_account"]["available_cash"] is None
+            assert initial["live_account"]["market_value"] is None
+            assert initial["live_account"]["daily_pnl"] is None
+            assert s.window.commands == []
+            checks.assert_called_once()
+        finally:
+            release.set()
 
         # 触发一次源读取失败的工作流轮次，确认异常事项统计完整对齐 GET /pending。
         wf = s.call("POST", "workflows", {"name": "失败轮次图"})
