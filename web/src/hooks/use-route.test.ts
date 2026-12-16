@@ -4,6 +4,41 @@ import { describe, expect, it } from "vitest";
 import { parseRoute } from "./use-route";
 
 describe("parseRoute", () => {
+  it("defaults empty, root, overview, and unknown hashes to the overview workspace", () => {
+    for (const hash of ["", "#", "#/", "#/overview", "#/unknown-page"]) {
+      expect(parseRoute(hash)).toMatchObject({
+        route: "overview",
+        workspace: "overview",
+      });
+    }
+  });
+
+  it("parses overview drill-down query parameters for pending, execution, and workflows", () => {
+    expect(parseRoute("#/pending?env=all&filter=pending")).toMatchObject({
+      route: "pending",
+      workspace: "desk",
+      filterEnv: "all",
+      pendingFilter: "pending",
+    });
+    expect(parseRoute("#/pending?env=all&filter=attention")).toMatchObject({
+      route: "pending",
+      workspace: "desk",
+      filterEnv: "all",
+      pendingFilter: "attention",
+    });
+    expect(parseRoute("#/execution?env=all&open=true")).toMatchObject({
+      route: "execution",
+      workspace: "ledger",
+      filterEnv: "all",
+      executionFilter: "open",
+    });
+    expect(parseRoute("#/workflows?status=running")).toMatchObject({
+      route: "workflows",
+      workspace: "strategy",
+      workflowStatus: "running",
+    });
+  });
+
   it("resolves pending and order deep links into task workspaces with URL decoding", () => {
     expect(parseRoute("#/pending/plans/plan%2F1")).toMatchObject({
       route: "pending",

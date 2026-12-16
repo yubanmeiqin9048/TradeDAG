@@ -2,10 +2,10 @@
 单账户执行服务。提交前写入稳定原单；只有确认提交成功的调用者可以跨终端发送点。
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from sqlite3 import DatabaseError
 from threading import Lock
 from typing import Literal, Protocol
@@ -13,19 +13,21 @@ from uuid import uuid4
 
 from app.plugin_api.terminal import BeforeSendError
 from contracts.common import Clock, Problem, Rejected
-from contracts.data import MarketData, Quote, SecurityFacts
+from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.execution import (
     Batch,
     BookedFill,
+    FillRecord,
     Order,
     OrderEvidence,
     OrderSummary,
     Plan,
     PlanCancellationConflict,
     PlanningSkip,
+    SimulatedMatch,
     TradingTerminal,
 )
-from contracts.ledger import AccountRefreshNeeded, AccountResources, Ledger
+from contracts.ledger import AccountRefreshNeeded, AccountResources, Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import WorkflowGate
 from storage.account_state import resource_revision
@@ -36,11 +38,27 @@ from storage.execution import (
     PlanStatus,
     ReconciliationStatus,
     SendState,
+    SimulatedBaseline,
 )
 
 from .evidence import apply_evidence
+from .matching import (
+    consume_market_update,
+    matching_demands,
+    recover_simulated_orders,
+)
 from .planning import EXPIRED_REASON, PLANNED_REASON, Planner
-from .rules import BEIJING, cancellable, phase_end, price_at, quantity_rule, sell_quantity, tracks_stable_orders
+from .rules import (
+    BEIJING,
+    cancel_rejection_reason,
+    cancellable,
+    initial_waiting_reason,
+    phase_end,
+    price_at,
+    quantity_rule,
+    sell_quantity,
+    tracks_stable_orders,
+)
 
 CANCELLED_REASON = "用户已取消计划"
 _RETRY_DELAY = timedelta(seconds=2)
@@ -164,7 +182,7 @@ class WorkbenchExecution(Planner):
         账户内至少一笔未决原单已到查询时间。首次间隔从实际发送许可起算，回报仍在途时先等关联落盘。
         """
         with self.uow.read() as tx:
-            pending = self.store.list_unreconciled_orders(tx)
+            pending = self.store.list_unreconciled_orders(tx, environment="live")
         with self._action_lock:
             pending_ids = {order.order_id for order in pending}
             self._order_actions = {
@@ -260,8 +278,10 @@ class WorkbenchExecution(Planner):
         *,
         batch_id: str | None = None,
         unit_id: str | None = None,
+        cycle_id: str | None = None,
         status: PlanStatus | None = None,
         expired: bool = False,
+        environment: TradingEnvironment | None = None,
     ) -> tuple[Plan, ...]:
         """
         在调用方只读事务快照内查询固定计划；失效或超期筛选按截止时间倒序返回。
@@ -269,13 +289,23 @@ class WorkbenchExecution(Planner):
         :param tx: 调用方活动只读或写事务句柄。
         :param batch_id: 可选交易批次身份筛选。
         :param unit_id: 可选交易单元身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
         :param status: 可选计划状态筛选。
         :param expired: 是否仅筛选超期失效计划；为 True 时忽略 status 参数。
+        :param environment: 可选交易环境筛选。
         :return: 符合条件的固定计划元组。
         """
         effective_status: PlanStatus | None = "invalid" if expired else status
         reason = EXPIRED_REASON if expired else None
-        plans = self.store.list_plans(tx, batch_id=batch_id, unit_id=unit_id, status=effective_status, reason=reason)
+        plans = self.store.list_plans(
+            tx,
+            batch_id=batch_id,
+            unit_id=unit_id,
+            cycle_id=cycle_id,
+            status=effective_status,
+            reason=reason,
+            environment=environment,
+        )
         if effective_status == "invalid":
             newest_first = reversed(plans)
             return tuple(sorted(newest_first, key=lambda p: p.deadline, reverse=True))
@@ -307,35 +337,56 @@ class WorkbenchExecution(Planner):
         *,
         plan_id: str | None = None,
         unit_id: str | None = None,
+        cycle_id: str | None = None,
         reconciliation: ReconciliationStatus | None = None,
         send_state: SendState | None = None,
+        environment: TradingEnvironment | None = None,
+        open_only: bool = False,
     ) -> tuple[Order, ...]:
         """
-        在调用方只读事务快照内查询原单，支持按计划、单元、核对状态及发送认知过滤。
+        在调用方只读事务快照内查询原单，支持按计划、单元、模拟周期、核对状态、发送认知、交易环境与未完成筛选过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param plan_id: 可选固定计划身份筛选。
         :param unit_id: 可选交易单元身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
         :param reconciliation: 可选核对状态筛选。
         :param send_state: 可选发送认知状态筛选。
+        :param environment: 可选交易环境筛选。
+        :param open_only: 为 True 时仅返回未完成（未核清）原单。
         :return: 符合条件的原单元组。
         """
         return self.store.list_orders(
             tx,
             plan_id=plan_id,
             unit_id=unit_id,
+            cycle_id=cycle_id,
             reconciliation=reconciliation,
             send_state=send_state,
+            environment=environment,
+            open_only=open_only,
         )
 
-    def order_summary_in_tx(self, tx: ReadTx) -> OrderSummary:
+    def order_summary_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        environment: TradingEnvironment | None = None,
+        unit_id: str | None = None,
+        cycle_id: str | None = None,
+    ) -> OrderSummary:
         """
-        在调用方只读事务快照内统计各核对状态与发送结果未知的原单计数摘要。
+        在调用方只读事务快照内统计各核对状态与发送结果未知的原单计数摘要，支持按环境、单元与周期过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
+        :param environment: 可选交易环境筛选。
+        :param unit_id: 可选交易单元筛选。
+        :param cycle_id: 可选模拟周期筛选。
         :return: 原单汇总摘要。
         """
-        return self.store.order_summary(tx, refreshed_at=self.clock.now())
+        return self.store.order_summary(
+            tx, refreshed_at=self.clock.now(), environment=environment, unit_id=unit_id, cycle_id=cycle_id
+        )
 
     def order_origin_in_tx(self, tx: ReadTx, order_id: str) -> tuple[Plan, date]:
         """
@@ -348,14 +399,17 @@ class WorkbenchExecution(Planner):
         record = self.store.get_order_origin(tx, order_id)
         return record.plan, record.trading_date
 
-    def order_origins_in_tx(self, tx: ReadTx) -> tuple[OrderOrigin, ...]:
+    def order_origins_in_tx(
+        self, tx: ReadTx, *, environment: TradingEnvironment | None = None
+    ) -> tuple[OrderOrigin, ...]:
         """
-        在调用方只读事务快照内按插入顺序列出全部原单及其来源与计划信息。
+        在调用方只读事务快照内按插入顺序列出原单及其来源与计划信息，可按交易环境筛选。
 
         :param tx: 调用方活动只读或写事务句柄。
+        :param environment: 可选交易环境筛选；为空时返回全部环境。
         :return: 原单来源组合记录元组。
         """
-        return self.store.list_order_origins(tx)
+        return self.store.list_order_origins(tx, environment=environment)
 
     def list_order_fills_in_tx(self, tx: ReadTx, order_id: str) -> tuple[BookedFill, ...]:
         """
@@ -368,6 +422,63 @@ class WorkbenchExecution(Planner):
         self.store.get_order(tx, order_id)
         return self.store.list_fills(tx, order_id=order_id)
 
+    def list_fill_records_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        fee_by_fill: Mapping[str, Decimal],
+        environment: TradingEnvironment | None = None,
+        unit_id: str | None = None,
+        order_id: str | None = None,
+        cycle_id: str | None = None,
+    ) -> tuple[FillRecord, ...]:
+        """
+        在调用方只读事务快照内按入账倒序组装全局成交视图，结合账本费用增量与全链路溯源信息。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param fee_by_fill: 账本提供的 fill_id 到费用增量（元）映射。
+        :param environment: 可选交易环境筛选。
+        :param unit_id: 可选交易单元筛选。
+        :param order_id: 可选原单身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
+        :return: 全局已入账成交视图元组（最新入账在前）。
+        """
+        rows = self.store.list_fill_records(
+            tx, environment=environment, unit_id=unit_id, order_id=order_id, cycle_id=cycle_id
+        )
+        zero = Decimal(0)
+        cent = Decimal("0.01")
+        price_step = Decimal("0.0001")
+        records: list[FillRecord] = []
+        for row in rows:
+            fill = row.fill
+            exact = fill.amount / Decimal(fill.shares) if fill.shares > 0 else zero
+            rounded_cent = exact.quantize(cent, rounding=ROUND_HALF_UP)
+            price = rounded_cent if exact == rounded_cent else exact.quantize(price_step, rounding=ROUND_HALF_UP)
+            records.append(
+                FillRecord(
+                    fill_id=fill.fill_id,
+                    broker_fill_id=fill.broker_fill_id,
+                    order_id=row.order.order_id,
+                    plan_id=row.plan.plan_id,
+                    batch_id=row.batch.batch_id,
+                    workflow_id=row.batch.workflow_id,
+                    run_id=row.batch.run_id,
+                    main_node_id=row.plan.main_node_id,
+                    cycle_id=row.plan.cycle_id,
+                    environment=row.order.environment,
+                    position=row.plan.position,
+                    side=row.plan.side,
+                    trading_date=fill.trading_date,
+                    filled_at=row.filled_at,
+                    shares=fill.shares,
+                    price=price,
+                    amount=fill.amount,
+                    fee=fee_by_fill.get(fill.fill_id, zero),
+                )
+            )
+        return tuple(records)
+
     def list_order_evidence_in_tx(self, tx: ReadTx, order_id: str) -> tuple[OrderEvidence, ...]:
         """
         在调用方只读事务快照内按插入顺序列出指定原单已记录的结构化证据；原单不存在时抛出 not_found。
@@ -379,58 +490,145 @@ class WorkbenchExecution(Planner):
         self.store.get_order(tx, order_id)
         return self.store.list_evidence(tx, order_id=order_id)
 
-    def pending_plans_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Plan, ...]:
+    def list_order_matches_in_tx(self, tx: ReadTx, order_id: str) -> tuple[SimulatedMatch, ...]:
+        """
+        在调用方只读事务快照内按插入顺序列出指定模拟原单已记录的撮合依据；原单不存在时抛出 not_found。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 本地原单稳定身份。
+        :return: 指定原单的模拟撮合依据元组。
+        """
+        self.store.get_order(tx, order_id)
+        return self.store.list_sim_matches(tx, order_id=order_id)
+
+    def market_demands(self, now: datetime) -> tuple[MarketDemand, ...]:
+        """
+        汇总当前待集合竞价与连续竞价撮合的开放模拟委托行情需求，供宿主统一行情调度去重采集。
+
+        :param now: 当前调度时刻。
+        :return: 待采集的行情需求元组。
+        """
+        with self.uow.read() as tx:
+            return matching_demands(tx, self.store, self.ledger, self.market, now)
+
+    def consume_market_update(self, tx: WriteTx, update: MarketUpdate) -> None:
+        """
+        在统一行情调度传入的短写事务内消费一次市场行情更新（盘口或集合竞价）并撮合所有相关模拟委托。
+
+        :param tx: 行情调度持有的活动写事务句柄。
+        :param update: 宿主判断后的市场行情更新事件。
+        """
+        consume_market_update(tx, self.store, self.ledger, self.market, update)
+
+    def settle_simulated_sessions(self, now: datetime) -> None:
+        """
+        推进跨交易日遗留的未终结模拟委托：仅在检测到前日开放模拟委托时取得写锁，
+        记录跳过前日收盘竞价并释放冻结资金及股份，不触碰实盘原单。
+
+        :param now: 当前调度时刻。
+        """
+        today = now.astimezone(BEIJING).date()
+        with self.uow.read() as tx:
+            stale = any(origin.trading_date < today for origin in self.store.list_open_simulated_origins(tx))
+        if stale:
+            with self.uow.write() as tx:
+                recover_simulated_orders(tx, self.store, self.ledger, now, on_startup=False)
+
+    def pending_plans_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Plan, ...]:
         """
         在调用方只读事务快照内按截止时间升序列出待确认固定计划，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 待确认固定计划元组。
         """
-        plans = tuple(sorted(self.store.list_plans(tx, status="pending"), key=lambda plan: plan.deadline))
+        plans = tuple(
+            sorted(self.store.list_plans(tx, status="pending", environment=environment), key=lambda plan: plan.deadline)
+        )
         return plans if limit is None else plans[:limit]
 
-    def authorized_plans_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Plan, ...]:
+    def authorized_plans_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Plan, ...]:
         """
         在调用方只读事务快照内按截止时间升序列出已授权待发送计划，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 已授权待发送固定计划元组。
         """
-        plans = tuple(sorted(self.store.list_plans(tx, status="authorized"), key=lambda plan: plan.deadline))
+        plans = tuple(
+            sorted(
+                self.store.list_plans(tx, status="authorized", environment=environment), key=lambda plan: plan.deadline
+            )
+        )
         return plans if limit is None else plans[:limit]
 
-    def recent_invalid_plans_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Plan, ...]:
+    def recent_invalid_plans_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Plan, ...]:
         """
         在调用方只读事务快照内按最新写入与截止时间倒序列出最近失效计划，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 最近失效固定计划元组。
         """
-        plans = self.plans_in_tx(tx, status="invalid")
+        plans = self.plans_in_tx(tx, status="invalid", environment=environment)
         return plans if limit is None else plans[:limit]
 
-    def unknown_orders_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Order, ...]:
+    def unknown_orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Order, ...]:
         """
         在调用方只读事务快照内列出跟踪中且发送结果未知的原单，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 发送结果未知的跟踪中原单元组。
         """
-        return self.store.list_orders(tx, reconciliation="tracking", send_state="possibly_sent", limit=limit)
+        return self.store.list_orders(
+            tx, reconciliation="tracking", send_state="possibly_sent", environment=environment, limit=limit
+        )
 
-    def evidence_orders_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Order, ...]:
+    def evidence_orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Order, ...]:
         """
         在调用方只读事务快照内列出等待补录或核对证据的原单，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 待补证据原单元组。
         """
-        return self.store.list_orders(tx, reconciliation="needs_evidence", limit=limit)
+        return self.store.list_orders(tx, reconciliation="needs_evidence", environment=environment, limit=limit)
 
     def pending_resource_rejections_in_tx(self, tx: ReadTx) -> tuple[PendingResourceRejection, ...]:
         """
@@ -491,6 +689,8 @@ class WorkbenchExecution(Planner):
             order = self.store.find_order_by_plan(tx, plan_id)
             if order is not None:
                 raise Rejected(PlanCancellationConflict("blocked", "已生成原单，请继续核对或申请撤单", order=order))
+            if plan.status == "preview":
+                raise Rejected(PlanCancellationConflict("blocked", "预览计划未获提交授权，无需取消"))
             if plan.status in ("pending", "authorized"):
                 reason = EXPIRED_REASON if self.clock.now() >= plan.deadline else CANCELLED_REASON
                 plan = replace(plan, status="invalid", reason=reason)
@@ -523,12 +723,14 @@ class WorkbenchExecution(Planner):
         data: tuple[Quote, SecurityFacts],
         now: datetime,
     ) -> None:
+        if p.status == "preview":
+            raise Rejected(Problem("unauthorized", p.reason or "固定计划仅供预览，未获提交授权"))
         if p.status not in ("pending", "authorized"):
             raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
         if now >= p.deadline:
             raise Rejected(Problem("expired", EXPIRED_REASON))
         batch = self.store.get_batch(tx, p.batch_id)
-        self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
+        self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment="live")
         self.account_submission_check(tx, p)
         phase_end(now, p.rule)
         sec = p.position.security
@@ -603,8 +805,12 @@ class WorkbenchExecution(Planner):
             p = self.store.get_plan(tx, plan_id)
             if existing is not None:
                 return StagedOrder(existing, p, False)
+        if p.environment == "simulated":
+            return self._attempt_stage_simulated(plan_id, p)
         waiting_for_account = False
         try:
+            if p.status == "preview":
+                raise Rejected(Problem("unauthorized", p.reason or "固定计划仅供预览，未获提交授权"))
             if p.status not in ("pending", "authorized"):
                 raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
             if self.clock.now() >= p.deadline:
@@ -612,7 +818,9 @@ class WorkbenchExecution(Planner):
             if p.status == "authorized":
                 with self.uow.read() as tx:
                     batch = self.store.get_batch(tx, p.batch_id)
-                    self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
+                    self.gate.require_submission(
+                        tx, batch.workflow_id, batch.run_id, self.clock.now(), environment="live"
+                    )
             waiting_for_account = True
             try:
                 with self.uow.read() as tx:
@@ -642,6 +850,111 @@ class WorkbenchExecution(Planner):
             with self._retry_lock:
                 self._retry_resources_at.pop(plan_id, None)
         return StagedOrder(order, p, staged)
+
+    def _attempt_stage_simulated(self, plan_id: str, p: Plan) -> StagedOrder:
+        """
+        在宿主本地校验并提交模拟固定计划；绝不访问实盘账户核对或调用真实交易终端。
+        """
+        try:
+            if p.status == "preview":
+                raise Rejected(Problem("unauthorized", p.reason or "固定计划仅供预览，未获提交授权"))
+            if p.status not in ("pending", "authorized"):
+                raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
+            if self.clock.now() >= p.deadline:
+                raise Rejected(Problem("expired", EXPIRED_REASON))
+            with self.uow.read() as tx:
+                batch = self.store.get_batch(tx, p.batch_id)
+                self.gate.require_submission(
+                    tx, batch.workflow_id, batch.run_id, self.clock.now(), environment="simulated"
+                )
+                units = self.ledger.units(tx, (p.position.unit_id,))
+                if not units or units[0].archived or units[0].environment != "simulated":
+                    raise Rejected(Problem("blocked", "模拟单元不存在、已归档或类型不符"))
+                if units[0].cycle_id != p.cycle_id:
+                    raise Rejected(Problem("blocked", "计划交易环境或模拟周期与单元不符"))
+                if units[0].submission_paused:
+                    raise Rejected(Problem("blocked", "模拟单元重置后尚未恢复提交"))
+            data = self._market_inputs(p.position.security, p.deadline)
+            order, saved_plan = self._stage_simulated(plan_id, data)
+            return StagedOrder(order, saved_plan, False)
+        except (Rejected, TimeoutError, OSError) as exc:
+            existing_order = self.finalize_confirm_failure(plan_id, exc, waiting_for_account=False)
+            return StagedOrder(existing_order, p, False)
+
+    def _stage_simulated(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan]:
+        try:
+            with self.uow.write() as tx:
+                p = self.store.get_plan(tx, plan_id)
+                existing = self.store.find_order_by_plan(tx, plan_id)
+                if existing is not None:
+                    return existing, p
+                now = self.clock.now()
+                if p.status == "preview":
+                    raise Rejected(Problem("unauthorized", p.reason or "固定计划仅供预览，未获提交授权"))
+                if p.status not in ("pending", "authorized"):
+                    raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
+                if now >= p.deadline:
+                    raise Rejected(Problem("expired", EXPIRED_REASON))
+                batch = self.store.get_batch(tx, p.batch_id)
+                self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment="simulated")
+                phase_end(now, p.rule)
+                sec = p.position.security
+                price, _ = price_at(sec, p.rule, *data, now)
+                if price != p.limit_price:
+                    raise Rejected(Problem("blocked", "定价依据已变更，不能修改原计划限价"))
+                if p.side == "buy":
+                    minimum, step, maximum = quantity_rule(sec)
+                    if not minimum <= p.shares <= maximum or p.shares % step:
+                        raise Rejected(Problem("blocked", "原计划买量不符合单笔申报规则"))
+                else:
+                    holding = next(
+                        (h for h in self.ledger.positions(tx, (p.position.unit_id,)) if h.position == p.position),
+                        None,
+                    )
+                    balance = holding.shares if holding is not None else 0
+                    if not sell_quantity(p.shares, balance, sec):
+                        raise Rejected(Problem("blocked", "原计划卖量不再符合单笔申报规则"))
+                order = Order(
+                    uuid4().hex,
+                    p.plan_id,
+                    None,
+                    "not_sent",
+                    "accepted",
+                    "open",
+                    "none",
+                    0,
+                    Decimal(0),
+                    Decimal(0),
+                    "tracking",
+                    environment="simulated",
+                    effective_at=now,
+                    remaining_shares=p.shares,
+                    waiting_reason=initial_waiting_reason(now),
+                )
+                self.ledger.reserve(tx, order.order_id, p, None)
+                self.store.save_order(tx, order)
+                self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
+                quote = data[0]
+                if quote.book_stamp is not None:
+                    self.store.save_sim_baseline(
+                        tx,
+                        order.order_id,
+                        SimulatedBaseline(
+                            quote.bids,
+                            quote.asks,
+                            quote.book_stamp.sequence,
+                            quote.book_stamp.source_time,
+                        ),
+                    )
+                saved_plan = replace(p, status="submitted", reason=None)
+                self.store.save_plan(tx, saved_plan)
+            return order, saved_plan
+        except DatabaseError as exc:
+            with self.uow.read() as tx:
+                existing = self.store.find_order_by_plan(tx, plan_id)
+                if existing is not None:
+                    return existing, self.store.get_plan(tx, plan_id)
+            raise Rejected(Problem("commit_unknown", "模拟提交事务未确认")) from exc
 
     def schedule_resource_retry(self, plan_id: str, deadline: datetime) -> None:
         """
@@ -683,7 +996,9 @@ class WorkbenchExecution(Planner):
                     if retry:
                         batch = self.store.get_batch(tx, old.batch_id)
                         try:
-                            self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
+                            self.gate.require_submission(
+                                tx, batch.workflow_id, batch.run_id, now, environment=old.environment
+                            )
                         except Rejected:
                             retry = False
                     if retry:
@@ -731,6 +1046,7 @@ class WorkbenchExecution(Planner):
                     Decimal(0),
                     Decimal(0),
                     "needs_evidence",
+                    environment="live",
                 )
                 self.ledger.reserve(tx, order.order_id, p, account)
                 self.store.save_order(tx, order)
@@ -763,7 +1079,7 @@ class WorkbenchExecution(Planner):
                 if current.status != "submitted" or order.reconciliation == "reconciled" or now >= plan.deadline:
                     raise BeforeSendError("固定计划或原单已失效，未发送")
                 batch = self.store.get_batch(tx, plan.batch_id)
-                self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
+                self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment=plan.environment)
                 self.account_submission_check(tx, plan)
                 phase_end(now, plan.rule)
                 account = self.submission_resources(tx, exclude_order_id=order_id)
@@ -911,6 +1227,9 @@ class WorkbenchExecution(Planner):
         :param key: 可选幂等命令键；存在时视为人工补录证据，不登记终端资源拒单核对。
         :return: (更新后的原单, 可选的资源拒单核对需求)。
         """
+        current = self.store.get_order(tx, order_id)
+        if current.environment == "simulated":
+            raise Rejected(Problem("blocked", "模拟委托不支持实盘终端核对或补录证据"))
         result = apply_evidence(tx, self.store, self.ledger, order_id, evidence, self.clock.now(), key)
         demand = self._record_resource_rejection(tx, result, evidence) if key is None else None
         return result, demand
@@ -1016,6 +1335,9 @@ class WorkbenchExecution(Planner):
         """
         apply_observation = observe or self.observe_terminal
         end = deadline or self.clock.now() + timedelta(seconds=5)
+        current = self.get_order(order_id)
+        if current.environment == "simulated":
+            return current
         if key is not None:
             with self.uow.write() as tx:
                 should_query = self.store.try_record_query_command(tx, order_id, key)
@@ -1060,8 +1382,32 @@ class WorkbenchExecution(Planner):
         :return: 更新后的原单。
         """
         now = self.clock.now()
-        _, day = self.origin(order_id)
+        plan, day = self.origin(order_id)
         open_day = self.market.trading_day(now.astimezone(BEIJING).date()) == "open"
+        if plan.environment == "simulated":
+            with self.uow.write() as tx:
+                order = self.store.get_order(tx, order_id)
+                if self.store.has_cancel_command(tx, order_id, key):
+                    return order
+                cancel_now = self.clock.now()
+                if order.reconciliation == "reconciled":
+                    raise Rejected(Problem("blocked", "模拟原单已终结，不支持撤单"))
+                if not open_day or day != cancel_now.astimezone(BEIJING).date():
+                    raise Rejected(Problem("blocked", "非原委托交易日，不支持撤单"))
+                if not cancellable(cancel_now):
+                    raise Rejected(Problem("blocked", cancel_rejection_reason(cancel_now)))
+                self.store.record_cancel_command(tx, order_id, key)
+                self.ledger.release_remainder(tx, order_id)
+                cancelled = replace(
+                    order,
+                    termination="remainder_cancelled",
+                    cancel_state="confirmed",
+                    reconciliation="reconciled",
+                    remaining_shares=0,
+                    waiting_reason=None,
+                )
+                self.store.save_order(tx, cancelled)
+                return cancelled
         should_send = False
         with self.uow.write() as tx:
             order = self.store.get_order(tx, order_id)
@@ -1107,6 +1453,23 @@ class WorkbenchExecution(Planner):
         仅申请撤单；先记请求，再在事务外调用终端。撤单结果未知不重发、不释放余量。
         """
         return self.execute_cancel_order(order_id, key)
+
+    def prepare_simulated_retries(self) -> tuple[Plan, ...]:
+        """
+        在单次短写事务内落盘到期未发计划，并返回待本地提交的模拟已授权计划，不依赖实盘终端或账户状态。
+
+        :return: 待提交的模拟已授权固定计划元组。
+        """
+        with self.uow.write() as tx:
+            self._expire(tx, self.clock.now())
+            return self.store.list_plans(tx, status="authorized", environment="simulated")
+
+    def has_simulated_work(self) -> bool:
+        """
+        返回是否有待本地提交的模拟已授权计划，供宿主无需等待实盘核对即可唤醒提交。
+        """
+        with self.uow.read() as tx:
+            return bool(self.store.list_plans(tx, status="authorized", environment="simulated"))
 
     def prepare_authorized_retries(self) -> tuple[tuple[Plan, ...], tuple[PendingResourceRejection, ...]]:
         """
@@ -1156,10 +1519,13 @@ class WorkbenchExecution(Planner):
 
     def recover(self) -> None:
         """
-        重启失效所有未发计划，保留既有原单和占用，供启动账户核对恢复证据。
+        重启失效所有未发计划，恢复既有原单与预占：实盘原单继续由启动账户核对恢复证据，
+        模拟原单按同日恢复或跨日终结规则处理，不重放也不补算历史行情或竞价。
         """
+        now = self.clock.now()
         with self.uow.write() as tx:
-            self.store.prune_commands(tx, self.clock.now().astimezone(BEIJING).date())
+            self.store.prune_commands(tx, now.astimezone(BEIJING).date())
             self.store.reset_checking_resource_rejections(tx)
             for p in self.store.list_unsent_plans(tx):
                 self.store.save_plan(tx, replace(p, status="invalid", reason="重启后原计划失效"))
+            recover_simulated_orders(tx, self.store, self.ledger, now, on_startup=True)

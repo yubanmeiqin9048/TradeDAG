@@ -78,9 +78,12 @@ def test_current_gate_and_input_deadline_with_no_authorization_backlog(tmp_path:
     s.gate.authorized = False
     i = s.intent("600001", "n", 1, TradeRule(1, Pricing("fixed", price=D(10)), "auto"))
     i = replace(i, deadline=s.clock.at + timedelta(seconds=7))
+    (preview,) = s.execution.plan_batch(Batch("b", "w", "r", (i,), 45))
+    assert preview.status == "preview"
     with pytest.raises(Rejected) as refused:
-        s.execution.plan_batch(Batch("b", "w", "r", (i,), 45))
+        s.execution.confirm_plan(preview.plan_id)
     assert refused.value.problem.code == "unauthorized"
+    assert not s.terminal.sent
     s.gate.authorized = True
     s.execution.retry_authorized_plans()
     assert not s.terminal.sent

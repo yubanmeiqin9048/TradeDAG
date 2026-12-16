@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Literal
 
@@ -11,7 +12,7 @@ from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rej
 from contracts.data import MarketData, Sources
 from contracts.execution import Execution
 from contracts.formulas import Dependencies, Formulas
-from contracts.ledger import Ledger
+from contracts.ledger import Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import (
     Entry,
@@ -172,7 +173,7 @@ class WorkflowCommands:
         return diagnose_graph(graph, signal_outputs=signal_outputs)
 
     def _new(self, tx: WriteTx, name: str, graph: Graph) -> Workflow:
-        w = Workflow(identity(), _named(name), identity(), True, False, False)
+        w = Workflow(identity(), _named(name), identity(), True, False, False, False)
         self._validate(tx, w.workflow_id, graph)
         self.store.insert_workflow(tx, w)
         self.store.insert_revision(tx, Revision(w.workflow_id, w.revision_id, graph))
@@ -211,7 +212,8 @@ class WorkflowCommands:
                         record.entry_id,
                         record.name,
                         record.paused,
-                        record.authorized,
+                        record.live_authorized,
+                        record.simulated_authorized,
                         schedule,
                         due,
                         reason,
@@ -246,11 +248,11 @@ class WorkflowCommands:
             if paused:
                 self._revoke_entry(tx, wid, entry_id, "入口已暂停")
                 self._interrupt(tx, wid, entry_id)
-            return Entry(entry_id, record.name, paused, record.authorized)
+            return Entry(entry_id, record.name, paused, record.live_authorized, record.simulated_authorized)
 
-    def authorize_entry(self, wid: str, entry_id: str, authorized: bool) -> Entry:
+    def authorize_entry(self, wid: str, entry_id: str, environment: TradingEnvironment, authorized: bool) -> Entry:
         """
-        修改入口提交许可，保持计算控制状态。
+        按交易环境修改入口提交授权，保持计算控制状态及另一环境授权不变。
         """
         with self.uow.write() as tx:
             if self._require_workflow(tx, wid).archived:
@@ -258,10 +260,17 @@ class WorkflowCommands:
             record = self.store.get_entry(tx, wid, entry_id)
             if record is None:
                 raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=entry_id))
-            self.store.set_entry_authorized(tx, wid, entry_id, authorized)
+            self.store.set_entry_authorized(tx, wid, entry_id, environment, authorized)
             if not authorized:
-                self._revoke_entry(tx, wid, entry_id, "入口禁止提交")
-            return Entry(entry_id, record.name, record.paused, authorized)
+                env_name = "实盘" if environment == "live" else "模拟"
+                self._revoke_entry(tx, wid, entry_id, f"入口禁止{env_name}提交", environment=environment)
+            return Entry(
+                entry_id,
+                record.name,
+                record.paused,
+                authorized if environment == "live" else record.live_authorized,
+                authorized if environment == "simulated" else record.simulated_authorized,
+            )
 
     def create(self, name: str) -> Workflow:
         """
@@ -333,16 +342,17 @@ class WorkflowCommands:
             self.store.update_workflow(tx, w)
             return self._require_workflow_summary(tx, wid)
 
-    def authorize(self, wid: str, authorized: bool) -> Workflow:
+    def authorize(self, wid: str, environment: TradingEnvironment, authorized: bool) -> Workflow:
         """
-        批量设置当前所有入口的提交许可；禁止时同事务失效未发送计划，允许时不恢复旧轮。
+        按交易环境批量设置当前所有入口的提交授权；禁止时同事务仅失效该环境未发送计划，允许时不恢复旧轮。
         """
         with self.uow.write() as tx:
             self._active(tx, wid)
-            self.store.set_workflow_entries_authorized(tx, wid, authorized)
+            self.store.set_workflow_entries_authorized(tx, wid, authorized, environment=environment)
             if not authorized:
-                self.execution.invalidate_unsent(tx, wid, "整图禁止提交")
-                self.store.revoke_workflow_runs(tx, wid)
+                env_name = "实盘" if environment == "live" else "模拟"
+                self.execution.invalidate_unsent(tx, wid, f"整图禁止{env_name}提交", environment=environment)
+                self.store.revoke_workflow_runs(tx, wid, environment=environment)
             return self._require_workflow_summary(tx, wid)
 
     def control(self, wid: str, action: Literal["pause", "resume", "archive", "restore"]) -> Workflow:
@@ -355,7 +365,7 @@ class WorkflowCommands:
                 if not w.archived:
                     raise Rejected(Problem("busy", "图未归档"))
                 self._validate(tx, wid, self._require_revision(tx, wid, w.revision_id).graph)
-                w = replace(w, archived=False, paused=True, authorized=False)
+                w = replace(w, archived=False, paused=True, live_authorized=False, simulated_authorized=False)
                 self.store.reset_workflow_entries_on_restore(tx, wid)
             elif action == "resume":
                 w = replace(self._active(tx, wid), paused=False)
@@ -363,7 +373,7 @@ class WorkflowCommands:
                 if action == "pause":
                     w = replace(self._active(tx, wid), paused=True)
                 else:
-                    w = replace(w, paused=True, archived=True, authorized=False)
+                    w = replace(w, paused=True, archived=True, live_authorized=False, simulated_authorized=False)
                     self.store.set_workflow_entries_authorized(tx, wid, False)
                 self.execution.invalidate_unsent(tx, wid, {"archive": "归档", "pause": "暂停"}[action])
                 self.store.revoke_workflow_runs(tx, wid)
@@ -371,11 +381,19 @@ class WorkflowCommands:
             self.store.update_workflow(tx, w)
             return self._require_workflow_summary(tx, wid)
 
-    def _revoke_entry(self, tx: WriteTx, wid: str, entry_id: str, reason: str) -> None:
-        # 已完成计算的轮次也可能还有待确认计划。按原轮身份失效，保留同图其他入口。
-        run_ids = self.store.revoke_entry_runs(tx, wid, entry_id)
+    def _revoke_entry(
+        self,
+        tx: WriteTx,
+        wid: str,
+        entry_id: str,
+        reason: str,
+        *,
+        environment: TradingEnvironment | None = None,
+    ) -> None:
+        # 已完成计算的轮次也可能还有待确认计划。按原轮身份与目标环境失效，保留同图其他入口及另一环境。
+        run_ids = self.store.revoke_entry_runs(tx, wid, entry_id, environment=environment)
         if run_ids:
-            self.execution.invalidate_unsent(tx, wid, reason, run_ids=run_ids)
+            self.execution.invalidate_unsent(tx, wid, reason, run_ids=run_ids, environment=environment)
 
     def _interrupt(self, tx: WriteTx, wid: str, entry_id: str | None = None) -> None:
         for run in self.store.list_active_runs(tx, workflow_id=wid, entry_id=entry_id):
@@ -447,17 +465,67 @@ class WorkflowCommands:
         """
         return self.store.list_workflow_summaries_slice(tx, offset=offset, limit=limit)
 
-    def runs_in_tx(self, tx: ReadTx, *, status: str | None = None, offset: int = 0, limit: int = 50) -> tuple[Run, ...]:
+    def runs_in_tx(
+        self, tx: ReadTx, *, status: str | None = None, offset: int = 0, limit: int | None = 50
+    ) -> tuple[Run, ...]:
         """
-        在已有只读事务内按接纳倒序读取全部工作流的轮次列表。
+        在已有只读事务内按接纳倒序读取全部工作流的轮次列表；limit 为空时返回全部匹配轮次。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param status: 可选轮次状态过滤；为空时返回全部状态。
         :param offset: 偏移条数。
-        :param limit: 返回条数上限。
+        :param limit: 返回条数上限；为空时不限制。
         :return: 轮次元组。
         """
         return self.store.list_runs_slice(tx, status=status, offset=offset, limit=limit)
+
+    def workflow_activity_counts_in_tx(self, tx: ReadTx) -> tuple[int, int]:
+        """
+        在已有只读事务内统计全部工作流中的未归档数与运行中（未归档且未暂停）数量。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: `(未归档工作流数, 运行中工作流数)`。
+        """
+        all_workflows = self.store.list_all_workflows(tx)
+        active = [w for w in all_workflows if not w.archived]
+        running = sum(1 for w in active if not w.paused)
+        return len(active), running
+
+    def run_environments_in_tx(
+        self,
+        tx: ReadTx,
+        runs: Sequence[Run],
+        unit_env: Mapping[str, TradingEnvironment],
+    ) -> dict[str, frozenset[TradingEnvironment]]:
+        """
+        根据各轮次所依据修订的入口覆盖节点与交易单元归属，判定每个轮次涉及的交易环境集合。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param runs: 待判定交易环境的轮次序列。
+        :param unit_env: 交易单元身份到交易环境的映射。
+        :return: run_id 到涉及交易环境集合（空、单环境或双环境）的映射。
+        """
+        revisions: dict[tuple[str, str], Revision | None] = {}
+        result: dict[str, frozenset[TradingEnvironment]] = {}
+        for run in runs:
+            key = (run.workflow_id, run.revision_id)
+            if key not in revisions:
+                revisions[key] = self.store.get_revision(tx, run.workflow_id, run.revision_id)
+            rev = revisions[key]
+            if rev is None:
+                result[run.run_id] = frozenset()
+                continue
+            node_set = set(run.node_ids)
+            envs: set[TradingEnvironment] = set()
+            for node in rev.graph.nodes:
+                if node.node_id not in node_set:
+                    continue
+                for uid in unit_ids(node.config):
+                    env = unit_env.get(uid)
+                    if env is not None:
+                        envs.add(env)
+            result[run.run_id] = frozenset(envs)
+        return result
 
     def list_workflows(self, offset: int = 0, limit: int = 50) -> Page[Workflow]:
         """

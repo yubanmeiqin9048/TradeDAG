@@ -285,9 +285,9 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     """
     返回持仓或买入节点显式选择的单元。
     """
-    if isinstance(config, PositionsNode):
+    if isinstance(config, (PositionsNode, BuyNode)):
         return config.unit_ids
-    return (config.unit_id,) if isinstance(config, BuyNode) else ()
+    return ()
 
 
 def _is_signal_output(
@@ -679,8 +679,10 @@ def analyze(
                         prev_binding.edge_id,
                         target_port.port_id,
                     )
-                if isinstance(c, BuyNode) and not c.unit_id.strip():
-                    invalid("买入须选单元并输入候选，卖出须输入持仓", "unit_id", k)
+                if isinstance(c, BuyNode) and (
+                    not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids)
+                ):
+                    invalid("买入须明确选择不同的交易单元", "unit_ids", k)
                 p = c.rule.pricing
                 if p.mode in ("bid", "ask"):
                     if (

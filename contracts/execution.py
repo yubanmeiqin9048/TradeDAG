@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import ConfigDict, Field, with_config
 
 from .common import PositionKey, Problem, Side
-from .ledger import AccountBaseline, AccountResourceIssue, FeeRule
+from .ledger import AccountBaseline, AccountResourceIssue, FeeRule, TradingEnvironment
 from .runtime import WriteTx
 from .workflows import TradeRule
 
@@ -29,6 +29,7 @@ class Intent:
     side: Side
     rule: TradeRule
     deadline: datetime
+    environment: Annotated[TradingEnvironment, Field(description="意图所属交易环境：实盘或模拟")] = "live"
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ class PlanResources:
     account_sellable_shares: Annotated[
         int | None, Field(description="账户扣除在途预占后该证券可卖股数，证据不足时为空")
     ]
+    environment: Annotated[TradingEnvironment, Field(description="计划所属交易环境：实盘或模拟")] = "live"
 
 
 @dataclass(frozen=True)
@@ -99,8 +101,10 @@ class Plan:
     input_ids: tuple[str, ...]
     generated_at: Annotated[datetime, Field(description="固定计划采用本地交易单元账本与行情事实生成的时间")]
     deadline: datetime
-    status: Literal["pending", "authorized", "invalid", "submitted"]
+    status: Literal["preview", "pending", "authorized", "invalid", "submitted"]
     reason: str | None
+    cycle_id: Annotated[str | None, Field(description="固定计划所属模拟周期，实盘为空")] = None
+    environment: Annotated[TradingEnvironment, Field(description="固定计划所属交易环境：实盘或模拟")] = "live"
 
 
 @dataclass(frozen=True)
@@ -120,6 +124,56 @@ class Order:
     filled_amount: Decimal
     calculated_fee: Decimal
     reconciliation: Literal["tracking", "needs_evidence", "reconciled"]
+    environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境：实盘或模拟")] = "live"
+    effective_at: Annotated[datetime | None, Field(description="模拟委托本地提交生效时间；实盘为空")] = None
+    remaining_shares: Annotated[int | None, Field(description="模拟委托剩余未成交股数；已终结为零，实盘为空")] = None
+    waiting_reason: Annotated[
+        str | None, Field(description="模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空")
+    ] = None
+
+
+@dataclass(frozen=True)
+class SimulatedMatchLevel:
+    """
+    连续竞价单档撮合明细：记录对手盘档位序号、成交价、可见股数、本单前可用股数、成交股数、成交金额与关联成交身份。
+    """
+
+    rank: Annotated[int, Field(description="对手盘档位序号（1 至 5）")]
+    price: Annotated[Decimal, Field(description="该档实际成交价格（元/股）")]
+    visible_shares: Annotated[int, Field(description="本次行情该档可见股数")]
+    available_shares: Annotated[int, Field(description="本单撮合前所属单元在该档尚余可用股数")]
+    filled_shares: Annotated[int, Field(description="本单在该档成交股数")]
+    amount: Annotated[Decimal, Field(description="本单在该档成交金额（元）")]
+    fill_id: Annotated[str, Field(description="对应已入账成交的稳定本地身份")]
+
+
+@dataclass(frozen=True)
+class SimulatedMatch:
+    """
+    模拟委托的一次撮合依据记录；保留生效与行情时间、逐档价量或竞价依据、费用差额、剩余数量与等待原因，不伪造券商证据。
+    """
+
+    match_id: Annotated[str, Field(description="本次撮合依据记录的稳定身份")]
+    order_id: Annotated[str, Field(description="所属模拟原单身份")]
+    mode: Annotated[
+        Literal["continuous", "open_auction", "close_auction"], Field(description="撮合类型：连续竞价或开收盘集合竞价")
+    ]
+    outcome: Annotated[Literal["filled", "partial", "waiting", "skipped"], Field(description="本次撮合结果")]
+    update_id: Annotated[str | None, Field(description="所依据的市场行情更新稳定身份；行情不可用时为空")]
+    effective_at: Annotated[datetime, Field(description="模拟委托生效时间")]
+    observed_at: Annotated[datetime, Field(description="宿主判定该次行情更新的时间")]
+    quote_received_at: Annotated[datetime | None, Field(description="所依据行情盘口或竞价的采集时间")]
+    quote_source_time: Annotated[datetime | None, Field(description="所依据行情的可靠市场更新时间，缺失时为空")]
+    quote_sequence: Annotated[int | None, Field(description="所依据行情的可靠当日递增序号，缺失时为空")]
+    levels: Annotated[tuple[SimulatedMatchLevel, ...], Field(description="本次连续竞价逐档成交明细")]
+    auction_price: Annotated[Decimal | None, Field(description="集合竞价最终成交价（元/股）；连续竞价为空")] = None
+    auction_shares: Annotated[int | None, Field(description="集合竞价最终总成交股数；连续竞价为空")] = None
+    filled_shares: Annotated[int, Field(description="本次行情为本单新增的成交股数")] = 0
+    filled_amount: Annotated[Decimal, Field(description="本次行情为本单新增的成交金额（元）")] = Decimal(0)
+    fee_delta: Annotated[Decimal, Field(description="本次成交分摊的累计费用差额（元）")] = Decimal(0)
+    cumulative_filled_shares: Annotated[int, Field(description="本次撮合后原单累计成交股数")] = 0
+    remaining_shares: Annotated[int, Field(description="本次撮合后原单剩余未成交股数")] = 0
+    waiting_reason: Annotated[str | None, Field(description="未全部成交或跳过时的等待原因；全部成交后为空")] = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +223,34 @@ class BookedFill(Fill):
     broker_fill_id: Annotated[str, Field(description="券商凭证上的成交编号原文")]
 
 
+@dataclass(frozen=True)
+class FillRecord:
+    """
+    面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。
+    """
+
+    fill_id: Annotated[str, Field(description="已入账成交的稳定本地身份")]
+    broker_fill_id: Annotated[str, Field(description="券商凭证成交编号原文；模拟成交留空")]
+    order_id: Annotated[str, Field(description="所属本地原单身份")]
+    plan_id: Annotated[str, Field(description="所属固定计划身份")]
+    batch_id: Annotated[str, Field(description="所属交易批次身份")]
+    workflow_id: Annotated[str, Field(description="所属交易工作流身份")]
+    run_id: Annotated[str, Field(description="所属工作流轮次身份")]
+    main_node_id: Annotated[str, Field(description="生成该计划的主买卖节点身份")]
+    cycle_id: Annotated[str | None, Field(description="所属模拟周期身份；实盘为空")]
+    environment: Annotated[TradingEnvironment, Field(description="成交所属交易环境：实盘或模拟")]
+    position: Annotated[PositionKey, Field(description="成交归属的交易单元与证券")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    trading_date: Annotated[date, Field(description="成交北京交易日")]
+    filled_at: Annotated[
+        datetime | None, Field(description="成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）")
+    ]
+    shares: Annotated[int, Field(description="本次成交股数")]
+    price: Annotated[Decimal, Field(description="本次成交均价（元/股），按成交金额除以股数计算")]
+    amount: Annotated[Decimal, Field(description="本次成交金额（元）")]
+    fee: Annotated[Decimal, Field(description="本次成交分摊的累计费用增量（元）")]
+
+
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class OrderEvidence:
@@ -195,12 +277,18 @@ class OrderEvidence:
 
 class Execution(Protocol):
     """
-    P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内使未发计划失效。
+    P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内按环境使未发计划失效。
     """
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]: ...
     def invalidate_unsent(
-        self, tx: WriteTx, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        reason: str,
+        *,
+        run_ids: frozenset[str] | None = None,
+        environment: TradingEnvironment | None = None,
     ) -> None: ...
 
 

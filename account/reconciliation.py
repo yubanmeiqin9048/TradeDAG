@@ -777,7 +777,7 @@ class AccountCollection:
         generation = self.readiness.generation if generation is None else generation
         with self.uow.read() as tx:
             coverage = self.store.get_coverage(tx)
-            order_origins = self.execution.order_origins_in_tx(tx)
+            order_origins = self.execution.order_origins_in_tx(tx, environment="live")
         local = tuple(item.order for item in order_origins)
         origins = {item.order.order_id: item.trading_date for item in order_origins}
         baseline = coverage.baseline_at
@@ -842,7 +842,7 @@ class AccountCollection:
         if activity_error is not None:
             raise activity_error
         with self.uow.read() as tx:
-            remaining = self.execution.orders_in_tx(tx, reconciliation="needs_evidence")
+            remaining = self.execution.orders_in_tx(tx, reconciliation="needs_evidence", environment="live")
             unseen = tuple(
                 f
                 for f in activity.fills
@@ -872,7 +872,7 @@ class AccountCollection:
             with self.readiness.require_current_generation(generation), self.uow.write() as tx:
                 if resource_revision(tx) != revision:
                     raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
-                current = self.execution.orders_in_tx(tx)
+                current = self.execution.orders_in_tx(tx, environment="live")
                 known = self._known(tx, activity.account_id)
                 manual = [f for f in activity.fills if f.reference not in known]
                 fresh = []
@@ -1091,7 +1091,7 @@ class AccountCollection:
     def _known(self, tx: ReadTx, account_id: str) -> dict[ExternalOrderReference, Order]:
         return {
             ExternalOrderReference(account_id, item.trading_date, item.order.external_order_id): item.order
-            for item in self.execution.order_origins_in_tx(tx)
+            for item in self.execution.order_origins_in_tx(tx, environment="live")
             if item.order.external_order_id
         }
 

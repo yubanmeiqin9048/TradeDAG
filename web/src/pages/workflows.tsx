@@ -61,10 +61,12 @@ import {
   type Revision,
   type Run,
   type ScheduleSkip,
+  type TradingEnvironment,
   type Workflow,
 } from "@/api/resources";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
+import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -106,8 +108,8 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
-import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
+import { navigateHash, useRoute, type WorkflowStatusParam } from "@/hooks/use-route";
+import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
@@ -123,10 +125,11 @@ import {
   type NumericOperand,
   type RunBranch,
 } from "@/lib/graph";
-import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
+import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, type SummaryCatalog } from "@/lib/node-summary";
 import { routeSummary } from "@/lib/route-rules";
 import {
   calcPortRatioPercent,
+  ENVIRONMENT_LABEL,
   formatPortRatio,
   isNodeFailureStatus,
   pipelineStepLabel,
@@ -136,6 +139,7 @@ import {
   RUN_STATUS,
   resultCountText,
   sessionsText,
+  SIDE,
   type Tone,
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -188,23 +192,46 @@ function scheduleState(w: Workflow): [string, Tone] {
   return w.paused ? ["已暂停", "warn"] : ["调度中", "ok"];
 }
 
-function submissionState(entries: EntryOverview[]): [string, Tone] {
-  const allowed = entries.filter((entry) => entry.authorized).length;
+function submissionState(entries: EntryOverview[], environment: TradingEnvironment): [string, Tone] {
+  const allowed = entries.filter((entry) =>
+    environment === "live" ? entry.live_authorized : entry.simulated_authorized,
+  ).length;
   if (!allowed) return ["全禁止", "mute"];
   return allowed === entries.length ? ["全允许", "ok"] : ["部分允许", "warn"];
 }
 
-export function WorkflowsPage(props?: { workflowId?: string; runId?: string; editing?: boolean }) {
-  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
+async function loadAllWorkflows(signal: AbortSignal) {
+  const first = await api.workflows({ limit: 200 }, signal);
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const next = await api.workflows({ limit: 200, offset: items.length }, signal);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
+export function WorkflowsPage(props?: {
+  workflowId?: string;
+  runId?: string;
+  editing?: boolean;
+  statusFilter?: WorkflowStatusParam;
+}) {
+  const route = useRoute();
+  const workflows = usePoll((s) => loadAllWorkflows(s), [], { topics: ["workflows"] });
   const link = useDeepLink(props);
+  const statusFilter = props?.statusFilter ?? route.workflowStatus;
   const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   // 编辑模式下由图编辑器登记，切换工作流前若有未保存修改则通过 AlertDialog 确认。
   const leaveGuard = useRef<LeaveGuard | null>(null);
   const all = workflows.data?.items ?? [];
-  const list = all.filter(
-    (w) => showArchived || !w.archived || w.workflow_id === link.workflow,
-  );
+  const runningOnly = statusFilter === "running";
+  const list = all.filter((w) => {
+    if (w.workflow_id === link.workflow) return true;
+    if (runningOnly) return !w.archived && !w.paused;
+    return showArchived || !w.archived;
+  });
   const archivedCount = all.filter((w) => w.archived).length;
   const current = all.find((w) => w.workflow_id === link.workflow) ?? list[0];
 
@@ -214,16 +241,31 @@ export function WorkflowsPage(props?: { workflowId?: string; runId?: string; edi
   };
 
   const switcher = (
-    <WorkflowSwitcher
-      list={list}
-      current={current}
-      archivedCount={archivedCount}
-      showArchived={showArchived}
-      onShowArchived={setShowArchived}
-      poll={workflows}
-      onSelect={(w) => guarded(() => go(w.workflow_id))}
-      onCreate={() => setCreateOpen(true)}
-    />
+    <div className="flex min-w-0 items-center gap-1.5">
+      <WorkflowSwitcher
+        list={list}
+        current={current}
+        archivedCount={runningOnly ? 0 : archivedCount}
+        showArchived={showArchived}
+        onShowArchived={setShowArchived}
+        poll={workflows}
+        onSelect={(w) => guarded(() => go(w.workflow_id))}
+        onCreate={() => setCreateOpen(true)}
+      />
+      {runningOnly && (
+        <span className="inline-flex items-center gap-1 rounded-md border border-ok/25 bg-ok/8 px-2 py-0.5 text-2xs font-medium text-ok-fg">
+          <span>仅看运行中（{list.length}）</span>
+          <button
+            type="button"
+            onClick={() => navigateHash("#/workflows")}
+            className="ml-0.5 rounded px-1 text-faint hover:bg-overlay/10 hover:text-foreground"
+            aria-label="清除运行中筛选"
+          >
+            查看全部
+          </button>
+        </span>
+      )}
+    </div>
   );
 
   const createDialog = (
@@ -593,8 +635,9 @@ function WorkflowStudio({
   const units = usePoll((s) => api.units({ limit: 200 }, s), [], { enabled: !isEditing, topics: ["account"] });
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { enabled: !isEditing, topics: ["runs"] });
   const action = useAction(api.workflowAction);
-  const authorization = useAction(async (next: boolean, entry?: EntryOverview) =>
-    entry ? api.authorizeEntry(id, entry.entry_id, next) : api.authorizeWorkflow(id, next),
+  const authorization = useAction(
+    async (environment: TradingEnvironment, next: boolean, entry?: EntryOverview) =>
+      entry ? api.authorizeEntry(id, entry.entry_id, environment, next) : api.authorizeWorkflow(id, environment, next),
   );
   const entries = usePoll(
     (s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)),
@@ -602,7 +645,9 @@ function WorkflowStudio({
     { enabled: !isEditing, topics: ["workflows", "runs"] },
   );
   const [form, setForm] = useState<"rename" | "copy">();
-  const [confirmState, setConfirmState] = useState<"archive" | "authorize-all" | EntryOverview>();
+  const [confirmState, setConfirmState] = useState<
+    "archive" | { kind: "authorize"; environment: TradingEnvironment; entry?: EntryOverview }
+  >();
   const [entryFilter, setEntryFilter] = useState<string>();
   const [entriesOpen, setEntriesOpen] = useState(false);
   const [runsOpen, setRunsOpen] = useState(false);
@@ -631,14 +676,19 @@ function WorkflowStudio({
   const skipDrawerEntry = skipDrawerEntryId
     ? entryList.find((e) => e.entry_id === skipDrawerEntryId)
     : undefined;
-  const hasAllowedEntry = entryList.some((entry) => entry.authorized);
-  const hasBlockedEntry = entryList.some((entry) => !entry.authorized);
+  const hasLiveAllowed = entryList.some((entry) => entry.live_authorized);
+  const hasLiveBlocked = entryList.some((entry) => !entry.live_authorized);
+  const hasSimAllowed = entryList.some((entry) => entry.simulated_authorized);
+  const hasSimBlocked = entryList.some((entry) => !entry.simulated_authorized);
   const permissionKnown = !!entries.data && !entries.error;
-  const [submission, submissionTone] = permissionKnown
-    ? submissionState(entryList)
-    : [entries.error ? "读取失败" : "读取中…", "mute"] as const;
+  const [liveSubmission, liveSubmissionTone] = permissionKnown
+    ? submissionState(entryList, "live")
+    : ([entries.error ? "读取失败" : "读取中…", "mute"] as const);
+  const [simSubmission, simSubmissionTone] = permissionKnown
+    ? submissionState(entryList, "simulated")
+    : ([entries.error ? "读取失败" : "读取中…", "mute"] as const);
   const canChangeSubmission = permissionKnown && !authorization.pending;
-  const confirmEntry = typeof confirmState === "object" ? confirmState : undefined;
+  const confirmAuth = typeof confirmState === "object" ? confirmState : undefined;
   // 轮次列表用入口名称代替内部身份；已从当前修订删除的入口回退显示原身份。
   const entryNames = new Map(entries.data?.items.map((e) => [e.entry_id, e.name]));
   const shownRuns = entryFilter ? runList.filter((r) => r.entry_id === entryFilter) : runList;
@@ -658,12 +708,23 @@ function WorkflowStudio({
     }
   };
 
-  const runAuthorize = async (next: boolean, entry?: EntryOverview): Promise<void> => {
-    if (await authorization.run(next, entry)) {
+  const runAuthorize = async (
+    environment: TradingEnvironment,
+    next: boolean,
+    entry?: EntryOverview,
+  ): Promise<void> => {
+    if (await authorization.run(environment, next, entry)) {
       entries.refresh();
       onChanged();
+      const envName = ENVIRONMENT_LABEL[environment];
       toast.success(
-        entry ? (next ? "已允许入口提交" : "已禁止入口提交") : (next ? "已允许全部入口提交" : "已禁止全部入口提交"),
+        entry
+          ? next
+            ? `已允许入口${envName}提交`
+            : `已禁止入口${envName}提交`
+          : next
+            ? `已允许全部入口${envName}提交`
+            : `已禁止全部入口${envName}提交`,
         entry?.name ?? wf.name,
       );
     }
@@ -677,9 +738,14 @@ function WorkflowStudio({
           {sched}
         </Badge>
         {!wf.archived && (
-          <Badge tone={submissionTone} dot={submissionTone === "ok"} className="hidden md:inline-flex">
-            提交：{submission}
-          </Badge>
+          <>
+            <Badge tone={liveSubmissionTone} dot={liveSubmissionTone === "ok"} className="hidden md:inline-flex">
+              实盘：{liveSubmission}
+            </Badge>
+            <Badge tone={simSubmissionTone} dot={simSubmissionTone === "ok"} className="hidden md:inline-flex">
+              模拟：{simSubmission}
+            </Badge>
+          </>
         )}
         <CopyableId
           value={wf.revision_id}
@@ -723,9 +789,9 @@ function WorkflowStudio({
                 <span className="hidden xl:inline">{wf.paused ? "恢复调度" : "暂停调度"}</span>
               </Button>
             </Tip>
-            {hasAllowedEntry && hasBlockedEntry ? (
+            {entryList.length > 0 && (
               <DropdownMenu>
-                <Tip content="提交许可">
+                <Tip content="按环境批量设置全部入口提交许可">
                   <DropdownMenuTrigger
                     render={
                       <Button
@@ -743,45 +809,38 @@ function WorkflowStudio({
                   />
                 </Tip>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => setConfirmState("authorize-all")}>
-                    <ShieldCheck />
-                    全部允许提交
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => runAuthorize(false)}>
-                    <ShieldOff />
-                    全部禁止提交
-                  </DropdownMenuItem>
+                  {hasLiveBlocked && (
+                    <DropdownMenuItem
+                      onClick={() => setConfirmState({ kind: "authorize", environment: "live" })}
+                    >
+                      <ShieldCheck />
+                      全部允许实盘提交
+                    </DropdownMenuItem>
+                  )}
+                  {hasLiveAllowed && (
+                    <DropdownMenuItem onClick={() => void runAuthorize("live", false)}>
+                      <ShieldOff />
+                      全部禁止实盘提交
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  {hasSimBlocked && (
+                    <DropdownMenuItem
+                      onClick={() => setConfirmState({ kind: "authorize", environment: "simulated" })}
+                    >
+                      <ShieldCheck />
+                      全部允许模拟提交
+                    </DropdownMenuItem>
+                  )}
+                  {hasSimAllowed && (
+                    <DropdownMenuItem onClick={() => void runAuthorize("simulated", false)}>
+                      <ShieldOff />
+                      全部禁止模拟提交
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
-            ) : hasBlockedEntry ? (
-              <Tip content="全部允许提交">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label="全部允许提交"
-                  disabled={!canChangeSubmission}
-                  onClick={() => setConfirmState("authorize-all")}
-                  className="w-7 px-0 xl:w-auto xl:px-2.5"
-                >
-                  <ShieldCheck />
-                  <span className="hidden xl:inline">全部允许提交</span>
-                </Button>
-              </Tip>
-            ) : hasAllowedEntry ? (
-              <Tip content="全部禁止提交">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label="全部禁止提交"
-                  disabled={!canChangeSubmission}
-                  onClick={() => runAuthorize(false)}
-                  className="w-7 px-0 xl:w-auto xl:px-2.5"
-                >
-                  <ShieldOff />
-                  <span className="hidden xl:inline">全部禁止提交</span>
-                </Button>
-              </Tip>
-            ) : null}
+            )}
           </>
         )}
         <MoreMenu
@@ -810,9 +869,9 @@ function WorkflowStudio({
           onOpenChange={setEntriesOpen}
           lockOpen={Boolean(confirmState)}
           canChangeSubmission={canChangeSubmission}
-          onSubmissionChange={(entry, next) => {
-            if (next) setConfirmState(entry);
-            else void runAuthorize(false, entry);
+          onSubmissionChange={(entry, environment, next) => {
+            if (next) setConfirmState({ kind: "authorize", environment, entry });
+            else void runAuthorize(environment, false, entry);
           }}
           onOpenEdit={() => {
             setEntriesOpen(false);
@@ -945,14 +1004,28 @@ function WorkflowStudio({
         onConfirm={() => runAction("archive")}
       />
       <ConfirmDialog
-        open={confirmState === "authorize-all" || !!confirmEntry}
+        open={!!confirmAuth}
         onOpenChange={(open) => !open && setConfirmState(undefined)}
-        tone="warn"
-        title={confirmEntry ? `允许入口「${confirmEntry.name}」提交？` : `允许「${wf.name}」的全部入口提交？`}
-        description={`${confirmEntry ? "此入口" : "此工作流的所有入口"}后续触发的轮次可生成交易计划；自动提交节点可直接发送原单，人工确认节点仍需确认。此操作不会恢复已暂停的调度或入口。`}
-        confirmLabel="确认允许提交"
+        tone={confirmAuth?.environment === "live" ? "warn" : "default"}
+        title={
+          confirmAuth
+            ? confirmAuth.entry
+              ? `允许入口「${confirmAuth.entry.name}」${ENVIRONMENT_LABEL[confirmAuth.environment]}提交？`
+              : `允许「${wf.name}」的全部入口${ENVIRONMENT_LABEL[confirmAuth.environment]}提交？`
+            : ""
+        }
+        description={
+          confirmAuth
+            ? `${confirmAuth.entry ? "此入口" : "此工作流的所有入口"}后续触发的轮次可提交${ENVIRONMENT_LABEL[confirmAuth.environment]}委托；自动提交节点将直接执行，人工确认节点仍需确认。此操作不影响另一交易环境，也不会恢复已暂停的调度或入口。`
+            : ""
+        }
+        confirmLabel={
+          confirmAuth ? `确认允许${ENVIRONMENT_LABEL[confirmAuth.environment]}提交` : "确认允许提交"
+        }
         pending={authorization.pending}
-        onConfirm={() => runAuthorize(true, confirmEntry)}
+        onConfirm={() => {
+          if (confirmAuth) return runAuthorize(confirmAuth.environment, true, confirmAuth.entry);
+        }}
       />
       <Sheet open={!!skipDrawerEntry} onOpenChange={(open) => !open && setSkipDrawerEntryId(undefined)}>
         <SheetContent className="w-[min(560px,85vw)]">
@@ -1176,7 +1249,7 @@ function EntryPopover({
   /** 存在模态确认弹窗时阻止外部点击误关浮层。 */
   lockOpen: boolean;
   canChangeSubmission: boolean;
-  onSubmissionChange: (entry: EntryOverview, next: boolean) => void;
+  onSubmissionChange: (entry: EntryOverview, environment: TradingEnvironment, next: boolean) => void;
   onOpenEdit: () => void;
   onOpenSkipDrawer: (entry: EntryOverview) => void;
   onNavigateRun: (runId: string) => void;
@@ -1190,12 +1263,14 @@ function EntryPopover({
     : entryList;
 
   const runningCount = entryList.filter((e) => e.current_run_id).length;
-  const allowedCount = entryList.filter((e) => e.authorized).length;
+  const liveAllowedCount = entryList.filter((e) => e.live_authorized).length;
+  const simAllowedCount = entryList.filter((e) => e.simulated_authorized).length;
   const pausedCount = entryList.filter((e) => e.paused).length;
   const summaryParts: string[] = [];
   if (runningCount > 0) summaryParts.push(`${runningCount} 运行中`);
   else {
-    if (allowedCount > 0) summaryParts.push(`${allowedCount} 允许`);
+    if (liveAllowedCount > 0) summaryParts.push(`${liveAllowedCount} 实盘允许`);
+    if (simAllowedCount > 0) summaryParts.push(`${simAllowedCount} 模拟允许`);
     if (pausedCount > 0) summaryParts.push(`${pausedCount} 暂停`);
   }
 
@@ -1287,7 +1362,7 @@ function EntryPopover({
                       entry={entry}
                       refresh={entries.refresh}
                       canChangeSubmission={canChangeSubmission}
-                      onSubmissionChange={(next) => onSubmissionChange(entry, next)}
+                      onSubmissionChange={(environment, next) => onSubmissionChange(entry, environment, next)}
                       onOpenSkipDrawer={() => onOpenSkipDrawer(entry)}
                       onNavigateRun={onNavigateRun}
                       onRun={onRun}
@@ -1515,7 +1590,7 @@ function EntryRow({
   entry: EntryOverview;
   refresh: () => void;
   canChangeSubmission: boolean;
-  onSubmissionChange: (next: boolean) => void;
+  onSubmissionChange: (environment: TradingEnvironment, next: boolean) => void;
   onOpenSkipDrawer: () => void;
   onNavigateRun: (runId: string) => void;
   onRun: (run: Run) => void;
@@ -1625,23 +1700,42 @@ function EntryRow({
           )}
         </div>
 
-        <div className="mt-1.5 flex items-center justify-between gap-2 pl-3">
-          <div className="flex items-center gap-1.5">
-            <Switch
-              size="sm"
-              aria-label="允许提交"
-              checked={entry.authorized}
-              disabled={wf.archived || !canChangeSubmission}
-              onCheckedChange={onSubmissionChange}
-            />
-            <span
-              className={cn(
-                "text-2xs font-medium",
-                entry.authorized ? "text-foreground" : "text-faint",
-              )}
-            >
-              {entry.authorized ? "允许提交" : "禁止提交"}
-            </span>
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 pl-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5">
+              <Switch
+                size="sm"
+                aria-label="允许实盘提交"
+                checked={entry.live_authorized}
+                disabled={wf.archived || !canChangeSubmission}
+                onCheckedChange={(next) => onSubmissionChange("live", next)}
+              />
+              <span
+                className={cn(
+                  "text-2xs font-medium",
+                  entry.live_authorized ? "text-foreground" : "text-faint",
+                )}
+              >
+                {entry.live_authorized ? "实盘允许" : "实盘禁止"}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Switch
+                size="sm"
+                aria-label="允许模拟提交"
+                checked={entry.simulated_authorized}
+                disabled={wf.archived || !canChangeSubmission}
+                onCheckedChange={(next) => onSubmissionChange("simulated", next)}
+              />
+              <span
+                className={cn(
+                  "text-2xs font-medium",
+                  entry.simulated_authorized ? "text-foreground" : "text-faint",
+                )}
+              >
+                {entry.simulated_authorized ? "模拟允许" : "模拟禁止"}
+              </span>
+            </div>
           </div>
           <Button
             size="sm"
@@ -2398,7 +2492,7 @@ function nodeConfigDetails(
     case "positions":
       return {
         heading: "持仓范围",
-        items: c.unit_ids.map((id) => unitLabel(id, catalog)),
+        items: c.unit_ids.map((id) => unitLabelWithType(id, catalog)),
       };
     case "strategy_hits":
       return { heading: "来源策略命中数", items: [`至少命中 ${c.minimum_hits} 个策略`] };
@@ -2466,7 +2560,7 @@ function nodeConfigDetails(
       return {
         heading: "买入规则",
         items: [
-          `单元：${unitLabel(c.unit_id, catalog)}`,
+          `单元：${c.unit_ids.length ? c.unit_ids.map((id) => unitLabelWithType(id, catalog)).join("、") : "未选单元"}`,
           `时段：${sessionsText(c.rule)}`,
           `定价：${pricingText(c.rule.pricing)}`,
           c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
@@ -2607,6 +2701,7 @@ function RunList({
 }
 
 const PLAN_OUTCOME: Record<Plan["status"], string> = {
+  preview: "仅预览（未授权）",
   pending: "待人工确认",
   authorized: "已授权待发送",
   invalid: "未提交 · 计划已失效",
@@ -2620,7 +2715,9 @@ function tradeOutcome(run: Run, result: NodeResult, plans: Plan[]): string {
 
   const counts = new Map<string, number>();
   for (const plan of plans) {
-    const label = plan.reason ? `${PLAN_OUTCOME[plan.status]}：${plan.reason}` : PLAN_OUTCOME[plan.status];
+    const env = ENVIRONMENT_LABEL[plan.environment];
+    const base = plan.reason ? `${PLAN_OUTCOME[plan.status]}：${plan.reason}` : PLAN_OUTCOME[plan.status];
+    const label = `${env} · ${base}`;
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   return [...counts].map(([label, count]) => `${label}（${count}）`).join("；");
@@ -2719,7 +2816,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     if (!hasTrades) return undefined;
     const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
     const plansByNode = new Map<string, Plan[]>();
-    const skipsByNode = new Map<string, (PlanningSkip & { code: string })[]>();
+    const skipsByNode = new Map<
+      string,
+      (PlanningSkip & { code: string; unitId: string; environment: TradingEnvironment })[]
+    >();
     if (!batch) return { plansByNode, skipsByNode };
     const intents = new Map(batch.intents.map((intent) => [intent.intent_id, intent]));
     const [plans, skips] = await Promise.all([
@@ -2738,7 +2838,12 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       const intent = intents.get(skip.intent_id);
       if (!intent) continue;
       const group = skipsByNode.get(intent.node_id) ?? [];
-      group.push({ ...skip, code: intent.position.security.code });
+      group.push({
+        ...skip,
+        code: intent.position.security.code,
+        unitId: intent.position.unit_id,
+        environment: intent.environment,
+      });
       skipsByNode.set(intent.node_id, group);
     }
     return { plansByNode, skipsByNode };
@@ -3032,6 +3137,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       }
     }
     const summary = node ? nodeSummary(node.config, catalog) : undefined;
+    const plans = execution.data?.plansByNode.get(r.node_id) ?? [];
     const skips = execution.data?.skipsByNode.get(r.node_id) ?? [];
     const badgeLabel = trade && r.status === "succeeded" ? "意图已计算" : statusLabel;
     const badgeTone: Tone = trade && r.status === "succeeded" ? "mute" : statusTone;
@@ -3049,6 +3155,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       outcome,
       outcomeTone,
       summary,
+      plans,
       skips,
       attention,
     };
@@ -3535,7 +3642,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                 <div className="flex flex-wrap gap-1.5">
                                   {meta.skips.map((skip) => {
                                     const id = skip.blocking_plan_id ?? skip.blocking_order_id;
-                                    const label = `${skip.code} · 跳过 · ${skip.reason}`;
+                                    const label = `${unitLabel(skip.unitId, catalog)}（${ENVIRONMENT_LABEL[skip.environment]}）· ${skip.code} · 跳过 · ${skip.reason}`;
                                     return id ? (
                                       <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
                                         <a
@@ -3823,11 +3930,46 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         </Banner>
                       )
                     )}
+                    {drawerMeta.plans.length > 0 && (
+                      <div className="flex flex-col gap-1.5">
+                        {drawerMeta.plans.map((plan) => (
+                          <div
+                            key={plan.plan_id}
+                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border-soft bg-inset px-2.5 py-1.5 text-2xs"
+                          >
+                            <EnvironmentPill environment={plan.environment} />
+                            <span className="font-medium text-foreground">
+                              {unitLabel(plan.position.unit_id, catalog)}
+                            </span>
+                            <span className="font-mono text-body">
+                              {SIDE[plan.side]} {plan.position.security.market}
+                              {plan.position.security.code}
+                            </span>
+                            <span className="font-mono text-muted-foreground">
+                              {decimal(plan.limit_price)} 元 × {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
+                            </span>
+                            <Badge
+                              tone={
+                                plan.status === "submitted"
+                                  ? "ok"
+                                  : plan.status === "pending"
+                                    ? "warn"
+                                    : plan.status === "authorized"
+                                      ? "live"
+                                      : "mute"
+                              }
+                            >
+                              {PLAN_OUTCOME[plan.status]}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {drawerMeta.skips.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {drawerMeta.skips.map((skip) => {
                           const id = skip.blocking_plan_id ?? skip.blocking_order_id;
-                          const label = `${skip.code} · 跳过 · ${skip.reason}`;
+                          const label = `${unitLabel(skip.unitId, catalog)}（${ENVIRONMENT_LABEL[skip.environment]}）· ${skip.code} · 跳过 · ${skip.reason}`;
                           return id ? (
                             <a
                               key={skip.intent_id}
@@ -4676,7 +4818,7 @@ function MemberSecurity({
   const code = s.security
     ? `${s.security.market}${s.security.code}`
     : `${s.market ?? ""}${s.code ?? ""}`;
-  const unit = s.security && s.unit_id ? unitLabel(s.unit_id, catalog) : null;
+  const unit = s.security && s.unit_id ? unitLabelWithType(s.unit_id, catalog) : null;
   return (
     <span className="inline-flex items-baseline gap-1.5">
       {member.name ? (

@@ -23,7 +23,7 @@ BACKUP_FORMAT = "trading.workbench.backup/1"
 DATABASE_NAME = "workbench.sqlite3"
 CONFIG_NAME = "workbench.json"
 APPLICATION_ID = 0x54574231
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 17
 
 
 class FormatError(ValueError):
@@ -35,11 +35,12 @@ class FormatError(ValueError):
 def _verify_identity(connection: sqlite3.Connection, store_id: UUID) -> None:
     from .registry import verify_schema
 
-    if (
-        connection.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,)
-        or connection.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,)
-        or connection.execute("SELECT store_id FROM workbench_identity").fetchall() != [(str(store_id),)]
-    ):
+    (version,) = connection.execute("PRAGMA user_version").fetchone()
+    if version != SCHEMA_VERSION:
+        raise FormatError(f"数据库版本 {version} 与工作台要求的版本 {SCHEMA_VERSION} 不兼容，拒绝打开")
+    if connection.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,) or connection.execute(
+        "SELECT store_id FROM workbench_identity"
+    ).fetchall() != [(str(store_id),)]:
         raise FormatError("数据库格式或配对身份不符")
     verify_schema(connection)
     if connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
@@ -121,6 +122,8 @@ class WorkbenchDatabase:
             uri = (directory / DATABASE_NAME).resolve().as_uri()
             with closing(sqlite3.connect(f"{uri}?mode=rw", uri=True)) as connection:
                 _verify_identity(connection, store_id)
+        except FormatError:
+            raise
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.DatabaseError) as exc:
             raise FormatError("配置或数据库的新格式身份无效，拒绝打开") from exc
         return cls(directory.resolve(), store_id)

@@ -37,7 +37,7 @@ class Book:
 
     def active_reservations(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> tuple[Reservation, ...]:
         """
-        返回当前处于 active 状态的全部在途预占，供账户资源推算与核对在同一事务内复用。
+        返回当前处于 active 状态的实盘在途预占，供账户资源推算与核对在同一事务内复用。
 
         :param tx: 调用方提供的活动只读或写事务句柄。
         :param exclude_order_id: 可选的排除原单身份（用于发送前复查排除本原单占用）。

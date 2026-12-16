@@ -21,11 +21,12 @@ from contracts.ledger import (
     Position,
     ProjectedAccountHolding,
     Reservation,
+    TradingEnvironment,
     Unit,
     UnitConfig,
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from contracts.workflows import Pricing, TradeRule
+from contracts.workflows import Pricing, SubmissionPermissions, TradeRule
 from execution_rules import WorkbenchExecution
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
@@ -166,7 +167,8 @@ class Books(Ledger):
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
         return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
 
-    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation:
+        assert account is not None
         if plan.side == "buy" and account.available_cash is None:
             raise Rejected(Problem("read_failed", "现金证据不可用"))
         if plan.side == "buy" and plan.limit_price * plan.shares + plan.estimated_fee > min(
@@ -196,7 +198,18 @@ class Books(Ledger):
 class Gate:
     authorized = True
 
-    def require_submission(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> None:
+    def require_planning(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> SubmissionPermissions:
+        return SubmissionPermissions(live=self.authorized, simulated=self.authorized)
+
+    def require_submission(
+        self,
+        tx: ReadTx,
+        workflow_id: str,
+        run_id: str,
+        now: datetime,
+        *,
+        environment: TradingEnvironment = "live",
+    ) -> None:
         if not self.authorized:
             raise Rejected(Problem("unauthorized", "本轮未获授权"))
 

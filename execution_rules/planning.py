@@ -7,14 +7,15 @@ from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime
 from threading import Lock
+from typing import Literal
 from uuid import uuid4
 
 from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
-from contracts.ledger import Ledger
+from contracts.ledger import Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from contracts.workflows import WorkflowGate
+from contracts.workflows import SubmissionPermissions, WorkflowGate
 from storage.execution import ExecutionStore, PlanningDecision
 
 from .rules import BEIJING, buy_quantity, phase_end, price_at, sell_quantity
@@ -22,6 +23,7 @@ from .rules import BEIJING, buy_quantity, phase_end, price_at, sell_quantity
 # 超期失效的统一原因；列表筛选与界面展示复用，避免各处文案不一致。
 EXPIRED_REASON = "固定计划已过期"
 PLANNED_REASON = "已规划"
+type ConflictScope = tuple[Literal["live"]] | tuple[Literal["simulated"], str]
 
 
 class Planner:
@@ -71,18 +73,19 @@ class Planner:
             except Rejected as exc:
                 inputs[sec] = exc.problem
         with self.uow.write() as tx:
-            self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
+            perms = self.gate.require_planning(tx, batch.workflow_id, batch.run_id, self.clock.now())
             self.store.save_batch(tx, batch)
             if not deadlines:
                 self._record_decision(tx, batch, batch.intents, "交易意图已到期")
                 return ()
-            return self._allocate(tx, batch, inputs)
+            return self._allocate(tx, batch, inputs, perms)
 
     def _allocate(
         self,
         tx: WriteTx,
         batch: Batch,
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem],
+        perms: SubmissionPermissions,
     ) -> tuple[Plan, ...]:
         now = self.clock.now()
         groups: dict[tuple[PositionKey, Side], list[Intent]] = defaultdict(list)
@@ -92,31 +95,42 @@ class Planner:
             else:
                 self._record_decision(tx, batch, (item,), "交易意图已到期")
         self._expire(tx, now)
-        # 同向按交易单元定位，反向按整个账户定位；保存本次裁决看到的具体身份。
+        units = {u.unit_id: u for u in self.ledger.units(tx, ())}
+        positions = {p.position: p for p in self.ledger.positions(tx, ())}
+
+        def scope_of(unit_id: str, environment: TradingEnvironment | None = None) -> ConflictScope:
+            u = units.get(unit_id)
+            env = u.environment if u is not None else (environment or "live")
+            return ("live",) if env == "live" else ("simulated", unit_id)
+
+        # 同向按交易单元定位，反向按冲突范围定位（实盘共享真实账户，各虚拟单元独立）；保存本次裁决看到的具体身份。
         by_position: dict[tuple[PositionKey, Side], tuple[str | None, str | None]] = {}
-        by_security: dict[tuple[Security, Side], tuple[str | None, str | None]] = {}
+        by_scope_security: dict[tuple[ConflictScope, Security, Side], tuple[str | None, str | None]] = {}
         for p in self.store.list_unsent_plans(tx):
             by_position[p.position, p.side] = p.plan_id, None
-            by_security.setdefault((p.position.security, p.side), (p.plan_id, None))
+            by_scope_security.setdefault(
+                (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), (p.plan_id, None)
+            )
         for order in self.store.list_unreconciled_orders(tx):
             p = self.store.get_plan(tx, order.plan_id)
             by_position[p.position, p.side] = None, order.order_id
-            by_security.setdefault((p.position.security, p.side), (None, order.order_id))
-        units = {u.unit_id: u for u in self.ledger.units(tx, ())}
-        positions = {p.position: p for p in self.ledger.positions(tx, ())}
-        local_holdings: Counter[Security] = Counter()
+            by_scope_security.setdefault(
+                (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), (None, order.order_id)
+            )
+        scope_holdings: Counter[tuple[ConflictScope, Security]] = Counter()
         for p in positions.values():
-            local_holdings[p.position.security] += p.shares
-        sells = {p.security for p, side in groups if side == "sell"}
+            scope_holdings[scope_of(p.position.unit_id), p.position.security] += p.shares
+        sells_by_scope = {(scope_of(pos.unit_id), pos.security) for pos, side in groups if side == "sell"}
         selected: Counter[str] = Counter()
         chosen: list[list[Intent]] = []
         for (pos, side), sources in groups.items():
             u = units.get(pos.unit_id)
-            if side == "buy" and pos.security in sells:
+            scope = scope_of(pos.unit_id, sources[0].environment)
+            if side == "buy" and (scope, pos.security) in sells_by_scope:
                 self._record_decision(tx, batch, sources, "本批含同证券卖出意图")
                 continue
             same = by_position.get((pos, side))
-            blocker = same or by_security.get((pos.security, "buy" if side == "sell" else "sell"))
+            blocker = same or by_scope_security.get((scope, pos.security, "buy" if side == "sell" else "sell"))
             if blocker:
                 plan_id, order_id = blocker
                 direction = "同向" if same else "反向"
@@ -135,15 +149,16 @@ class Planner:
                     continue
                 selected[u.unit_id] += 1
             chosen.append(sources)
-        fee = self.ledger.fee_rule(tx)
         plans = []
         for sources in chosen:
             main = sources[0]
             pos, side = main.position, main.side
             u = units[pos.unit_id]
             sec = pos.security
+            scope = scope_of(pos.unit_id, u.environment)
             reason = PLANNED_REASON
             try:
+                fee = u.fee_rule or self.ledger.fee_rule(tx)
                 end = min(
                     phase_end(now, main.rule),
                     min(i.deadline for i in sources),
@@ -160,16 +175,25 @@ class Planner:
                         else u.config.max_holdings - u.occupied_holding_quota
                     )
                     budget = (u.cash - u.reserved_cash) / divisor
-                    shares = buy_quantity(budget, price, sec, lambda amt: self.ledger.cumulative_fee(fee, "buy", amt))
+                    shares = buy_quantity(
+                        budget, price, sec, lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt)
+                    )
                 else:
                     shares = positions[pos].sellable_shares if pos in positions else 0
-                    # 零股例外先按本地归属判断；账户层总量由实际发送时复核。
-                    if not sell_quantity(shares, local_holdings[sec], sec):
+                    # 零股例外按冲突范围总量判断（实盘按实盘账户归属，虚拟单元按本单元持仓）。
+                    if not sell_quantity(shares, scope_holdings[scope, sec], sec):
                         shares = 0
                 if not shares:
                     raise Rejected(Problem("insufficient_assets", "无合法可申报数量"))
                 amount = price * shares
                 cost = self.ledger.cumulative_fee(fee, side, amount)
+                if perms.allows(u.environment):
+                    plan_status = "pending" if main.rule.confirmation == "manual" else "authorized"
+                    plan_reason = None
+                else:
+                    env_name = "实盘" if u.environment == "live" else "模拟"
+                    plan_status = "preview"
+                    plan_reason = f"未获{env_name}提交授权，仅供预览"
                 plan = Plan(
                     uuid4().hex,
                     batch.batch_id,
@@ -185,8 +209,10 @@ class Planner:
                     ids,
                     now,
                     end,
-                    "pending" if main.rule.confirmation == "manual" else "authorized",
-                    None,
+                    plan_status,
+                    plan_reason,
+                    cycle_id=u.cycle_id,
+                    environment=u.environment,
                 )
                 self.store.save_plan(tx, plan)
                 plans.append(plan)
@@ -219,15 +245,47 @@ class Planner:
                 self.store.save_plan(tx, replace(p, status="invalid", reason=EXPIRED_REASON))
 
     def invalidate_unsent(
-        self, tx: WriteTx, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        reason: str,
+        *,
+        run_ids: frozenset[str] | None = None,
+        environment: TradingEnvironment | None = None,
     ) -> None:
         """
-        与暂停、关闭授权同事务失效；不影响已经持久化的原单。
+        与暂停、关闭授权同事务按环境失效；不影响已经持久化的原单。
         """
         for p in self.store.list_unsent_plans(tx):
+            if environment is not None and p.environment != environment:
+                continue
             batch = self.store.get_batch(tx, p.batch_id)
             if batch.workflow_id == workflow_id and (run_ids is None or batch.run_id in run_ids):
                 self.store.save_plan(tx, replace(p, status="invalid", reason=reason))
+
+    def end_simulation_cycle(self, tx: WriteTx, unit_id: str, cycle_id: str) -> None:
+        """
+        随单元重置失效本期计划、终结模拟余单，保留已成交部分和原工作流引用。
+        """
+        for plan in self.store.list_plans(tx, unit_id=unit_id):
+            if plan.cycle_id != cycle_id:
+                continue
+            if plan.status in ("pending", "authorized"):
+                self.store.save_plan(tx, replace(plan, status="invalid", reason="模拟周期已结束"))
+            elif plan.status == "submitted":
+                order = self.store.find_order_by_plan(tx, plan.plan_id)
+                if order and order.reconciliation != "reconciled":
+                    self.store.save_order(
+                        tx,
+                        replace(
+                            order,
+                            termination="remainder_cancelled",
+                            cancel_state="confirmed",
+                            reconciliation="reconciled",
+                            remaining_shares=0,
+                            waiting_reason=None,
+                        ),
+                    )
 
     def unit_references(self, tx: ReadTx, unit_id: str) -> tuple[str, ...]:
         """

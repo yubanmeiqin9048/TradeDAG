@@ -3,7 +3,7 @@ P02 数据读取合同。deadline 为本次读取的绝对截止时点，排队�
 """
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 
@@ -87,7 +87,8 @@ class LimitBasis:
 @dataclass(frozen=True)
 class Stamp:
     """
-    固定输入身份和采集依据；无源时点不补造。received_at 是成功接收时点。
+    固定输入身份和采集依据。received_at 是成功接收时点。盘口的 source_time 和 sequence
+    仅填写可核实的市场更新时间和当日递增序号，两者均缺失时用 identity_problem 说明。
     """
 
     input_id: str
@@ -96,6 +97,44 @@ class Stamp:
     trading_date: date
     source: str
     limit_basis: tuple[LimitBasis, ...] = ()
+    sequence: int | None = None
+    identity_problem: str | None = None
+
+
+type AuctionSession = Literal["open", "close"]
+
+
+def continuous_session_start(now: datetime) -> datetime | None:
+    """
+    返回当前北京时间连续竞价时段起点，午休及其他非连续竞价时段返回空值。
+    """
+    local = now.astimezone(timezone(timedelta(hours=8)))
+    for start, end in ((time(9, 30), time(11, 30)), (time(13), time(14, 57))):
+        if start <= local.time() < end:
+            return datetime.combine(local.date(), start, local.tzinfo)
+    return None
+
+
+def auction_at(day: date, session: AuctionSession) -> datetime:
+    """
+    返回指定场次的北京时间截止点，用于调度及逐笔委托资格判断。
+    """
+    return datetime.combine(day, time(9, 25) if session == "open" else time(15), timezone(timedelta(hours=8)))
+
+
+@dataclass(frozen=True)
+class AuctionResult:
+    """
+    指定证券、交易日和场次的最终竞价结果。价格为元，成交量为整股，零股和未知分别表达。
+    缺失时保留已核实的字段和原因，交易日取 stamp.trading_date。
+    """
+
+    security: Security
+    stamp: Stamp
+    session: AuctionSession
+    price: Decimal | None
+    shares: int | None
+    problem: Problem | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +146,47 @@ class BookLevel:
     rank: int
     price: Decimal
     shares: Decimal
+
+
+@dataclass(frozen=True)
+class MarketDemand:
+    """
+    未完成委托的证券及生效时点。session 为空表示连续竞价，否则只请求该场最终成交。
+    """
+
+    security: Security
+    effective_at: datetime
+    session: AuctionSession | None = None
+
+
+@dataclass(frozen=True)
+class MarketUpdate:
+    """
+    宿主对一次行情采集的判断。仅 new 可提供新流动性，时间和价格取自独立盘口或最终竞价。
+    """
+
+    security: Annotated[Security, Field(description="证券身份")]
+    observed_at: Annotated[datetime, Field(description="宿主本次判断时刻")]
+    status: Annotated[Literal["new", "duplicate", "unavailable"], Field(description="新更新、重复或不可用")]
+    update_id: Annotated[str | None, Field(description="同一市场更新的稳定标识")]
+    stamp: Annotated[Stamp | None, Field(description="盘口或竞价采集依据")]
+    bids: Annotated[tuple[BookLevel, ...], Field(description="买一至买五，数量为股")] = ()
+    asks: Annotated[tuple[BookLevel, ...], Field(description="卖一至卖五，数量为股")] = ()
+    auction: Annotated[AuctionResult | None, Field(description="最终竞价价量及可用性")] = None
+    session: Annotated[AuctionSession | None, Field(description="请求的竞价场次，连续竞价为空")] = None
+    problem: Annotated[Problem | None, Field(description="无法使用的原因")] = None
+
+    def eligible_after(self, effective_at: datetime) -> bool:
+        """
+        仅交付生效后采集且有依据的更新。可靠市场时点也必须严格晚于委托生效时点。
+        """
+        return (
+            self.status == "new"
+            and self.stamp is not None
+            and self.stamp.received_at > effective_at
+            and (self.session is None or auction_at(self.stamp.trading_date, self.session) > effective_at)
+            and (self.stamp.source_time is None or self.stamp.source_time > effective_at)
+        )
 
 
 @dataclass(frozen=True)

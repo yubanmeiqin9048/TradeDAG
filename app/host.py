@@ -30,6 +30,7 @@ from execution_rules.terminal import WorkbenchTerminal
 from factors.builtin_formulas import LIMIT_STATUS
 from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
+from market.updates import MarketUpdates
 from storage.backups import Backups
 from storage.database import FormatError, WorkbenchDatabase
 from storage.execution import ExecutionStore
@@ -144,6 +145,9 @@ def open_workbench(
             services.orchestrator,
         )
         stack.callback(workflows.close)
+        market_updates = MarketUpdates(market, db)
+        market_updates.bind(execution.market_demands, execution.consume_market_update)
+        stack.callback(market_updates.close)
         with db.write() as tx:
             if formulas.store.get_definition(tx, LIMIT_STATUS.formula_id) is None:
                 formulas.store.save_definition(tx, LIMIT_STATUS)
@@ -220,13 +224,21 @@ def open_workbench(
 
         def tick() -> datetime:
             now = clock.now()
-            if collection.lifecycle_due(now) or execution.resource_retry_due(now) or collection.tracking_due(now):
+            execution.settle_simulated_sessions(now)
+            if (
+                execution.has_simulated_work()
+                or collection.lifecycle_due(now)
+                or execution.resource_retry_due(now)
+                or collection.tracking_due(now)
+            ):
                 reconciliation_wake.set()
             workflows.tick(now)
             execution.expire_due_plans(now)
+            market_updates.tick(now)
             return now
 
         def reconcile() -> datetime | Literal["idle"] | None:
+            orchestrator.retry_simulated_plans()
             lifecycle = collection.run_lifecycle(clock.now())
             tracking = collection.tracking_due(clock.now())
             if not (tracking or execution.has_pending_work()):
@@ -273,4 +285,5 @@ def open_workbench(
             port=port,
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
+        app.state.market_updates = market_updates
         yield app

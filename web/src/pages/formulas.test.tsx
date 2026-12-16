@@ -212,7 +212,7 @@ it("仅筛选内置公式可只读试算，按是否通过展示结果和输入�
     outputs: {},
     matched: "code" in subject && subject.code === "600000",
     use,
-    inputs: [{ input_id: "facts", source: "行情甲", trading_date: "2026-11-20", received_at: NOW, source_time: null }],
+    inputs: [{ input_id: "facts", source: "行情甲", trading_date: "2026-11-20", received_at: NOW, source_time: null, limit_basis: [] }],
   }));
 
   render(<FormulasPage />);
@@ -637,7 +637,7 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
     outputs: use.outputs.length ? Object.fromEntries(use.outputs.map((o) => [o, 2])) : {},
     matched: use.outputs.length ? null : true,
     use,
-    inputs: [{ input_id: "facts", source: "eltdx", trading_date: "2026-11-20", received_at: NOW, source_time: null }],
+    inputs: [{ input_id: "facts", source: "eltdx", trading_date: "2026-11-20", received_at: NOW, source_time: null, limit_basis: [] }],
   }));
 
   render(<FormulasPage />);

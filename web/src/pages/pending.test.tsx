@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { App } from "@/App";
 import { ApiError } from "@/api/client";
-import { api, type Order, type Plan, type Run, type ServiceStatus } from "@/api/resources";
+import { api, type Order, type Plan, type Run, type ServiceStatus, type Unit } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -34,6 +34,7 @@ const WAITING: Plan = {
   deadline: "2099-11-30T02:00:00+00:00",
   status: "authorized",
   reason: "等待有效账户证据",
+  environment: "live",
 };
 
 const EXPIRED: Plan = {
@@ -68,6 +69,7 @@ const ORIGINAL: Order = {
   filled_amount: "0",
   calculated_fee: "0",
   reconciliation: "tracking",
+  environment: "live",
 };
 
 const UNKNOWN_ORDER: Order = {
@@ -82,6 +84,7 @@ const UNKNOWN_ORDER: Order = {
   filled_amount: "0",
   calculated_fee: "0",
   reconciliation: "tracking",
+  environment: "live",
 };
 
 function renderPending(planId?: string) {
@@ -94,24 +97,76 @@ function renderPending(planId?: string) {
 
 function mockQueue(
   plans: Plan[],
-  options?: { orders?: Order[]; runs?: Run[]; status?: ServiceStatus[] },
+  options?: {
+    orders?: Order[];
+    runs?: Run[];
+    status?: ServiceStatus[];
+    units?: Unit[];
+    countsOverride?: Partial<{
+      pending_plans: number;
+      authorized_plans: number;
+      invalid_plans: number;
+      unknown_orders: number;
+      evidence_orders: number;
+      failed_runs: number;
+      timed_out_runs: number;
+      units: number;
+      active_units: number;
+      active_unit_cash: string;
+      active_cash_units: number;
+      active_workflows: number;
+      running_workflows: number;
+    }>;
+  },
 ) {
-  vi.spyOn(api, "pending").mockImplementation(async () => {
-    const allOrders = options?.orders ?? [];
+  vi.spyOn(api, "pending").mockImplementation(async (q) => {
+    const env = q?.environment;
+    const matchEnv = <T extends { environment: "live" | "simulated" }>(arr: T[]) =>
+      env ? arr.filter((x) => x.environment === env) : arr;
+    const scopedPlans = matchEnv(plans);
+    const allOrders = matchEnv(options?.orders ?? []);
     const allRuns = options?.runs ?? [];
+    const scopedUnits = matchEnv(options?.units ?? []);
+    const activeScopedUnits = scopedUnits.filter((u) => !u.archived);
+    const cashUnits = env === "simulated" ? activeScopedUnits : activeScopedUnits.filter((u) => u.environment === "live");
+    const cashSum = cashUnits.reduce((n, u) => n + Number(u.cash), 0).toFixed(2);
+    const pendingPlans = scopedPlans.filter((plan) => plan.status === "pending");
+    const authorizedPlans = scopedPlans.filter((plan) => plan.status === "authorized");
+    const invalidPlans = scopedPlans.filter((plan) => plan.status === "invalid");
+    const unknownOrders = allOrders.filter(
+      (order) => order.reconciliation === "tracking" && order.send_state === "possibly_sent",
+    );
+    const evidenceOrders = allOrders.filter((order) => order.reconciliation === "needs_evidence");
+    const failedRuns = allRuns.filter((run) => run.status === "failed");
+    const timedOutRuns = allRuns.filter((run) => run.status === "timed_out");
     return {
-      pending_plans: plans.filter((plan) => plan.status === "pending"),
-      authorized_plans: plans.filter((plan) => plan.status === "authorized"),
-      invalid_plans: plans.filter((plan) => plan.status === "invalid"),
-      unknown_orders: allOrders.filter(
-        (order) => order.reconciliation === "tracking" && order.send_state === "possibly_sent",
-      ),
-      evidence_orders: allOrders.filter((order) => order.reconciliation === "needs_evidence"),
-      failed_runs: allRuns.filter((run) => run.status === "failed"),
-      timed_out_runs: allRuns.filter((run) => run.status === "timed_out"),
+      pending_plans: pendingPlans,
+      authorized_plans: authorizedPlans,
+      invalid_plans: invalidPlans,
+      unknown_orders: unknownOrders,
+      evidence_orders: evidenceOrders,
+      failed_runs: failedRuns,
+      timed_out_runs: timedOutRuns,
       recent_runs: allRuns.slice(0, 6),
-      units: [],
+      units: scopedUnits,
       workflows: [],
+      environment: env ?? null,
+      counts: {
+        pending_plans: pendingPlans.length,
+        authorized_plans: authorizedPlans.length,
+        invalid_plans: invalidPlans.length,
+        unknown_orders: unknownOrders.length,
+        evidence_orders: evidenceOrders.length,
+        failed_runs: failedRuns.length,
+        timed_out_runs: timedOutRuns.length,
+        units: scopedUnits.length,
+        active_units: activeScopedUnits.length,
+        active_unit_cash: cashSum,
+        active_cash_units: cashUnits.length,
+        active_workflows: 0,
+        running_workflows: 0,
+        ...options?.countsOverride,
+      },
       refreshed_at: EXPIRED.deadline,
     };
   });
@@ -159,6 +214,7 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
   mockQueue([]);
   vi.mocked(api.plan).mockResolvedValue(EXPIRED);
   vi.spyOn(api, "planResources").mockResolvedValue({
+    environment: "live",
     plan_amount: "1000",
     account_available_cash: "100000",
     unit_available_cash: "60060",
@@ -182,6 +238,7 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
 it("计划显示推算基准时间与现金证据的影响范围", async () => {
   mockQueue([WAITING]);
   vi.spyOn(api, "planResources").mockResolvedValue({
+    environment: "live",
     plan_amount: "1000",
     unit_available_cash: "60060",
     remaining_holding_quota: 2,
@@ -204,7 +261,7 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
 
   const detail = within(await screen.findByRole("complementary"));
   expect(await detail.findByText(/等待有效账户证据，不能重复确认/)).toBeInTheDocument();
-  expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ })).not.toBeInTheDocument();
 
   // 切换到「最近失效」筛选胶囊查阅失效计划
   fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
@@ -215,7 +272,7 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
   expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("row", { name: /固定计划已过期/ }));
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
-  expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ })).not.toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
 });
 
@@ -256,7 +313,7 @@ it.each(["pending", "authorized"] as const)(
     await waitFor(() => expect(cancel).toHaveBeenCalledWith(WAITING.plan_id));
     expect(await detail.findByText("失效原因：用户已取消计划")).toBeInTheDocument();
     expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
-    expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+    expect(detail.queryByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
     expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
@@ -347,4 +404,201 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   expect(screen.queryByRole("row", { name: /600000/ })).not.toBeInTheDocument();
   fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
   expect(await screen.findByRole("row", { name: /600000/ })).toBeInTheDocument();
+});
+
+it("待确认预览区分实盘交易与模拟交易，展示方向、单元、证券、价格、数量与费用估算及显式确认按钮", async () => {
+  const liveBuy: Plan = {
+    ...WAITING,
+    plan_id: "plan-live-buy",
+    position: { unit_id: "u-live", security: { market: "SH", code: "600000" } },
+    side: "buy",
+    limit_price: "10.25",
+    shares: 200,
+    estimated_fee: "5.12",
+    status: "pending",
+    reason: null,
+    environment: "live",
+  };
+  const simSell: Plan = {
+    ...WAITING,
+    plan_id: "plan-sim-sell",
+    position: { unit_id: "u-sim", security: { market: "SZ", code: "000001" } },
+    side: "sell",
+    limit_price: "12.50",
+    shares: 300,
+    estimated_fee: "6.88",
+    status: "pending",
+    reason: null,
+    environment: "simulated",
+  };
+  const units: Unit[] = [
+    {
+      unit_id: "u-live",
+      config: { name: "实盘一号", max_holdings: 2, allocation: "remaining_holding_quota" },
+      archived: false,
+      cash: "10000",
+      reserved_cash: "0",
+      environment: "live",
+      submission_paused: false,
+      occupied_holding_quota: 0,
+      blockers: [],
+    },
+    {
+      unit_id: "u-sim",
+      config: { name: "模拟一号", max_holdings: 2, allocation: "remaining_holding_quota" },
+      archived: false,
+      cash: "20000",
+      reserved_cash: "0",
+      environment: "simulated",
+      submission_paused: false,
+      occupied_holding_quota: 1,
+      blockers: [],
+    },
+  ];
+  mockQueue([liveBuy, simSell], { units });
+  vi.mocked(api.units).mockResolvedValue(page(units));
+  vi.spyOn(api, "planResources").mockImplementation(async (planId) =>
+    planId === "plan-sim-sell"
+      ? {
+          environment: "simulated",
+          plan_amount: "3750",
+          unit_available_cash: "20000",
+          unit_sellable_shares: 300,
+          remaining_holding_quota: 1,
+          account_available_cash: null,
+          account_sellable_shares: null,
+          account_baseline: null,
+          account_resource_issues: [],
+        }
+      : {
+          environment: "live",
+          plan_amount: "2050",
+          unit_available_cash: "10000",
+          unit_sellable_shares: 0,
+          remaining_holding_quota: 2,
+          account_available_cash: "80000",
+          account_sellable_shares: 0,
+          account_baseline: BASIS,
+          account_resource_issues: [],
+        },
+  );
+
+  renderPending();
+
+  const detail = within(await screen.findByRole("complementary"));
+  expect((await detail.findAllByText("实盘交易")).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getByRole("button", { name: "确认实盘买入" })).toBeEnabled();
+  expect(detail.getAllByText(/实盘一号/).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getAllByText(/10\.25/).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getAllByText(/5\.12/).length).toBeGreaterThanOrEqual(1);
+  expect(await detail.findByText("账户推算可用现金")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("row", { name: /000001/ }));
+  expect((await detail.findAllByText("模拟交易")).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getByRole("button", { name: "确认模拟卖出" })).toBeEnabled();
+  expect(detail.getAllByText(/模拟一号/).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getAllByText(/12\.50/).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getAllByText(/6\.88/).length).toBeGreaterThanOrEqual(1);
+  expect(detail.queryByText("账户推算可用现金")).not.toBeInTheDocument();
+  expect(await detail.findByText(/虚拟单元可卖数量/)).toBeInTheDocument();
+  expect(detail.getByText(/不调用真实终端或占用实盘账户/)).toBeInTheDocument();
+});
+
+it("盘中执行页支持全部/实盘/模拟筛选、使用后端全范围统计计数，并在无终端时正常查看与操作模拟计划", async () => {
+  const liveBuy: Plan = {
+    ...WAITING,
+    plan_id: "plan-live-mix",
+    position: { unit_id: "u-live", security: { market: "SH", code: "600519" } },
+    side: "buy",
+    limit_price: "100.00",
+    shares: 100,
+    estimated_fee: "5.10",
+    status: "pending",
+    reason: null,
+    environment: "live",
+  };
+  const simBuy: Plan = {
+    ...WAITING,
+    plan_id: "plan-sim-mix",
+    position: { unit_id: "u-sim", security: { market: "SZ", code: "000001" } },
+    side: "buy",
+    limit_price: "10.03",
+    shares: 500,
+    estimated_fee: "5.05",
+    status: "pending",
+    reason: null,
+    cycle_id: "cycle-mix-01",
+    environment: "simulated",
+  };
+  const units: Unit[] = [
+    {
+      unit_id: "u-live",
+      config: { name: "实盘主仓", max_holdings: 2, allocation: "equal_batch" },
+      archived: false,
+      cash: "50000.00",
+      reserved_cash: "0.00",
+      environment: "live",
+      submission_paused: false,
+      occupied_holding_quota: 0,
+      blockers: [],
+    },
+    {
+      unit_id: "u-sim",
+      config: { name: "模拟策略仓", max_holdings: 2, allocation: "equal_batch" },
+      archived: false,
+      cash: "120000.00",
+      reserved_cash: "0.00",
+      environment: "simulated",
+      cycle_id: "cycle-mix-01",
+      submission_paused: false,
+      occupied_holding_quota: 0,
+      blockers: [],
+    },
+  ];
+  mockQueue([liveBuy, simBuy, EXPIRED], {
+    units,
+    status: [{ service: "terminal", state: "limited", reason: "未安装终端插件", checked_at: EXPIRED.deadline }],
+    countsOverride: { invalid_plans: 18 },
+  });
+  vi.spyOn(api, "planResources").mockResolvedValue({
+    environment: "simulated",
+    plan_amount: "5015.00",
+    unit_available_cash: "120000.00",
+    unit_sellable_shares: 0,
+    remaining_holding_quota: 2,
+    account_available_cash: null,
+    account_sellable_shares: null,
+    account_baseline: null,
+    account_resource_issues: [],
+  });
+
+  renderPending();
+
+  // 全范围统计使用 backend counts（18 条最近失效，而非截断后的 1 条）。
+  expect(await screen.findByRole("button", { name: /最近失效\s*18/ })).toBeInTheDocument();
+  // 全部筛选下活跃现金只统计实盘现金 50,000.00，不与模拟 120,000.00 混算。
+  expect(screen.getByText("¥ 50,000.00")).toBeInTheDocument();
+
+  // 切换到「模拟」筛选，请求 /pending?environment=simulated，隐藏实盘计划且不提示终端受限。
+  const filterGroup = screen.getByRole("group", { name: "交易类型筛选" });
+  fireEvent.click(within(filterGroup).getByRole("button", { name: "模拟" }));
+
+  await waitFor(() =>
+    expect(api.pending).toHaveBeenLastCalledWith({ environment: "simulated" }, expect.any(AbortSignal)),
+  );
+  await waitFor(() => expect(screen.queryByText("SH600519")).not.toBeInTheDocument());
+  expect(screen.getAllByText(/SZ000001/).length).toBeGreaterThanOrEqual(1);
+  expect(screen.getByText("¥ 120,000.00")).toBeInTheDocument();
+  expect(screen.queryByText(/运行条件受限/)).not.toBeInTheDocument();
+
+  // 确认区明确写明模拟买入、单元、证券、限价、数量与预估费用，且身份链含模拟周期。
+  const detail = within(await screen.findByRole("complementary"));
+  const summary = detail.getByTestId("confirm-summary");
+  expect(summary).toHaveTextContent("模拟买入");
+  expect(summary).toHaveTextContent("模拟策略仓");
+  expect(summary).toHaveTextContent("SZ000001");
+  expect(summary).toHaveTextContent("10.03");
+  expect(summary).toHaveTextContent("500");
+  expect(summary).toHaveTextContent("5.05");
+  expect(detail.getByRole("link", { name: /C-CYCL/i })).toHaveAttribute("href", "#/units/u-sim");
 });

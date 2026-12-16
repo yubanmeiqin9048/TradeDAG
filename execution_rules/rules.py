@@ -7,7 +7,7 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from contracts.common import Problem, Rejected, Security, market_for
-from contracts.data import Quote, SecurityFacts, Stamp
+from contracts.data import Quote, SecurityFacts, Stamp, continuous_session_start
 from contracts.workflows import TradeRule
 
 BEIJING = timezone(timedelta(hours=8))
@@ -46,6 +46,43 @@ def tracks_stable_orders(now: datetime) -> bool:
     """
     t = now.astimezone(BEIJING).time()
     return time(9, 15) <= t < time(11, 30) or time(13) <= t < time(15)
+
+
+def is_continuous_trading(now: datetime) -> bool:
+    """
+    返回北京时间是否处于连续竞价撮合时段（09:30–11:30 或 13:00–14:57，左闭右开）。
+    """
+    return continuous_session_start(now) is not None
+
+
+def initial_waiting_reason(now: datetime) -> str:
+    """
+    按模拟委托提交生效时的北京时间交易时段返回面向用户的初始等待说明。
+    """
+    t = now.astimezone(BEIJING).time()
+    if t < time(9, 25):
+        return "等待 09:25 开盘集合竞价最终结果"
+    if t < time(9, 30):
+        return "预提交已生效，等待 09:30 开市后的新有效行情"
+    if time(14, 57) <= t < time(15):
+        return "等待 15:00 收盘集合竞价最终结果"
+    return "等待生效后的新有效行情"
+
+
+def cancel_rejection_reason(now: datetime) -> str:
+    """
+    返回当前不可撤单北京时间时段的明确拒绝说明，用于立即拒绝且不排队。
+    """
+    t = now.astimezone(BEIJING).time()
+    if time(9, 20) <= t < time(9, 25):
+        return "09:20–09:25 为开盘集合竞价不可撤单时段，拒绝撤单且不排队"
+    if time(9, 25) <= t < time(9, 30):
+        return "09:25–09:30 为开市前等待时段，不支持撤单且不排队"
+    if time(11, 30) <= t < time(13):
+        return "11:30–13:00 为午间休市时段，不支持撤单且不排队"
+    if time(14, 57) <= t < time(15):
+        return "14:57–15:00 为收盘集合竞价不可撤单时段，拒绝撤单且不排队"
+    return "当前非可撤单交易时段，拒绝撤单且不排队"
 
 
 def quantity_rule(security: Security) -> tuple[int, int, int]:

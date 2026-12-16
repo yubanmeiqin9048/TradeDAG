@@ -6,7 +6,9 @@ import { useRoute, type ParsedRoute } from "@/hooks/use-route";
 import { StatusProvider } from "@/hooks/use-status";
 import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
 import { ExecutionPage } from "@/pages/execution";
+import { FillsPage } from "@/pages/fills";
 import { FormulasPage } from "@/pages/formulas";
+import { OverviewPage } from "@/pages/overview";
 import { PendingPage } from "@/pages/pending";
 import { PluginsPage } from "@/pages/plugins";
 import { UnitsPage } from "@/pages/units";
@@ -14,6 +16,7 @@ import { WorkflowsPage } from "@/pages/workflows";
 
 function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
   switch (parsed.workspace) {
+    case "overview":
     case "desk":
       return undefined;
     case "strategy":
@@ -34,6 +37,12 @@ function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
           label: "原单与核对",
           href: "#/execution",
           active: parsed.route === "execution",
+        },
+        {
+          id: "fills",
+          label: "成交记录",
+          href: "#/fills",
+          active: parsed.route === "fills",
         },
         {
           id: "unassigned",
@@ -80,6 +89,12 @@ export function App() {
     orderId,
     pluginsTab,
     pluginId,
+    filterUnitId,
+    filterCycleId,
+    filterOrderId,
+    pendingFilter,
+    executionFilter,
+    workflowStatus,
   } = parsed;
 
   return (
@@ -88,16 +103,30 @@ export function App() {
         <StatusProvider>
           <UnsavedGuardProvider>
             <Shell route={route} tabs={workspaceTabs(parsed)}>
-              {route === "pending" ? (
-                <PendingPage key={planId} planId={planId} />
+              {route === "overview" ? (
+                <OverviewPage />
+              ) : route === "pending" ? (
+                <PendingPage key={planId} planId={planId} initialFilter={pendingFilter} />
               ) : route === "plugins" ? (
                 <PluginsPage tab={pluginsTab} pluginId={pluginId} embedded />
               ) : route === "units" ? (
                 <UnitsPage tab={unitsTab} unitId={unitId} embedded />
               ) : route === "execution" ? (
-                <ExecutionPage orderId={orderId} />
+                <ExecutionPage
+                  orderId={orderId}
+                  unitId={filterUnitId}
+                  cycleId={filterCycleId}
+                  initialFilter={executionFilter}
+                />
+              ) : route === "fills" ? (
+                <FillsPage unitId={filterUnitId} cycleId={filterCycleId} orderId={filterOrderId} />
               ) : route === "workflows" ? (
-                <WorkflowsPage workflowId={workflowId} runId={runId} editing={workflowEdit} />
+                <WorkflowsPage
+                  workflowId={workflowId}
+                  runId={runId}
+                  editing={workflowEdit}
+                  statusFilter={workflowStatus}
+                />
               ) : (
                 <FormulasPage formulaId={formulaId} />
               )}

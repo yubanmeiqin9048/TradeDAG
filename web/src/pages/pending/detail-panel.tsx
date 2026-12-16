@@ -16,12 +16,13 @@ import { Tip } from "@/components/ui/tooltip";
 import { useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
-import { RUN_STATUS, SEND_STATE, SIDE, pricingText, sessionsText } from "@/lib/labels";
+import { ENVIRONMENT_LABEL, ENVIRONMENT_TRADE_LABEL, RUN_STATUS, SEND_STATE, SIDE, pricingText, sessionsText } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import {
   countdown,
   deadlineText,
+  EnvironmentPill,
   planBadge,
   planNote,
   SectionTitle,
@@ -97,6 +98,10 @@ export function PlanDetail({
   };
 
   const securityCode = `${plan.position.security.market}${plan.position.security.code}`;
+  const isSimulated = plan.environment === "simulated";
+  const envLabel = ENVIRONMENT_LABEL[plan.environment];
+  const envTradeLabel = ENVIRONMENT_TRADE_LABEL[plan.environment];
+  const confirmButtonLabel = `确认${envLabel}${SIDE[plan.side]}`;
 
   return (
     <>
@@ -105,6 +110,7 @@ export function PlanDetail({
           <Badge tone={tone} dot={dot}>
             {label}
           </Badge>
+          <EnvironmentPill environment={plan.environment} muted={mode === "invalid"} full />
           <CopyableId value={plan.plan_id} prefix="P-" label="计划编号" />
           <span
             className={cn(
@@ -164,6 +170,8 @@ export function PlanDetail({
         <section>
           <SectionTitle>交易规则</SectionTitle>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+            <Kv k="交易类型" v={envTradeLabel} />
+            <Kv k="交易单元" v={unit?.config.name ?? UNKNOWN} />
             <Kv k="定价" v={pricingText(plan.rule.pricing)} />
             <Kv k="确认方式" v={manual ? "人工" : "自动"} />
             <Kv k="允许时段" v={sessionsText(plan.rule)} />
@@ -183,15 +191,17 @@ export function PlanDetail({
             />
             {plan.side === "buy" ? (
               <>
+                {!isSimulated && (
+                  <Stat
+                    label="账户推算可用现金"
+                    value={yuan(available?.account_available_cash)}
+                    loading={resourcesLoading}
+                    unit="元"
+                    small
+                  />
+                )}
                 <Stat
-                  label="账户推算可用现金"
-                  value={yuan(available?.account_available_cash)}
-                  loading={resourcesLoading}
-                  unit="元"
-                  small
-                />
-                <Stat
-                  label="单元可用现金"
+                  label={isSimulated ? "虚拟单元可用现金" : "单元可用现金"}
                   value={yuan(available?.unit_available_cash)}
                   loading={resourcesLoading}
                   unit="元"
@@ -200,15 +210,17 @@ export function PlanDetail({
               </>
             ) : (
               <>
+                {!isSimulated && (
+                  <Stat
+                    label="账户推算可卖数量"
+                    value={shares(available?.account_sellable_shares)}
+                    loading={resourcesLoading}
+                    unit="股"
+                    small
+                  />
+                )}
                 <Stat
-                  label="账户推算可卖数量"
-                  value={shares(available?.account_sellable_shares)}
-                  loading={resourcesLoading}
-                  unit="股"
-                  small
-                />
-                <Stat
-                  label="单元可卖数量"
+                  label={isSimulated ? "虚拟单元可卖数量" : "单元可卖数量"}
                   value={shares(available?.unit_sellable_shares)}
                   loading={resourcesLoading}
                   unit="股"
@@ -218,7 +230,9 @@ export function PlanDetail({
             )}
           </div>
           <p className="mt-1.5 text-2xs leading-relaxed text-faint">
-            计划金额未含费用；发送前将按最新本地推算资源核验并预占。
+            {isSimulated
+              ? "计划金额未含费用；模拟交易仅校验虚拟单元可用资源，不调用真实终端或占用实盘账户。"
+              : "计划金额未含费用；发送前将按最新本地推算资源核验并预占。"}
           </p>
           {available?.account_baseline && (
             <div className="mt-1.5 space-y-0.5 text-2xs text-faint">
@@ -260,6 +274,15 @@ export function PlanDetail({
             />
             <Chain k="节点" v={plan.main_node_id} mono />
             <Chain k="批次" v={shortId(plan.batch_id, "B-")} tip={plan.batch_id} mono />
+            {plan.cycle_id && (
+              <Chain
+                k="周期"
+                v={shortId(plan.cycle_id, "C-")}
+                href={`#/units/${encodeURIComponent(plan.position.unit_id)}`}
+                tip={plan.cycle_id}
+                mono
+              />
+            )}
             <Chain
               k="计划"
               v={shortId(plan.plan_id, "P-")}
@@ -299,6 +322,23 @@ export function PlanDetail({
         ) : actionable ? (
           <>
             <ErrorBanner error={confirm.error} />
+            <div
+              data-testid="confirm-summary"
+              className="rounded-md border border-border-soft bg-card px-3 py-2 text-2xs leading-relaxed text-body"
+            >
+              <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+                <EnvironmentPill environment={plan.environment} />
+                <span className={plan.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>
+                  {envLabel}
+                  {SIDE[plan.side]}
+                </span>
+                <span>· {unit?.config.name ?? shortId(plan.position.unit_id, "U-")}</span>
+                <span className="font-mono">· {securityCode}</span>
+              </div>
+              <div className="mt-1 font-mono text-muted-foreground">
+                限价 {decimal(plan.limit_price)} 元 × {shares(plan.shares)} 股 · 预估费用 {yuan(plan.estimated_fee)} 元
+              </div>
+            </div>
             <Button
               variant="primary"
               size="lg"
@@ -308,7 +348,7 @@ export function PlanDetail({
               onClick={() => void submit()}
             >
               {!confirm.pending && <Check strokeWidth={2.4} />}
-              确认此计划
+              {confirmButtonLabel}
             </Button>
           </>
         ) : (
@@ -353,9 +393,17 @@ export function PlanDetail({
         onOpenChange={setCancelOpen}
         tone="danger"
         title="取消固定计划"
-        description="取消后此计划将永久失效，不会发送至交易终端，且不可恢复。"
+        description={
+          isSimulated
+            ? "取消后此模拟计划将永久失效，不会提交模拟委托，且不可恢复。"
+            : "取消后此计划将永久失效，不会发送至交易终端，且不可恢复。"
+        }
         details={
           <dl className="grid grid-cols-[64px_1fr] gap-y-1">
+            <dt className="text-faint">交易类型</dt>
+            <dd className="font-medium text-foreground">{envTradeLabel}</dd>
+            <dt className="text-faint">交易单元</dt>
+            <dd className="font-medium text-foreground">{unit?.config.name ?? shortId(plan.position.unit_id, "U-")}</dd>
             <dt className="text-faint">计划编号</dt>
             <dd className="truncate font-mono font-medium text-foreground">{plan.plan_id}</dd>
             <dt className="text-faint">标的与方向</dt>
@@ -366,6 +414,8 @@ export function PlanDetail({
             <dd className="font-mono font-medium text-foreground">
               {shares(plan.shares)} 股 · {decimal(plan.limit_price)} 元/股
             </dd>
+            <dt className="text-faint">预估费用</dt>
+            <dd className="font-mono text-body">{yuan(plan.estimated_fee)} 元</dd>
             <dt className="text-faint">截止时间</dt>
             <dd className="font-mono text-muted-foreground">{deadlineText(plan.deadline, now)}</dd>
           </dl>
@@ -449,6 +499,7 @@ export function OtherDetail({
     <>
       <div className="flex-none border-b border-border-soft px-5 pt-4 pb-3.5">
         <div className="flex items-center gap-2">
+          <EnvironmentPill environment={o.environment} full />
           <Badge tone={isUnknown ? "warn" : "live"}>{isUnknown ? "结果未知" : "需补证据"}</Badge>
           <CopyableId value={o.plan_id} label="计划编号" display={`计划 ${shortId(o.plan_id, "P-")}`} />
           {onClose && (
@@ -493,7 +544,7 @@ export function OtherDetail({
             {queried.external_order_id ? ` · 券商编号 ${queried.external_order_id}` : ""}
           </Banner>
         )}
-        {isUnknown && (
+        {isUnknown && o.environment === "live" && (
           <Button
             variant="primary"
             size="lg"

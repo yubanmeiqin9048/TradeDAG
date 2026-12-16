@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Inbox,
+  LayoutDashboard,
   Menu,
   Monitor,
   Moon,
@@ -57,6 +58,7 @@ export interface NavItem {
 }
 
 export const NAV: NavItem[] = [
+  { id: "overview", route: "overview", href: "#/", label: "总览", icon: LayoutDashboard },
   { id: "desk", route: "pending", href: "#/pending", label: "盘中执行", icon: Inbox },
   { id: "strategy", route: "workflows", href: "#/workflows", label: "策略编排", icon: Workflow },
   { id: "ledger", route: "units", href: "#/units", label: "账户账本", icon: Wallet },
@@ -71,6 +73,7 @@ export const SETTINGS_NAV: NavItem = {
 };
 
 const WORKSPACE_TITLE: Record<WorkspaceId, string> = {
+  overview: "总览",
   desk: "盘中执行",
   strategy: "策略编排",
   ledger: "账户账本",

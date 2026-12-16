@@ -3,23 +3,27 @@
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from contracts.common import Clock, PositionKey, Problem, Rejected, Security, market_for
+from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, market_for
 from contracts.data import MarketData
 from contracts.execution import Plan
 from contracts.ledger import (
     AccountHolding,
     AccountResources,
     AccountSnapshot,
+    CashAdjustment,
     CashSync,
     DifferenceCode,
     FeeRule,
     Lot,
     Reservation,
+    SimulationCycle,
+    TradingEnvironment,
     Unit,
     UnitBlocker,
     UnitConfig,
@@ -34,6 +38,8 @@ from storage.portfolio import ExternalLotDeduction, PortfolioStore
 from .book import BEIJING, ZERO
 from .external import ExternalSettlement
 from .settlement import CENT
+
+DEFAULT_SIMULATION_FEE = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
 
 
 def _check_config(config: UnitConfig) -> None:
@@ -56,23 +62,31 @@ class WorkbenchLedger(ExternalSettlement):
         *,
         store: PortfolioStore | None = None,
         unit_references: Callable[[ReadTx, str], tuple[str, ...]] | None = None,
+        end_simulation_cycle: Callable[[WriteTx, str, str], None] | None = None,
     ) -> None:
         self.uow = uow
         self.market = market
         self.clock = clock
         self.store = store or PortfolioStore()
         self.unit_references = unit_references
+        self.end_simulation_cycle = end_simulation_cycle
 
-    def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
+    def units(
+        self, tx: ReadTx, unit_ids: tuple[str, ...], *, environment: TradingEnvironment | None = None
+    ) -> tuple[Unit, ...]:
         """
-        按稳定顺序返回单元；空筛选表示账户内全部单元。
+        按稳定顺序返回单元；空筛选表示账户内全部单元，可按交易环境过滤。
         """
+        records = self.store.list_units(tx, unit_ids, environment=environment)
+        if not records:
+            return ()
+        scoped_ids = tuple(record.unit_id for record in records) if environment is not None else unit_ids
         holdings: defaultdict[str, set[Security]] = defaultdict(set)
         reserved: defaultdict[str, Decimal] = defaultdict(lambda: ZERO)
         blockers = self.store.list_unit_differences(tx)
-        for lot in self.lots(tx, unit_ids):
+        for lot in self.lots(tx, scoped_ids):
             holdings[lot.position.unit_id].add(lot.position.security)
-        for r in self.reservations(tx, unit_ids):
+        for r in self.reservations(tx, scoped_ids):
             if r.status == "active" and r.cash:
                 holdings[r.position.unit_id].add(r.position.security)
                 reserved[r.position.unit_id] += r.cash
@@ -85,9 +99,45 @@ class WorkbenchLedger(ExternalSettlement):
                 reserved[record.unit_id],
                 len(holdings[record.unit_id]),
                 blockers.get(record.unit_id, ()),
+                record.environment,
+                record.fee_rule,
+                record.cycle_id,
+                record.submission_paused,
             )
-            for record in self.store.list_units(tx, unit_ids)
+            for record in records
         )
+
+    def fill_fees_in_tx(self, tx: ReadTx, fill_ids: Sequence[str] = ()) -> dict[str, Decimal]:
+        """
+        在调用方只读事务快照内读取已入账成交的费用增量映射（元），供全局成交视图组合使用。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param fill_ids: 可选的本地成交身份序列；为空时返回全部已记账成交费用。
+        :return: fill_id 到费用金额（元）的映射。
+        """
+        return self.store.list_fill_fees(tx, fill_ids)
+
+    def unit_realized_pnl_in_tx(self, tx: ReadTx, unit_ids: Sequence[str] = ()) -> dict[str, Decimal]:
+        """
+        在调用方只读事务快照内读取各交易单元已实现交易盈亏（排除资金调整，单位元）。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param unit_ids: 可选单元身份过滤序列；为空时返回全部单元映射。
+        :return: unit_id 到已实现盈亏（元）的映射。
+        """
+        return self.store.list_unit_realized_pnl(tx, unit_ids)
+
+    def live_fills_on_day_in_tx(
+        self, tx: ReadTx, trading_day: date
+    ) -> tuple[tuple[Security, Side, int, Decimal, Decimal], ...]:
+        """
+        在调用方事务快照内读取指定交易日的真实账户成交明细（严格排除模拟成交），供实盘当日盈亏计算使用。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param trading_day: 北京时间交易日。
+        :return: `(证券, 方向, 股数, 金额元, 费用元)` 元组序列。
+        """
+        return self.store.list_live_fills_on_day(tx, trading_day)
 
     def get_unit(self, tx: ReadTx, unit_id: str) -> Unit:
         """
@@ -98,15 +148,108 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("not_found", "找不到交易单元"))
         return units[0]
 
-    def create_unit(self, config: UnitConfig) -> Unit:
+    def create_unit(
+        self, config: UnitConfig, *, environment: TradingEnvironment = "live", initial_cash: Decimal | None = None
+    ) -> Unit:
         """
-        创建未分配资产的独立单元。
+        实盘从零资产开始，虚拟单元从指定资金和空仓开始。
         """
-        _check_config(config)
         with self.uow.write() as tx:
-            uid = uuid4().hex
-            self.store.create_unit(tx, uid, config)
-            return self.get_unit(tx, uid)
+            return self._create_unit(tx, config, environment, initial_cash)
+
+    def copy_unit(self, unit_id: str, name: str, environment: TradingEnvironment, initial_cash: Decimal | None) -> Unit:
+        """
+        仅复制配置，虚拟单元间复制时同时带入独立费用规则。
+        """
+        with self.uow.write() as tx:
+            source = self.get_unit(tx, unit_id)
+            return self._create_unit(tx, replace(source.config, name=name), environment, initial_cash, source.fee_rule)
+
+    def _create_unit(
+        self,
+        tx: WriteTx,
+        config: UnitConfig,
+        environment: TradingEnvironment,
+        initial_cash: Decimal | None,
+        copied_fee: FeeRule | None = None,
+    ) -> Unit:
+        _check_config(config)
+        cash = ZERO
+        rule = None
+        if environment == "simulated":
+            rule = copied_fee or self.store.get_fee_rule(tx) or DEFAULT_SIMULATION_FEE
+            cash = initial_cash if initial_cash is not None else Decimal(1_000_000)
+        elif initial_cash is not None:
+            raise Rejected(Problem("invalid", "实盘资金须从已核对的未分配现金归属"))
+        uid = uuid4().hex
+        self.store.create_unit(tx, uid, config, environment=environment, cash=cash, fee_rule=rule)
+        if environment == "simulated":
+            self.store.start_cycle(tx, uid, uuid4().hex, self.clock.now(), cash)
+        return self.get_unit(tx, uid)
+
+    def _simulation(self, tx: ReadTx, unit_id: str, cycle_id: str | None = None) -> Unit:
+        unit = self.get_unit(tx, unit_id)
+        if unit.environment != "simulated" or unit.archived:
+            raise Rejected(Problem("blocked", "此操作仅适用于未归档的虚拟交易单元"))
+        if cycle_id is not None and cycle_id != unit.cycle_id:
+            raise Rejected(Problem("blocked", "模拟周期已变更，请刷新后重试"))
+        return unit
+
+    def reset_simulation(self, unit_id: str, cycle_id: str, initial_cash: Decimal) -> Unit:
+        """
+        同一事务内结束本单元的旧周期并开启空仓、暂停提交的新周期。
+        """
+        with self.uow.write() as tx:
+            unit = self._simulation(tx, unit_id, cycle_id)
+            at = self.clock.now()
+            if self.end_simulation_cycle:
+                self.end_simulation_cycle(tx, unit_id, cycle_id)
+            for reservation in self.reservations(tx, (unit_id,)):
+                if reservation.status == "active":
+                    self.release_remainder(tx, reservation.order_id)
+            self.store.end_cycle(tx, cycle_id, at, unit.cash)
+            self.store.start_cycle(tx, unit_id, uuid4().hex, at, initial_cash, paused=True)
+            return self.get_unit(tx, unit_id)
+
+    def resume_simulation(self, unit_id: str, cycle_id: str) -> Unit:
+        """
+        仅允许显式恢复当前周期的提交。
+        """
+        with self.uow.write() as tx:
+            self._simulation(tx, unit_id, cycle_id)
+            self.store.resume_cycle(tx, cycle_id)
+            return self.get_unit(tx, unit_id)
+
+    def adjust_cash(self, unit_id: str, cycle_id: str, amount: Decimal) -> Unit:
+        """
+        只对当前周期调整资金，负数不得超过未预占余额。
+        """
+        if not amount.is_finite() or not amount or amount % CENT:
+            raise Rejected(Problem("invalid", "调整金额须非零且精确到分"))
+        with self.uow.write() as tx:
+            unit = self._simulation(tx, unit_id, cycle_id)
+            balance = unit.cash + amount
+            if amount < 0 and balance < unit.reserved_cash:
+                raise Rejected(Problem("insufficient_assets", "减少金额不能超过未冻结现金"))
+            self.store.adjust_cash(tx, unit_id, cycle_id, CashAdjustment(self.clock.now(), amount, balance))
+            return self.get_unit(tx, unit_id)
+
+    def cycles(self, tx: ReadTx, unit_id: str) -> tuple[SimulationCycle, ...]:
+        """
+        查看虚拟单元历次周期，归档后仍可查。
+        """
+        if self.get_unit(tx, unit_id).environment != "simulated":
+            raise Rejected(Problem("invalid", "实盘单元没有模拟周期"))
+        return self.store.list_cycles(tx, unit_id)
+
+    def set_unit_fee(self, unit_id: str, rule: FeeRule) -> Unit:
+        """
+        修改虚拟单元后续计划的独立费用规则。
+        """
+        with self.uow.write() as tx:
+            self._simulation(tx, unit_id)
+            self.store.update_unit_fee(tx, unit_id, rule)
+            return self.get_unit(tx, unit_id)
 
     def edit_unit(self, unit_id: str, config: UnitConfig) -> Unit:
         """
@@ -127,8 +270,10 @@ class WorkbenchLedger(ExternalSettlement):
         with self.uow.write() as tx:
             unit = self.get_unit(tx, unit_id)
             reasons = [b.message for b in unit.blockers]
-            if unit.cash or unit.occupied_holding_quota or unit.reserved_cash:
+            if unit.environment == "live" and (unit.cash or unit.occupied_holding_quota or unit.reserved_cash):
                 reasons.append("仍有资产或原单占用")
+            if unit.environment == "simulated" and any(r.status == "active" for r in self.reservations(tx, (unit_id,))):
+                reasons.append("仍有模拟原单占用")
             if self.unit_references:
                 reasons.extend(self.unit_references(tx, unit_id))
             if reasons:
@@ -151,8 +296,8 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("invalid", "转回金额须精确到分"))
         with self.uow.write() as tx:
             unit = self.get_unit(tx, unit_id)
-            if unit.archived:
-                raise Rejected(Problem("blocked", "单元已归档"))
+            if unit.archived or unit.environment != "live":
+                raise Rejected(Problem("blocked", "只有未归档的实盘单元可转回未分配现金"))
             unreserved = max(ZERO, unit.cash - unit.reserved_cash)
             if amount > unreserved:
                 raise Rejected(Problem("insufficient_assets", "转回金额不能超过单元未预占现金"))
@@ -162,8 +307,8 @@ class WorkbenchLedger(ExternalSettlement):
 
     def _assets(self, tx: ReadTx, account: AccountSnapshot) -> tuple[Unassigned, dict[str, list[UnitBlocker]]]:
         cash, sellable = self._resources(tx, account)
-        units = self.units(tx, ())
-        owned_cash = sum((u.cash for u in units), ZERO)
+        units = {unit.unit_id: unit for unit in self.units(tx, ()) if unit.environment == "live"}
+        owned_cash = sum((u.cash for u in units.values()), ZERO)
         differences: defaultdict[str, list[UnitBlocker]] = defaultdict(list)
         cash_code: DifferenceCode | None = None
         if account.available_cash is None or account.frozen_cash is None:
@@ -171,13 +316,15 @@ class WorkbenchLedger(ExternalSettlement):
         elif account.available_cash + account.frozen_cash < owned_cash:
             cash_code = "cash_deficit"
         if cash_code is not None:
-            for u in units:
+            for u in units.values():
                 if cash_code == "cash_unavailable" or u.cash:
                     differences[u.unit_id].append(difference_blocker(cash_code))
-        cash = max(ZERO, cash - sum((u.cash - u.reserved_cash for u in units), ZERO))
+        cash = max(ZERO, cash - sum((u.cash - u.reserved_cash for u in units.values()), ZERO))
         owned: Counter[Security] = Counter()
         owned_sellable: Counter[Security] = Counter()
-        positions = self.positions(tx, (), as_of=account.received_at.astimezone(BEIJING).date())
+        positions = (
+            self.positions(tx, tuple(units), as_of=account.received_at.astimezone(BEIJING).date()) if units else ()
+        )
         for p in positions:
             owned[p.position.security] += p.shares
             owned_sellable[p.position.security] += p.sellable_shares
@@ -310,8 +457,8 @@ class WorkbenchLedger(ExternalSettlement):
 
     def _check_allocation(self, tx: ReadTx, assets: Unassigned, request: Allocation, *, day: date) -> None:
         unit = self.get_unit(tx, request.unit_id)
-        if unit.archived:
-            raise Rejected(Problem("blocked", "单元已归档"))
+        if unit.archived or unit.environment != "live":
+            raise Rejected(Problem("blocked", "只有未归档的实盘单元可归属账户资产"))
         if not request.cash and not request.lots:
             raise Rejected(Problem("invalid", "归属必须指定现金或批次"))
         active = self.active_reservations(tx)
@@ -496,10 +643,11 @@ class WorkbenchLedger(ExternalSettlement):
             self.store.save_fee_rule(tx, rule)
         return rule
 
-    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation:
         """
         在发送方事务中按最新账本重验资产约束，再按本地原单身份预占，不自行提交。
         计划的价格、数量、证券和预估费用已在规划时固定，调用方保证同一计划只预占一次。
+        模拟计划须携带当前周期身份并传入空账户，实盘计划须传入真实账户推算资源。
         """
         pos = plan.position
         cash, shares = self._check_submission(tx, plan, account)
@@ -533,7 +681,7 @@ class WorkbenchLedger(ExternalSettlement):
         self,
         tx: ReadTx,
         plan: Plan,
-        account: AccountResources,
+        account: AccountResources | None,
         *,
         order_id: str | None = None,
     ) -> tuple[Decimal, int]:
@@ -541,14 +689,24 @@ class WorkbenchLedger(ExternalSettlement):
         key = pos.unit_id
         amount = plan.limit_price * plan.shares
         unit = self.get_unit(tx, key)
+        if (account is None) != (unit.environment == "simulated") or plan.cycle_id != unit.cycle_id:
+            raise Rejected(Problem("blocked", "计划交易环境或模拟周期与单元不符"))
+        if unit.submission_paused:
+            raise Rejected(Problem("blocked", "模拟单元重置后尚未恢复提交"))
         blockers = submission_blockers(unit.blockers, side, pos.security)
         if unit.archived or blockers:
             raise Rejected(Problem("blocked", "单元已归档或存在待核对差异"))
-        rs = [r for r in self.active_reservations(tx) if r.position.security == pos.security]
+        reservations = self.active_reservations(tx) if account is not None else self.reservations(tx, (key,))
+        rs = [r for r in reservations if r.status == "active" and r.position.security == pos.security]
         own = next((r for r in rs if r.order_id == order_id), None)
         rs = [r for r in rs if r.order_id != order_id]
         if any((r.shares > 0) == (side == "buy") for r in rs):
-            raise Rejected(Problem("blocked", "同一账户同股存在反向原单占用"))
+            raise Rejected(
+                Problem(
+                    "blocked",
+                    "同一账户同股存在反向原单占用" if account is not None else "本模拟单元同股存在反向原单占用",
+                )
+            )
         holding = next((p for p in self.positions(tx, (key,)) if p.position == pos), None)
         cash, shares = ZERO, 0
         if side == "buy":
@@ -556,14 +714,18 @@ class WorkbenchLedger(ExternalSettlement):
             if holding or any(r.position == pos for r in rs) or quota >= unit.config.max_holdings:
                 raise Rejected(Problem("blocked", "不得加仓或超过单元持股名额"))
             cash = amount + plan.estimated_fee
-            available_cash = account.available_cash
+            available_cash = account.available_cash if account is not None else unit.cash
             if available_cash is None:
                 raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
             if min(unit.cash - unit.reserved_cash + (own.cash if own else ZERO), available_cash) < cash:
                 raise Rejected(Problem("insufficient_assets", "单元或账户可用现金不足"))
         else:
             shares = plan.shares
-            available_shares = next((h.sellable_shares for h in account.holdings if h.security == pos.security), 0)
+            available_shares = (
+                shares
+                if account is None
+                else next((h.sellable_shares for h in account.holdings if h.security == pos.security), 0)
+            )
             if available_shares is None:
                 raise Rejected(Problem("read_failed", "卖出等待有效证券证据"))
             if not holding or min(holding.sellable_shares + (own.shares if own else 0), available_shares) < shares:

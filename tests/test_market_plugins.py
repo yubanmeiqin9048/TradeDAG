@@ -164,6 +164,7 @@ def _make_market_plugin(
     *,
     price: Decimal,
     fail_start_secret: str | None = None,
+    reader: MarketCapability | None = None,
 ) -> type[Plugin]:
     class _MarketPlugin(Plugin):
         plugin_id = pid
@@ -187,7 +188,7 @@ def _make_market_plugin(
         def start(self) -> None:
             if fail_start_secret is not None:
                 raise RuntimeError(f"failed with {fail_start_secret}")
-            self._cap = _make_market_capability(self.context.clock, price=price, raw_source=f"raw_{pid}")
+            self._cap = reader or _make_market_capability(self.context.clock, price=price, raw_source=f"raw_{pid}")
 
         def capability(self, capability_id: str) -> object | None:
             return self._cap if capability_id == MARKET_CAPABILITY_ID else None
@@ -310,9 +311,9 @@ def _setup_unit_and_position(http: TestClient, *, cash: str, with_holding: bool 
         "stamp_tax_rate": "0.001",
     }
     _call(http, "PUT", "account/fee-rule", fee_rule)
-    unit_id = _call(http, "POST", "units", {"name": "单元甲", "max_holdings": 2, "allocation": "equal_batch"})[
-        "unit_id"
-    ]
+    unit_id = _call(
+        http, "POST", "units", {"environment": "live", "name": "单元甲", "max_holdings": 2, "allocation": "equal_batch"}
+    )["unit_id"]
     account = _call(http, "POST", "account/refresh")["snapshot"]
     lots = (
         [
@@ -380,7 +381,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
             "enabled": True,
             "config": {
                 "kind": "buy",
-                "unit_id": unit_id,
+                "unit_ids": [unit_id],
                 "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "ask", "rank": 1}},
             },
         },
@@ -447,7 +448,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
         {"expected_revision_id": wf["revision_id"], "graph": {"nodes": nodes, "edges": edges}},
     )["revision_id"]
     _call(http, "POST", f"workflows/{wid}/resume")
-    _call(http, "PUT", f"workflows/{wid}/authorization", {"authorized": True})
+    _call(http, "PUT", f"workflows/{wid}/authorization", {"environment": "live", "authorized": True})
     _call(http, "POST", f"workflows/{wid}/entries/entry/resume")
     return wid, rev
 

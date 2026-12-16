@@ -1336,14 +1336,154 @@
         }
       }
     },
+    "/api/workbench/overview": {
+      "get": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Workbench Overview",
+        "description": "聚合工作台默认首页快照：真实账户四项资产指标、全范围四项工作状态统计、可筛选活跃交易单元表与最近成交。\n普通只读访问绝不触发外部终端连接或账户刷新，行情缺失或终端未连接时明确返回空值与中文原因。\n\n:param execution: 交易执行服务，提供计划、原单与成交只读查询。\n:param workflows: 工作流服务，提供运行中工作流与当日异常轮次统计。\n:param ledger: 资产账本服务，提供交易单元、持仓批次、已实现盈亏与费用映射。\n:param account: 账户服务，提供已保存账户推算基准与资源视图。\n:param market: 共享行情服务，用于持仓估值与当日盈亏。\n:param clock: 工作台统一时钟。\n:param admin: 后台管理依赖，用于被动读取终端能力状态。\n:param environment: 可选交易单元表环境筛选（live 或 simulated）；为空时返回全部活跃单元。\n:param fills_limit: 最近成交返回条数上限（默认 10，最大 50）。\n:return: 单一快照一致的总览视图。",
+        "operationId": "workbench_overview",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "fills_limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 10,
+              "title": "Fills Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/pending": {
       "get": {
         "tags": [
           "P08"
         ],
         "summary": "Pending Overview",
-        "description": "先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合。\n\n:param execution: 交易执行服务，提供计划与原单只读事务查询接口。\n:param workflows: 工作流服务，提供轮次与目录只读事务查询接口。\n:param ledger: 资产账本服务，提供交易单元只读事务查询接口。\n:param clock: 工作台统一时钟。\n:return: 单一快照一致的待处理总览视图。",
+        "description": "先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合与完整范围计数。\n\n:param execution: 交易执行服务，提供计划与原单只读事务查询接口。\n:param workflows: 工作流服务，提供轮次与目录只读事务查询接口。\n:param ledger: 资产账本服务，提供交易单元只读事务查询接口。\n:param clock: 工作台统一时钟。\n:param environment: 可选交易环境筛选（live 或 simulated）；为空时返回全部环境。\n:return: 单一快照一致的待处理总览视图及完整范围统计。",
         "operationId": "pending_overview",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1447,6 +1587,130 @@
                   },
                   "type": "array",
                   "title": "Response List Strategies"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/market/updates/{market}/{code}": {
+      "get": {
+        "tags": [
+          "P02"
+        ],
+        "summary": "Latest Market Update",
+        "description": "返回该证券的最新调度结果及采集依据。尚无需求或尚未采集时为空。",
+        "operationId": "latest_market_update",
+        "parameters": [
+          {
+            "name": "market",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "SH",
+                "SZ"
+              ],
+              "type": "string",
+              "title": "Market"
+            }
+          },
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MarketUpdate"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Latest Market Update"
                 }
               }
             }
@@ -6520,6 +6784,22 @@
               "default": 50,
               "title": "Limit"
             }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
           }
         ],
         "responses": {
@@ -6616,7 +6896,119 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UnitConfig"
+                "$ref": "#/components/schemas/CreateUnit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unit"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/units/{unit_id}/copy": {
+      "post": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "Copy Unit",
+        "operationId": "copy_unit",
+        "parameters": [
+          {
+            "name": "unit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyUnit"
               }
             }
           }
@@ -6829,6 +7221,578 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UnitConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unit"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/units/{unit_id}/reset": {
+      "post": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "Reset Simulation",
+        "operationId": "reset_simulation",
+        "parameters": [
+          {
+            "name": "unit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetSimulation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unit"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/units/{unit_id}/resume": {
+      "post": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "Resume Simulation",
+        "operationId": "resume_simulation",
+        "parameters": [
+          {
+            "name": "unit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CurrentCycle"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unit"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/units/{unit_id}/adjustments": {
+      "post": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "Adjust Simulation Cash",
+        "operationId": "adjust_simulation_cash",
+        "parameters": [
+          {
+            "name": "unit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustCash"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unit"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/units/{unit_id}/cycles": {
+      "get": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "List Simulation Cycles",
+        "operationId": "list_simulation_cycles",
+        "parameters": [
+          {
+            "name": "unit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SimulationCycle_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/units/{unit_id}/fee-rule": {
+      "put": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "Set Unit Fee",
+        "operationId": "set_unit_fee",
+        "parameters": [
+          {
+            "name": "unit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeeRule-Input"
               }
             }
           }
@@ -7156,6 +8120,22 @@
             }
           },
           {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
             "name": "offset",
             "in": "query",
             "required": false,
@@ -7284,6 +8264,22 @@
                 }
               ],
               "title": "Unit Id"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           },
           {
@@ -7447,6 +8443,22 @@
                 }
               ],
               "title": "Unit Id"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           },
           {
@@ -8971,6 +9983,22 @@
             }
           },
           {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "required": false,
@@ -8994,6 +10022,22 @@
               "type": "boolean",
               "default": false,
               "title": "Expired"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           }
         ],
@@ -9553,6 +10597,22 @@
             }
           },
           {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          },
+          {
             "name": "reconciliation",
             "in": "query",
             "required": false,
@@ -9566,6 +10626,32 @@
                 }
               ],
               "title": "Reconciliation"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "open_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Open Only"
             }
           }
         ],
@@ -9659,8 +10745,58 @@
           "P06"
         ],
         "summary": "Order Summary",
-        "description": "统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。",
+        "description": "统计各核对状态及发送结果未知的原单计数，支持按交易环境、交易单元与模拟周期过滤，供执行与核对页单次读取筛选标签角标。",
         "operationId": "order_summary",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -10073,6 +11209,186 @@
         }
       }
     },
+    "/api/workbench/fills": {
+      "get": {
+        "tags": [
+          "P06"
+        ],
+        "summary": "List Fills",
+        "description": "按入账倒序分页查询工作台已入账成交记录，支持按交易环境、交易单元、原单与模拟周期筛选，返回完整筛选范围计数与上游溯源身份。",
+        "operationId": "list_fills",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "order_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_FillRecord_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/orders/{order_id}/fills": {
       "get": {
         "tags": [
@@ -10120,6 +11436,131 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_BookedFill_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/orders/{order_id}/matches": {
+      "get": {
+        "tags": [
+          "P06"
+        ],
+        "summary": "Order Matches",
+        "description": "查询模拟委托的逐次撮合依据、各档成交价量、费用差额、剩余数量与等待原因。",
+        "operationId": "order_matches",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SimulatedMatch_"
                 }
               }
             }
@@ -10875,6 +12316,36 @@
         "title": "AccountSnapshot",
         "description": "已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。\nresource_revision 是与本轮实测证据核对时纳入的本地资源版本。"
       },
+      "AdjustCash": {
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Cycle Id",
+            "description": "当前模拟周期身份"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount",
+            "description": "资金变动（元），正数追加，负数减少"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cycle_id",
+          "amount"
+        ],
+        "title": "AdjustCash",
+        "description": "模拟资金增减指令。"
+      },
       "AllocateLot-Input": {
         "properties": {
           "security": {
@@ -11091,6 +12562,68 @@
         "title": "AllocationView",
         "description": "预览身份只允许确认一次；确认须重验账户事实和预占。"
       },
+      "AuctionResult": {
+        "properties": {
+          "security": {
+            "$ref": "#/components/schemas/Security-Output"
+          },
+          "stamp": {
+            "$ref": "#/components/schemas/Stamp"
+          },
+          "session": {
+            "$ref": "#/components/schemas/AuctionSession"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "security",
+          "stamp",
+          "session",
+          "price",
+          "shares"
+        ],
+        "title": "AuctionResult",
+        "description": "指定证券、交易日和场次的最终竞价结果。价格为元，成交量为整股，零股和未知分别表达。\n缺失时保留已核实的字段和原因，交易日取 stamp.trading_date。"
+      },
+      "AuctionSession": {
+        "type": "string",
+        "enum": [
+          "open",
+          "close"
+        ]
+      },
       "Backup": {
         "properties": {
           "backup_id": {
@@ -11216,6 +12749,30 @@
         "type": "string",
         "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$"
       },
+      "BookLevel": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "shares": {
+            "type": "string",
+            "title": "Shares"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "price",
+          "shares"
+        ],
+        "title": "BookLevel",
+        "description": "单个盘口档位（元/股、股），缺档不以相邻档替代。"
+      },
       "BookedFill": {
         "properties": {
           "fill_id": {
@@ -11270,9 +12827,13 @@
             "const": "buy",
             "title": "Kind"
           },
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id"
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "待独立规划买入的交易单元标识列表，支持实盘与虚拟混选"
           },
           "rule": {
             "$ref": "#/components/schemas/TradeRule-Input"
@@ -11282,11 +12843,11 @@
         "type": "object",
         "required": [
           "kind",
-          "unit_id",
+          "unit_ids",
           "rule"
         ],
         "title": "BuyNode",
-        "description": "终止候选路径，引用唯一交易单元。"
+        "description": "终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。"
       },
       "BuyNode-Output": {
         "properties": {
@@ -11295,9 +12856,13 @@
             "const": "buy",
             "title": "Kind"
           },
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id"
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "待独立规划买入的交易单元标识列表，支持实盘与虚拟混选"
           },
           "rule": {
             "$ref": "#/components/schemas/TradeRule-Output"
@@ -11307,11 +12872,11 @@
         "type": "object",
         "required": [
           "kind",
-          "unit_id",
+          "unit_ids",
           "rule"
         ],
         "title": "BuyNode",
-        "description": "终止候选路径，引用唯一交易单元。"
+        "description": "终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。"
       },
       "CapabilitySummaryView": {
         "properties": {
@@ -11425,6 +12990,34 @@
         ],
         "title": "CapabilitySummaryView",
         "description": "宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。"
+      },
+      "CashAdjustment": {
+        "properties": {
+          "adjusted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Adjusted At",
+            "description": "资金调整时间"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "正数追加、负数减少的金额（元）"
+          },
+          "balance": {
+            "type": "string",
+            "title": "Balance",
+            "description": "调整后的现金余额（元）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "adjusted_at",
+          "amount",
+          "balance"
+        ],
+        "title": "CashAdjustment",
+        "description": "模拟资金流水，金额均为元。"
       },
       "CashSync": {
         "properties": {
@@ -11870,6 +13463,116 @@
         "title": "ConstantOperand",
         "description": "固定数值常量操作数。"
       },
+      "CopyUnit": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "展示名称"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "实盘或模拟，创建后固定"
+          },
+          "initial_cash": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Cash",
+            "description": "虚拟初始资金，默认一百万元"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "environment"
+        ],
+        "title": "CopyUnit",
+        "description": "创建时明确交易环境，只有虚拟单元可指定初始资金。"
+      },
+      "CreateUnit": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "展示名称"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "实盘或模拟，创建后固定"
+          },
+          "initial_cash": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Cash",
+            "description": "虚拟初始资金，默认一百万元"
+          },
+          "max_holdings": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Holdings",
+            "description": "最大持股数"
+          },
+          "allocation": {
+            "type": "string",
+            "enum": [
+              "equal_batch",
+              "remaining_holding_quota"
+            ],
+            "title": "Allocation",
+            "description": "资金分配规则"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "environment",
+          "max_holdings",
+          "allocation"
+        ],
+        "title": "CreateUnit",
+        "description": "新建单元时指定持股和分配规则。"
+      },
+      "CurrentCycle": {
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Cycle Id",
+            "description": "当前模拟周期身份"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cycle_id"
+        ],
+        "title": "CurrentCycle",
+        "description": "绑定用户正在操作的模拟周期，防止过期页面修改新周期。"
+      },
       "DailySchedule": {
         "properties": {
           "mode": {
@@ -12014,10 +13717,15 @@
             "title": "Paused",
             "description": "是否暂停接纳新轮"
           },
-          "authorized": {
+          "live_authorized": {
             "type": "boolean",
-            "title": "Authorized",
-            "description": "是否允许新轮提交"
+            "title": "Live Authorized",
+            "description": "是否允许新轮提交实盘委托"
+          },
+          "simulated_authorized": {
+            "type": "boolean",
+            "title": "Simulated Authorized",
+            "description": "是否允许新轮提交模拟委托"
           }
         },
         "type": "object",
@@ -12025,10 +13733,11 @@
           "entry_id",
           "name",
           "paused",
-          "authorized"
+          "live_authorized",
+          "simulated_authorized"
         ],
         "title": "Entry",
-        "description": "当前修订中一个触发入口的名称及运行控制。"
+        "description": "当前修订中一个触发入口的名称及运行控制；实盘与模拟提交授权相互独立。"
       },
       "EntryImpact": {
         "properties": {
@@ -12091,10 +13800,15 @@
             "title": "Paused",
             "description": "是否暂停接纳新轮"
           },
-          "authorized": {
+          "live_authorized": {
             "type": "boolean",
-            "title": "Authorized",
-            "description": "是否允许新轮提交"
+            "title": "Live Authorized",
+            "description": "是否允许新轮提交实盘委托"
+          },
+          "simulated_authorized": {
+            "type": "boolean",
+            "title": "Simulated Authorized",
+            "description": "是否允许新轮提交模拟委托"
           },
           "schedule": {
             "$ref": "#/components/schemas/EntrySchedule",
@@ -12159,7 +13873,8 @@
           "entry_id",
           "name",
           "paused",
-          "authorized",
+          "live_authorized",
+          "simulated_authorized",
           "schedule",
           "next_scheduled_at",
           "schedule_problem",
@@ -12473,6 +14188,136 @@
         ],
         "title": "Fill",
         "description": "成交证据的 fill_id 是凭证上的券商成交编号原文，保留前导零。"
+      },
+      "FillRecord": {
+        "properties": {
+          "fill_id": {
+            "type": "string",
+            "title": "Fill Id",
+            "description": "已入账成交的稳定本地身份"
+          },
+          "broker_fill_id": {
+            "type": "string",
+            "title": "Broker Fill Id",
+            "description": "券商凭证成交编号原文；模拟成交留空"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "所属本地原单身份"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id",
+            "description": "所属固定计划身份"
+          },
+          "batch_id": {
+            "type": "string",
+            "title": "Batch Id",
+            "description": "所属交易批次身份"
+          },
+          "workflow_id": {
+            "type": "string",
+            "title": "Workflow Id",
+            "description": "所属交易工作流身份"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "所属工作流轮次身份"
+          },
+          "main_node_id": {
+            "type": "string",
+            "title": "Main Node Id",
+            "description": "生成该计划的主买卖节点身份"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id",
+            "description": "所属模拟周期身份；实盘为空"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "成交所属交易环境：实盘或模拟"
+          },
+          "position": {
+            "$ref": "#/components/schemas/PositionKey-Output",
+            "description": "成交归属的交易单元与证券"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "买卖方向"
+          },
+          "trading_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trading Date",
+            "description": "成交北京交易日"
+          },
+          "filled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filled At",
+            "description": "成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）"
+          },
+          "shares": {
+            "type": "integer",
+            "title": "Shares",
+            "description": "本次成交股数"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "description": "本次成交均价（元/股），按成交金额除以股数计算"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "本次成交金额（元）"
+          },
+          "fee": {
+            "type": "string",
+            "title": "Fee",
+            "description": "本次成交分摊的累计费用增量（元）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fill_id",
+          "broker_fill_id",
+          "order_id",
+          "plan_id",
+          "batch_id",
+          "workflow_id",
+          "run_id",
+          "main_node_id",
+          "cycle_id",
+          "environment",
+          "position",
+          "side",
+          "trading_date",
+          "filled_at",
+          "shares",
+          "price",
+          "amount",
+          "fee"
+        ],
+        "title": "FillRecord",
+        "description": "面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。"
       },
       "FormulaCondition-Input": {
         "properties": {
@@ -12925,6 +14770,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Deadline"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "意图所属交易环境：实盘或模拟",
+            "default": "live"
           }
         },
         "type": "object",
@@ -12974,6 +14824,56 @@
         ],
         "title": "IntervalSchedule",
         "description": "各窗口分别从起点对齐，固定间隔以秒计。"
+      },
+      "LimitBasis": {
+        "properties": {
+          "security": {
+            "$ref": "#/components/schemas/Security-Output"
+          },
+          "trading_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trading Date"
+          },
+          "previous_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Previous Date"
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "ratio_pct": {
+            "type": "integer",
+            "title": "Ratio Pct"
+          },
+          "upper_limit": {
+            "type": "string",
+            "title": "Upper Limit"
+          },
+          "close": {
+            "type": "string",
+            "title": "Close"
+          },
+          "adjusted": {
+            "type": "boolean",
+            "title": "Adjusted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "security",
+          "trading_date",
+          "previous_date",
+          "reference",
+          "ratio_pct",
+          "upper_limit",
+          "close",
+          "adjusted"
+        ],
+        "title": "LimitBasis",
+        "description": "收盘封板推算依据。价格为未复权元价，比例用百分数，参考价已处理当日权益变动。"
       },
       "Lot": {
         "properties": {
@@ -13042,6 +14942,114 @@
         ],
         "title": "ManualSchedule",
         "description": "仅通过入口的立即运行命令启动。"
+      },
+      "MarketUpdate": {
+        "properties": {
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "证券身份"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At",
+            "description": "宿主本次判断时刻"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "duplicate",
+              "unavailable"
+            ],
+            "title": "Status",
+            "description": "新更新、重复或不可用"
+          },
+          "update_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Id",
+            "description": "同一市场更新的稳定标识"
+          },
+          "stamp": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stamp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "盘口或竞价采集依据"
+          },
+          "bids": {
+            "items": {
+              "$ref": "#/components/schemas/BookLevel"
+            },
+            "type": "array",
+            "title": "Bids",
+            "description": "买一至买五，数量为股",
+            "default": []
+          },
+          "asks": {
+            "items": {
+              "$ref": "#/components/schemas/BookLevel"
+            },
+            "type": "array",
+            "title": "Asks",
+            "description": "卖一至卖五，数量为股",
+            "default": []
+          },
+          "auction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuctionResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最终竞价价量及可用性"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuctionSession"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "请求的竞价场次，连续竞价为空"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "无法使用的原因"
+          }
+        },
+        "type": "object",
+        "required": [
+          "security",
+          "observed_at",
+          "status",
+          "update_id",
+          "stamp"
+        ],
+        "title": "MarketUpdate",
+        "description": "宿主对一次行情采集的判断。仅 new 可提供新流动性，时间和价格取自独立盘口或最终竞价。"
       },
       "Member": {
         "properties": {
@@ -13870,6 +15878,48 @@
               "reconciled"
             ],
             "title": "Reconciliation"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "委托所属交易环境：实盘或模拟",
+            "default": "live"
+          },
+          "effective_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective At",
+            "description": "模拟委托本地提交生效时间；实盘为空"
+          },
+          "remaining_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Shares",
+            "description": "模拟委托剩余未成交股数；已终结为零，实盘为空"
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Reason",
+            "description": "模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空"
           }
         },
         "additionalProperties": false,
@@ -14189,6 +16239,478 @@
         "title": "Output",
         "description": "多输出按名称选择，信号仅允许 0 或 1。"
       },
+      "OverviewCounts": {
+        "properties": {
+          "running_workflows": {
+            "type": "integer",
+            "title": "Running Workflows",
+            "description": "运行中（未归档且未暂停）工作流总数"
+          },
+          "active_workflows": {
+            "type": "integer",
+            "title": "Active Workflows",
+            "description": "未归档工作流总数"
+          },
+          "pending_plans": {
+            "type": "integer",
+            "title": "Pending Plans",
+            "description": "全部待确认固定计划总数（跨实盘与模拟）"
+          },
+          "open_orders": {
+            "type": "integer",
+            "title": "Open Orders",
+            "description": "全部未完成原单总数（跟踪中加需补证据，跨实盘与模拟）"
+          },
+          "anomalies": {
+            "type": "integer",
+            "title": "Anomalies",
+            "description": "全部异常事项总数（结果未知原单加需补证据原单加当日失败与超时轮次）"
+          },
+          "unknown_orders": {
+            "type": "integer",
+            "title": "Unknown Orders",
+            "description": "发送结果未知的在途原单总数"
+          },
+          "evidence_orders": {
+            "type": "integer",
+            "title": "Evidence Orders",
+            "description": "需补充证据的原单总数"
+          },
+          "failed_runs": {
+            "type": "integer",
+            "title": "Failed Runs",
+            "description": "北京时间当日失败轮次总数"
+          },
+          "timed_out_runs": {
+            "type": "integer",
+            "title": "Timed Out Runs",
+            "description": "北京时间当日超时轮次总数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "running_workflows",
+          "active_workflows",
+          "pending_plans",
+          "open_orders",
+          "anomalies",
+          "unknown_orders",
+          "evidence_orders",
+          "failed_runs",
+          "timed_out_runs"
+        ],
+        "title": "OverviewCounts",
+        "description": "工作台全范围工作状态统计，不受分页上限截断，与各对应业务页范围保持一致。"
+      },
+      "OverviewFill": {
+        "properties": {
+          "fill_id": {
+            "type": "string",
+            "title": "Fill Id",
+            "description": "本地成交稳定身份"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "所属本地原单身份"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id",
+            "description": "关联固定计划身份"
+          },
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "所属交易单元身份"
+          },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name",
+            "description": "所属交易单元名称"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "交易环境：live（实盘）或 simulated（模拟）"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "成交证券"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "买卖方向"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "description": "成交价（元）"
+          },
+          "shares": {
+            "type": "integer",
+            "title": "Shares",
+            "description": "成交股数"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "成交金额（元）"
+          },
+          "fee": {
+            "type": "string",
+            "title": "Fee",
+            "description": "本次成交费用增量（元）"
+          },
+          "trading_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trading Date",
+            "description": "成交交易日（北京时间）"
+          },
+          "filled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filled At",
+            "description": "成交或观测时间；缺失时按交易日展示"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fill_id",
+          "order_id",
+          "plan_id",
+          "unit_id",
+          "unit_name",
+          "environment",
+          "security",
+          "side",
+          "price",
+          "shares",
+          "amount",
+          "fee",
+          "trading_date"
+        ],
+        "title": "OverviewFill",
+        "description": "总览最近成交行视图，包含单元名称、方向、价格、数量及交易环境标识。"
+      },
+      "OverviewLiveAccount": {
+        "properties": {
+          "connected": {
+            "type": "boolean",
+            "title": "Connected",
+            "description": "实盘终端当前是否已连接且最近核验可用"
+          },
+          "terminal_state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "limited",
+              "failed",
+              "unknown"
+            ],
+            "title": "Terminal State",
+            "description": "实盘终端能力状态"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason",
+            "description": "终端未连接、受限或无核对基准时的中文说明"
+          },
+          "total_asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Asset",
+            "description": "实盘总资产（总现金加实盘持仓市值，单位元）；未知时为空"
+          },
+          "total_asset_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Asset Reason",
+            "description": "实盘总资产未知时的中文原因"
+          },
+          "available_cash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Cash",
+            "description": "实盘账户推算可用资金（单位元）；未知时为空"
+          },
+          "available_cash_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Cash Reason",
+            "description": "实盘可用资金未知时的中文原因"
+          },
+          "market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Value",
+            "description": "实盘持仓总市值（单位元）；零持仓为 0，持仓或行情未知时为空"
+          },
+          "market_value_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Value Reason",
+            "description": "实盘持仓市值未知时的中文原因"
+          },
+          "daily_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Pnl",
+            "description": "实盘当日盈亏（含老仓涨跌与当日实盘买卖及费用，单位元）；未知时为空"
+          },
+          "daily_pnl_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Pnl Reason",
+            "description": "实盘当日盈亏未知时的中文原因"
+          },
+          "snapshot_received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Received At",
+            "description": "最近账户核对基准快照的采集时间"
+          },
+          "covered_through": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered Through",
+            "description": "账户核对连续覆盖的北京时间交易日"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "connected",
+          "terminal_state"
+        ],
+        "title": "OverviewLiveAccount",
+        "description": "真实证券账户四项资产概览；严格排除虚拟交易单元，未连接或证据/行情缺失时字段为空并附中文原因，绝不以零替代未知。"
+      },
+      "OverviewUnit": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "交易单元稳定身份"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "交易单元名称"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "交易环境：live（实盘）或 simulated（模拟）"
+          },
+          "archived": {
+            "type": "boolean",
+            "title": "Archived",
+            "description": "是否已归档"
+          },
+          "cash": {
+            "type": "string",
+            "title": "Cash",
+            "description": "单元现金余额（元）"
+          },
+          "reserved_cash": {
+            "type": "string",
+            "title": "Reserved Cash",
+            "description": "在途买入预占现金（元）"
+          },
+          "available_cash": {
+            "type": "string",
+            "title": "Available Cash",
+            "description": "单元可用资金（现金扣减在途预占，不低于零，单位元）"
+          },
+          "position_count": {
+            "type": "integer",
+            "title": "Position Count",
+            "description": "当前仍有剩余份额的不同持仓证券只数"
+          },
+          "market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Value",
+            "description": "持仓市值（元）；无持仓为 0，缺行情时为空"
+          },
+          "total_asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Asset",
+            "description": "单元总资产（现金加持仓市值，元）；缺行情时为空"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl",
+            "description": "已实现盈亏（卖出净收入扣已售含费成本，排除资金调整，单位元）"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Pnl",
+            "description": "当前持仓浮动盈亏（元）；无持仓为 0，缺行情时为空"
+          },
+          "pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl",
+            "description": "单元盈亏合计（已实现加浮动盈亏，排除资金调整，单位元）；缺行情时为空"
+          },
+          "valuation_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuation Reason",
+            "description": "总资产或盈亏因缺少有效行情而未知时的中文说明"
+          },
+          "occupied_holding_quota": {
+            "type": "integer",
+            "title": "Occupied Holding Quota",
+            "description": "已占用的持股名额数（持仓与在途买单去重）"
+          },
+          "max_holdings": {
+            "type": "integer",
+            "title": "Max Holdings",
+            "description": "最大持股名额上限"
+          },
+          "has_blockers": {
+            "type": "boolean",
+            "title": "Has Blockers",
+            "description": "是否存在待核对的账户差异阻断"
+          },
+          "submission_paused": {
+            "type": "boolean",
+            "title": "Submission Paused",
+            "description": "虚拟单元重置后是否暂停接受新委托"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit_id",
+          "name",
+          "environment",
+          "archived",
+          "cash",
+          "reserved_cash",
+          "available_cash",
+          "position_count",
+          "realized_pnl",
+          "occupied_holding_quota",
+          "max_holdings",
+          "has_blockers",
+          "submission_paused"
+        ],
+        "title": "OverviewUnit",
+        "description": "总览交易单元表行视图；口径与单元管理页相同范围（活跃单元、可用现金、持仓数及交易盈亏）保持一致。"
+      },
       "Page_BackupEntry_": {
         "properties": {
           "items": {
@@ -14334,6 +16856,34 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/ExternalTrade"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
+      "Page_FillRecord_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FillRecord"
             },
             "type": "array",
             "title": "Items"
@@ -14721,6 +17271,62 @@
         "title": "Page",
         "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
       },
+      "Page_SimulatedMatch_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimulatedMatch"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
+      "Page_SimulationCycle_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimulationCycle"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
       "Page_Unit_": {
         "properties": {
           "items": {
@@ -14816,6 +17422,94 @@
         "title": "Parameter",
         "description": "参数默认值及闭区间；整数参数不得用非整数代替。"
       },
+      "PendingCounts": {
+        "properties": {
+          "pending_plans": {
+            "type": "integer",
+            "title": "Pending Plans",
+            "description": "当前筛选范围内全部待确认固定计划总数"
+          },
+          "authorized_plans": {
+            "type": "integer",
+            "title": "Authorized Plans",
+            "description": "当前筛选范围内全部等待账户证据的已授权计划总数"
+          },
+          "invalid_plans": {
+            "type": "integer",
+            "title": "Invalid Plans",
+            "description": "当前筛选范围内全部失效固定计划总数"
+          },
+          "unknown_orders": {
+            "type": "integer",
+            "title": "Unknown Orders",
+            "description": "当前筛选范围内全部发送结果未知的在途原单总数"
+          },
+          "evidence_orders": {
+            "type": "integer",
+            "title": "Evidence Orders",
+            "description": "当前筛选范围内全部需补录证据的原单总数"
+          },
+          "failed_runs": {
+            "type": "integer",
+            "title": "Failed Runs",
+            "description": "当前筛选范围内北京时间当日失败轮次总数"
+          },
+          "timed_out_runs": {
+            "type": "integer",
+            "title": "Timed Out Runs",
+            "description": "当前筛选范围内北京时间当日超时轮次总数"
+          },
+          "units": {
+            "type": "integer",
+            "title": "Units",
+            "description": "当前筛选范围内交易单元总数"
+          },
+          "active_units": {
+            "type": "integer",
+            "title": "Active Units",
+            "description": "当前筛选范围内未归档活跃单元总数"
+          },
+          "active_unit_cash": {
+            "type": "string",
+            "title": "Active Unit Cash",
+            "description": "活跃单元现金合计（元）；筛选模拟时统计模拟单元，筛选实盘或全部时仅统计实盘单元，不混算虚拟资金"
+          },
+          "active_cash_units": {
+            "type": "integer",
+            "title": "Active Cash Units",
+            "description": "计入活跃单元现金合计的未归档单元数"
+          },
+          "active_workflows": {
+            "type": "integer",
+            "title": "Active Workflows",
+            "description": "未归档工作流总数"
+          },
+          "running_workflows": {
+            "type": "integer",
+            "title": "Running Workflows",
+            "description": "运行中（未归档且未暂停）工作流总数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pending_plans",
+          "authorized_plans",
+          "invalid_plans",
+          "unknown_orders",
+          "evidence_orders",
+          "failed_runs",
+          "timed_out_runs",
+          "units",
+          "active_units",
+          "active_unit_cash",
+          "active_cash_units",
+          "active_workflows",
+          "running_workflows"
+        ],
+        "title": "PendingCounts",
+        "description": "待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。"
+      },
       "PendingOverview": {
         "properties": {
           "pending_plans": {
@@ -14898,6 +17592,21 @@
             "title": "Workflows",
             "description": "工作流目录，供首屏展示名称，最多 200 条"
           },
+          "counts": {
+            "$ref": "#/components/schemas/PendingCounts",
+            "description": "当前筛选条件下的完整范围计数，不受快照切片上限截断"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TradingEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本份快照使用的交易环境筛选；为空表示全部环境"
+          },
           "refreshed_at": {
             "type": "string",
             "format": "date-time",
@@ -14918,26 +17627,32 @@
           "recent_runs",
           "units",
           "workflows",
+          "counts",
           "refreshed_at"
         ],
         "title": "PendingOverview",
-        "description": "待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。"
+        "description": "待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次、关联目录与完整范围统计，消除跨接口撕裂。"
       },
       "Permission": {
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "目标交易环境：实盘或模拟"
+          },
           "authorized": {
             "type": "boolean",
             "title": "Authorized",
-            "description": "是否允许从新轮次提交"
+            "description": "是否允许该环境从新轮次提交"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "environment",
           "authorized"
         ],
         "title": "Permission",
-        "description": "单图显式切换真实提交许可。"
+        "description": "按交易环境显式切换实盘或模拟提交授权。"
       },
       "Plan": {
         "properties": {
@@ -15005,6 +17720,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "preview",
               "pending",
               "authorized",
               "invalid",
@@ -15022,6 +17738,23 @@
               }
             ],
             "title": "Reason"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id",
+            "description": "固定计划所属模拟周期，实盘为空"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "固定计划所属交易环境：实盘或模拟",
+            "default": "live"
           }
         },
         "additionalProperties": false,
@@ -15354,6 +18087,11 @@
             ],
             "title": "Account Sellable Shares",
             "description": "账户扣除在途预占后该证券可卖股数，证据不足时为空"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "计划所属交易环境：实盘或模拟",
+            "default": "live"
           }
         },
         "type": "object",
@@ -16604,6 +19342,37 @@
         "title": "Reservation",
         "description": "原单剩余占用，买入以元、卖出以股表示；申请撤单不释放。"
       },
+      "ResetSimulation": {
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Cycle Id",
+            "description": "当前模拟周期身份"
+          },
+          "initial_cash": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Initial Cash",
+            "description": "新周期初始金额（元）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cycle_id",
+          "initial_cash"
+        ],
+        "title": "ResetSimulation",
+        "description": "以指定的初始资金重开空仓模拟周期。"
+      },
       "RestoreTarget": {
         "properties": {
           "directory": {
@@ -17408,6 +20177,378 @@
           "sell"
         ]
       },
+      "SimulatedMatch": {
+        "properties": {
+          "match_id": {
+            "type": "string",
+            "title": "Match Id",
+            "description": "本次撮合依据记录的稳定身份"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "所属模拟原单身份"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "continuous",
+              "open_auction",
+              "close_auction"
+            ],
+            "title": "Mode",
+            "description": "撮合类型：连续竞价或开收盘集合竞价"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "filled",
+              "partial",
+              "waiting",
+              "skipped"
+            ],
+            "title": "Outcome",
+            "description": "本次撮合结果"
+          },
+          "update_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Id",
+            "description": "所依据的市场行情更新稳定身份；行情不可用时为空"
+          },
+          "effective_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Effective At",
+            "description": "模拟委托生效时间"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At",
+            "description": "宿主判定该次行情更新的时间"
+          },
+          "quote_received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Received At",
+            "description": "所依据行情盘口或竞价的采集时间"
+          },
+          "quote_source_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Source Time",
+            "description": "所依据行情的可靠市场更新时间，缺失时为空"
+          },
+          "quote_sequence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Sequence",
+            "description": "所依据行情的可靠当日递增序号，缺失时为空"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/SimulatedMatchLevel"
+            },
+            "type": "array",
+            "title": "Levels",
+            "description": "本次连续竞价逐档成交明细"
+          },
+          "auction_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auction Price",
+            "description": "集合竞价最终成交价（元/股）；连续竞价为空"
+          },
+          "auction_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auction Shares",
+            "description": "集合竞价最终总成交股数；连续竞价为空"
+          },
+          "filled_shares": {
+            "type": "integer",
+            "title": "Filled Shares",
+            "description": "本次行情为本单新增的成交股数",
+            "default": 0
+          },
+          "filled_amount": {
+            "type": "string",
+            "title": "Filled Amount",
+            "description": "本次行情为本单新增的成交金额（元）",
+            "default": "0"
+          },
+          "fee_delta": {
+            "type": "string",
+            "title": "Fee Delta",
+            "description": "本次成交分摊的累计费用差额（元）",
+            "default": "0"
+          },
+          "cumulative_filled_shares": {
+            "type": "integer",
+            "title": "Cumulative Filled Shares",
+            "description": "本次撮合后原单累计成交股数",
+            "default": 0
+          },
+          "remaining_shares": {
+            "type": "integer",
+            "title": "Remaining Shares",
+            "description": "本次撮合后原单剩余未成交股数",
+            "default": 0
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Reason",
+            "description": "未全部成交或跳过时的等待原因；全部成交后为空"
+          }
+        },
+        "type": "object",
+        "required": [
+          "match_id",
+          "order_id",
+          "mode",
+          "outcome",
+          "update_id",
+          "effective_at",
+          "observed_at",
+          "quote_received_at",
+          "quote_source_time",
+          "quote_sequence",
+          "levels"
+        ],
+        "title": "SimulatedMatch",
+        "description": "模拟委托的一次撮合依据记录；保留生效与行情时间、逐档价量或竞价依据、费用差额、剩余数量与等待原因，不伪造券商证据。"
+      },
+      "SimulatedMatchLevel": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank",
+            "description": "对手盘档位序号（1 至 5）"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "description": "该档实际成交价格（元/股）"
+          },
+          "visible_shares": {
+            "type": "integer",
+            "title": "Visible Shares",
+            "description": "本次行情该档可见股数"
+          },
+          "available_shares": {
+            "type": "integer",
+            "title": "Available Shares",
+            "description": "本单撮合前所属单元在该档尚余可用股数"
+          },
+          "filled_shares": {
+            "type": "integer",
+            "title": "Filled Shares",
+            "description": "本单在该档成交股数"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "本单在该档成交金额（元）"
+          },
+          "fill_id": {
+            "type": "string",
+            "title": "Fill Id",
+            "description": "对应已入账成交的稳定本地身份"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "price",
+          "visible_shares",
+          "available_shares",
+          "filled_shares",
+          "amount",
+          "fill_id"
+        ],
+        "title": "SimulatedMatchLevel",
+        "description": "连续竞价单档撮合明细：记录对手盘档位序号、成交价、可见股数、本单前可用股数、成交股数、成交金额与关联成交身份。"
+      },
+      "SimulationCycle": {
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "title": "Cycle Id",
+            "description": "模拟周期身份"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At",
+            "description": "创建或重置单元的时间"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At",
+            "description": "周期结束时间，当前周期为空"
+          },
+          "initial_cash": {
+            "type": "string",
+            "title": "Initial Cash",
+            "description": "初始资金（元）"
+          },
+          "cash": {
+            "type": "string",
+            "title": "Cash",
+            "description": "当前或期末现金（元）"
+          },
+          "net_adjustment": {
+            "type": "string",
+            "title": "Net Adjustment",
+            "description": "本期净追加金额（元）"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl",
+            "description": "卖出净收入扣除已售含费成本的已实现盈亏（元）"
+          },
+          "adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/CashAdjustment"
+            },
+            "type": "array",
+            "title": "Adjustments",
+            "description": "按入账顺序列出的资金调整流水"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/SimulationTrade"
+            },
+            "type": "array",
+            "title": "Trades",
+            "description": "按入账顺序列出的模拟成交"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cycle_id",
+          "started_at",
+          "ended_at",
+          "initial_cash",
+          "cash",
+          "net_adjustment",
+          "realized_pnl",
+          "adjustments",
+          "trades"
+        ],
+        "title": "SimulationCycle",
+        "description": "单元一次独立模拟的现金与盈亏，净追加资金排除在交易盈亏外。"
+      },
+      "SimulationTrade": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "原单身份"
+          },
+          "fill_id": {
+            "type": "string",
+            "title": "Fill Id",
+            "description": "成交身份"
+          },
+          "trading_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trading Date",
+            "description": "成交交易日"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "成交证券"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "买卖方向"
+          },
+          "shares": {
+            "type": "integer",
+            "title": "Shares",
+            "description": "成交股数"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "成交金额（元）"
+          },
+          "fee": {
+            "type": "string",
+            "title": "Fee",
+            "description": "本次成交费用增量（元）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "fill_id",
+          "trading_date",
+          "security",
+          "side",
+          "shares",
+          "amount",
+          "fee"
+        ],
+        "title": "SimulationTrade",
+        "description": "一笔已入账模拟成交，金额与费用均为元。"
+      },
       "SingleCapabilitySelection": {
         "properties": {
           "plugin_id": {
@@ -17614,9 +20755,38 @@
           "source": {
             "type": "string",
             "title": "Source"
+          },
+          "limit_basis": {
+            "items": {
+              "$ref": "#/components/schemas/LimitBasis"
+            },
+            "type": "array",
+            "title": "Limit Basis",
+            "default": []
+          },
+          "sequence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sequence"
+          },
+          "identity_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Problem"
           }
         },
-        "additionalProperties": false,
         "type": "object",
         "required": [
           "input_id",
@@ -17626,7 +20796,7 @@
           "source"
         ],
         "title": "Stamp",
-        "description": "固定输入身份和采集依据；无源时点不补造。received_at 是成功接收时点。"
+        "description": "固定输入身份和采集依据。received_at 是成功接收时点。盘口的 source_time 和 sequence\n仅填写可核实的市场更新时间和当日递增序号，两者均缺失时用 identity_problem 说明。"
       },
       "Strategy": {
         "properties": {
@@ -17953,6 +21123,13 @@
         "title": "TradeRule",
         "description": "主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。"
       },
+      "TradingEnvironment": {
+        "type": "string",
+        "enum": [
+          "live",
+          "simulated"
+        ]
+      },
       "Trial": {
         "properties": {
           "definition": {
@@ -18174,6 +21351,40 @@
             "type": "array",
             "title": "Blockers",
             "description": "待核对的账户差异；存在时受影响方向不得新委托"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "创建时确定的交易环境，实盘或模拟",
+            "default": "live"
+          },
+          "fee_rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeeRule-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "虚拟单元独立费用规则，实盘统一使用账户规则"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id",
+            "description": "当前模拟周期身份，实盘为空"
+          },
+          "submission_paused": {
+            "type": "boolean",
+            "title": "Submission Paused",
+            "description": "重置后暂停本单元新委托，直至主动恢复",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -18278,6 +21489,74 @@
         "title": "Validation",
         "description": "校验通过的结果；不通过返回带定位的 Problem。"
       },
+      "WorkbenchOverview": {
+        "properties": {
+          "live_account": {
+            "$ref": "#/components/schemas/OverviewLiveAccount",
+            "description": "真实证券账户四项资产指标及连接状态（严格排除虚拟单元）"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/OverviewCounts",
+            "description": "全范围工作状态计数"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewUnit"
+            },
+            "type": "array",
+            "title": "Units",
+            "description": "当前筛选范围内的活跃交易单元列表及估值"
+          },
+          "units_total": {
+            "type": "integer",
+            "title": "Units Total",
+            "description": "当前筛选范围内活跃交易单元总数"
+          },
+          "recent_fills": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewFill"
+            },
+            "type": "array",
+            "title": "Recent Fills",
+            "description": "按入账倒序排列的最近工作台成交记录"
+          },
+          "fills_total": {
+            "type": "integer",
+            "title": "Fills Total",
+            "description": "工作台全部已入账成交总数"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TradingEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "交易单元表使用的环境筛选；为空表示全部"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At",
+            "description": "本次聚合读取时刻"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "live_account",
+          "counts",
+          "units",
+          "units_total",
+          "recent_fills",
+          "fills_total",
+          "refreshed_at"
+        ],
+        "title": "WorkbenchOverview",
+        "description": "工作台默认首页聚合快照：实盘四指标、全范围工作状态统计、可筛选交易单元表与最近成交。"
+      },
       "Workflow": {
         "properties": {
           "workflow_id": {
@@ -18296,10 +21575,15 @@
             "type": "boolean",
             "title": "Paused"
           },
-          "authorized": {
+          "live_authorized": {
             "type": "boolean",
-            "title": "Authorized",
-            "description": "是否至少有一个入口且所有入口均允许提交；仅用于汇总"
+            "title": "Live Authorized",
+            "description": "是否至少有一个入口且所有入口均允许实盘提交；仅用于汇总"
+          },
+          "simulated_authorized": {
+            "type": "boolean",
+            "title": "Simulated Authorized",
+            "description": "是否至少有一个入口且所有入口均允许模拟提交；仅用于汇总"
           },
           "archived": {
             "type": "boolean",
@@ -18313,11 +21597,12 @@
           "name",
           "revision_id",
           "paused",
-          "authorized",
+          "live_authorized",
+          "simulated_authorized",
           "archived"
         ],
         "title": "Workflow",
-        "description": "当前保存身份及控制状态；整图提交许可只是入口状态汇总。"
+        "description": "当前保存身份及控制状态；整图实盘与模拟提交授权只是入口状态汇总。"
       }
     }
   }

@@ -13,6 +13,7 @@ from pydantic import ConfigDict, Field, with_config
 from .common import EntryImpact, Problem, Subject
 from .data import Stamp
 from .formulas import FormulaUse
+from .ledger import TradingEnvironment
 from .runtime import ReadTx
 
 type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
@@ -364,11 +365,11 @@ class TradeRule:
 @dataclass(frozen=True)
 class BuyNode:
     """
-    终止候选路径，引用唯一交易单元。
+    终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
     """
 
     kind: Literal["buy"]
-    unit_id: str
+    unit_ids: Annotated[tuple[str, ...], Field(description="待独立规划买入的交易单元标识列表，支持实盘与虚拟混选")]
     rule: TradeRule
 
 
@@ -546,27 +547,29 @@ class GraphWarning:
 @dataclass(frozen=True)
 class Workflow:
     """
-    当前保存身份及控制状态；整图提交许可只是入口状态汇总。
+    当前保存身份及控制状态；整图实盘与模拟提交授权只是入口状态汇总。
     """
 
     workflow_id: str
     name: str
     revision_id: str
     paused: bool
-    authorized: Annotated[bool, Field(description="是否至少有一个入口且所有入口均允许提交；仅用于汇总")]
+    live_authorized: Annotated[bool, Field(description="是否至少有一个入口且所有入口均允许实盘提交；仅用于汇总")]
+    simulated_authorized: Annotated[bool, Field(description="是否至少有一个入口且所有入口均允许模拟提交；仅用于汇总")]
     archived: bool
 
 
 @dataclass(frozen=True)
 class Entry:
     """
-    当前修订中一个触发入口的名称及运行控制。
+    当前修订中一个触发入口的名称及运行控制；实盘与模拟提交授权相互独立。
     """
 
     entry_id: Annotated[str, Field(description="跨修订保持的触发节点身份")]
     name: Annotated[str, Field(description="入口名称")]
     paused: Annotated[bool, Field(description="是否暂停接纳新轮")]
-    authorized: Annotated[bool, Field(description="是否允许新轮提交")]
+    live_authorized: Annotated[bool, Field(description="是否允许新轮提交实盘委托")]
+    simulated_authorized: Annotated[bool, Field(description="是否允许新轮提交模拟委托")]
 
 
 @dataclass(frozen=True)
@@ -894,9 +897,34 @@ class MemberTrace:
     ] = ()
 
 
-class WorkflowGate(Protocol):
+@dataclass(frozen=True)
+class SubmissionPermissions:
     """
-    P04 供 P06 在发送前同一事务重验图、轮次、授权与依据期限；拒绝抛 Rejected。
+    单个工作流轮次在实盘与模拟两个交易环境上各自具备的提交授权状态。
     """
 
-    def require_submission(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> None: ...
+    live: bool
+    simulated: bool
+
+    def allows(self, environment: TradingEnvironment) -> bool:
+        """
+        判断指定交易环境在本轮是否允许提交。
+        """
+        return self.live if environment == "live" else self.simulated
+
+
+class WorkflowGate(Protocol):
+    """
+    P04 供 P06 在规划与发送前同一事务重验图、轮次、按环境授权与依据期限；拒绝抛 Rejected。
+    """
+
+    def require_planning(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> SubmissionPermissions: ...
+    def require_submission(
+        self,
+        tx: ReadTx,
+        workflow_id: str,
+        run_id: str,
+        now: datetime,
+        *,
+        environment: TradingEnvironment = "live",
+    ) -> None: ...

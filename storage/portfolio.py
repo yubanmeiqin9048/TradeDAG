@@ -20,6 +20,7 @@ from contracts.common import PositionKey, Security, Side
 from contracts.execution import Fill, Plan
 from contracts.ledger import (
     AccountHolding,
+    CashAdjustment,
     CashSync,
     DifferenceCode,
     ExternalAllocation,
@@ -27,6 +28,9 @@ from contracts.ledger import (
     FeeRule,
     Lot,
     Reservation,
+    SimulationCycle,
+    SimulationTrade,
+    TradingEnvironment,
     UnitBlocker,
     UnitConfig,
     difference_blocker,
@@ -72,6 +76,10 @@ class UnitRecord:
     config: UnitConfig
     archived: bool
     cash: Decimal
+    environment: TradingEnvironment = "live"
+    fee_rule: FeeRule | None = None
+    cycle_id: str | None = None
+    submission_paused: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,20 +128,29 @@ class ExternalOrderFeeState:
 
 def install_portfolio_tables(conn: Connection) -> None:
     """
-    在初始化事务内创建账本独占的 12 张持久化表；金额均按十进制文本保存。
+    在初始化事务内创建账本持久化表；金额均按十进制文本保存。
 
     :param conn: 初始化事务内的底层 SQLite 连接。
     """
     for ddl in (
         """CREATE TABLE wb_unit (
-            id TEXT PRIMARY KEY, config TEXT NOT NULL, archived INTEGER NOT NULL, cash TEXT NOT NULL)""",
+            id TEXT PRIMARY KEY, config TEXT NOT NULL, archived INTEGER NOT NULL, cash TEXT NOT NULL,
+            environment TEXT NOT NULL CHECK(environment IN ('live','simulated')), fee_rule TEXT,
+            CHECK((environment='simulated') = (fee_rule IS NOT NULL)))""",
+        """CREATE TABLE wb_cycle (
+            id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), started TEXT NOT NULL,
+            initial_cash TEXT NOT NULL, paused INTEGER NOT NULL, ended TEXT, closing_cash TEXT)""",
+        "CREATE UNIQUE INDEX wb_current_cycle ON wb_cycle(unit_id) WHERE ended IS NULL",
+        """CREATE TABLE wb_adjustment (
+            cycle_id TEXT NOT NULL REFERENCES wb_cycle(id), adjusted TEXT NOT NULL, amount TEXT NOT NULL,
+            balance TEXT NOT NULL)""",
         """CREATE TABLE wb_lot (
             id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT,
             bought TEXT, shares INTEGER, amount TEXT, fee TEXT, fill_id TEXT UNIQUE)""",
         """CREATE TABLE wb_reservation (
             id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, plan_id TEXT NOT NULL UNIQUE, plan TEXT NOT NULL,
             unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT, cash TEXT, shares INTEGER,
-            status TEXT NOT NULL)""",
+            status TEXT NOT NULL, cycle_id TEXT REFERENCES wb_cycle(id))""",
         """CREATE TABLE wb_posting (
             fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES wb_reservation(order_id),
             evidence TEXT NOT NULL, fee TEXT NOT NULL, cost_removed TEXT NOT NULL)""",
@@ -159,6 +176,8 @@ PORTFOLIO_SCHEMA = SchemaComponent(
     name="portfolio",
     tables=(
         "wb_unit",
+        "wb_cycle",
+        "wb_adjustment",
         "wb_lot",
         "wb_reservation",
         "wb_posting",
@@ -171,16 +190,20 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         "wb_external_order",
         "wb_cash_sync",
     ),
-    indexes=(),
+    indexes=("wb_current_cycle",),
     install=install_portfolio_tables,
     resource_triggers=(
-        ResourceTrigger("wb_posting", "INSERT", "1"),
+        ResourceTrigger(
+            "wb_posting", "INSERT", "(SELECT cycle_id FROM wb_reservation WHERE order_id=NEW.order_id) IS NULL"
+        ),
         # 部分成交由 wb_posting 插入推进；新增预占由最新账本扣减，存量预占只在消耗或释放时推进。
-        ResourceTrigger("wb_reservation", "UPDATE", "NEW.status != OLD.status"),
+        ResourceTrigger("wb_reservation", "UPDATE", "NEW.cycle_id IS NULL AND NEW.status != OLD.status"),
         ResourceTrigger("wb_allocation", "UPDATE", "NEW.status != OLD.status"),
     ),
     change_rules=(
-        ChangeRule("wb_unit", ("config", "archived", "cash"), ("account",)),
+        ChangeRule("wb_cycle", ("unit_id", "started", "initial_cash", "paused", "ended", "closing_cash"), ("account",)),
+        ChangeRule("wb_adjustment", ("cycle_id", "adjusted", "amount", "balance"), ("account",)),
+        ChangeRule("wb_unit", ("config", "archived", "cash", "environment", "fee_rule"), ("account",)),
         ChangeRule(
             "wb_lot",
             ("unit_id", "market", "code", "bought", "shares", "amount", "fee", "fill_id"),
@@ -188,7 +211,7 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         ),
         ChangeRule(
             "wb_reservation",
-            ("order_id", "plan_id", "plan", "unit_id", "market", "code", "cash", "shares", "status"),
+            ("order_id", "plan_id", "plan", "unit_id", "market", "code", "cash", "shares", "status", "cycle_id"),
             ("account",),
         ),
         ChangeRule("wb_posting", ("order_id", "evidence", "fee", "cost_removed"), ("account",)),
@@ -220,21 +243,38 @@ class PortfolioStore:
     资产归属、账本记账与预占的类型化存储访问接口；封装明细查询、稳定排序、十进制聚合与多行原子写入，不暴露表名、SQL 或底层连接。
     """
 
-    def list_units(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[UnitRecord, ...]:
+    def list_units(
+        self,
+        tx: ReadTx,
+        unit_ids: tuple[str, ...] = (),
+        *,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[UnitRecord, ...]:
         """
-        按稳定入库顺序返回交易单元基础记录；unit_ids 为空时返回账户内全部单元。
+        按稳定入库顺序返回交易单元基础记录；unit_ids 为空时返回账户内全部单元，可按交易环境筛选。
 
         :param tx: 调用方提供的活动只读或写事务句柄。
         :param unit_ids: 可选的单元身份过滤元组；空元组表示不过滤。
+        :param environment: 可选的交易环境筛选（live 或 simulated）。
         :return: 按创建顺序排列的 UnitRecord 元组。
         """
         conn = _read_conn(tx)
         return tuple(
-            UnitRecord(uid, _UNIT_CONFIG.validate_json(config), bool(archived), Decimal(cash))
-            for uid, config, archived, cash in conn.execute(
-                "SELECT id,config,archived,cash FROM wb_unit ORDER BY rowid"
+            UnitRecord(
+                uid,
+                _UNIT_CONFIG.validate_json(config),
+                bool(archived),
+                Decimal(cash),
+                unit_env,
+                _FEE_RULE.validate_json(fee) if fee else None,
+                cycle_id,
+                bool(paused),
             )
-            if not unit_ids or uid in unit_ids
+            for uid, config, archived, cash, unit_env, fee, cycle_id, paused in conn.execute(
+                "SELECT u.id,u.config,u.archived,u.cash,u.environment,u.fee_rule,c.id,c.paused FROM wb_unit u "
+                "LEFT JOIN wb_cycle c ON c.unit_id=u.id AND c.ended IS NULL ORDER BY u.rowid"
+            )
+            if (not unit_ids or uid in unit_ids) and (environment is None or unit_env == environment)
         )
 
     def get_unit_cash(self, tx: ReadTx, unit_id: str) -> Decimal:
@@ -250,13 +290,16 @@ class PortfolioStore:
 
     def list_unit_cashes(self, tx: ReadTx) -> dict[str, Decimal]:
         """
-        按稳定入库顺序返回全部交易单元的现金映射（元），用于人工成交分摊的稳定平局次序。
+        按稳定入库顺序返回实盘单元的现金映射（元），用于人工成交分摊的稳定平局次序。
 
         :param tx: 调用方提供的活动事务句柄。
         :return: 保持创建顺序的 unit_id 到现金余额映射。
         """
         return {
-            uid: Decimal(cash) for uid, cash in _read_conn(tx).execute("SELECT id,cash FROM wb_unit ORDER BY rowid")
+            uid: Decimal(cash)
+            for uid, cash in _read_conn(tx).execute(
+                "SELECT id,cash FROM wb_unit WHERE environment='live' ORDER BY rowid"
+            )
         }
 
     def total_unit_cash(self, tx: ReadTx) -> Decimal:
@@ -264,20 +307,151 @@ class PortfolioStore:
         使用十进制累加全部已归属交易单元的现金合计（元）。
 
         :param tx: 调用方提供的活动事务句柄。
-        :return: 全部单元现金总额（元）。
+        :return: 全部实盘单元现金总额（元）。
         """
-        return sum((Decimal(row[0]) for row in _read_conn(tx).execute("SELECT cash FROM wb_unit")), _ZERO)
+        return sum(self.list_unit_cashes(tx).values(), _ZERO)
 
-    def create_unit(self, tx: WriteTx, unit_id: str, config: UnitConfig) -> None:
+    def create_unit(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        config: UnitConfig,
+        *,
+        environment: TradingEnvironment = "live",
+        cash: Decimal = _ZERO,
+        fee_rule: FeeRule | None = None,
+    ) -> None:
         """
-        创建初始现金为零且未归档的交易单元。
+        创建未归档的交易单元，固定其交易环境与初始现金。
 
         :param tx: 调用方提供的活动写事务句柄。
         :param unit_id: 新单元稳定身份。
         :param config: 已校验的单元配置。
         """
         _write_conn(tx).execute(
-            "INSERT INTO wb_unit VALUES(?,?,0,'0')", (unit_id, canonical_json(config, adapter=_UNIT_CONFIG))
+            "INSERT INTO wb_unit VALUES(?,?,0,?,?,?)",
+            (
+                unit_id,
+                canonical_json(config, adapter=_UNIT_CONFIG),
+                str(cash),
+                environment,
+                canonical_json(fee_rule, adapter=_FEE_RULE) if fee_rule else None,
+            ),
+        )
+
+    def start_cycle(
+        self, tx: WriteTx, unit_id: str, cycle_id: str, at: datetime, cash: Decimal, *, paused: bool = False
+    ) -> None:
+        """
+        记录模拟周期的初始资金与开始时点。
+        """
+        conn = _write_conn(tx)
+        conn.execute(
+            "INSERT INTO wb_cycle VALUES(?,?,?,?,?,NULL,NULL)", (cycle_id, unit_id, at.isoformat(), str(cash), paused)
+        )
+        conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(cash), unit_id))
+
+    def end_cycle(self, tx: WriteTx, cycle_id: str, at: datetime, cash: Decimal) -> None:
+        """
+        固定结束时间与期末现金，保留周期明细。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wb_cycle SET ended=?,closing_cash=? WHERE id=?", (at.isoformat(), str(cash), cycle_id)
+        )
+
+    def resume_cycle(self, tx: WriteTx, cycle_id: str) -> None:
+        """
+        恢复指定周期的提交许可。
+        """
+        _write_conn(tx).execute("UPDATE wb_cycle SET paused=0 WHERE id=?", (cycle_id,))
+
+    def current_simulation_order(self, tx: ReadTx, order_id: str, plan: Plan) -> bool:
+        """
+        模拟成交须精确对应单元当前周期内尚有余量的计划和原单。
+        """
+        return (
+            _read_conn(tx)
+            .execute(
+                "SELECT 1 FROM wb_reservation r JOIN wb_cycle c ON r.cycle_id=c.id "
+                "WHERE r.order_id=? AND r.plan_id=? AND c.unit_id=? AND c.id=? AND c.ended IS NULL AND r.status='active'",
+                (order_id, plan.plan_id, plan.position.unit_id, plan.cycle_id),
+            )
+            .fetchone()
+            is not None
+        )
+
+    def adjust_cash(self, tx: WriteTx, unit_id: str, cycle_id: str, adjustment: CashAdjustment) -> None:
+        """
+        在同一事务中更新单元资金并记入所属模拟周期流水。
+        """
+        conn = _write_conn(tx)
+        conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(adjustment.balance), unit_id))
+        conn.execute(
+            "INSERT INTO wb_adjustment VALUES(?,?,?,?)",
+            (cycle_id, adjustment.adjusted_at.isoformat(), str(adjustment.amount), str(adjustment.balance)),
+        )
+
+    def list_cycles(self, tx: ReadTx, unit_id: str) -> tuple[SimulationCycle, ...]:
+        """
+        按周期倒序汇总本单元流水和交易盈亏。
+        """
+        conn = _read_conn(tx)
+        adjustments: defaultdict[str, list[CashAdjustment]] = defaultdict(list)
+        for cid, at, amount, balance in conn.execute(
+            "SELECT cycle_id,adjusted,amount,balance FROM wb_adjustment "
+            "WHERE cycle_id IN (SELECT id FROM wb_cycle WHERE unit_id=?) ORDER BY rowid",
+            (unit_id,),
+        ):
+            adjustments[cid].append(CashAdjustment(datetime.fromisoformat(at), Decimal(amount), Decimal(balance)))
+        trades: defaultdict[str, list[SimulationTrade]] = defaultdict(list)
+        realized: defaultdict[str, Decimal] = defaultdict(Decimal)
+        for cid, raw_plan, evidence, fee, removed in conn.execute(
+            "SELECT r.cycle_id,r.plan,p.evidence,p.fee,p.cost_removed FROM wb_posting p "
+            "JOIN wb_reservation r ON r.order_id=p.order_id WHERE r.unit_id=? AND r.cycle_id IS NOT NULL "
+            "ORDER BY p.rowid",
+            (unit_id,),
+        ):
+            plan = _PLAN.validate_json(raw_plan)
+            fill = _FILL.validate_json(evidence)
+            trades[cid].append(
+                SimulationTrade(
+                    fill.order_id,
+                    fill.fill_id,
+                    fill.trading_date,
+                    plan.position.security,
+                    plan.side,
+                    fill.shares,
+                    fill.amount,
+                    Decimal(fee),
+                )
+            )
+            if plan.side == "sell":
+                realized[cid] += fill.amount - Decimal(fee) - Decimal(removed)
+        return tuple(
+            SimulationCycle(
+                cid,
+                datetime.fromisoformat(started),
+                datetime.fromisoformat(ended) if ended else None,
+                Decimal(initial),
+                Decimal(cash),
+                sum((a.amount for a in adjustments[cid]), _ZERO),
+                realized[cid],
+                tuple(adjustments[cid]),
+                tuple(trades[cid]),
+            )
+            for cid, started, ended, initial, cash in conn.execute(
+                "SELECT c.id,c.started,c.ended,c.initial_cash,coalesce(c.closing_cash,u.cash) FROM wb_cycle c JOIN wb_unit u ON c.unit_id=u.id "
+                "WHERE c.unit_id=? ORDER BY c.rowid DESC",
+                (unit_id,),
+            )
+        )
+
+    def update_unit_fee(self, tx: WriteTx, unit_id: str, rule: FeeRule) -> None:
+        """
+        只替换指定虚拟单元的费用规则。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wb_unit SET fee_rule=? WHERE id=?", (canonical_json(rule, adapter=_FEE_RULE), unit_id)
         )
 
     def update_unit_config(self, tx: WriteTx, unit_id: str, config: UnitConfig) -> None:
@@ -318,6 +492,84 @@ class PortfolioStore:
                 "UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(external[0]) + returned_amount),)
             )
 
+    def list_fill_fees(self, tx: ReadTx, fill_ids: Sequence[str] = ()) -> dict[str, Decimal]:
+        """
+        读取已入账成交对应的累计费用增量映射（元）；fill_ids 为空时返回全部记账成交费用。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param fill_ids: 可选的本地成交身份过滤序列。
+        :return: fill_id 到费用金额（元）的映射。
+        """
+        conn = _read_conn(tx)
+        if not fill_ids:
+            rows = conn.execute("SELECT fill_id, fee FROM wb_posting")
+        else:
+            unique = tuple(dict.fromkeys(fill_ids))
+            placeholders = ",".join("?" for _ in unique)
+            rows = conn.execute(f"SELECT fill_id, fee FROM wb_posting WHERE fill_id IN ({placeholders})", unique)
+        return {str(fid): Decimal(fee) for fid, fee in rows}
+
+    def list_unit_realized_pnl(self, tx: ReadTx, unit_ids: Sequence[str] = ()) -> dict[str, Decimal]:
+        """
+        按交易单元汇总已实现交易盈亏（卖出净收入扣除已售含费成本，排除资金调整，单位元）。
+        虚拟单元仅统计当前未结束模拟周期，实盘单元统计全部已入账实盘卖出记账。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param unit_ids: 可选的单元身份过滤序列；为空时汇总全部单元。
+        :return: unit_id 到已实现盈亏（元）的映射。
+        """
+        conn = _read_conn(tx)
+        target = set(unit_ids)
+        realized: defaultdict[str, Decimal] = defaultdict(lambda: _ZERO)
+        rows = conn.execute(
+            "SELECT r.unit_id, r.plan, p.evidence, p.fee, p.cost_removed "
+            "FROM wb_posting p "
+            "JOIN wb_reservation r ON r.order_id=p.order_id "
+            "LEFT JOIN wb_cycle c ON c.id=r.cycle_id "
+            "WHERE r.cycle_id IS NULL OR c.ended IS NULL"
+        )
+        for uid, raw_plan, raw_evidence, fee, removed in rows:
+            if target and uid not in target:
+                continue
+            plan = _PLAN.validate_json(raw_plan)
+            if plan.side == "sell":
+                fill = _FILL.validate_json(raw_evidence)
+                realized[str(uid)] += fill.amount - Decimal(fee) - Decimal(removed)
+        return dict(realized)
+
+    def list_live_fills_on_day(
+        self, tx: ReadTx, trading_day: date
+    ) -> tuple[tuple[Security, Side, int, Decimal, Decimal], ...]:
+        """
+        读取指定北京时间交易日内真实证券账户的全部已入账成交明细（含工作台实盘成交与实盘外部人工成交，严格排除模拟成交）。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param trading_day: 目标北京时间交易日。
+        :return: `(证券, 买卖方向, 股数, 成交金额元, 费用元)` 元组序列。
+        """
+        conn = _read_conn(tx)
+        result: list[tuple[Security, Side, int, Decimal, Decimal]] = []
+        for raw_plan, raw_evidence, fee in conn.execute(
+            "SELECT r.plan, p.evidence, p.fee "
+            "FROM wb_posting p "
+            "JOIN wb_reservation r ON r.order_id=p.order_id "
+            "WHERE r.cycle_id IS NULL"
+        ):
+            fill = _FILL.validate_json(raw_evidence)
+            if fill.trading_date != trading_day:
+                continue
+            plan = _PLAN.validate_json(raw_plan)
+            result.append((plan.position.security, plan.side, fill.shares, fill.amount, Decimal(fee)))
+        for trade in self.list_external_trades(tx):
+            if trade.fill_date != trading_day:
+                continue
+            qty = sum(a.shares for a in trade.allocations)
+            amount = sum((a.amount for a in trade.allocations), _ZERO)
+            fee_total = sum((a.calculated_fee for a in trade.allocations), _ZERO)
+            if qty > 0:
+                result.append((trade.security, trade.side, qty, amount, fee_total))
+        return tuple(result)
+
     def list_active_lots(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Lot, ...]:
         """
         按买入日及入账次序返回仍有剩余份额的单元持仓批次；已清仓批次不返回。
@@ -337,7 +589,9 @@ class PortfolioStore:
                 fill,
             )
             for lid, uid, market, code, day, qty, amount, fee, fill in _read_conn(tx).execute(
-                "SELECT id,unit_id,market,code,bought,shares,amount,fee,fill_id FROM wb_lot WHERE shares>0 ORDER BY bought,rowid"
+                "SELECT l.id,l.unit_id,l.market,l.code,l.bought,l.shares,l.amount,l.fee,l.fill_id FROM wb_lot l "
+                "LEFT JOIN wb_posting p ON p.fill_id=l.fill_id LEFT JOIN wb_reservation r ON r.order_id=p.order_id "
+                "LEFT JOIN wb_cycle c ON c.id=r.cycle_id WHERE l.shares>0 AND c.ended IS NULL ORDER BY l.bought,l.rowid"
             )
             if not unit_ids or uid in unit_ids
         )
@@ -370,7 +624,7 @@ class PortfolioStore:
             Reservation(rid, order, PositionKey(uid, Security(market, code)), Decimal(cash), shares, status)
             for rid, order, uid, market, code, cash, shares, status in _read_conn(tx).execute(
                 "SELECT id,order_id,unit_id,market,code,cash,shares,status FROM wb_reservation "
-                "WHERE status='active' ORDER BY rowid"
+                "WHERE status='active' AND cycle_id IS NULL ORDER BY rowid"
             )
             if exclude_order_id is None or order != exclude_order_id
         )
@@ -404,7 +658,7 @@ class PortfolioStore:
         """
         pos = reservation.position
         _write_conn(tx).execute(
-            "INSERT INTO wb_reservation VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO wb_reservation VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (
                 reservation.reservation_id,
                 reservation.order_id,
@@ -416,6 +670,7 @@ class PortfolioStore:
                 str(reservation.cash),
                 reservation.shares,
                 reservation.status,
+                plan.cycle_id,
             ),
         )
 
@@ -858,17 +1113,12 @@ class PortfolioStore:
         :return: (账本总现金元, 证券到 AccountHolding 的映射)。
         """
         conn = _read_conn(tx)
-        cash = sum(
-            (
-                Decimal(row[0])
-                for row in conn.execute("SELECT cash FROM wb_unit UNION ALL SELECT cash FROM wb_external_cash")
-            ),
-            _ZERO,
-        )
+        cash = self.total_unit_cash(tx) + (self.get_external_cash(tx) or _ZERO)
         shares: Counter[Security] = Counter()
         sellable: Counter[Security] = Counter()
         for market, code, bought, quantity in conn.execute(
-            "SELECT market,code,bought,shares FROM wb_lot WHERE shares>0 UNION ALL "
+            "SELECT market,code,bought,shares FROM wb_lot WHERE shares>0 "
+            "AND unit_id IN (SELECT id FROM wb_unit WHERE environment='live') UNION ALL "
             "SELECT market,code,bought,shares FROM wb_external_lot WHERE shares>0"
         ):
             security = Security(market, code)

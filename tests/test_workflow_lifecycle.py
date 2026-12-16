@@ -161,7 +161,7 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(disk_workflow_se
         (old,) = reopened.list_runs(wid).items
         assert old.status == "interrupted" and not reopened.get_workflow(wid).paused
         (entry,) = reopened.list_entries(wid).items
-        assert not entry.paused and not entry.authorized
+        assert not entry.paused and not entry.live_authorized and not entry.simulated_authorized
         clock.now.return_value = now + timedelta(seconds=50)
         reopened.tick(clock.now())
         assert reopened.list_runs(wid).total == 1
@@ -185,7 +185,7 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
 
     svc, _, sources, _, _, ledger, execution, clock = workflow_setup
     now = clock.now()
-    ledger.units.return_value = (SimpleNamespace(unit_id="u", archived=False),)
+    ledger.units.return_value = (SimpleNamespace(unit_id="u", archived=False, environment="live"),)
 
     def read(p, s, d, deadline):
         pending = s == "observer" or s == "slow" and clock.now() == now
@@ -202,7 +202,7 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
         )
 
     sources.candidates.side_effect = read
-    buy = BuyNode("buy", "u", TradeRule(0, Pricing("ask", rank=1)))
+    buy = BuyNode("buy", ("u",), TradeRule(0, Pricing("ask", rank=1)))
     nodes = (
         _node("a", "fast"),
         _node("b", "slow"),
@@ -218,10 +218,10 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
     _wait(lambda: any(n.node_id == "x" and n.status == "succeeded" for n in svc.results(r.run_id).items))
     assert not execution.plan_batch.called
     clock.now.return_value = now + timedelta(seconds=10)
-    _wait(lambda: {n.node_id for n in svc.results(r.run_id).items if n.submission_problem} == {"x", "y"})
+    _wait(lambda: execution.plan_batch.called)
     assert svc.get_run(r.run_id).status == "running"
     clock.now.return_value = r.deadline
-    assert _finished(svc, r.run_id).status == "timed_out" and not execution.plan_batch.called
+    assert _finished(svc, r.run_id).status == "timed_out" and execution.plan_batch.call_count == 1
 
 
 def _batched_source_service(clock, db, calls, members_per_call):
@@ -367,18 +367,18 @@ def test_rounds_reusing_persisted_source_snapshot_produce_independent_results_an
     svc, db, _, _, _, ledger, execution, clock = workflow_setup
     now = clock.now()
     clock.monotonic.side_effect = lambda: (clock.now() - now).total_seconds()
-    ledger.units.return_value = (SimpleNamespace(unit_id="u", archived=False),)
+    ledger.units.return_value = (SimpleNamespace(unit_id="u", archived=False, environment="live"),)
     calls = []
     source = _batched_source_service(clock, db, calls, lambda _n: ["000001", "000002"])
     # 推进至发布窗结束后，使单次观测直接产出并持久化完整快照。
     clock.now.return_value = now + timedelta(minutes=3)
     svc.sources = source
     try:
-        buy = Node("buy", 0, 0, True, BuyNode("buy", "u", TradeRule(0, Pricing("ask", rank=1))))
+        buy = Node("buy", 0, 0, True, BuyNode("buy", ("u",), TradeRule(0, Pricing("ask", rank=1))))
         wid, rev = _ready(
             svc, Graph((_node("src", "auction_long"), buy), (Edge("e1", "src", "out", "buy", "in", "data"),))
         )
-        svc.authorize_entry(wid, "entry", True)
+        svc.authorize_entry(wid, "entry", "live", True)
 
         first = svc.trigger(wid, "entry", rev, "round-1")
         assert _finished(svc, first.run_id).status == "succeeded"

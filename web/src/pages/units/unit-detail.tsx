@@ -16,6 +16,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { api, type Unit, type UnitConfig } from "@/api/resources";
+import { EnvironmentPill } from "@/components/environment-pill";
 import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -54,6 +55,7 @@ import { CENT_DEC, compareDecimal, isPositiveDecimal, subtractDecimal, sumDecima
 import { decimal, shares, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+import { SimulationPanel } from "./simulation-panel";
 import {
   ACCOUNT_CHANGES,
   ALLOCATION_META,
@@ -73,6 +75,7 @@ const RESERVATION: Record<"active" | "released" | "consumed", [string, "live" | 
 };
 
 export function UnitConfigDialog({
+  copyFrom,
   open,
   onOpenChange,
   initial,
@@ -82,13 +85,14 @@ export function UnitConfigDialog({
   action,
   onDone,
 }: {
+  copyFrom?: Unit;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initial?: UnitConfig;
   title: string;
   description: string;
   submitLabel: string;
-  action: (config: UnitConfig) => Promise<Unit>;
+  action?: (config: UnitConfig) => Promise<Unit>;
   onDone: (unit: Unit) => void;
 }) {
   return (
@@ -100,6 +104,7 @@ export function UnitConfigDialog({
         </DialogHeader>
         {open && (
           <ConfigForm
+            copyFrom={copyFrom}
             initial={initial}
             submitLabel={submitLabel}
             action={action}
@@ -116,22 +121,34 @@ export function UnitConfigDialog({
 }
 
 function ConfigForm({
+  copyFrom,
   initial,
   submitLabel,
   action,
   onDone,
   onCancel,
 }: {
+  copyFrom?: Unit;
   initial?: UnitConfig;
   submitLabel: string;
-  action: (config: UnitConfig) => Promise<Unit>;
+  action?: (config: UnitConfig) => Promise<Unit>;
   onDone: (unit: Unit) => void;
   onCancel?: () => void;
 }) {
-  const [name, setName] = useState(initial?.name ?? "");
-  const [max, setMax] = useState(String(initial?.max_holdings ?? 5));
-  const [allocation, setAllocation] = useState<UnitConfig["allocation"]>(initial?.allocation ?? "equal_batch");
-  const save = useAction(action);
+  const base = initial ?? copyFrom?.config;
+  const [name, setName] = useState(copyFrom ? copyFrom.config.name + " 副本" : initial?.name ?? "");
+  const [max, setMax] = useState(String(base?.max_holdings ?? 5));
+  const [allocation, setAllocation] = useState<UnitConfig["allocation"]>(base?.allocation ?? "equal_batch");
+  const [environment, setEnvironment] = useState<Unit["environment"] | "">("");
+  const [cash, setCash] = useState("1000000");
+  const save = useAction(async (config: UnitConfig) => {
+    if (action) return action(config);
+    if (!environment) return;
+    const target = { name: config.name, environment, ...(environment === "simulated" && { initial_cash: cash }) };
+    if (copyFrom) return api.copyUnit(copyFrom.unit_id, target);
+    return api.createUnit({ ...config, ...target });
+  });
+  const ready = !!initial || environment === "live" || (environment === "simulated" && CENT_DEC.test(cash));
   const maxN = Number(max);
   const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1;
   const dirty =
@@ -146,6 +163,21 @@ function ConfigForm({
         if (unit) onDone(unit);
       }}
     >
+      {!initial && (
+        <RadioGroup aria-label="交易类型" value={environment} onValueChange={setEnvironment} className="grid grid-cols-2 gap-3">
+          {(["live", "simulated"] as const).map((kind) => (
+            <RadioGroupItem key={kind} value={kind} className="flex items-center justify-between rounded-lg border p-3 text-xs data-checked:border-info data-checked:bg-info/10">
+              {kind === "live" ? "实盘" : "虚拟（模拟交易）"}
+              <RadioGroupIndicator><Check className="size-4" /></RadioGroupIndicator>
+            </RadioGroupItem>
+          ))}
+        </RadioGroup>
+      )}
+      {environment === "simulated" && (
+        <Field label="初始资金（元）">
+          <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
+        </Field>
+      )}
       <div className="grid grid-cols-[1fr_112px] gap-3">
         <Field label="单元名称">
           <Input
@@ -158,6 +190,7 @@ function ConfigForm({
         <Field label="持股名额上限">
           <Input
             inputMode="numeric"
+            disabled={!!copyFrom}
             value={max}
             onChange={(e) => setMax(e.target.value)}
             className="font-mono"
@@ -170,6 +203,7 @@ function ConfigForm({
         <span className="text-2xs font-medium text-muted-foreground">资金分配方式</span>
         <RadioGroup
           aria-label="资金分配方式"
+          disabled={!!copyFrom}
           value={allocation}
           onValueChange={setAllocation}
           className="grid grid-cols-2 gap-2.5"
@@ -209,7 +243,7 @@ function ConfigForm({
             取消
           </Button>
         )}
-        <Button type="submit" variant="primary" disabled={!valid || !dirty} pending={save.pending} pendingText="保存中…">
+        <Button type="submit" variant="primary" disabled={!ready || !valid || !dirty} pending={save.pending} pendingText="保存中…">
           {submitLabel}
         </Button>
       </DialogFooter>
@@ -218,11 +252,13 @@ function ConfigForm({
 }
 
 export function UnitDetail({
+  onCopy,
   unit,
   unassigned,
   onChanged,
   onOpenAllocate,
 }: {
+  onCopy?: () => void;
   unit: Unit;
   unassigned: BasicPoll<Unassigned>;
   onChanged: () => void;
@@ -291,6 +327,7 @@ export function UnitDetail({
           <div className="min-w-[180px] flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold">{unit.config.name}</h2>
+              <EnvironmentPill environment={unit.environment} full />
               <CopyableId value={id} prefix="U-" label="单元编号" />
               {unit.archived && <Badge>已归档</Badge>}
               {!!unit.blockers.length && <Badge tone="warn">受阻</Badge>}
@@ -306,17 +343,22 @@ export function UnitDetail({
             </p>
           </div>
 
+          {onCopy && <Button size="sm" variant="secondary" onClick={onCopy}>复制单元</Button>}
           {!unit.archived && (
             <div className="flex flex-none flex-wrap items-center gap-2">
-              <Button size="sm" variant="primary" onClick={onOpenAllocate}>
-                <ArrowDownToLine />
-                归属未分配资产
-                {hasUnassigned && <span aria-hidden className="ml-0.5 size-1.5 rounded-full bg-primary-foreground/90" />}
-              </Button>
-              <Button size="sm" variant="secondary" disabled={!hasUnreservedCash} onClick={() => setReturnOpen(true)}>
-                <ArrowUpFromLine />
-                转回未分配
-              </Button>
+              {unit.environment === "live" && (
+                <>
+                  <Button size="sm" variant="primary" onClick={onOpenAllocate}>
+                    <ArrowDownToLine />
+                    归属未分配资产
+                    {hasUnassigned && <span aria-hidden className="ml-0.5 size-1.5 rounded-full bg-primary-foreground/90" />}
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={!hasUnreservedCash} onClick={() => setReturnOpen(true)}>
+                    <ArrowUpFromLine />
+                    转回未分配
+                  </Button>
+                </>
+              )}
               <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>
                 <Edit3 />
                 修改配置
@@ -395,6 +437,10 @@ export function UnitDetail({
         {archive.error && <ErrorBanner error={archive.error} className="mx-[18px] mb-3" />}
       </Card>
 
+      {unit.cycle_id && (
+        <SimulationPanel unit={unit} cycleId={unit.cycle_id} available={unreservedCash} onChanged={onChanged} />
+      )}
+
       <Card ref={positionsView.ref} className="overflow-hidden">
         <CardHeader
           title={
@@ -403,7 +449,12 @@ export function UnitDetail({
               {positions.data && <CountBadge value={posItems.length} />}
             </>
           }
-          hint="当前单元持仓数量、T+1 可卖股数、在途预占与含费单位成本"
+          hint={
+            <span className="inline-flex items-center gap-1.5">
+              <EnvironmentPill environment={unit.environment} />
+              <span>{unit.config.name} · 持仓数量、T+1 可卖股数、在途预占与含费单位成本</span>
+            </span>
+          }
           aside={
             <RefreshButton
               tip="刷新持仓、批次与预占"
@@ -514,10 +565,10 @@ export function UnitDetail({
             description={
               unit.archived
                 ? "该单元已归档，当前无剩余证券持仓"
-                : "可通过工作流自动买入，或从账户未分配资产中归属已有持仓"
+                : "可通过工作流买入"
             }
             action={
-              !unit.archived ? (
+              !unit.archived && unit.environment === "live" ? (
                 <Button size="sm" variant="secondary" onClick={onOpenAllocate}>
                   <ArrowDownToLine />
                   归属未分配资产

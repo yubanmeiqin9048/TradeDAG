@@ -517,7 +517,7 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
     app.include_router(account_router)
     with TestClient(app) as client:
         prefix = "/api/workbench"
-        config = {"name": "甲", "max_holdings": 1, "allocation": "remaining_holding_quota"}
+        config = {"environment": "live", "name": "甲", "max_holdings": 1, "allocation": "remaining_holding_quota"}
         created = client.post(prefix + "/units", json=config).json()
         uid = created["unit_id"]
         assert client.get(prefix + "/units/" + uid).json() == created

@@ -13,6 +13,7 @@ from contracts.common import Page
 from contracts.execution import (
     Batch,
     BookedFill,
+    FillRecord,
     Order,
     OrderEvidence,
     OrderSummary,
@@ -20,8 +21,11 @@ from contracts.execution import (
     PlanCancellationConflict,
     PlanningSkip,
     PlanResources,
+    SimulatedMatch,
 )
+from contracts.ledger import TradingEnvironment
 from execution_rules.service import WorkbenchExecution
+from portfolio.ledger import WorkbenchLedger
 
 type Offset = Annotated[int, Query(ge=0)]
 type Limit = Annotated[int, Query(ge=1)]
@@ -50,9 +54,14 @@ async def _account(request: Request) -> AccountService:
     return request.app.state.account
 
 
+async def _ledger(request: Request) -> WorkbenchLedger:
+    return request.app.state.ledger
+
+
 type ExecutionDep = Annotated[WorkbenchExecution, Depends(_execution)]
 type ExecutionCommandsDep = Annotated[ExecutionCommands, Depends(_commands)]
 type AccountDep = Annotated[AccountService, Depends(_account)]
+type LedgerDep = Annotated[WorkbenchLedger, Depends(_ledger)]
 
 router = APIRouter(prefix="/api/workbench", tags=["P06"])
 
@@ -91,17 +100,27 @@ def list_plans(
     limit: Limit = 50,
     batch_id: str | None = None,
     unit_id: str | None = None,
+    cycle_id: str | None = None,
     status: str | None = None,
     expired: bool = False,
+    environment: TradingEnvironment | None = None,
 ) -> Page[Plan]:
     execution.expire_due_plans(execution.clock.now())
-    plan_status: Literal["pending", "authorized", "invalid", "submitted"] | None = None
+    plan_status: Literal["preview", "pending", "authorized", "invalid", "submitted"] | None = None
     if not expired and status is not None:
-        if status not in ("pending", "authorized", "invalid", "submitted"):
+        if status not in ("preview", "pending", "authorized", "invalid", "submitted"):
             return _page(execution, (), offset, limit)
         plan_status = status
     with execution.uow.read() as tx:
-        plans = execution.plans_in_tx(tx, batch_id=batch_id, unit_id=unit_id, status=plan_status, expired=expired)
+        plans = execution.plans_in_tx(
+            tx,
+            batch_id=batch_id,
+            unit_id=unit_id,
+            cycle_id=cycle_id,
+            status=plan_status,
+            expired=expired,
+            environment=environment,
+        )
         return _page(execution, plans, offset, limit)
 
 
@@ -138,22 +157,38 @@ def list_orders(
     limit: Limit = 50,
     plan_id: str | None = None,
     unit_id: str | None = None,
+    cycle_id: str | None = None,
     reconciliation: str | None = None,
+    environment: TradingEnvironment | None = None,
+    open_only: bool = False,
 ) -> Page[Order]:
     if reconciliation is not None and reconciliation not in ("tracking", "needs_evidence", "reconciled"):
         return _page(execution, (), offset, limit)
     with execution.uow.read() as tx:
-        orders = execution.orders_in_tx(tx, plan_id=plan_id, unit_id=unit_id, reconciliation=reconciliation)
+        orders = execution.orders_in_tx(
+            tx,
+            plan_id=plan_id,
+            unit_id=unit_id,
+            cycle_id=cycle_id,
+            reconciliation=reconciliation,
+            environment=environment,
+            open_only=open_only,
+        )
         return _page(execution, orders, offset, limit)
 
 
 @router.get("/orders/summary", operation_id="order_summary")
-def order_summary(execution: ExecutionDep) -> OrderSummary:
+def order_summary(
+    execution: ExecutionDep,
+    environment: TradingEnvironment | None = None,
+    unit_id: str | None = None,
+    cycle_id: str | None = None,
+) -> OrderSummary:
     """
-    统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。
+    统计各核对状态及发送结果未知的原单计数，支持按交易环境、交易单元与模拟周期过滤，供执行与核对页单次读取筛选标签角标。
     """
     with execution.uow.read() as tx:
-        return execution.order_summary_in_tx(tx)
+        return execution.order_summary_in_tx(tx, environment=environment, unit_id=unit_id, cycle_id=cycle_id)
 
 
 @router.get("/orders/{order_id}", operation_id="get_order")
@@ -171,10 +206,48 @@ def cancel_order(commands: ExecutionCommandsDep, order_id: str, key: Key) -> Ord
     return commands.cancel_order(order_id, key)
 
 
+@router.get("/fills", operation_id="list_fills")
+def list_fills(
+    execution: ExecutionDep,
+    ledger: LedgerDep,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    environment: TradingEnvironment | None = None,
+    unit_id: str | None = None,
+    order_id: str | None = None,
+    cycle_id: str | None = None,
+) -> Page[FillRecord]:
+    """
+    按入账倒序分页查询工作台已入账成交记录，支持按交易环境、交易单元、原单与模拟周期筛选，返回完整筛选范围计数与上游溯源身份。
+    """
+    with execution.uow.read() as tx:
+        fee_by_fill = ledger.fill_fees_in_tx(tx)
+        records = execution.list_fill_records_in_tx(
+            tx,
+            fee_by_fill=fee_by_fill,
+            environment=environment,
+            unit_id=unit_id,
+            order_id=order_id,
+            cycle_id=cycle_id,
+        )
+        return _page(execution, records, offset, limit)
+
+
 @router.get("/orders/{order_id}/fills", operation_id="order_fills")
 def order_fills(execution: ExecutionDep, order_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[BookedFill]:
     with execution.uow.read() as tx:
         return _page(execution, execution.list_order_fills_in_tx(tx, order_id), offset, limit)
+
+
+@router.get("/orders/{order_id}/matches", operation_id="order_matches")
+def order_matches(
+    execution: ExecutionDep, order_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[SimulatedMatch]:
+    """
+    查询模拟委托的逐次撮合依据、各档成交价量、费用差额、剩余数量与等待原因。
+    """
+    with execution.uow.read() as tx:
+        return _page(execution, execution.list_order_matches_in_tx(tx, order_id), offset, limit)
 
 
 @router.get("/orders/{order_id}/evidence", operation_id="order_evidence")

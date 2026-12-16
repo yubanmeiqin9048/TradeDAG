@@ -111,7 +111,9 @@ def _setup_multi_port_round(workflow_setup, *, members: tuple[Security, ...], ro
     wf_id = identity()
     rev_id = identity()
     run_id = identity()
-    wf = Workflow(wf_id, "多出口替身测试", rev_id, paused=False, authorized=False, archived=False)
+    wf = Workflow(
+        wf_id, "多出口替身测试", rev_id, paused=False, live_authorized=False, simulated_authorized=False, archived=False
+    )
     # 持久化最小合法修订壳；真实多出口拓扑由 Step 显式注入给 Round 驱动。
     entry_node = Node("entry", 0, 0, True, TriggerNode("trigger", "入口", ManualSchedule("manual")))
     src_node = Node("src", 10, 0, True, SourceNode("source", "niulai", "s"))
@@ -207,7 +209,7 @@ def _setup_multi_port_round(workflow_setup, *, members: tuple[Security, ...], ro
                 Graph((entry_node, src_node), (Edge("e-start", "entry", "start", "src", "start", "start"),)),
             ),
         )
-        svc.store.insert_run(tx, run, permitted=False)
+        svc.store.insert_run(tx, run, live_permitted=False, simulated_permitted=False)
         for step in steps:
             res_id = identity()
             ports = tuple(

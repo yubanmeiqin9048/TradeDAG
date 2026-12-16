@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+from decimal import Decimal
 
 from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Plan, PlanResources
@@ -20,7 +21,7 @@ from contracts.ledger import (
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workbench import Allocation, AllocationView, Unassigned
-from storage.account import AccountStore
+from storage.account import AccountBaselineRecord, AccountStore
 from storage.account_state import resource_revision
 
 from .resources import BEIJING, ZERO, AccountLedger, project_resources
@@ -85,6 +86,32 @@ class AccountService:
         :return: 最近的 AccountReconciliation 或 None。
         """
         return self.store.latest_reconciliation(tx)
+
+    def baseline_record_in_tx(self, tx: ReadTx) -> AccountBaselineRecord | None:
+        """
+        在调用方事务内读取当前滚动资源推算基准及其关联的实测快照与基准账本余额。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 当前 AccountBaselineRecord，未建立基准时返回 None。
+        """
+        return self.store.get_baseline(tx)
+
+    def projected_total_cash_in_tx(self, tx: ReadTx) -> Decimal | None:
+        """
+        在调用方事务内基于当前滚动核对基准与真实账户账本变动推算账户总现金（可用加冻结，单位元）；
+        受全局或现金阻断、缺少当日核对基准或快照缺少现金证据时返回 None。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 推算账户总现金（元），未知时返回 None。
+        """
+        resources = self.account_resources(tx)
+        if resources.baseline is None or resources.available_cash is None:
+            return None
+        record = self.store.get_baseline(tx)
+        if record is None or record.snapshot.available_cash is None or record.snapshot.frozen_cash is None:
+            return None
+        account_book_cash, _ = self.ledger.account_book(tx, resources.baseline.covered_through)
+        return record.snapshot.available_cash + record.snapshot.frozen_cash + (account_book_cash - record.cash_at_read)
 
     def account_resources(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> AccountResources:
         """
@@ -162,6 +189,18 @@ class AccountService:
         pos = plan.position
         unit = self.ledger.get_unit(tx, pos.unit_id)
         holding = next((p for p in self.ledger.positions(tx, (pos.unit_id,)) if p.position == pos), None)
+        if unit.environment == "simulated":
+            return PlanResources(
+                plan.limit_price * plan.shares,
+                max(ZERO, unit.cash - unit.reserved_cash),
+                holding.sellable_shares if holding else 0,
+                max(0, unit.config.max_holdings - unit.occupied_holding_quota),
+                None,
+                (),
+                None,
+                None,
+                environment="simulated",
+            )
         account = self.account_resources(tx)
         account_holding = next((h for h in account.holdings if h.security == pos.security), None)
         holdings_unknown = account.baseline is None or any(
@@ -184,6 +223,7 @@ class AccountService:
             relevant,
             account.available_cash,
             None if holdings_unknown else account_holding.sellable_shares if account_holding else 0,
+            environment="live",
         )
 
     def latest_unassigned(self) -> Unassigned:
@@ -210,12 +250,14 @@ class AccountService:
             if snapshot is None:
                 raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
             return self.ledger.unassigned_from_snapshot(tx, snapshot)
-        units = self.ledger.units(tx, ())
-        unit_cash = sum((unit.cash - unit.reserved_cash for unit in units), ZERO)
+        units = {unit.unit_id: unit for unit in self.ledger.units(tx, ()) if unit.environment == "live"}
+        unit_cash = sum((unit.cash - unit.reserved_cash for unit in units.values()), ZERO)
         cash = None if account.available_cash is None else max(ZERO, account.available_cash - unit_cash)
         owned: Counter[Security] = Counter()
         sellable: Counter[Security] = Counter()
-        for position in self.ledger.positions(tx, (), as_of=account.baseline.covered_through):
+        for position in (
+            self.ledger.positions(tx, tuple(units), as_of=account.baseline.covered_through) if units else ()
+        ):
             owned[position.position.security] += position.shares
             sellable[position.position.security] += position.sellable_shares
         holdings = []
@@ -229,7 +271,7 @@ class AccountService:
                         security, remaining, min(remaining, max(0, holding.sellable_shares - sellable[security]))
                     )
                 )
-        differences = {blocker.message for unit in units for blocker in unit.blockers}
+        differences = {blocker.message for unit in units.values() for blocker in unit.blockers}
         differences.update(issue.reason for issue in account.issues)
         return Unassigned(
             account_snapshot_id=account.baseline.account_snapshot_id,

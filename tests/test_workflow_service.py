@@ -11,7 +11,7 @@ from scheduler.store import SubmissionGate
 def test_revision_conflict(workflow_setup):
     service, *_ = workflow_setup
     w = service.create("新流程")
-    assert w.paused and not w.authorized
+    assert w.paused and not w.live_authorized and not w.simulated_authorized
     graph = Graph((Node("a", 0, 0, True, SourceNode("source", "niulai", "first")),), ())
     r = service.save(w.workflow_id, w.revision_id, graph)
     with pytest.raises(Rejected) as conflict:
@@ -49,7 +49,8 @@ def _ready(service, graph, *, authorized: bool = False):
     service.control_entry(wid, "entry", "resume")
     service.control(wid, "resume")
     if authorized:
-        service.authorize(wid, True)
+        service.authorize(wid, "live", True)
+        service.authorize(wid, "simulated", True)
     return wid, r.revision_id
 
 
@@ -57,7 +58,7 @@ def test_graph_submission_actions_only_set_entry_permissions(workflow_setup):
     service, *_ = workflow_setup
     w = service.create("批量提交控制")
     wid = w.workflow_id
-    assert not service.authorize(wid, True).authorized
+    assert not service.authorize(wid, "live", True).live_authorized
     graph = _entry_graph(Graph((Node("source", 0, 0, True, SourceNode("source", "niulai", "a")),), ()))
     second = Node("second", 0, 0, True, TriggerNode("trigger", "第二入口", ManualSchedule("manual")))
     service.save(
@@ -67,26 +68,30 @@ def test_graph_submission_actions_only_set_entry_permissions(workflow_setup):
             (*graph.nodes, second), (*graph.edges, Edge("second-start", "second", "start", "source", "start", "start"))
         ),
     )
-    assert service.authorize(wid, True).authorized
-    assert all(entry.paused and entry.authorized for entry in service.list_entries(wid).items)
+    assert service.authorize(wid, "live", True).live_authorized
+    assert all(
+        entry.paused and entry.live_authorized and not entry.simulated_authorized
+        for entry in service.list_entries(wid).items
+    )
 
-    service.authorize_entry(wid, "entry", False)
-    assert not service.get_workflow(wid).authorized
-    assert not service.list_workflows().items[0].authorized
-    assert {entry.entry_id: entry.authorized for entry in service.list_entries(wid).items} == {
+    service.authorize_entry(wid, "entry", "live", False)
+    assert not service.get_workflow(wid).live_authorized
+    assert not service.list_workflows().items[0].live_authorized
+    assert {entry.entry_id: entry.live_authorized for entry in service.list_entries(wid).items} == {
         "entry": False,
         "second": True,
     }
 
-    assert not service.authorize(wid, False).authorized
-    assert not any(entry.authorized for entry in service.list_entries(wid).items)
-    assert service.authorize_entry(wid, "second", True).authorized
-    assert not service.get_workflow(wid).authorized
-    assert service.authorize(wid, True).authorized
-    assert service.rename(wid, "改名").authorized
-    assert service.control(wid, "resume").authorized
-    assert not service.control(wid, "archive").authorized
-    assert not any(entry.authorized for entry in service.list_entries(wid).items)
+    assert not service.authorize(wid, "live", False).live_authorized
+    assert not any(entry.live_authorized for entry in service.list_entries(wid).items)
+    assert service.authorize_entry(wid, "second", "live", True).live_authorized
+    assert not service.get_workflow(wid).live_authorized
+    assert service.authorize(wid, "live", True).live_authorized
+    assert service.rename(wid, "改名").live_authorized
+    assert service.control(wid, "resume").live_authorized
+    archived_wf = service.control(wid, "archive")
+    assert not archived_wf.live_authorized and not archived_wf.simulated_authorized
+    assert not any(entry.live_authorized or entry.simulated_authorized for entry in service.list_entries(wid).items)
 
 
 def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup, monkeypatch):
@@ -109,10 +114,10 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
     service.control(wid, "resume")
     for entry in entries:
         service.control_entry(wid, entry.node_id, "resume")
-    service.authorize(wid, False)
-    service.authorize_entry(wid, "manual", True)
-    service.authorize_entry(wid, "scheduled", True)
-    assert not service.get_workflow(wid).authorized
+    service.authorize(wid, "live", False)
+    service.authorize_entry(wid, "manual", "live", True)
+    service.authorize_entry(wid, "scheduled", "live", True)
+    assert not service.get_workflow(wid).live_authorized
 
     monkeypatch.setattr(service, "_start", Mock())
     service.trigger(wid, "manual", revision.revision_id, "manual-once")
@@ -123,20 +128,20 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
     assert runs.keys() == {"manual", "scheduled", "blocked"}
     gate = SubmissionGate()
     with db.read() as tx:
-        gate.require_submission(tx, wid, runs["manual"], due)
-        gate.require_submission(tx, wid, runs["scheduled"], due)
+        gate.require_submission(tx, wid, runs["manual"], due, environment="live")
+        gate.require_submission(tx, wid, runs["scheduled"], due, environment="live")
         with pytest.raises(Rejected) as denied:
-            gate.require_submission(tx, wid, runs["blocked"], due)
+            gate.require_submission(tx, wid, runs["blocked"], due, environment="live")
         assert denied.value.problem.code == "unauthorized"
 
-    service.authorize(wid, False)
-    execution.invalidate_unsent.assert_called_with(ANY, wid, "整图禁止提交")
+    service.authorize(wid, "live", False)
+    execution.invalidate_unsent.assert_called_with(ANY, wid, "整图禁止实盘提交", environment="live")
     assert all(run.status == "running" for run in service.list_runs(wid).items)
-    service.authorize(wid, True)
+    service.authorize(wid, "live", True)
     with db.read() as tx:
         for run_id in runs.values():
             with pytest.raises(Rejected) as old:
-                gate.require_submission(tx, wid, run_id, due)
+                gate.require_submission(tx, wid, run_id, due, environment="live")
             assert old.value.problem.code == "unauthorized"
 
 
@@ -207,7 +212,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     )
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.side_effect = lambda snap, i: {"n": 2 if snap.use == const else int(i.subject.code)}
-    ledger.units.return_value = (SimpleNamespace(unit_id="unit", archived=False),)
+    ledger.units.return_value = (SimpleNamespace(unit_id="unit", archived=False, environment="live"),)
     cfg = [
         SourceNode("source", "niulai", "a"),
         SourceNode("source", "niulai", "b"),
@@ -228,7 +233,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
             ),
             match_mode="exclusive",
         ),
-        BuyNode("buy", "unit", TradeRule(0, Pricing("ask", rank=1))),
+        BuyNode("buy", ("unit",), TradeRule(0, Pricing("ask", rank=1))),
     ]
     graph = Graph(
         tuple(Node(str(i), 0, 0, True, c) for i, c in enumerate(cfg)),
@@ -271,9 +276,10 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     )
     assert other_members.items[0].outputs and service.members(routed.result_id, 1, 1, port_id="other").items == ()
     assert service.members(routed.result_id, port_id="rule-1").items == (member,)
-    assert result.submission_problem.code == "unauthorized"
+    assert result.submission_problem is None
+    assert execution.plan_batch.call_count == 1
     assert service.trigger(wid, "entry", rev, "t").run_id == run.run_id
-    execution.plan_batch.assert_not_called()
+    assert execution.plan_batch.call_count == 1
 
 
 def test_management_routes_use_contract(workflow_setup):
@@ -289,7 +295,7 @@ def test_management_routes_use_contract(workflow_setup):
     client = TestClient(app)
     url = "/api/workbench/workflows"
     data = client.post(url, json={"name": "测试图"}).json()
-    assert data["paused"] and not data["authorized"]
+    assert data["paused"] and not data["live_authorized"] and not data["simulated_authorized"]
     assert client.get(url).json()["items"] == [data]
     assert len(client.get("/api/workbench/node-types").json()) == 10
 

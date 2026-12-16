@@ -330,11 +330,14 @@ const FEE_FIELDS: [keyof FeeRule, string, string, string, boolean][] = [
 const EMPTY_FEE: FeeRule = { commission_rate: "", minimum_commission: "", transfer_fee_rate: "", stamp_tax_rate: "" };
 const SAMPLE_AMOUNTS = [10000, 50000, 100000] as const;
 
-export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => void }) {
+export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; onSaved: () => void; unitId?: string }) {
   const base = rule ?? EMPTY_FEE;
   const [draft, setDraft] = useState<FeeRule>(base);
   const [sampleYuan, setSampleYuan] = useState<number>(50000);
-  const save = useAction(api.saveFeeRule);
+  const save = useAction(async (body: FeeRule) => {
+    if (unitId) return api.saveUnitFee(unitId, body);
+    return api.saveFeeRule(body);
+  });
 
   const dirty = FEE_FIELDS.some(([k]) => draft[k].trim() !== base[k]);
   useUnsavedGuard(dirty, "A 股交易费用", () => setDraft(base));
@@ -346,7 +349,7 @@ export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved:
       <Card className="overflow-hidden">
         <CardHeader
           title="A 股交易费用"
-          hint="对本账户所有交易单元生效；用于预估与成交入账，按原单累计成交金额计算、各项分别四舍五入到分"
+          hint={unitId ? "仅用于本虚拟单元后续计划，按原单累计成交金额计费" : "对本账户所有实盘交易单元生效，也是新建虚拟单元的默认费用。各项按原单累计成交金额分别四舍五入到分。"}
           aside={
             <div className="flex items-center gap-1.5">
               {!rule && <Badge tone="warn">未配置</Badge>}

@@ -193,6 +193,13 @@ class WorkbenchOrchestrator:
         """
         return self.execution.execute_cancel_order(order_id, key, reconcile=self.reconcile_order)
 
+    def retry_simulated_plans(self) -> None:
+        """
+        在宿主本地提交已授权的模拟固定计划，独立于实盘终端连接与账户核对状态。
+        """
+        waiting = self.execution.prepare_simulated_retries()
+        self.execution.retry_waiting_plans(waiting, confirm=self.confirm_plan)
+
     def retry_authorized_plans(self) -> None:
         """
         先在锁外逐笔处理待补查的终端资源拒单，再在原期限内重试尚未发送的已授权固定计划。

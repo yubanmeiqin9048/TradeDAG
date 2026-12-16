@@ -10,27 +10,41 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from sqlite3 import Connection, IntegrityError
 from typing import Literal
+from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import TypeAdapter
 
-from contracts.common import Problem, Rejected
-from contracts.execution import Batch, BookedFill, Order, OrderEvidence, OrderSummary, Plan, PlanningSkip
+from contracts.common import Problem, Rejected, Security
+from contracts.data import BookLevel
+from contracts.execution import (
+    Batch,
+    BookedFill,
+    Order,
+    OrderEvidence,
+    OrderSummary,
+    Plan,
+    PlanningSkip,
+    SimulatedMatch,
+)
+from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
 
 from .change_tracking import ChangeRule
 from .schema import ResourceTrigger, SchemaComponent
 from .tx import _read_conn, _write_conn
 
-type PlanStatus = Literal["pending", "authorized", "invalid", "submitted"]
+type PlanStatus = Literal["preview", "pending", "authorized", "invalid", "submitted"]
 type ReconciliationStatus = Literal["tracking", "needs_evidence", "reconciled"]
 type SendState = Literal["not_sent", "possibly_sent", "terminal_received"]
 type ResourceRejectionState = Literal["pending", "checking", "checked"]
+type SimBookSide = Literal["ask", "bid", "auction"]
 
 _BATCH = TypeAdapter(Batch)
 _PLAN = TypeAdapter(Plan)
 _ORDER = TypeAdapter(Order)
 _FILL = TypeAdapter(BookedFill)
 _EVIDENCE = TypeAdapter(OrderEvidence)
+_SIM_MATCH = TypeAdapter(SimulatedMatch)
 
 _NOT_FOUND_MESSAGE = "指定的交易记录不存在"
 
@@ -72,6 +86,19 @@ class OrderOrigin:
 
 
 @dataclass(frozen=True)
+class FillRecordRow:
+    """
+    执行域存储联查的成交及上游计划/批次/原单记录，供业务层结合账本费用组装全局成交视图。
+    """
+
+    fill: BookedFill
+    order: Order
+    plan: Plan
+    batch: Batch
+    filled_at: datetime | None
+
+
+@dataclass(frozen=True)
 class PendingResourceRejection:
     """
     等待外层执行资源核对的终端拒单记录，绑定原单与对应固定计划。
@@ -79,6 +106,21 @@ class PendingResourceRejection:
 
     order_id: str
     plan: Plan
+
+
+@dataclass(frozen=True)
+class SimulatedBaseline:
+    """
+    模拟委托提交生效时已见过的盘口基线，用于排除多笔委托并发时的提交前缓存复用。
+    """
+
+    bids: tuple[BookLevel, ...]
+    asks: tuple[BookLevel, ...]
+    sequence: int | None
+    source_time: datetime | None
+
+
+_SIM_BASELINE = TypeAdapter(SimulatedBaseline)
 
 
 def install_execution_tables(conn: Connection) -> None:
@@ -102,6 +144,10 @@ def install_execution_tables(conn: Connection) -> None:
         "CREATE TABLE ex_manual_evidence(evidence_id TEXT PRIMARY KEY REFERENCES ex_evidence(id))",
         "CREATE TABLE ex_resource_rejection(order_id TEXT PRIMARY KEY REFERENCES ex_order(id), state TEXT NOT NULL)",
         "CREATE TABLE ex_decision(batch_id TEXT REFERENCES ex_batch(id), intent_id TEXT, reason TEXT NOT NULL, basis TEXT NOT NULL, PRIMARY KEY(batch_id,intent_id))",
+        "CREATE TABLE ex_sim_consumption(unit_id TEXT NOT NULL, cycle_id TEXT NOT NULL, update_id TEXT NOT NULL, side TEXT NOT NULL, rank INTEGER NOT NULL, consumed_shares INTEGER NOT NULL, PRIMARY KEY(unit_id,cycle_id,update_id,side,rank))",
+        "CREATE TABLE ex_sim_match(id TEXT PRIMARY KEY NOT NULL, order_id TEXT NOT NULL REFERENCES ex_order(id), body TEXT NOT NULL)",
+        "CREATE INDEX ex_sim_match_order ON ex_sim_match(order_id)",
+        "CREATE TABLE ex_sim_baseline(order_id TEXT PRIMARY KEY REFERENCES ex_order(id), body TEXT NOT NULL)",
     ):
         conn.execute(sql)
 
@@ -120,14 +166,19 @@ EXECUTION_SCHEMA = SchemaComponent(
         "ex_manual_evidence",
         "ex_resource_rejection",
         "ex_decision",
+        "ex_sim_consumption",
+        "ex_sim_match",
+        "ex_sim_baseline",
     ),
-    indexes=("ex_one_batch", "ex_one_order"),
+    indexes=("ex_one_batch", "ex_one_order", "ex_sim_match_order"),
     install=install_execution_tables,
     resource_triggers=(
         ResourceTrigger(
             "ex_order",
             "UPDATE",
-            "json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') AND NEW.body != OLD.body",
+            "COALESCE(json_extract(NEW.body,'$.environment'),'live')='live' "
+            "AND json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') "
+            "AND NEW.body != OLD.body",
         ),
     ),
     change_rules=(
@@ -136,6 +187,7 @@ EXECUTION_SCHEMA = SchemaComponent(
         ChangeRule("ex_order", ("body",), ("orders",)),
         ChangeRule("ex_fill", ("body",), ("orders",)),
         ChangeRule("ex_evidence", ("body",), ("orders",)),
+        ChangeRule("ex_sim_match", ("body",), ("orders",)),
         ChangeRule("ex_account", ("account_id",), ("account",)),
     ),
 )
@@ -286,17 +338,21 @@ class ExecutionStore:
         *,
         batch_id: str | None = None,
         unit_id: str | None = None,
+        cycle_id: str | None = None,
         status: PlanStatus | None = None,
         reason: str | None = None,
+        environment: TradingEnvironment | None = None,
     ) -> tuple[Plan, ...]:
         """
-        按插入顺序查询固定计划，支持按批次、交易单元、状态与失效原因组合过滤。
+        按插入顺序查询固定计划，支持按批次、交易单元、模拟周期、状态、失效原因与交易环境组合过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param batch_id: 可选交易批次身份筛选。
         :param unit_id: 可选交易单元身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
         :param status: 可选计划状态筛选。
         :param reason: 可选计划原因文案筛选。
+        :param environment: 可选交易环境筛选（live 或 simulated）。
         :return: 符合条件的固定计划元组。
         """
         clauses: list[str] = []
@@ -307,12 +363,18 @@ class ExecutionStore:
         if unit_id is not None:
             clauses.append("json_extract(body,'$.position.unit_id')=?")
             args.append(unit_id)
+        if cycle_id is not None:
+            clauses.append("json_extract(body,'$.cycle_id')=?")
+            args.append(cycle_id)
         if status is not None:
             clauses.append("json_extract(body,'$.status')=?")
             args.append(status)
         if reason is not None:
             clauses.append("json_extract(body,'$.reason')=?")
             args.append(reason)
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(body,'$.environment'),'live')=?")
+            args.append(environment)
         where = " AND ".join(clauses) if clauses else "1"
         rows = _read_conn(tx).execute(f"SELECT body FROM ex_plan WHERE {where} ORDER BY rowid", args)
         return tuple(_PLAN.validate_json(row[0]) for row in rows)
@@ -389,18 +451,24 @@ class ExecutionStore:
         *,
         plan_id: str | None = None,
         unit_id: str | None = None,
+        cycle_id: str | None = None,
         reconciliation: ReconciliationStatus | None = None,
         send_state: SendState | None = None,
+        environment: TradingEnvironment | None = None,
+        open_only: bool = False,
         limit: int | None = None,
     ) -> tuple[Order, ...]:
         """
-        按插入顺序查询原单，支持按计划、交易单元、核对状态、发送认知状态及条数上限过滤。
+        按插入顺序查询原单，支持按计划、交易单元、模拟周期、核对状态、发送认知、交易环境、未完成筛选及条数上限过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param plan_id: 可选固定计划身份筛选。
         :param unit_id: 可选交易单元身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
         :param reconciliation: 可选核对状态筛选。
         :param send_state: 可选发送认知状态筛选。
+        :param environment: 可选交易环境筛选。
+        :param open_only: 为 True 时仅返回尚未核清终结（reconciliation <> 'reconciled'）的原单。
         :param limit: 可选最大返回条数；为空时不限制。
         :return: 符合条件的原单元组。
         """
@@ -412,14 +480,23 @@ class ExecutionStore:
         if reconciliation is not None:
             clauses.append("json_extract(o.body,'$.reconciliation')=?")
             args.append(reconciliation)
+        if open_only:
+            clauses.append("json_extract(o.body,'$.reconciliation')<>'reconciled'")
         if send_state is not None:
             clauses.append("json_extract(o.body,'$.send_state')=?")
             args.append(send_state)
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(o.body,'$.environment'),'live')=?")
+            args.append(environment)
         join = ""
-        if unit_id is not None:
+        if unit_id is not None or cycle_id is not None:
             join = " JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id')"
-            clauses.append("json_extract(p.body,'$.position.unit_id')=?")
-            args.append(unit_id)
+            if unit_id is not None:
+                clauses.append("json_extract(p.body,'$.position.unit_id')=?")
+                args.append(unit_id)
+            if cycle_id is not None:
+                clauses.append("json_extract(p.body,'$.cycle_id')=?")
+                args.append(cycle_id)
         where = " AND ".join(clauses) if clauses else "1"
         limit_sql = ""
         if limit is not None:
@@ -430,37 +507,74 @@ class ExecutionStore:
         )
         return tuple(_ORDER.validate_json(row[0]) for row in rows)
 
-    def list_unreconciled_orders(self, tx: ReadTx) -> tuple[Order, ...]:
+    def list_unreconciled_orders(
+        self, tx: ReadTx, *, environment: TradingEnvironment | None = None
+    ) -> tuple[Order, ...]:
         """
-        按插入顺序查询全部尚未核清的原单（tracking 或 needs_evidence）。
+        按插入顺序查询全部尚未核清的原单（tracking 或 needs_evidence），可按交易环境筛选。
 
         :param tx: 调用方活动只读或写事务句柄。
+        :param environment: 可选交易环境筛选；为空时返回全部环境。
         :return: 未核清原单元组。
         """
-        rows = _read_conn(tx).execute(
-            "SELECT body FROM ex_order WHERE json_extract(body,'$.reconciliation')<>'reconciled' ORDER BY rowid"
-        )
+        if environment is None:
+            rows = _read_conn(tx).execute(
+                "SELECT body FROM ex_order WHERE json_extract(body,'$.reconciliation')<>'reconciled' ORDER BY rowid"
+            )
+        else:
+            rows = _read_conn(tx).execute(
+                "SELECT body FROM ex_order WHERE json_extract(body,'$.reconciliation')<>'reconciled' "
+                "AND COALESCE(json_extract(body,'$.environment'),'live')=? ORDER BY rowid",
+                (environment,),
+            )
         return tuple(_ORDER.validate_json(row[0]) for row in rows)
 
-    def order_summary(self, tx: ReadTx, *, refreshed_at: datetime) -> OrderSummary:
+    def order_summary(
+        self,
+        tx: ReadTx,
+        *,
+        refreshed_at: datetime,
+        environment: TradingEnvironment | None = None,
+        unit_id: str | None = None,
+        cycle_id: str | None = None,
+    ) -> OrderSummary:
         """
-        统计当前事务快照内各核对状态与发送结果未知的原单数量摘要。
+        统计当前事务快照内各核对状态与发送结果未知的原单数量摘要，支持按交易环境、交易单元与模拟周期过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param refreshed_at: 统计时间戳。
+        :param environment: 可选交易环境筛选。
+        :param unit_id: 可选交易单元筛选。
+        :param cycle_id: 可选模拟周期筛选。
         :return: 原单汇总计数。
         """
+        clauses: list[str] = []
+        args: list[str] = []
+        join = ""
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(o.body,'$.environment'),'live')=?")
+            args.append(environment)
+        if unit_id is not None or cycle_id is not None:
+            join = " JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id')"
+            if unit_id is not None:
+                clauses.append("json_extract(p.body,'$.position.unit_id')=?")
+                args.append(unit_id)
+            if cycle_id is not None:
+                clauses.append("json_extract(p.body,'$.cycle_id')=?")
+                args.append(cycle_id)
+        where = " AND ".join(clauses) if clauses else "1"
         row = (
             _read_conn(tx)
             .execute(
                 "SELECT "
                 "COUNT(*), "
-                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' THEN 1 ELSE 0 END), 0), "
-                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='needs_evidence' THEN 1 ELSE 0 END), 0), "
-                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='reconciled' THEN 1 ELSE 0 END), 0), "
-                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' "
-                "AND json_extract(body,'$.send_state')='possibly_sent' THEN 1 ELSE 0 END), 0) "
-                "FROM ex_order"
+                "COALESCE(SUM(CASE WHEN json_extract(o.body,'$.reconciliation')='tracking' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN json_extract(o.body,'$.reconciliation')='needs_evidence' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN json_extract(o.body,'$.reconciliation')='reconciled' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN json_extract(o.body,'$.reconciliation')='tracking' "
+                "AND json_extract(o.body,'$.send_state')='possibly_sent' THEN 1 ELSE 0 END), 0) "
+                f"FROM ex_order o{join} WHERE {where}",
+                args,
             )
             .fetchone()
         )
@@ -536,7 +650,7 @@ class ExecutionStore:
 
     def list_bound_origins(self, tx: ReadTx) -> tuple[BoundOrigin, ...]:
         """
-        列出全部已绑定外部合同编号的原单来源及对应固定计划，供终端证据关联。
+        列出全部已绑定外部合同编号的实盘原单来源及对应固定计划，供终端证据关联。
 
         :param tx: 调用方活动只读或写事务句柄。
         :return: 已绑定原单来源元组。
@@ -547,6 +661,7 @@ class ExecutionStore:
             "JOIN ex_order o ON o.id=g.id "
             "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
             "WHERE g.external_id IS NOT NULL "
+            "AND COALESCE(json_extract(o.body,'$.environment'),'live')='live' "
             "ORDER BY g.rowid"
         )
         return tuple(
@@ -559,20 +674,34 @@ class ExecutionStore:
             for day, external_id, order_id, plan_body in rows
         )
 
-    def list_order_origins(self, tx: ReadTx) -> tuple[OrderOrigin, ...]:
+    def list_order_origins(
+        self, tx: ReadTx, *, environment: TradingEnvironment | None = None
+    ) -> tuple[OrderOrigin, ...]:
         """
-        按插入顺序列出全部原单及其对应固定计划与原委托交易日。
+        按插入顺序列出原单及其对应固定计划与原委托交易日，可按交易环境筛选。
 
         :param tx: 调用方活动只读或写事务句柄。
+        :param environment: 可选交易环境筛选；为空时返回全部环境。
         :return: 原单来源组合记录元组。
         """
-        rows = _read_conn(tx).execute(
-            "SELECT o.body, p.body, g.day, g.external_id "
-            "FROM ex_order o "
-            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
-            "JOIN ex_origin g ON g.id=o.id "
-            "ORDER BY o.rowid"
-        )
+        if environment is None:
+            rows = _read_conn(tx).execute(
+                "SELECT o.body, p.body, g.day, g.external_id "
+                "FROM ex_order o "
+                "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+                "JOIN ex_origin g ON g.id=o.id "
+                "ORDER BY o.rowid"
+            )
+        else:
+            rows = _read_conn(tx).execute(
+                "SELECT o.body, p.body, g.day, g.external_id "
+                "FROM ex_order o "
+                "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+                "JOIN ex_origin g ON g.id=o.id "
+                "WHERE COALESCE(json_extract(o.body,'$.environment'),'live')=? "
+                "ORDER BY o.rowid",
+                (environment,),
+            )
         return tuple(
             OrderOrigin(
                 order=_ORDER.validate_json(order_body),
@@ -645,6 +774,97 @@ class ExecutionStore:
                 (order_id,),
             )
         return tuple(_FILL.validate_json(row[0]) for row in rows)
+
+    def list_fill_records(
+        self,
+        tx: ReadTx,
+        *,
+        environment: TradingEnvironment | None = None,
+        unit_id: str | None = None,
+        order_id: str | None = None,
+        cycle_id: str | None = None,
+    ) -> tuple[FillRecordRow, ...]:
+        """
+        按成交入账倒序联查已入账成交及其原单、计划、批次与成交时刻，支持按环境、单元、原单与模拟周期过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param environment: 可选交易环境筛选。
+        :param unit_id: 可选交易单元筛选。
+        :param order_id: 可选原单身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
+        :return: 符合条件的成交联查记录元组（最新入账在前）。
+        """
+        clauses: list[str] = []
+        args: list[str] = []
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(o.body,'$.environment'),'live')=?")
+            args.append(environment)
+        if unit_id is not None:
+            clauses.append("json_extract(p.body,'$.position.unit_id')=?")
+            args.append(unit_id)
+        if order_id is not None:
+            clauses.append("o.id=?")
+            args.append(order_id)
+        if cycle_id is not None:
+            clauses.append("json_extract(p.body,'$.cycle_id')=?")
+            args.append(cycle_id)
+        where = " AND ".join(clauses) if clauses else "1"
+        conn = _read_conn(tx)
+        raw_rows = conn.execute(
+            "SELECT f.body, o.body, p.body, b.body "
+            "FROM ex_fill f "
+            "JOIN ex_order o ON o.id=json_extract(f.body,'$.order_id') "
+            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+            "JOIN ex_batch b ON b.id=json_extract(p.body,'$.batch_id') "
+            f"WHERE {where} "
+            "ORDER BY f.rowid DESC",
+            args,
+        ).fetchall()
+        if not raw_rows:
+            return ()
+        decoded = [
+            (_FILL.validate_json(fb), _ORDER.validate_json(ob), _PLAN.validate_json(pb), _BATCH.validate_json(bb))
+            for fb, ob, pb, bb in raw_rows
+        ]
+        sim_order_ids = tuple(dict.fromkeys(o.order_id for _, o, _, _ in decoded if o.environment == "simulated"))
+        live_order_ids = tuple(dict.fromkeys(o.order_id for _, o, _, _ in decoded if o.environment == "live"))
+
+        sim_times: dict[str, datetime] = {}
+        if sim_order_ids:
+            placeholders = ",".join("?" for _ in sim_order_ids)
+            for (raw_match,) in conn.execute(
+                f"SELECT body FROM ex_sim_match WHERE order_id IN ({placeholders}) ORDER BY rowid",
+                sim_order_ids,
+            ):
+                match = _SIM_MATCH.validate_json(raw_match)
+                for level in match.levels:
+                    sim_times.setdefault(level.fill_id, match.observed_at)
+                if match.mode in ("open_auction", "close_auction") and match.filled_shares > 0 and match.update_id:
+                    auction_fid = uuid5(
+                        NAMESPACE_URL, json.dumps(["sim_fill", match.order_id, match.update_id, "auction"])
+                    ).hex
+                    sim_times.setdefault(auction_fid, match.observed_at)
+
+        live_times: dict[tuple[str, str, str], datetime] = {}
+        if live_order_ids:
+            placeholders = ",".join("?" for _ in live_order_ids)
+            for (raw_ev,) in conn.execute(
+                f"SELECT body FROM ex_evidence WHERE json_extract(body,'$.order_id') IN ({placeholders}) "
+                "ORDER BY rowid",
+                live_order_ids,
+            ):
+                ev = _EVIDENCE.validate_json(raw_ev)
+                for item in ev.fills:
+                    live_times.setdefault((ev.order_id, item.trading_date.isoformat(), item.fill_id), ev.observed_at)
+
+        results: list[FillRecordRow] = []
+        for fill, order, plan, batch in decoded:
+            if order.environment == "simulated":
+                filled_at = sim_times.get(fill.fill_id)
+            else:
+                filled_at = live_times.get((order.order_id, fill.trading_date.isoformat(), fill.broker_fill_id))
+            results.append(FillRecordRow(fill=fill, order=order, plan=plan, batch=batch, filled_at=filled_at))
+        return tuple(results)
 
     def save_evidence(self, tx: WriteTx, evidence: OrderEvidence) -> None:
         """
@@ -918,3 +1138,187 @@ class ExecutionStore:
         """
         row = _read_conn(tx).execute("SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1").fetchone()
         return row is not None
+
+    def list_open_simulated_origins(
+        self,
+        tx: ReadTx,
+        *,
+        security: Security | None = None,
+        trading_date: date | None = None,
+    ) -> tuple[OrderOrigin, ...]:
+        """
+        按插入顺序列出当前仍处于开放跟踪状态的模拟原单及其计划与交易日，支持按证券与交易日过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param security: 可选证券身份筛选。
+        :param trading_date: 可选原委托北京交易日筛选。
+        :return: 符合条件的开放模拟原单来源记录元组。
+        """
+        clauses = [
+            "COALESCE(json_extract(o.body,'$.environment'),'live')='simulated'",
+            "json_extract(o.body,'$.reconciliation')<>'reconciled'",
+            "json_extract(o.body,'$.termination')='open'",
+        ]
+        args: list[str] = []
+        if security is not None:
+            clauses.append("json_extract(p.body,'$.position.security.market')=?")
+            clauses.append("json_extract(p.body,'$.position.security.code')=?")
+            args.extend((security.market, security.code))
+        if trading_date is not None:
+            clauses.append("g.day=?")
+            args.append(trading_date.isoformat())
+        rows = _read_conn(tx).execute(
+            "SELECT o.body, p.body, g.day, g.external_id "
+            "FROM ex_order o "
+            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+            "JOIN ex_origin g ON g.id=o.id "
+            f"WHERE {' AND '.join(clauses)} "
+            "ORDER BY o.rowid",
+            args,
+        )
+        return tuple(
+            OrderOrigin(
+                order=_ORDER.validate_json(order_body),
+                plan=_PLAN.validate_json(plan_body),
+                trading_date=date.fromisoformat(day),
+                external_order_id=external_id,
+            )
+            for order_body, plan_body, day, external_id in rows
+        )
+
+    def save_sim_baseline(self, tx: WriteTx, order_id: str, baseline: SimulatedBaseline) -> None:
+        """
+        保存模拟原单提交生效时的盘口基线，避免并发委托复用提交前缓存。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 模拟原单身份。
+        :param baseline: 提交时采集到的盘口基线。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_sim_baseline(order_id,body) VALUES (?,?) "
+            "ON CONFLICT(order_id) DO UPDATE SET body=excluded.body",
+            (order_id, _SIM_BASELINE.dump_json(baseline).decode()),
+        )
+
+    def clear_sim_baseline(self, tx: WriteTx, order_id: str) -> None:
+        """
+        首次确认新有效盘口后移除该单提交基线，此后由行情游标识别连续重复盘口。
+        """
+        _write_conn(tx).execute("DELETE FROM ex_sim_baseline WHERE order_id=?", (order_id,))
+
+    def find_sim_baseline(self, tx: ReadTx, order_id: str) -> SimulatedBaseline | None:
+        """
+        读取模拟原单提交生效时的盘口基线，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 模拟原单身份。
+        :return: 盘口基线，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_sim_baseline WHERE order_id=?", (order_id,)).fetchone()
+        return None if row is None else _SIM_BASELINE.validate_json(row[0])
+
+    def get_sim_consumption(
+        self,
+        tx: ReadTx,
+        unit_id: str,
+        cycle_id: str,
+        update_id: str,
+        side: SimBookSide,
+        rank: int,
+    ) -> int:
+        """
+        查询指定虚拟单元及模拟周期在某次市场行情更新指定盘口档位上已消耗的股数。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param unit_id: 虚拟交易单元身份。
+        :param cycle_id: 所属模拟周期身份。
+        :param update_id: 市场行情更新稳定身份。
+        :param side: 盘口方向（ask、bid 或 auction）。
+        :param rank: 档位序号（连续竞价 1 至 5，集合竞价为 0）。
+        :return: 已消耗股数，尚无记录时返回 0。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT consumed_shares FROM ex_sim_consumption "
+                "WHERE unit_id=? AND cycle_id=? AND update_id=? AND side=? AND rank=?",
+                (unit_id, cycle_id, update_id, side, rank),
+            )
+            .fetchone()
+        )
+        return int(row[0]) if row is not None else 0
+
+    def add_sim_consumption(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        cycle_id: str,
+        update_id: str,
+        side: SimBookSide,
+        rank: int,
+        shares: int,
+    ) -> int:
+        """
+        在同一事务内累加指定虚拟单元及模拟周期在某次行情更新档位上的消耗股数。
+
+        :param tx: 调用方活动写事务句柄。
+        :param unit_id: 虚拟交易单元身份。
+        :param cycle_id: 所属模拟周期身份。
+        :param update_id: 市场行情更新稳定身份。
+        :param side: 盘口方向（ask、bid 或 auction）。
+        :param rank: 档位序号（连续竞价 1 至 5，集合竞价为 0）。
+        :param shares: 本次新增消耗股数。
+        :return: 累加后的总消耗股数。
+        """
+        conn = _write_conn(tx)
+        conn.execute(
+            "INSERT INTO ex_sim_consumption(unit_id,cycle_id,update_id,side,rank,consumed_shares) "
+            "VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(unit_id,cycle_id,update_id,side,rank) "
+            "DO UPDATE SET consumed_shares=consumed_shares+excluded.consumed_shares",
+            (unit_id, cycle_id, update_id, side, rank, shares),
+        )
+        row = conn.execute(
+            "SELECT consumed_shares FROM ex_sim_consumption "
+            "WHERE unit_id=? AND cycle_id=? AND update_id=? AND side=? AND rank=?",
+            (unit_id, cycle_id, update_id, side, rank),
+        ).fetchone()
+        return int(row[0])
+
+    def save_sim_match(self, tx: WriteTx, match: SimulatedMatch) -> None:
+        """
+        按稳定身份保存或刷新模拟撮合依据记录。
+
+        :param tx: 调用方活动写事务句柄。
+        :param match: 待持久化的模拟撮合依据记录。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_sim_match(id,order_id,body) VALUES (?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            (match.match_id, match.order_id, _SIM_MATCH.dump_json(match).decode()),
+        )
+
+    def find_sim_match(self, tx: ReadTx, match_id: str) -> SimulatedMatch | None:
+        """
+        按稳定身份查询模拟撮合依据记录，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param match_id: 撮合依据稳定身份。
+        :return: 匹配的撮合依据记录，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_sim_match WHERE id=?", (match_id,)).fetchone()
+        return None if row is None else _SIM_MATCH.validate_json(row[0])
+
+    def list_sim_matches(self, tx: ReadTx, *, order_id: str) -> tuple[SimulatedMatch, ...]:
+        """
+        按插入顺序列出指定模拟原单的全部撮合依据记录。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 模拟原单身份。
+        :return: 模拟撮合依据元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT body FROM ex_sim_match WHERE order_id=? ORDER BY rowid",
+            (order_id,),
+        )
+        return tuple(_SIM_MATCH.validate_json(row[0]) for row in rows)

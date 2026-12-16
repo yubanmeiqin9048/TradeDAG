@@ -2,18 +2,18 @@
 工作台 HTTP 专用请求与响应模型。
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
-from contracts.common import Subject
+from contracts.common import Security, Side, Subject
 from contracts.data import Stamp
 from contracts.execution import Order, Plan
 from contracts.formulas import Definition, FormulaUse
-from contracts.ledger import Unit
-from contracts.workbench import Form
+from contracts.ledger import TradingEnvironment, Unit
+from contracts.workbench import Form, OverviewLiveAccount, OverviewUnit
 from contracts.workflows import Graph, GraphWarning, PortDescriptor, Run, Workflow
 
 
@@ -36,10 +36,11 @@ class Name(Form):
 
 class Permission(Form):
     """
-    单图显式切换真实提交许可。
+    按交易环境显式切换实盘或模拟提交授权。
     """
 
-    authorized: bool = Field(description="是否允许从新轮次提交")
+    environment: TradingEnvironment = Field(description="目标交易环境：实盘或模拟")
+    authorized: bool = Field(description="是否允许该环境从新轮次提交")
 
 
 class Trigger(Form):
@@ -94,6 +95,48 @@ class TrialValue(Form):
     matched: bool | None = Field(default=None, description="仅筛选公式是否通过；命名输出试算不适用")
 
 
+class CopyUnit(Name):
+    """
+    创建时明确交易环境，只有虚拟单元可指定初始资金。
+    """
+
+    environment: TradingEnvironment = Field(description="实盘或模拟，创建后固定")
+    initial_cash: Decimal | None = Field(default=None, ge=0, decimal_places=2, description="虚拟初始资金，默认一百万元")
+
+
+class CreateUnit(CopyUnit):
+    """
+    新建单元时指定持股和分配规则。
+    """
+
+    max_holdings: int = Field(ge=1, description="最大持股数")
+    allocation: Literal["equal_batch", "remaining_holding_quota"] = Field(description="资金分配规则")
+
+
+class CurrentCycle(Form):
+    """
+    绑定用户正在操作的模拟周期，防止过期页面修改新周期。
+    """
+
+    cycle_id: str = Field(min_length=1, description="当前模拟周期身份")
+
+
+class ResetSimulation(CurrentCycle):
+    """
+    以指定的初始资金重开空仓模拟周期。
+    """
+
+    initial_cash: Decimal = Field(ge=0, decimal_places=2, description="新周期初始金额（元）")
+
+
+class AdjustCash(CurrentCycle):
+    """
+    模拟资金增减指令。
+    """
+
+    amount: Decimal = Field(decimal_places=2, description="资金变动（元），正数追加，负数减少")
+
+
 class ReturnCash(Form):
     """
     将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
@@ -127,9 +170,31 @@ class TerminalRuntimeView(Form):
     restart_required: bool = Field(description="已保存的终端插件选择或配置与本次启动配置是否不同")
 
 
+class PendingCounts(Form):
+    """
+    待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。
+    """
+
+    pending_plans: int = Field(description="当前筛选范围内全部待确认固定计划总数")
+    authorized_plans: int = Field(description="当前筛选范围内全部等待账户证据的已授权计划总数")
+    invalid_plans: int = Field(description="当前筛选范围内全部失效固定计划总数")
+    unknown_orders: int = Field(description="当前筛选范围内全部发送结果未知的在途原单总数")
+    evidence_orders: int = Field(description="当前筛选范围内全部需补录证据的原单总数")
+    failed_runs: int = Field(description="当前筛选范围内北京时间当日失败轮次总数")
+    timed_out_runs: int = Field(description="当前筛选范围内北京时间当日超时轮次总数")
+    units: int = Field(description="当前筛选范围内交易单元总数")
+    active_units: int = Field(description="当前筛选范围内未归档活跃单元总数")
+    active_unit_cash: Decimal = Field(
+        description="活跃单元现金合计（元）；筛选模拟时统计模拟单元，筛选实盘或全部时仅统计实盘单元，不混算虚拟资金"
+    )
+    active_cash_units: int = Field(description="计入活跃单元现金合计的未归档单元数")
+    active_workflows: int = Field(description="未归档工作流总数")
+    running_workflows: int = Field(description="运行中（未归档且未暂停）工作流总数")
+
+
 class PendingOverview(Form):
     """
-    待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。
+    待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次、关联目录与完整范围统计，消除跨接口撕裂。
     """
 
     pending_plans: tuple[Plan, ...] = Field(description="待确认固定计划，按截止时间升序，最多 200 条")
@@ -142,4 +207,60 @@ class PendingOverview(Form):
     recent_runs: tuple[Run, ...] = Field(description="最近接纳的轮次，最多 6 条")
     units: tuple[Unit, ...] = Field(description="单元目录，供首屏展示名称与活跃单元资金，最多 200 条")
     workflows: tuple[Workflow, ...] = Field(description="工作流目录，供首屏展示名称，最多 200 条")
+    counts: PendingCounts = Field(description="当前筛选条件下的完整范围计数，不受快照切片上限截断")
+    environment: TradingEnvironment | None = Field(
+        default=None, description="本份快照使用的交易环境筛选；为空表示全部环境"
+    )
     refreshed_at: datetime = Field(description="本份快照的读取时刻")
+
+
+class OverviewCounts(Form):
+    """
+    工作台全范围工作状态统计，不受分页上限截断，与各对应业务页范围保持一致。
+    """
+
+    running_workflows: int = Field(description="运行中（未归档且未暂停）工作流总数")
+    active_workflows: int = Field(description="未归档工作流总数")
+    pending_plans: int = Field(description="全部待确认固定计划总数（跨实盘与模拟）")
+    open_orders: int = Field(description="全部未完成原单总数（跟踪中加需补证据，跨实盘与模拟）")
+    anomalies: int = Field(description="全部异常事项总数（结果未知原单加需补证据原单加当日失败与超时轮次）")
+    unknown_orders: int = Field(description="发送结果未知的在途原单总数")
+    evidence_orders: int = Field(description="需补充证据的原单总数")
+    failed_runs: int = Field(description="北京时间当日失败轮次总数")
+    timed_out_runs: int = Field(description="北京时间当日超时轮次总数")
+
+
+class OverviewFill(Form):
+    """
+    总览最近成交行视图，包含单元名称、方向、价格、数量及交易环境标识。
+    """
+
+    fill_id: str = Field(description="本地成交稳定身份")
+    order_id: str = Field(description="所属本地原单身份")
+    plan_id: str = Field(description="关联固定计划身份")
+    unit_id: str = Field(description="所属交易单元身份")
+    unit_name: str = Field(description="所属交易单元名称")
+    environment: TradingEnvironment = Field(description="交易环境：live（实盘）或 simulated（模拟）")
+    security: Security = Field(description="成交证券")
+    side: Side = Field(description="买卖方向")
+    price: Decimal = Field(description="成交价（元）")
+    shares: int = Field(description="成交股数")
+    amount: Decimal = Field(description="成交金额（元）")
+    fee: Decimal = Field(description="本次成交费用增量（元）")
+    trading_date: date = Field(description="成交交易日（北京时间）")
+    filled_at: datetime | None = Field(default=None, description="成交或观测时间；缺失时按交易日展示")
+
+
+class WorkbenchOverview(Form):
+    """
+    工作台默认首页聚合快照：实盘四指标、全范围工作状态统计、可筛选交易单元表与最近成交。
+    """
+
+    live_account: OverviewLiveAccount = Field(description="真实证券账户四项资产指标及连接状态（严格排除虚拟单元）")
+    counts: OverviewCounts = Field(description="全范围工作状态计数")
+    units: tuple[OverviewUnit, ...] = Field(description="当前筛选范围内的活跃交易单元列表及估值")
+    units_total: int = Field(description="当前筛选范围内活跃交易单元总数")
+    recent_fills: tuple[OverviewFill, ...] = Field(description="按入账倒序排列的最近工作台成交记录")
+    fills_total: int = Field(description="工作台全部已入账成交总数")
+    environment: TradingEnvironment | None = Field(default=None, description="交易单元表使用的环境筛选；为空表示全部")
+    refreshed_at: datetime = Field(description="本次聚合读取时刻")

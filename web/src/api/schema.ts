@@ -214,6 +214,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workbench Overview
+         * @description 聚合工作台默认首页快照：真实账户四项资产指标、全范围四项工作状态统计、可筛选活跃交易单元表与最近成交。
+         *     普通只读访问绝不触发外部终端连接或账户刷新，行情缺失或终端未连接时明确返回空值与中文原因。
+         *
+         *     :param execution: 交易执行服务，提供计划、原单与成交只读查询。
+         *     :param workflows: 工作流服务，提供运行中工作流与当日异常轮次统计。
+         *     :param ledger: 资产账本服务，提供交易单元、持仓批次、已实现盈亏与费用映射。
+         *     :param account: 账户服务，提供已保存账户推算基准与资源视图。
+         *     :param market: 共享行情服务，用于持仓估值与当日盈亏。
+         *     :param clock: 工作台统一时钟。
+         *     :param admin: 后台管理依赖，用于被动读取终端能力状态。
+         *     :param environment: 可选交易单元表环境筛选（live 或 simulated）；为空时返回全部活跃单元。
+         *     :param fills_limit: 最近成交返回条数上限（默认 10，最大 50）。
+         *     :return: 单一快照一致的总览视图。
+         */
+        get: operations["workbench_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/pending": {
         parameters: {
             query?: never;
@@ -223,13 +255,14 @@ export interface paths {
         };
         /**
          * Pending Overview
-         * @description 先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合。
+         * @description 先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合与完整范围计数。
          *
          *     :param execution: 交易执行服务，提供计划与原单只读事务查询接口。
          *     :param workflows: 工作流服务，提供轮次与目录只读事务查询接口。
          *     :param ledger: 资产账本服务，提供交易单元只读事务查询接口。
          *     :param clock: 工作台统一时钟。
-         *     :return: 单一快照一致的待处理总览视图。
+         *     :param environment: 可选交易环境筛选（live 或 simulated）；为空时返回全部环境。
+         *     :return: 单一快照一致的待处理总览视图及完整范围统计。
          */
         get: operations["pending_overview"];
         put?: never;
@@ -255,6 +288,26 @@ export interface paths {
          *     :return: 按插件分组的策略目录元组。
          */
         get: operations["list_strategies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/market/updates/{market}/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest Market Update
+         * @description 返回该证券的最新调度结果及采集依据。尚无需求或尚未采集时为空。
+         */
+        get: operations["latest_market_update"];
         put?: never;
         post?: never;
         delete?: never;
@@ -951,6 +1004,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/units/{unit_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy Unit */
+        post: operations["copy_unit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/units/{unit_id}": {
         parameters: {
             query?: never;
@@ -962,6 +1032,91 @@ export interface paths {
         get: operations["get_unit"];
         /** Edit Unit */
         put: operations["edit_unit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Simulation */
+        post: operations["reset_simulation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume Simulation */
+        post: operations["resume_simulation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adjust Simulation Cash */
+        post: operations["adjust_simulation_cash"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/cycles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Simulation Cycles */
+        get: operations["list_simulation_cycles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/fee-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Unit Fee */
+        put: operations["set_unit_fee"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1397,7 +1552,7 @@ export interface paths {
         };
         /**
          * Order Summary
-         * @description 统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。
+         * @description 统计各核对状态及发送结果未知的原单计数，支持按交易环境、交易单元与模拟周期过滤，供执行与核对页单次读取筛选标签角标。
          */
         get: operations["order_summary"];
         put?: never;
@@ -1459,6 +1614,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/fills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Fills
+         * @description 按入账倒序分页查询工作台已入账成交记录，支持按交易环境、交易单元、原单与模拟周期筛选，返回完整筛选范围计数与上游溯源身份。
+         */
+        get: operations["list_fills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/orders/{order_id}/fills": {
         parameters: {
             query?: never;
@@ -1468,6 +1643,26 @@ export interface paths {
         };
         /** Order Fills */
         get: operations["order_fills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/orders/{order_id}/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Order Matches
+         * @description 查询模拟委托的逐次撮合依据、各档成交价量、费用差额、剩余数量与等待原因。
+         */
+        get: operations["order_matches"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1691,6 +1886,22 @@ export interface components {
             order_freezes: components["schemas"]["AccountFreeze"][];
         };
         /**
+         * AdjustCash
+         * @description 模拟资金增减指令。
+         */
+        AdjustCash: {
+            /**
+             * Cycle Id
+             * @description 当前模拟周期身份
+             */
+            cycle_id: string;
+            /**
+             * Amount
+             * @description 资金变动（元），正数追加，负数减少
+             */
+            amount: number | string;
+        };
+        /**
          * AllocateLot
          * @description 已有持仓归属须提供可核对的原始批次依据。
          */
@@ -1826,6 +2037,23 @@ export interface components {
             status: "preview" | "confirmed";
         };
         /**
+         * AuctionResult
+         * @description 指定证券、交易日和场次的最终竞价结果。价格为元，成交量为整股，零股和未知分别表达。
+         *     缺失时保留已核实的字段和原因，交易日取 stamp.trading_date。
+         */
+        AuctionResult: {
+            security: components["schemas"]["Security-Output"];
+            stamp: components["schemas"]["Stamp"];
+            session: components["schemas"]["AuctionSession"];
+            /** Price */
+            price: string | null;
+            /** Shares */
+            shares: number | null;
+            problem?: components["schemas"]["Problem"] | null;
+        };
+        /** @enum {string} */
+        AuctionSession: "open" | "close";
+        /**
          * Backup
          * @description 新格式备份引用，不直接向管理 API 提供任意源文件的文本。
          */
@@ -1892,6 +2120,18 @@ export interface components {
         };
         BeijingTime: string;
         /**
+         * BookLevel
+         * @description 单个盘口档位（元/股、股），缺档不以相邻档替代。
+         */
+        BookLevel: {
+            /** Rank */
+            rank: number;
+            /** Price */
+            price: string;
+            /** Shares */
+            shares: string;
+        };
+        /**
          * BookedFill
          * @description 已入账成交：fill_id 为稳定本地复合身份；broker_fill_id 保留原始券商编号。
          */
@@ -1922,7 +2162,7 @@ export interface components {
         };
         /**
          * BuyNode
-         * @description 终止候选路径，引用唯一交易单元。
+         * @description 终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
          */
         "BuyNode-Input": {
             /**
@@ -1930,13 +2170,16 @@ export interface components {
              * @constant
              */
             kind: "buy";
-            /** Unit Id */
-            unit_id: string;
+            /**
+             * Unit Ids
+             * @description 待独立规划买入的交易单元标识列表，支持实盘与虚拟混选
+             */
+            unit_ids: string[];
             rule: components["schemas"]["TradeRule-Input"];
         };
         /**
          * BuyNode
-         * @description 终止候选路径，引用唯一交易单元。
+         * @description 终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
          */
         "BuyNode-Output": {
             /**
@@ -1944,8 +2187,11 @@ export interface components {
              * @constant
              */
             kind: "buy";
-            /** Unit Id */
-            unit_id: string;
+            /**
+             * Unit Ids
+             * @description 待独立规划买入的交易单元标识列表，支持实盘与虚拟混选
+             */
+            unit_ids: string[];
             rule: components["schemas"]["TradeRule-Output"];
         };
         /**
@@ -2011,6 +2257,28 @@ export interface components {
              * @description 脱敏后的能力可用性或重启提示
              */
             reason: string | null;
+        };
+        /**
+         * CashAdjustment
+         * @description 模拟资金流水，金额均为元。
+         */
+        CashAdjustment: {
+            /**
+             * Adjusted At
+             * Format: date-time
+             * @description 资金调整时间
+             */
+            adjusted_at: string;
+            /**
+             * Amount
+             * @description 正数追加、负数减少的金额（元）
+             */
+            amount: string;
+            /**
+             * Balance
+             * @description 调整后的现金余额（元）
+             */
+            balance: string;
         };
         /**
          * CashSync
@@ -2255,6 +2523,64 @@ export interface components {
             kind: "constant";
         };
         /**
+         * CopyUnit
+         * @description 创建时明确交易环境，只有虚拟单元可指定初始资金。
+         */
+        CopyUnit: {
+            /**
+             * Name
+             * @description 展示名称
+             */
+            name: string;
+            /** @description 实盘或模拟，创建后固定 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Initial Cash
+             * @description 虚拟初始资金，默认一百万元
+             */
+            initial_cash?: number | string | null;
+        };
+        /**
+         * CreateUnit
+         * @description 新建单元时指定持股和分配规则。
+         */
+        CreateUnit: {
+            /**
+             * Name
+             * @description 展示名称
+             */
+            name: string;
+            /** @description 实盘或模拟，创建后固定 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Initial Cash
+             * @description 虚拟初始资金，默认一百万元
+             */
+            initial_cash?: number | string | null;
+            /**
+             * Max Holdings
+             * @description 最大持股数
+             */
+            max_holdings: number;
+            /**
+             * Allocation
+             * @description 资金分配规则
+             * @enum {string}
+             */
+            allocation: "equal_batch" | "remaining_holding_quota";
+        };
+        /**
+         * CurrentCycle
+         * @description 绑定用户正在操作的模拟周期，防止过期页面修改新周期。
+         */
+        CurrentCycle: {
+            /**
+             * Cycle Id
+             * @description 当前模拟周期身份
+             */
+            cycle_id: string;
+        };
+        /**
          * DailySchedule
          * @description 每个交易日在指定的北京时间整秒启动。
          */
@@ -2332,7 +2658,7 @@ export interface components {
         };
         /**
          * Entry
-         * @description 当前修订中一个触发入口的名称及运行控制。
+         * @description 当前修订中一个触发入口的名称及运行控制；实盘与模拟提交授权相互独立。
          */
         Entry: {
             /**
@@ -2351,10 +2677,15 @@ export interface components {
              */
             paused: boolean;
             /**
-             * Authorized
-             * @description 是否允许新轮提交
+             * Live Authorized
+             * @description 是否允许新轮提交实盘委托
              */
-            authorized: boolean;
+            live_authorized: boolean;
+            /**
+             * Simulated Authorized
+             * @description 是否允许新轮提交模拟委托
+             */
+            simulated_authorized: boolean;
         };
         /**
          * EntryImpact
@@ -2409,10 +2740,15 @@ export interface components {
              */
             paused: boolean;
             /**
-             * Authorized
-             * @description 是否允许新轮提交
+             * Live Authorized
+             * @description 是否允许新轮提交实盘委托
              */
-            authorized: boolean;
+            live_authorized: boolean;
+            /**
+             * Simulated Authorized
+             * @description 是否允许新轮提交模拟委托
+             */
+            simulated_authorized: boolean;
             /** @description 入口独立调度规则 */
             schedule: components["schemas"]["EntrySchedule"];
             /**
@@ -2587,6 +2923,94 @@ export interface components {
             shares: number;
             /** Amount */
             amount: string;
+        };
+        /**
+         * FillRecord
+         * @description 面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。
+         */
+        FillRecord: {
+            /**
+             * Fill Id
+             * @description 已入账成交的稳定本地身份
+             */
+            fill_id: string;
+            /**
+             * Broker Fill Id
+             * @description 券商凭证成交编号原文；模拟成交留空
+             */
+            broker_fill_id: string;
+            /**
+             * Order Id
+             * @description 所属本地原单身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 所属固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Batch Id
+             * @description 所属交易批次身份
+             */
+            batch_id: string;
+            /**
+             * Workflow Id
+             * @description 所属交易工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Run Id
+             * @description 所属工作流轮次身份
+             */
+            run_id: string;
+            /**
+             * Main Node Id
+             * @description 生成该计划的主买卖节点身份
+             */
+            main_node_id: string;
+            /**
+             * Cycle Id
+             * @description 所属模拟周期身份；实盘为空
+             */
+            cycle_id: string | null;
+            /** @description 成交所属交易环境：实盘或模拟 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 成交归属的交易单元与证券 */
+            position: components["schemas"]["PositionKey-Output"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Trading Date
+             * Format: date
+             * @description 成交北京交易日
+             */
+            trading_date: string;
+            /**
+             * Filled At
+             * @description 成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）
+             */
+            filled_at: string | null;
+            /**
+             * Shares
+             * @description 本次成交股数
+             */
+            shares: number;
+            /**
+             * Price
+             * @description 本次成交均价（元/股），按成交金额除以股数计算
+             */
+            price: string;
+            /**
+             * Amount
+             * @description 本次成交金额（元）
+             */
+            amount: string;
+            /**
+             * Fee
+             * @description 本次成交分摊的累计费用增量（元）
+             */
+            fee: string;
         };
         /**
          * FormulaCondition
@@ -2849,6 +3273,11 @@ export interface components {
              * Format: date-time
              */
             deadline: string;
+            /**
+             * @description 意图所属交易环境：实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
         };
         /**
          * IntervalSchedule
@@ -2870,6 +3299,33 @@ export interface components {
              * @description 互不重叠的交易时间窗口
              */
             windows: components["schemas"]["ScheduleWindow"][];
+        };
+        /**
+         * LimitBasis
+         * @description 收盘封板推算依据。价格为未复权元价，比例用百分数，参考价已处理当日权益变动。
+         */
+        LimitBasis: {
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Trading Date
+             * Format: date
+             */
+            trading_date: string;
+            /**
+             * Previous Date
+             * Format: date
+             */
+            previous_date: string;
+            /** Reference */
+            reference: string;
+            /** Ratio Pct */
+            ratio_pct: number;
+            /** Upper Limit */
+            upper_limit: string;
+            /** Close */
+            close: string;
+            /** Adjusted */
+            adjusted: boolean;
         };
         /**
          * Lot
@@ -2903,6 +3359,51 @@ export interface components {
              * @enum {string}
              */
             mode: "manual";
+        };
+        /**
+         * MarketUpdate
+         * @description 宿主对一次行情采集的判断。仅 new 可提供新流动性，时间和价格取自独立盘口或最终竞价。
+         */
+        MarketUpdate: {
+            /** @description 证券身份 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Observed At
+             * Format: date-time
+             * @description 宿主本次判断时刻
+             */
+            observed_at: string;
+            /**
+             * Status
+             * @description 新更新、重复或不可用
+             * @enum {string}
+             */
+            status: "new" | "duplicate" | "unavailable";
+            /**
+             * Update Id
+             * @description 同一市场更新的稳定标识
+             */
+            update_id: string | null;
+            /** @description 盘口或竞价采集依据 */
+            stamp: components["schemas"]["Stamp"] | null;
+            /**
+             * Bids
+             * @description 买一至买五，数量为股
+             * @default []
+             */
+            bids: components["schemas"]["BookLevel"][];
+            /**
+             * Asks
+             * @description 卖一至卖五，数量为股
+             * @default []
+             */
+            asks: components["schemas"]["BookLevel"][];
+            /** @description 最终竞价价量及可用性 */
+            auction?: components["schemas"]["AuctionResult"] | null;
+            /** @description 请求的竞价场次，连续竞价为空 */
+            session?: components["schemas"]["AuctionSession"] | null;
+            /** @description 无法使用的原因 */
+            problem?: components["schemas"]["Problem"] | null;
         };
         /**
          * Member
@@ -3263,6 +3764,26 @@ export interface components {
              * @enum {string}
              */
             reconciliation: "tracking" | "needs_evidence" | "reconciled";
+            /**
+             * @description 委托所属交易环境：实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Effective At
+             * @description 模拟委托本地提交生效时间；实盘为空
+             */
+            effective_at?: string | null;
+            /**
+             * Remaining Shares
+             * @description 模拟委托剩余未成交股数；已终结为零，实盘为空
+             */
+            remaining_shares?: number | null;
+            /**
+             * Waiting Reason
+             * @description 模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空
+             */
+            waiting_reason?: string | null;
         };
         /**
          * OrderEvidence
@@ -3407,6 +3928,290 @@ export interface components {
             kind: "number" | "signal";
         };
         /**
+         * OverviewCounts
+         * @description 工作台全范围工作状态统计，不受分页上限截断，与各对应业务页范围保持一致。
+         */
+        OverviewCounts: {
+            /**
+             * Running Workflows
+             * @description 运行中（未归档且未暂停）工作流总数
+             */
+            running_workflows: number;
+            /**
+             * Active Workflows
+             * @description 未归档工作流总数
+             */
+            active_workflows: number;
+            /**
+             * Pending Plans
+             * @description 全部待确认固定计划总数（跨实盘与模拟）
+             */
+            pending_plans: number;
+            /**
+             * Open Orders
+             * @description 全部未完成原单总数（跟踪中加需补证据，跨实盘与模拟）
+             */
+            open_orders: number;
+            /**
+             * Anomalies
+             * @description 全部异常事项总数（结果未知原单加需补证据原单加当日失败与超时轮次）
+             */
+            anomalies: number;
+            /**
+             * Unknown Orders
+             * @description 发送结果未知的在途原单总数
+             */
+            unknown_orders: number;
+            /**
+             * Evidence Orders
+             * @description 需补充证据的原单总数
+             */
+            evidence_orders: number;
+            /**
+             * Failed Runs
+             * @description 北京时间当日失败轮次总数
+             */
+            failed_runs: number;
+            /**
+             * Timed Out Runs
+             * @description 北京时间当日超时轮次总数
+             */
+            timed_out_runs: number;
+        };
+        /**
+         * OverviewFill
+         * @description 总览最近成交行视图，包含单元名称、方向、价格、数量及交易环境标识。
+         */
+        OverviewFill: {
+            /**
+             * Fill Id
+             * @description 本地成交稳定身份
+             */
+            fill_id: string;
+            /**
+             * Order Id
+             * @description 所属本地原单身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 关联固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元身份
+             */
+            unit_id: string;
+            /**
+             * Unit Name
+             * @description 所属交易单元名称
+             */
+            unit_name: string;
+            /** @description 交易环境：live（实盘）或 simulated（模拟） */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 成交证券 */
+            security: components["schemas"]["Security-Output"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Price
+             * @description 成交价（元）
+             */
+            price: string;
+            /**
+             * Shares
+             * @description 成交股数
+             */
+            shares: number;
+            /**
+             * Amount
+             * @description 成交金额（元）
+             */
+            amount: string;
+            /**
+             * Fee
+             * @description 本次成交费用增量（元）
+             */
+            fee: string;
+            /**
+             * Trading Date
+             * Format: date
+             * @description 成交交易日（北京时间）
+             */
+            trading_date: string;
+            /**
+             * Filled At
+             * @description 成交或观测时间；缺失时按交易日展示
+             */
+            filled_at?: string | null;
+        };
+        /**
+         * OverviewLiveAccount
+         * @description 真实证券账户四项资产概览；严格排除虚拟交易单元，未连接或证据/行情缺失时字段为空并附中文原因，绝不以零替代未知。
+         */
+        OverviewLiveAccount: {
+            /**
+             * Connected
+             * @description 实盘终端当前是否已连接且最近核验可用
+             */
+            connected: boolean;
+            /**
+             * Terminal State
+             * @description 实盘终端能力状态
+             * @enum {string}
+             */
+            terminal_state: "available" | "limited" | "failed" | "unknown";
+            /**
+             * Status Reason
+             * @description 终端未连接、受限或无核对基准时的中文说明
+             */
+            status_reason?: string | null;
+            /**
+             * Total Asset
+             * @description 实盘总资产（总现金加实盘持仓市值，单位元）；未知时为空
+             */
+            total_asset?: string | null;
+            /**
+             * Total Asset Reason
+             * @description 实盘总资产未知时的中文原因
+             */
+            total_asset_reason?: string | null;
+            /**
+             * Available Cash
+             * @description 实盘账户推算可用资金（单位元）；未知时为空
+             */
+            available_cash?: string | null;
+            /**
+             * Available Cash Reason
+             * @description 实盘可用资金未知时的中文原因
+             */
+            available_cash_reason?: string | null;
+            /**
+             * Market Value
+             * @description 实盘持仓总市值（单位元）；零持仓为 0，持仓或行情未知时为空
+             */
+            market_value?: string | null;
+            /**
+             * Market Value Reason
+             * @description 实盘持仓市值未知时的中文原因
+             */
+            market_value_reason?: string | null;
+            /**
+             * Daily Pnl
+             * @description 实盘当日盈亏（含老仓涨跌与当日实盘买卖及费用，单位元）；未知时为空
+             */
+            daily_pnl?: string | null;
+            /**
+             * Daily Pnl Reason
+             * @description 实盘当日盈亏未知时的中文原因
+             */
+            daily_pnl_reason?: string | null;
+            /**
+             * Snapshot Received At
+             * @description 最近账户核对基准快照的采集时间
+             */
+            snapshot_received_at?: string | null;
+            /**
+             * Covered Through
+             * @description 账户核对连续覆盖的北京时间交易日
+             */
+            covered_through?: string | null;
+        };
+        /**
+         * OverviewUnit
+         * @description 总览交易单元表行视图；口径与单元管理页相同范围（活跃单元、可用现金、持仓数及交易盈亏）保持一致。
+         */
+        OverviewUnit: {
+            /**
+             * Unit Id
+             * @description 交易单元稳定身份
+             */
+            unit_id: string;
+            /**
+             * Name
+             * @description 交易单元名称
+             */
+            name: string;
+            /** @description 交易环境：live（实盘）或 simulated（模拟） */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Archived
+             * @description 是否已归档
+             */
+            archived: boolean;
+            /**
+             * Cash
+             * @description 单元现金余额（元）
+             */
+            cash: string;
+            /**
+             * Reserved Cash
+             * @description 在途买入预占现金（元）
+             */
+            reserved_cash: string;
+            /**
+             * Available Cash
+             * @description 单元可用资金（现金扣减在途预占，不低于零，单位元）
+             */
+            available_cash: string;
+            /**
+             * Position Count
+             * @description 当前仍有剩余份额的不同持仓证券只数
+             */
+            position_count: number;
+            /**
+             * Market Value
+             * @description 持仓市值（元）；无持仓为 0，缺行情时为空
+             */
+            market_value?: string | null;
+            /**
+             * Total Asset
+             * @description 单元总资产（现金加持仓市值，元）；缺行情时为空
+             */
+            total_asset?: string | null;
+            /**
+             * Realized Pnl
+             * @description 已实现盈亏（卖出净收入扣已售含费成本，排除资金调整，单位元）
+             */
+            realized_pnl: string;
+            /**
+             * Unrealized Pnl
+             * @description 当前持仓浮动盈亏（元）；无持仓为 0，缺行情时为空
+             */
+            unrealized_pnl?: string | null;
+            /**
+             * Pnl
+             * @description 单元盈亏合计（已实现加浮动盈亏，排除资金调整，单位元）；缺行情时为空
+             */
+            pnl?: string | null;
+            /**
+             * Valuation Reason
+             * @description 总资产或盈亏因缺少有效行情而未知时的中文说明
+             */
+            valuation_reason?: string | null;
+            /**
+             * Occupied Holding Quota
+             * @description 已占用的持股名额数（持仓与在途买单去重）
+             */
+            occupied_holding_quota: number;
+            /**
+             * Max Holdings
+             * @description 最大持股名额上限
+             */
+            max_holdings: number;
+            /**
+             * Has Blockers
+             * @description 是否存在待核对的账户差异阻断
+             */
+            has_blockers: boolean;
+            /**
+             * Submission Paused
+             * @description 虚拟单元重置后是否暂停接受新委托
+             */
+            submission_paused: boolean;
+        };
+        /**
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
@@ -3488,6 +4293,21 @@ export interface components {
         Page_ExternalTrade_: {
             /** Items */
             items: components["schemas"]["ExternalTrade"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_FillRecord_: {
+            /** Items */
+            items: components["schemas"]["FillRecord"][];
             /** Total */
             total: number;
             /**
@@ -3695,6 +4515,36 @@ export interface components {
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
+        Page_SimulatedMatch_: {
+            /** Items */
+            items: components["schemas"]["SimulatedMatch"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_SimulationCycle_: {
+            /** Items */
+            items: components["schemas"]["SimulationCycle"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
         Page_Unit_: {
             /** Items */
             items: components["schemas"]["Unit"][];
@@ -3741,8 +4591,79 @@ export interface components {
             maximum: number;
         };
         /**
+         * PendingCounts
+         * @description 待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。
+         */
+        PendingCounts: {
+            /**
+             * Pending Plans
+             * @description 当前筛选范围内全部待确认固定计划总数
+             */
+            pending_plans: number;
+            /**
+             * Authorized Plans
+             * @description 当前筛选范围内全部等待账户证据的已授权计划总数
+             */
+            authorized_plans: number;
+            /**
+             * Invalid Plans
+             * @description 当前筛选范围内全部失效固定计划总数
+             */
+            invalid_plans: number;
+            /**
+             * Unknown Orders
+             * @description 当前筛选范围内全部发送结果未知的在途原单总数
+             */
+            unknown_orders: number;
+            /**
+             * Evidence Orders
+             * @description 当前筛选范围内全部需补录证据的原单总数
+             */
+            evidence_orders: number;
+            /**
+             * Failed Runs
+             * @description 当前筛选范围内北京时间当日失败轮次总数
+             */
+            failed_runs: number;
+            /**
+             * Timed Out Runs
+             * @description 当前筛选范围内北京时间当日超时轮次总数
+             */
+            timed_out_runs: number;
+            /**
+             * Units
+             * @description 当前筛选范围内交易单元总数
+             */
+            units: number;
+            /**
+             * Active Units
+             * @description 当前筛选范围内未归档活跃单元总数
+             */
+            active_units: number;
+            /**
+             * Active Unit Cash
+             * @description 活跃单元现金合计（元）；筛选模拟时统计模拟单元，筛选实盘或全部时仅统计实盘单元，不混算虚拟资金
+             */
+            active_unit_cash: string;
+            /**
+             * Active Cash Units
+             * @description 计入活跃单元现金合计的未归档单元数
+             */
+            active_cash_units: number;
+            /**
+             * Active Workflows
+             * @description 未归档工作流总数
+             */
+            active_workflows: number;
+            /**
+             * Running Workflows
+             * @description 运行中（未归档且未暂停）工作流总数
+             */
+            running_workflows: number;
+        };
+        /**
          * PendingOverview
-         * @description 待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。
+         * @description 待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次、关联目录与完整范围统计，消除跨接口撕裂。
          */
         PendingOverview: {
             /**
@@ -3795,6 +4716,10 @@ export interface components {
              * @description 工作流目录，供首屏展示名称，最多 200 条
              */
             workflows: components["schemas"]["Workflow"][];
+            /** @description 当前筛选条件下的完整范围计数，不受快照切片上限截断 */
+            counts: components["schemas"]["PendingCounts"];
+            /** @description 本份快照使用的交易环境筛选；为空表示全部环境 */
+            environment?: components["schemas"]["TradingEnvironment"] | null;
             /**
              * Refreshed At
              * Format: date-time
@@ -3804,12 +4729,14 @@ export interface components {
         };
         /**
          * Permission
-         * @description 单图显式切换真实提交许可。
+         * @description 按交易环境显式切换实盘或模拟提交授权。
          */
         Permission: {
+            /** @description 目标交易环境：实盘或模拟 */
+            environment: components["schemas"]["TradingEnvironment"];
             /**
              * Authorized
-             * @description 是否允许从新轮次提交
+             * @description 是否允许该环境从新轮次提交
              */
             authorized: boolean;
         };
@@ -3853,9 +4780,19 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "authorized" | "invalid" | "submitted";
+            status: "preview" | "pending" | "authorized" | "invalid" | "submitted";
             /** Reason */
             reason: string | null;
+            /**
+             * Cycle Id
+             * @description 固定计划所属模拟周期，实盘为空
+             */
+            cycle_id?: string | null;
+            /**
+             * @description 固定计划所属交易环境：实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
         };
         /**
          * PlanCancellationConflict
@@ -3959,6 +4896,11 @@ export interface components {
              * @description 账户扣除在途预占后该证券可卖股数，证据不足时为空
              */
             account_sellable_shares: number | null;
+            /**
+             * @description 计划所属交易环境：实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
         };
         /**
          * PlanningSkip
@@ -4553,6 +5495,22 @@ export interface components {
             status: "active" | "released" | "consumed";
         };
         /**
+         * ResetSimulation
+         * @description 以指定的初始资金重开空仓模拟周期。
+         */
+        ResetSimulation: {
+            /**
+             * Cycle Id
+             * @description 当前模拟周期身份
+             */
+            cycle_id: string;
+            /**
+             * Initial Cash
+             * @description 新周期初始金额（元）
+             */
+            initial_cash: number | string;
+        };
+        /**
          * RestoreTarget
          * @description 恢复仅允许独立的新目录，不覆盖旧现场。
          */
@@ -5012,6 +5970,250 @@ export interface components {
         /** @enum {string} */
         Side: "buy" | "sell";
         /**
+         * SimulatedMatch
+         * @description 模拟委托的一次撮合依据记录；保留生效与行情时间、逐档价量或竞价依据、费用差额、剩余数量与等待原因，不伪造券商证据。
+         */
+        SimulatedMatch: {
+            /**
+             * Match Id
+             * @description 本次撮合依据记录的稳定身份
+             */
+            match_id: string;
+            /**
+             * Order Id
+             * @description 所属模拟原单身份
+             */
+            order_id: string;
+            /**
+             * Mode
+             * @description 撮合类型：连续竞价或开收盘集合竞价
+             * @enum {string}
+             */
+            mode: "continuous" | "open_auction" | "close_auction";
+            /**
+             * Outcome
+             * @description 本次撮合结果
+             * @enum {string}
+             */
+            outcome: "filled" | "partial" | "waiting" | "skipped";
+            /**
+             * Update Id
+             * @description 所依据的市场行情更新稳定身份；行情不可用时为空
+             */
+            update_id: string | null;
+            /**
+             * Effective At
+             * Format: date-time
+             * @description 模拟委托生效时间
+             */
+            effective_at: string;
+            /**
+             * Observed At
+             * Format: date-time
+             * @description 宿主判定该次行情更新的时间
+             */
+            observed_at: string;
+            /**
+             * Quote Received At
+             * @description 所依据行情盘口或竞价的采集时间
+             */
+            quote_received_at: string | null;
+            /**
+             * Quote Source Time
+             * @description 所依据行情的可靠市场更新时间，缺失时为空
+             */
+            quote_source_time: string | null;
+            /**
+             * Quote Sequence
+             * @description 所依据行情的可靠当日递增序号，缺失时为空
+             */
+            quote_sequence: number | null;
+            /**
+             * Levels
+             * @description 本次连续竞价逐档成交明细
+             */
+            levels: components["schemas"]["SimulatedMatchLevel"][];
+            /**
+             * Auction Price
+             * @description 集合竞价最终成交价（元/股）；连续竞价为空
+             */
+            auction_price?: string | null;
+            /**
+             * Auction Shares
+             * @description 集合竞价最终总成交股数；连续竞价为空
+             */
+            auction_shares?: number | null;
+            /**
+             * Filled Shares
+             * @description 本次行情为本单新增的成交股数
+             * @default 0
+             */
+            filled_shares: number;
+            /**
+             * Filled Amount
+             * @description 本次行情为本单新增的成交金额（元）
+             * @default 0
+             */
+            filled_amount: string;
+            /**
+             * Fee Delta
+             * @description 本次成交分摊的累计费用差额（元）
+             * @default 0
+             */
+            fee_delta: string;
+            /**
+             * Cumulative Filled Shares
+             * @description 本次撮合后原单累计成交股数
+             * @default 0
+             */
+            cumulative_filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 本次撮合后原单剩余未成交股数
+             * @default 0
+             */
+            remaining_shares: number;
+            /**
+             * Waiting Reason
+             * @description 未全部成交或跳过时的等待原因；全部成交后为空
+             */
+            waiting_reason?: string | null;
+        };
+        /**
+         * SimulatedMatchLevel
+         * @description 连续竞价单档撮合明细：记录对手盘档位序号、成交价、可见股数、本单前可用股数、成交股数、成交金额与关联成交身份。
+         */
+        SimulatedMatchLevel: {
+            /**
+             * Rank
+             * @description 对手盘档位序号（1 至 5）
+             */
+            rank: number;
+            /**
+             * Price
+             * @description 该档实际成交价格（元/股）
+             */
+            price: string;
+            /**
+             * Visible Shares
+             * @description 本次行情该档可见股数
+             */
+            visible_shares: number;
+            /**
+             * Available Shares
+             * @description 本单撮合前所属单元在该档尚余可用股数
+             */
+            available_shares: number;
+            /**
+             * Filled Shares
+             * @description 本单在该档成交股数
+             */
+            filled_shares: number;
+            /**
+             * Amount
+             * @description 本单在该档成交金额（元）
+             */
+            amount: string;
+            /**
+             * Fill Id
+             * @description 对应已入账成交的稳定本地身份
+             */
+            fill_id: string;
+        };
+        /**
+         * SimulationCycle
+         * @description 单元一次独立模拟的现金与盈亏，净追加资金排除在交易盈亏外。
+         */
+        SimulationCycle: {
+            /**
+             * Cycle Id
+             * @description 模拟周期身份
+             */
+            cycle_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             * @description 创建或重置单元的时间
+             */
+            started_at: string;
+            /**
+             * Ended At
+             * @description 周期结束时间，当前周期为空
+             */
+            ended_at: string | null;
+            /**
+             * Initial Cash
+             * @description 初始资金（元）
+             */
+            initial_cash: string;
+            /**
+             * Cash
+             * @description 当前或期末现金（元）
+             */
+            cash: string;
+            /**
+             * Net Adjustment
+             * @description 本期净追加金额（元）
+             */
+            net_adjustment: string;
+            /**
+             * Realized Pnl
+             * @description 卖出净收入扣除已售含费成本的已实现盈亏（元）
+             */
+            realized_pnl: string;
+            /**
+             * Adjustments
+             * @description 按入账顺序列出的资金调整流水
+             */
+            adjustments: components["schemas"]["CashAdjustment"][];
+            /**
+             * Trades
+             * @description 按入账顺序列出的模拟成交
+             */
+            trades: components["schemas"]["SimulationTrade"][];
+        };
+        /**
+         * SimulationTrade
+         * @description 一笔已入账模拟成交，金额与费用均为元。
+         */
+        SimulationTrade: {
+            /**
+             * Order Id
+             * @description 原单身份
+             */
+            order_id: string;
+            /**
+             * Fill Id
+             * @description 成交身份
+             */
+            fill_id: string;
+            /**
+             * Trading Date
+             * Format: date
+             * @description 成交交易日
+             */
+            trading_date: string;
+            /** @description 成交证券 */
+            security: components["schemas"]["Security-Output"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Shares
+             * @description 成交股数
+             */
+            shares: number;
+            /**
+             * Amount
+             * @description 成交金额（元）
+             */
+            amount: string;
+            /**
+             * Fee
+             * @description 本次成交费用增量（元）
+             */
+            fee: string;
+        };
+        /**
          * SingleCapabilitySelection
          * @description 单选能力的插件选择提交体；传空值表示取消选用。
          */
@@ -5109,7 +6311,8 @@ export interface components {
         };
         /**
          * Stamp
-         * @description 固定输入身份和采集依据；无源时点不补造。received_at 是成功接收时点。
+         * @description 固定输入身份和采集依据。received_at 是成功接收时点。盘口的 source_time 和 sequence
+         *     仅填写可核实的市场更新时间和当日递增序号，两者均缺失时用 identity_problem 说明。
          */
         Stamp: {
             /** Input Id */
@@ -5128,6 +6331,15 @@ export interface components {
             trading_date: string;
             /** Source */
             source: string;
+            /**
+             * Limit Basis
+             * @default []
+             */
+            limit_basis: components["schemas"]["LimitBasis"][];
+            /** Sequence */
+            sequence?: number | null;
+            /** Identity Problem */
+            identity_problem?: string | null;
         };
         /**
          * Strategy
@@ -5321,6 +6533,8 @@ export interface components {
              */
             pre_submit: boolean;
         };
+        /** @enum {string} */
+        TradingEnvironment: "live" | "simulated";
         /**
          * Trial
          * @description 当前编辑定义的单对象试算，不产生轮次或计划。
@@ -5461,6 +6675,24 @@ export interface components {
              * @description 待核对的账户差异；存在时受影响方向不得新委托
              */
             blockers: components["schemas"]["UnitBlocker"][];
+            /**
+             * @description 创建时确定的交易环境，实盘或模拟
+             * @default live
+             */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 虚拟单元独立费用规则，实盘统一使用账户规则 */
+            fee_rule?: components["schemas"]["FeeRule-Output"] | null;
+            /**
+             * Cycle Id
+             * @description 当前模拟周期身份，实盘为空
+             */
+            cycle_id?: string | null;
+            /**
+             * Submission Paused
+             * @description 重置后暂停本单元新委托，直至主动恢复
+             * @default false
+             */
+            submission_paused: boolean;
         };
         /**
          * UnitBlocker
@@ -5511,8 +6743,46 @@ export interface components {
             warnings: components["schemas"]["GraphWarning"][];
         };
         /**
+         * WorkbenchOverview
+         * @description 工作台默认首页聚合快照：实盘四指标、全范围工作状态统计、可筛选交易单元表与最近成交。
+         */
+        WorkbenchOverview: {
+            /** @description 真实证券账户四项资产指标及连接状态（严格排除虚拟单元） */
+            live_account: components["schemas"]["OverviewLiveAccount"];
+            /** @description 全范围工作状态计数 */
+            counts: components["schemas"]["OverviewCounts"];
+            /**
+             * Units
+             * @description 当前筛选范围内的活跃交易单元列表及估值
+             */
+            units: components["schemas"]["OverviewUnit"][];
+            /**
+             * Units Total
+             * @description 当前筛选范围内活跃交易单元总数
+             */
+            units_total: number;
+            /**
+             * Recent Fills
+             * @description 按入账倒序排列的最近工作台成交记录
+             */
+            recent_fills: components["schemas"]["OverviewFill"][];
+            /**
+             * Fills Total
+             * @description 工作台全部已入账成交总数
+             */
+            fills_total: number;
+            /** @description 交易单元表使用的环境筛选；为空表示全部 */
+            environment?: components["schemas"]["TradingEnvironment"] | null;
+            /**
+             * Refreshed At
+             * Format: date-time
+             * @description 本次聚合读取时刻
+             */
+            refreshed_at: string;
+        };
+        /**
          * Workflow
-         * @description 当前保存身份及控制状态；整图提交许可只是入口状态汇总。
+         * @description 当前保存身份及控制状态；整图实盘与模拟提交授权只是入口状态汇总。
          */
         Workflow: {
             /** Workflow Id */
@@ -5524,10 +6794,15 @@ export interface components {
             /** Paused */
             paused: boolean;
             /**
-             * Authorized
-             * @description 是否至少有一个入口且所有入口均允许提交；仅用于汇总
+             * Live Authorized
+             * @description 是否至少有一个入口且所有入口均允许实盘提交；仅用于汇总
              */
-            authorized: boolean;
+            live_authorized: boolean;
+            /**
+             * Simulated Authorized
+             * @description 是否至少有一个入口且所有入口均允许模拟提交；仅用于汇总
+             */
+            simulated_authorized: boolean;
             /** Archived */
             archived: boolean;
         };
@@ -6647,9 +7922,97 @@ export interface operations {
             };
         };
     };
+    workbench_overview: {
+        parameters: {
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                fills_limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkbenchOverview"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     pending_overview: {
         parameters: {
-            query?: never;
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -6746,6 +8109,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StrategyGroup"][];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    latest_market_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                market: "SH" | "SZ";
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketUpdate"] | null;
                 };
             };
             /** @description 正文无法解析 */
@@ -10573,6 +12022,7 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
             };
             header?: never;
             path?: never;
@@ -10663,7 +12113,96 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UnitConfig"];
+                "application/json": components["schemas"]["CreateUnit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    copy_unit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyUnit"];
             };
         };
         responses: {
@@ -10838,6 +12377,450 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UnitConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reset_simulation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetSimulation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resume_simulation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentCycle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    adjust_simulation_cash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustCash"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_simulation_cycles: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SimulationCycle_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_unit_fee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeeRule-Input"];
             };
         };
         responses: {
@@ -11093,6 +13076,7 @@ export interface operations {
         parameters: {
             query?: {
                 unit_id?: string | null;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
                 offset?: number;
                 limit?: number;
             };
@@ -11180,6 +13164,7 @@ export interface operations {
         parameters: {
             query?: {
                 unit_id?: string | null;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
                 market?: string | null;
                 code?: string | null;
                 offset?: number;
@@ -11269,6 +13254,7 @@ export interface operations {
         parameters: {
             query?: {
                 unit_id?: string | null;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
                 order_id?: string | null;
                 offset?: number;
                 limit?: number;
@@ -12463,8 +14449,10 @@ export interface operations {
                 limit?: number;
                 batch_id?: string | null;
                 unit_id?: string | null;
+                cycle_id?: string | null;
                 status?: string | null;
                 expired?: boolean;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
             };
             header?: never;
             path?: never;
@@ -12893,7 +14881,10 @@ export interface operations {
                 limit?: number;
                 plan_id?: string | null;
                 unit_id?: string | null;
+                cycle_id?: string | null;
                 reconciliation?: string | null;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                open_only?: boolean;
             };
             header?: never;
             path?: never;
@@ -12977,7 +14968,11 @@ export interface operations {
     };
     order_summary: {
         parameters: {
-            query?: never;
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                unit_id?: string | null;
+                cycle_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13317,6 +15312,96 @@ export interface operations {
             };
         };
     };
+    list_fills: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                unit_id?: string | null;
+                order_id?: string | null;
+                cycle_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FillRecord_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     order_fills: {
         parameters: {
             query?: {
@@ -13338,6 +15423,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_BookedFill_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    order_matches: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SimulatedMatch_"];
                 };
             };
             /** @description 正文无法解析 */

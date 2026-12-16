@@ -87,7 +87,7 @@ class WorkflowService(WorkflowCommands):
             raise Rejected(
                 Problem("busy", "入口已有活动轮次", workflow_id, entry_id=entry_id, current_run_id=active_run_id)
             )
-        return self._new_round(tx, w, entry_id, trigger_id, entry.authorized)
+        return self._new_round(tx, w, entry_id, trigger_id, entry.live_authorized, entry.simulated_authorized)
 
     def _start(self, runner: Round) -> None:
         rid = runner.run.run_id
@@ -101,7 +101,8 @@ class WorkflowService(WorkflowCommands):
         w: Workflow,
         entry_id: str,
         trigger_id: str,
-        permitted: bool,
+        live_permitted: bool,
+        simulated_permitted: bool,
         *,
         scheduled_at: datetime | None = None,
         accepted_at: datetime | None = None,
@@ -129,7 +130,7 @@ class WorkflowService(WorkflowCommands):
         )
         snapshots: dict[str, FormulaSnapshot] = {}
         states: dict[str, NodeResult] = {}
-        self.store.insert_run(tx, r, permitted=permitted)
+        self.store.insert_run(tx, r, live_permitted=live_permitted, simulated_permitted=simulated_permitted)
         for s in steps:
             keys: list[str] = []
             for u in uses(s.node.config):
@@ -255,7 +256,14 @@ class WorkflowService(WorkflowCommands):
             try:
                 with tx.savepoint("entry_admission"):
                     runner = self._new_round(
-                        tx, w, eid, identity(), entry.authorized, scheduled_at=at, accepted_at=actual
+                        tx,
+                        w,
+                        eid,
+                        identity(),
+                        entry.live_authorized,
+                        entry.simulated_authorized,
+                        scheduled_at=at,
+                        accepted_at=actual,
                     )
                     self.store.record_schedule_admission(tx, wid, eid, scheduled_iso, runner.run.run_id)
             except Rejected as exc:
@@ -273,7 +281,7 @@ class WorkflowService(WorkflowCommands):
             for w in self.store.list_all_workflows(tx):
                 self._interrupt(tx, w.workflow_id)
                 self.execution.invalidate_unsent(tx, w.workflow_id, "重启")
-                self.store.update_workflow(tx, replace(w, authorized=False))
+                self.store.update_workflow(tx, replace(w, live_authorized=False, simulated_authorized=False))
             self.store.clear_all_entries_authorized(tx)
             self.store.clear_all_runs_permitted(tx)
             self._last_tick = self.clock.now().astimezone(BEIJING).replace(microsecond=0)

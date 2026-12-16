@@ -9,7 +9,7 @@ import { SIDE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export type PlanMode = "pending" | "authorized" | "invalid" | "submitted";
-export type QueueFilter = "all" | "pending" | "authorized" | "unknown" | "evidence" | "run" | "invalid";
+export type QueueFilter = "all" | "pending" | "authorized" | "attention" | "unknown" | "evidence" | "run" | "invalid";
 
 export type Item =
   | { kind: PlanMode; id: string; plan: Plan }
@@ -78,6 +78,8 @@ export function countdown(s: number): string {
 export function deadlineText(iso: string, now: number): string {
   return beijingDay(iso) === beijingDay(new Date(now).toISOString()) ? beijingTime(iso) : beijingDateTime(iso);
 }
+
+export { EnvironmentPill } from "@/components/environment-pill";
 
 export function SidePill({ side, muted }: { side: Plan["side"]; muted?: boolean }) {
   return (

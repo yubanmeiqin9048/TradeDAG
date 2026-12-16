@@ -61,7 +61,9 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
     store = WorkflowStore()
     try:
         graph = _sample_graph()
-        wf = Workflow("wf-1", "测试图", "rev-1", paused=True, authorized=False, archived=False)
+        wf = Workflow(
+            "wf-1", "测试图", "rev-1", paused=True, live_authorized=False, simulated_authorized=False, archived=False
+        )
         rev = Revision("wf-1", "rev-1", graph)
         entry_cfg = TriggerNode("trigger", "早盘入口", DailySchedule("daily", "09:35:00"))
 
@@ -76,22 +78,27 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         with uow.write() as tx:
             store.update_workflow(tx, wf)
             store.set_entry_paused(tx, "wf-1", "entry-a", True)
-            store.set_entry_authorized(tx, "wf-1", "entry-a", False)
+            store.set_entry_authorized(tx, "wf-1", "entry-a", "live", False)
 
         assert published == [("workflows",)]
 
         # 汇总授权与入口分页。
         with uow.write() as tx:
-            store.set_entry_authorized(tx, "wf-1", "entry-a", True)
+            store.set_entry_authorized(tx, "wf-1", "entry-a", "live", True)
         with uow.read() as tx:
             summary = store.get_workflow_summary(tx, "wf-1")
-            assert summary is not None and summary.authorized is True
+            assert summary is not None and summary.live_authorized is True and summary.simulated_authorized is False
             items, total = store.list_workflow_summaries(tx, offset=0, limit=10)
             assert total == 1 and items == (summary,)
             revs = store.list_current_revisions(tx)
             assert revs == ((wf, rev),)
             entries, entry_total = store.list_entries_page(tx, "wf-1", offset=0, limit=10)
-            assert entry_total == 1 and entries[0].entry_id == "entry-a" and entries[0].authorized is True
+            assert (
+                entry_total == 1
+                and entries[0].entry_id == "entry-a"
+                and entries[0].live_authorized is True
+                and entries[0].simulated_authorized is False
+            )
 
         # 轮次、跳过、节点结果与成员切片。
         run = Run(
@@ -177,7 +184,7 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         skip = ScheduleSkip("rev-1", NOW + timedelta(minutes=5), NOW + timedelta(minutes=5), "busy", "run-1")
 
         with uow.write() as tx:
-            store.insert_run(tx, run, permitted=True)
+            store.insert_run(tx, run, live_permitted=True, simulated_permitted=False)
             store.insert_result(tx, result)
             store.insert_members(tx, "res-1", (m_ok,), port_id="rule-1", kind="delivered")
             store.insert_members(tx, "res-1", (m_other,), port_id="other", kind="delivered")
@@ -187,13 +194,15 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         with uow.read() as tx:
             assert store.find_run_by_trigger(tx, "wf-1", "entry-a", "trig-1") == run
             assert store.find_active_run_id(tx, "wf-1", "entry-a") == "run-1"
-            assert store.is_run_active_and_permitted(tx, "run-1") is True
+            assert store.is_run_active(tx, "run-1") is True
             gate = store.get_submission_gate_state(tx, "wf-1", "run-1")
             assert (
                 gate is not None
                 and gate.entry_paused is True
-                and gate.entry_authorized is True
-                and gate.run_permitted is True
+                and gate.entry_live_authorized is True
+                and gate.entry_simulated_authorized is False
+                and gate.run_live_permitted is True
+                and gate.run_simulated_permitted is False
             )
             skips, skip_total = store.list_skips_page(tx, "wf-1", "entry-a", offset=0, limit=10)
             assert skip_total == 1 and skips == (skip,)
@@ -223,7 +232,15 @@ def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
     uow = MemoryUnitOfWork(on_change=published.append)
     store = WorkflowStore()
     try:
-        wf = Workflow("wf-p", "多出口存储测试", "rev-p", paused=True, authorized=False, archived=False)
+        wf = Workflow(
+            "wf-p",
+            "多出口存储测试",
+            "rev-p",
+            paused=True,
+            live_authorized=False,
+            simulated_authorized=False,
+            archived=False,
+        )
         rev = Revision("wf-p", "rev-p", _sample_graph())
         run = Run(
             run_id="run-p",
@@ -262,7 +279,7 @@ def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
         with uow.write() as tx:
             store.insert_workflow(tx, wf)
             store.insert_revision(tx, rev)
-            store.insert_run(tx, run, permitted=True)
+            store.insert_run(tx, run, live_permitted=True, simulated_permitted=False)
             store.insert_result(tx, waiting)
         published.clear()
 
@@ -326,7 +343,9 @@ def test_workflow_store_rejects_write_on_read_tx() -> None:
     uow = MemoryUnitOfWork()
     store = WorkflowStore()
     try:
-        wf = Workflow("wf-ro", "只读拒绝", "rev-1", paused=True, authorized=False, archived=False)
+        wf = Workflow(
+            "wf-ro", "只读拒绝", "rev-1", paused=True, live_authorized=False, simulated_authorized=False, archived=False
+        )
         with uow.read() as tx, pytest.raises(TransactionError):
             store.insert_workflow(cast(WriteTx, tx), wf)
     finally:
@@ -342,7 +361,16 @@ def test_workflow_store_rejects_corrupted_revision_json_as_read_failed(tmp_path:
     store = WorkflowStore()
     with db.write() as tx:
         store.insert_workflow(
-            tx, Workflow("wf-bad", "损坏测试", "rev-bad", paused=True, authorized=False, archived=False)
+            tx,
+            Workflow(
+                "wf-bad",
+                "损坏测试",
+                "rev-bad",
+                paused=True,
+                live_authorized=False,
+                simulated_authorized=False,
+                archived=False,
+            ),
         )
     with sqlite3.connect(db.directory / DATABASE_NAME) as conn:
         conn.execute("INSERT INTO wf_revisions VALUES ('rev-bad', 'wf-bad', '{\"broken\": true}')")
@@ -371,10 +399,10 @@ def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_f
     )
     svc.control(wid, "resume")
     svc.control_entry(wid, "e1", "resume")
-    svc.authorize_entry(wid, "e1", True)
+    svc.authorize_entry(wid, "e1", "live", True)
     run = svc.trigger(wid, "e1", first.revision_id, "t-atom")
 
-    def fail_invalidate(tx, workflow_id, reason, *, run_ids=None):
+    def fail_invalidate(tx, workflow_id, reason, *, run_ids=None, environment=None):
         assert workflow_id == wid and reason == "入口已删除" and run_ids == frozenset({run.run_id})
         raise Rejected(Problem("busy", "模拟执行失效失败"))
 
@@ -586,7 +614,7 @@ def test_shared_read_tx_query_interfaces_do_not_nest_transactions(workflow_setup
     rev = svc.save(wid, w.revision_id, graph).revision_id
     svc.control(wid, "resume")
     svc.control_entry(wid, "entry", "resume")
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "shared-read")
     from tests.test_workflow_service import _finished
 
@@ -690,7 +718,7 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         s.call("POST", path + "/resume")
         for eid in ("manual", "auto_bad", "auto_good"):
             s.call("POST", path + f"/entries/{eid}/resume")
-        s.call("PUT", path + "/entries/manual/authorization", {"authorized": True})
+        s.call("PUT", path + "/entries/manual/authorization", {"environment": "live", "authorized": True})
 
         # 2. 重复触发幂等：同一 Idempotency-Key 返回原轮次。
         first_resp = s.http.post(
@@ -708,9 +736,9 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         (batch,) = s.call("GET", f"batches?run_id={run1['run_id']}")["items"]
         (plan,) = s.call("GET", "plans?status=pending")["items"]
         assert plan["batch_id"] == batch["batch_id"] and batch["workflow_id"] == wid
-        s.call("PUT", path + "/entries/manual/authorization", {"authorized": False})
+        s.call("PUT", path + "/entries/manual/authorization", {"environment": "live", "authorized": False})
         assert s.call("GET", f"plans/{plan['plan_id']}")["status"] == "invalid"
-        s.call("PUT", path + "/entries/manual/authorization", {"authorized": True})
+        s.call("PUT", path + "/entries/manual/authorization", {"environment": "live", "authorized": True})
         assert s.call("GET", f"plans/{plan['plan_id']}")["status"] == "invalid"
 
         # 4. 修改公式定义并保存新修订，历史轮次的修订与公式快照仍保持原值。

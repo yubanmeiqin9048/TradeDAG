@@ -22,7 +22,8 @@ const WF: Workflow = {
   revision_id: "rev-1",
   paused: true,
   archived: false,
-  authorized: false,
+  live_authorized: false,
+  simulated_authorized: false,
 };
 
 const REV: Revision = {
@@ -771,6 +772,8 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
         archived: false,
         cash: "50000",
         reserved_cash: "0",
+        environment: "live",
+        submission_paused: false,
         occupied_holding_quota: 0,
         blockers: [],
       },
@@ -1058,6 +1061,8 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
         archived: false,
         cash: "100000",
         reserved_cash: "0",
+        environment: "live",
+        submission_paused: false,
         occupied_holding_quota: 0,
         blockers: [],
       },
