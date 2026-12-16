@@ -12,7 +12,17 @@ from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
 from time import monotonic
 
 from contracts.common import Clock, Problem, Rejected, Security
-from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
+from contracts.data import (
+    AuctionResult,
+    AuctionSession,
+    DragonBoard,
+    History,
+    InputSpec,
+    LimitEvents,
+    Quote,
+    SecurityFacts,
+    Stamp,
+)
 
 from .calendar import XshgCalendar
 from .history import HistoryCache, cutoff_bucket
@@ -327,19 +337,64 @@ class MarketService(XshgCalendar):
                 needed.append(security)
         return result, needed
 
+    def auction(self, security: Security, day: date, session: AuctionSession, deadline: datetime) -> AuctionResult:
+        """
+        通过受管行情来源读取指定场次的最终竞价，核对证券、交易日、场次与采集时间。
+        """
+        symbol(security)
+
+        def read(reader: MarketReader, stop: StopSignal) -> AuctionResult:
+            result = reader.auction(security, day, session, deadline, stop=stop)
+            if result.security != security or result.session != session or result.stamp.trading_date != day:
+                raise Rejected(Problem("invalid", "竞价证券、交易日或场次不匹配。", subject=security))
+            if not fresh(self.clock, result.stamp):
+                raise Rejected(Problem("expired", "竞价结果已过期。", subject=security))
+            return replace(result, stamp=_retag_stamp(result.stamp, self._source))
+
+        return self._call(deadline, read)
+
     def quote(self, security: Security, deadline: datetime) -> Quote:
         """
         读取单只证券报价及盘口；报价与盘口均未超过五秒才复用，开盘与昨收按当日固定。
         """
+        return self.collect_quote(security, deadline, refresh=False)
+
+    def cached_quote(self, security: Security) -> Quote | None:
+        """
+        仅供判断提交前已有盘口，允许过期；估值与定价应使用带新鲜度校验的 quote。
+        """
+        return self._quotes.get(security)
+
+    def collect_quote(self, security: Security, deadline: datetime, *, refresh: bool = True) -> Quote:
+        """
+        撮合主动刷新盘口；共用相同证券的在途读取及其缓存，等待者独立受总截止约束。
+        """
         symbol(security)
-        self._remaining(deadline)
+        previous = self._quotes.get(security)
+        with self._reading(("book", security), deadline):
+            return self._read_quote(security, deadline, previous if refresh else None)
+
+    def _read_quote(self, security: Security, deadline: datetime, previous: Quote | None) -> Quote:
         cached = self._quotes.get(security)
-        if cached and cached.book_stamp and fresh(self.clock, cached.stamp) and fresh(self.clock, cached.book_stamp):
+        if (
+            cached
+            and cached is not previous
+            and cached.book_stamp
+            and fresh(self.clock, cached.stamp)
+            and fresh(self.clock, cached.book_stamp)
+        ):
             return cached
 
         def read(reader: MarketReader, stop: StopSignal) -> Quote:
             raw = reader.quote(security, deadline, stop=stop)
             normalized = self._normalize_quote(security, raw)
+            if (
+                cached
+                and cached.book_stamp
+                and normalized.book_stamp
+                and normalized.book_stamp.received_at < cached.book_stamp.received_at
+            ):
+                raise Rejected(Problem("invalid", "盘口采集时间倒退。", subject=security))
             if not fresh(self.clock, normalized.stamp):
                 raise Rejected(Problem("expired", "本次读取的报价在盘口返回前已过期。", subject=security))
             if normalized.book_stamp is not None and not fresh(self.clock, normalized.book_stamp):

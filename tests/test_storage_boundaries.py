@@ -51,7 +51,7 @@ ALLOWED_STORAGE_IMPORTS: dict[str, frozenset[str]] = {
     "execution_rules": frozenset({"storage.execution", "storage.account_state"}),
     "factors": frozenset({"storage.formulas"}),
     "api": frozenset({"storage.backups", "storage.change_tracking"}),
-    "market": frozenset({"storage.sources"}),
+    "market": frozenset({"storage.market", "storage.sources"}),
     "portfolio": frozenset({"storage.portfolio", "storage.account_state"}),
     "scheduler": frozenset({"storage.workflows"}),
     "web": frozenset(),
