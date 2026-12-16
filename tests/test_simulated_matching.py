@@ -414,6 +414,8 @@ def test_mirror_sell_partial_cancel_t_plus_one_next_day_sell_and_zero_terminal_c
 
 def test_cross_unit_independence_deduplication_reliable_sequence_and_invalid_events(tmp_path: Path) -> None:
     scene = MatchingScene(tmp_path / "market_identity")
+    original_asks = (BookLevel(1, Decimal("10.00"), Decimal(1000)),)
+    scene.asks[STOCK] = original_asks
     with scene.open_sim(plugin_available=False) as s:
         u1 = _create_sim_unit(s, "单元甲", initial_cash="60000", max_holdings=1)
         u2 = _create_sim_unit(s, "单元乙", initial_cash="60000", max_holdings=1)
@@ -440,8 +442,12 @@ def test_cross_unit_independence_deduplication_reliable_sequence_and_invalid_eve
         o1 = s.call("POST", f"plans/{plans[uid1]['plan_id']}/confirm")["order_id"]
         o2 = s.call("POST", f"plans/{plans[uid2]['plan_id']}/confirm")["order_id"]
 
-        # 无可靠时间与序号时，连续三次采集相同卖一 1,000 股，每个单元各独立最多成交 1,000 股。
-        s.asks[STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(1000)),)
+        s.tick_market()
+        assert s.call("GET", f"orders/{o1}")["filled_shares"] == 0
+        s.asks[STOCK] = (BookLevel(1, Decimal("10.02"), Decimal(1000)),)
+        s.tick_market()
+        assert s.call("GET", f"orders/{o1}")["filled_shares"] == 0
+        s.asks[STOCK] = original_asks
         s.tick_market()
         s.tick_market()
         s.tick_market()
@@ -674,6 +680,12 @@ def test_limit_seals_suspension_minimum_commission_once_zero_fill_zero_fee_and_c
         sealed_order = s.call("GET", f"orders/{o_buy}")
         assert sealed_order["filled_shares"] == 0 and sealed_order["remaining_shares"] == 400
         assert "卖盘无可见对手盘" in (sealed_order["waiting_reason"] or "")
+
+        s.asks[STOCK] = (BookLevel(1, Decimal("11.00"), Decimal(0)),)
+        s.tick_market()
+        zero_volume = s.call("GET", f"orders/{o_buy}")
+        assert zero_volume["filled_shares"] == 0 and "股数为零" in zero_volume["waiting_reason"]
+        assert s.call("GET", f"orders/{o_buy}/matches")["items"][-1]["waiting_reason"] == zero_volume["waiting_reason"]
 
         # 2. 盘中停牌（即使盘口非空）：不撮合且记录停牌等待原因。
         s.asks[STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(200)),)

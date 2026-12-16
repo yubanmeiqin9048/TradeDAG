@@ -79,6 +79,17 @@ class Feed:
         raise AssertionError("行情调度未完成")
 
 
+def test_unavailable_suspension_status_prevents_matching(tmp_path: Path) -> None:
+    feed = Feed(tmp_path)
+    feed.reader.facts.side_effect = OSError("upstream")
+    with feed.open():
+        update = feed.tick()
+        assert update["status"] == "unavailable" and update["problem"]["code"] == "read_failed"
+        assert feed.events[-1].update_id is None
+        feed.reader.facts.side_effect = feed.base.facts
+        assert feed.tick()["status"] == "new"
+
+
 def test_pending_orders_share_one_collection_with_formula_and_valuation_and_stop(tmp_path: Path) -> None:
     feed = Feed(tmp_path)
     feed.demand *= 2
@@ -120,6 +131,19 @@ def test_repeated_collections_and_reopen_share_identity_until_a_proven_update(tm
     with feed.open():
         assert feed.tick()["update_id"] == newer["update_id"]
         assert sum(event.status == "new" for event in feed.events) == 2
+
+
+def test_continuous_book_must_belong_to_the_current_session(tmp_path: Path) -> None:
+    feed = Feed(tmp_path)
+    feed.clock.at = feed.clock.at.replace(hour=9, minute=28)
+    feed.demand = [MarketDemand(STOCK, feed.clock.now())]
+    with feed.open():
+        for hour, minute in ((9, 30), (13, 0)):
+            feed.clock.at = feed.clock.at.replace(hour=hour, minute=minute, second=0)
+            feed.source_time = feed.clock.at - timedelta(seconds=1)
+            assert feed.tick()["status"] == "unavailable"
+            feed.source_time += timedelta(seconds=1)
+            assert feed.tick()["status"] == "new"
 
 
 def test_rejects_invalid_books_and_preserves_watermarks_across_outages(tmp_path: Path) -> None:
@@ -234,6 +258,20 @@ def test_reopening_after_auction_does_not_read_or_replay_missed_final(tmp_path: 
         assert missed["status"] == "unavailable" and missed["problem"]["code"] == "expired"
         assert missed["session"] == "open" and missed["auction"] is None
         feed.reader.auction.assert_not_called()
+
+
+def test_first_close_tick_tolerates_scheduler_jitter_but_never_retries(tmp_path: Path) -> None:
+    feed = Feed(tmp_path)
+    feed.clock.at = feed.clock.at.replace(hour=14, minute=59, second=59)
+    closing = feed.clock.at + timedelta(seconds=1)
+    feed.demand = [MarketDemand(STOCK, feed.clock.now(), "close")]
+    stamp = replace(feed.quote(STOCK, closing).stamp, received_at=closing, source_time=closing)
+    feed.reader.auction.return_value = AuctionResult(STOCK, stamp, "close", Decimal("10.03"), 300)
+    with feed.open():
+        feed.clock.at = closing
+        assert feed.tick()["status"] == "new"
+        assert feed.tick()["status"] == "duplicate"
+        feed.reader.auction.assert_called_once()
 
 
 def test_same_scheduled_auction_batch_can_finish_after_the_trigger_second(tmp_path: Path) -> None:

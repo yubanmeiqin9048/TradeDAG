@@ -9,7 +9,16 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 from contracts.common import Problem, Rejected, Security
-from contracts.data import AuctionResult, AuctionSession, BookLevel, MarketDemand, MarketUpdate, Quote, auction_at
+from contracts.data import (
+    AuctionResult,
+    AuctionSession,
+    BookLevel,
+    MarketDemand,
+    MarketUpdate,
+    Quote,
+    auction_at,
+    continuous_session_start,
+)
 from contracts.runtime import UnitOfWork, WriteTx
 from storage.market import MarketCursor, cursor, save_cursor
 
@@ -47,11 +56,15 @@ def _book_problem(
         return Problem("invalid", "盘口档位或价量无效。", subject=quote.security)
     if state.book and state.book.stamp and stamp.received_at < state.book.stamp.received_at:
         return Problem("invalid", "盘口采集时间倒退。", subject=quote.security)
+    session_start = continuous_session_start(now)
+    if started_at is not None and (session_start is None or stamp.received_at < session_start):
+        return Problem("expired", "盘口不属于当前连续竞价时段。", subject=quote.security)
     if stamp.source_time is not None:
         if (
             stamp.source_time.tzinfo is None
             or stamp.source_time.astimezone(BEIJING).date() != stamp.trading_date
             or stamp.source_time > stamp.received_at
+            or (session_start is not None and stamp.source_time < session_start)
             or now - stamp.source_time > timedelta(seconds=5)
         ):
             return Problem("expired", "盘口市场时间不在有效窗口。", subject=quote.security)
@@ -148,12 +161,11 @@ class MarketUpdates:
             problem = None
             try:
                 quote = self.market.collect_quote(demand.security, now + timedelta(seconds=5))
-                try:
-                    sec_facts = self.market.facts(demand.security, now + timedelta(seconds=5))
-                    if sec_facts.suspended is True:
-                        problem = Problem("blocked", "证券处于停牌状态。", subject=demand.security)
-                except Rejected:
-                    pass
+                sec_facts = self.market.facts(demand.security, now + timedelta(seconds=5))
+                if sec_facts.suspended is True:
+                    problem = Problem("blocked", "证券处于停牌状态。", subject=demand.security)
+                elif sec_facts.suspended is None:
+                    problem = Problem("missing_input", "缺少证券停牌状态。", subject=demand.security)
             except Rejected as exc:
                 problem = exc.problem
             with self.db.write() as tx:
@@ -264,9 +276,10 @@ class MarketUpdates:
         else:
             result = None
             try:
-                if self._started_at > at or scheduled >= at + timedelta(seconds=1) or demand.effective_at >= at:
+                deadline = at + timedelta(seconds=5)
+                if self._started_at > at or max(now, scheduled) >= deadline or demand.effective_at >= at:
                     raise Rejected(Problem("expired", "错过该场最终竞价，跳过撮合。", subject=security))
-                result = self.market.auction(security, scheduled.date(), session, scheduled + timedelta(seconds=5))
+                result = self.market.auction(security, scheduled.date(), session, deadline)
                 problem = _auction_problem(result, at)
             except Rejected as exc:
                 problem = exc.problem

@@ -104,6 +104,17 @@ class Stamp:
 type AuctionSession = Literal["open", "close"]
 
 
+def continuous_session_start(now: datetime) -> datetime | None:
+    """
+    返回当前北京时间连续竞价时段起点，午休及其他非连续竞价时段返回空值。
+    """
+    local = now.astimezone(timezone(timedelta(hours=8)))
+    for start, end in ((time(9, 30), time(11, 30)), (time(13), time(14, 57))):
+        if start <= local.time() < end:
+            return datetime.combine(local.date(), start, local.tzinfo)
+    return None
+
+
 def auction_at(day: date, session: AuctionSession) -> datetime:
     """
     返回指定场次的北京时间截止点，用于调度及逐笔委托资格判断。
