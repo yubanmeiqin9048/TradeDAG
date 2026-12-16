@@ -223,6 +223,34 @@ class BookedFill(Fill):
     broker_fill_id: Annotated[str, Field(description="券商凭证上的成交编号原文")]
 
 
+@dataclass(frozen=True)
+class FillRecord:
+    """
+    面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。
+    """
+
+    fill_id: Annotated[str, Field(description="已入账成交的稳定本地身份")]
+    broker_fill_id: Annotated[str, Field(description="券商凭证成交编号原文；模拟成交留空")]
+    order_id: Annotated[str, Field(description="所属本地原单身份")]
+    plan_id: Annotated[str, Field(description="所属固定计划身份")]
+    batch_id: Annotated[str, Field(description="所属交易批次身份")]
+    workflow_id: Annotated[str, Field(description="所属交易工作流身份")]
+    run_id: Annotated[str, Field(description="所属工作流轮次身份")]
+    main_node_id: Annotated[str, Field(description="生成该计划的主买卖节点身份")]
+    cycle_id: Annotated[str | None, Field(description="所属模拟周期身份；实盘为空")]
+    environment: Annotated[TradingEnvironment, Field(description="成交所属交易环境：实盘或模拟")]
+    position: Annotated[PositionKey, Field(description="成交归属的交易单元与证券")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    trading_date: Annotated[date, Field(description="成交北京交易日")]
+    filled_at: Annotated[
+        datetime | None, Field(description="成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）")
+    ]
+    shares: Annotated[int, Field(description="本次成交股数")]
+    price: Annotated[Decimal, Field(description="本次成交均价（元/股），按成交金额除以股数计算")]
+    amount: Annotated[Decimal, Field(description="本次成交金额（元）")]
+    fee: Annotated[Decimal, Field(description="本次成交分摊的累计费用增量（元）")]
+
+
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class OrderEvidence:

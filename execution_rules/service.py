@@ -2,10 +2,10 @@
 单账户执行服务。提交前写入稳定原单；只有确认提交成功的调用者可以跨终端发送点。
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from sqlite3 import DatabaseError
 from threading import Lock
 from typing import Literal, Protocol
@@ -17,6 +17,7 @@ from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, Securi
 from contracts.execution import (
     Batch,
     BookedFill,
+    FillRecord,
     Order,
     OrderEvidence,
     OrderSummary,
@@ -277,6 +278,7 @@ class WorkbenchExecution(Planner):
         *,
         batch_id: str | None = None,
         unit_id: str | None = None,
+        cycle_id: str | None = None,
         status: PlanStatus | None = None,
         expired: bool = False,
         environment: TradingEnvironment | None = None,
@@ -287,6 +289,7 @@ class WorkbenchExecution(Planner):
         :param tx: 调用方活动只读或写事务句柄。
         :param batch_id: 可选交易批次身份筛选。
         :param unit_id: 可选交易单元身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
         :param status: 可选计划状态筛选。
         :param expired: 是否仅筛选超期失效计划；为 True 时忽略 status 参数。
         :param environment: 可选交易环境筛选。
@@ -295,7 +298,13 @@ class WorkbenchExecution(Planner):
         effective_status: PlanStatus | None = "invalid" if expired else status
         reason = EXPIRED_REASON if expired else None
         plans = self.store.list_plans(
-            tx, batch_id=batch_id, unit_id=unit_id, status=effective_status, reason=reason, environment=environment
+            tx,
+            batch_id=batch_id,
+            unit_id=unit_id,
+            cycle_id=cycle_id,
+            status=effective_status,
+            reason=reason,
+            environment=environment,
         )
         if effective_status == "invalid":
             newest_first = reversed(plans)
@@ -328,38 +337,56 @@ class WorkbenchExecution(Planner):
         *,
         plan_id: str | None = None,
         unit_id: str | None = None,
+        cycle_id: str | None = None,
         reconciliation: ReconciliationStatus | None = None,
         send_state: SendState | None = None,
         environment: TradingEnvironment | None = None,
+        open_only: bool = False,
     ) -> tuple[Order, ...]:
         """
-        在调用方只读事务快照内查询原单，支持按计划、单元、核对状态、发送认知及交易环境过滤。
+        在调用方只读事务快照内查询原单，支持按计划、单元、模拟周期、核对状态、发送认知、交易环境与未完成筛选过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param plan_id: 可选固定计划身份筛选。
         :param unit_id: 可选交易单元身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
         :param reconciliation: 可选核对状态筛选。
         :param send_state: 可选发送认知状态筛选。
         :param environment: 可选交易环境筛选。
+        :param open_only: 为 True 时仅返回未完成（未核清）原单。
         :return: 符合条件的原单元组。
         """
         return self.store.list_orders(
             tx,
             plan_id=plan_id,
             unit_id=unit_id,
+            cycle_id=cycle_id,
             reconciliation=reconciliation,
             send_state=send_state,
             environment=environment,
+            open_only=open_only,
         )
 
-    def order_summary_in_tx(self, tx: ReadTx) -> OrderSummary:
+    def order_summary_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        environment: TradingEnvironment | None = None,
+        unit_id: str | None = None,
+        cycle_id: str | None = None,
+    ) -> OrderSummary:
         """
-        在调用方只读事务快照内统计各核对状态与发送结果未知的原单计数摘要。
+        在调用方只读事务快照内统计各核对状态与发送结果未知的原单计数摘要，支持按环境、单元与周期过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
+        :param environment: 可选交易环境筛选。
+        :param unit_id: 可选交易单元筛选。
+        :param cycle_id: 可选模拟周期筛选。
         :return: 原单汇总摘要。
         """
-        return self.store.order_summary(tx, refreshed_at=self.clock.now())
+        return self.store.order_summary(
+            tx, refreshed_at=self.clock.now(), environment=environment, unit_id=unit_id, cycle_id=cycle_id
+        )
 
     def order_origin_in_tx(self, tx: ReadTx, order_id: str) -> tuple[Plan, date]:
         """
@@ -394,6 +421,63 @@ class WorkbenchExecution(Planner):
         """
         self.store.get_order(tx, order_id)
         return self.store.list_fills(tx, order_id=order_id)
+
+    def list_fill_records_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        fee_by_fill: Mapping[str, Decimal],
+        environment: TradingEnvironment | None = None,
+        unit_id: str | None = None,
+        order_id: str | None = None,
+        cycle_id: str | None = None,
+    ) -> tuple[FillRecord, ...]:
+        """
+        在调用方只读事务快照内按入账倒序组装全局成交视图，结合账本费用增量与全链路溯源信息。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param fee_by_fill: 账本提供的 fill_id 到费用增量（元）映射。
+        :param environment: 可选交易环境筛选。
+        :param unit_id: 可选交易单元筛选。
+        :param order_id: 可选原单身份筛选。
+        :param cycle_id: 可选模拟周期身份筛选。
+        :return: 全局已入账成交视图元组（最新入账在前）。
+        """
+        rows = self.store.list_fill_records(
+            tx, environment=environment, unit_id=unit_id, order_id=order_id, cycle_id=cycle_id
+        )
+        zero = Decimal(0)
+        cent = Decimal("0.01")
+        price_step = Decimal("0.0001")
+        records: list[FillRecord] = []
+        for row in rows:
+            fill = row.fill
+            exact = fill.amount / Decimal(fill.shares) if fill.shares > 0 else zero
+            rounded_cent = exact.quantize(cent, rounding=ROUND_HALF_UP)
+            price = rounded_cent if exact == rounded_cent else exact.quantize(price_step, rounding=ROUND_HALF_UP)
+            records.append(
+                FillRecord(
+                    fill_id=fill.fill_id,
+                    broker_fill_id=fill.broker_fill_id,
+                    order_id=row.order.order_id,
+                    plan_id=row.plan.plan_id,
+                    batch_id=row.batch.batch_id,
+                    workflow_id=row.batch.workflow_id,
+                    run_id=row.batch.run_id,
+                    main_node_id=row.plan.main_node_id,
+                    cycle_id=row.plan.cycle_id,
+                    environment=row.order.environment,
+                    position=row.plan.position,
+                    side=row.plan.side,
+                    trading_date=fill.trading_date,
+                    filled_at=row.filled_at,
+                    shares=fill.shares,
+                    price=price,
+                    amount=fill.amount,
+                    fee=fee_by_fill.get(fill.fill_id, zero),
+                )
+            )
+        return tuple(records)
 
     def list_order_evidence_in_tx(self, tx: ReadTx, order_id: str) -> tuple[OrderEvidence, ...]:
         """
@@ -450,58 +534,101 @@ class WorkbenchExecution(Planner):
             with self.uow.write() as tx:
                 recover_simulated_orders(tx, self.store, self.ledger, now, on_startup=False)
 
-    def pending_plans_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Plan, ...]:
+    def pending_plans_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Plan, ...]:
         """
         在调用方只读事务快照内按截止时间升序列出待确认固定计划，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 待确认固定计划元组。
         """
-        plans = tuple(sorted(self.store.list_plans(tx, status="pending"), key=lambda plan: plan.deadline))
+        plans = tuple(
+            sorted(self.store.list_plans(tx, status="pending", environment=environment), key=lambda plan: plan.deadline)
+        )
         return plans if limit is None else plans[:limit]
 
-    def authorized_plans_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Plan, ...]:
+    def authorized_plans_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Plan, ...]:
         """
         在调用方只读事务快照内按截止时间升序列出已授权待发送计划，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 已授权待发送固定计划元组。
         """
-        plans = tuple(sorted(self.store.list_plans(tx, status="authorized"), key=lambda plan: plan.deadline))
+        plans = tuple(
+            sorted(
+                self.store.list_plans(tx, status="authorized", environment=environment), key=lambda plan: plan.deadline
+            )
+        )
         return plans if limit is None else plans[:limit]
 
-    def recent_invalid_plans_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Plan, ...]:
+    def recent_invalid_plans_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Plan, ...]:
         """
         在调用方只读事务快照内按最新写入与截止时间倒序列出最近失效计划，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 最近失效固定计划元组。
         """
-        plans = self.plans_in_tx(tx, status="invalid")
+        plans = self.plans_in_tx(tx, status="invalid", environment=environment)
         return plans if limit is None else plans[:limit]
 
-    def unknown_orders_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Order, ...]:
+    def unknown_orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Order, ...]:
         """
         在调用方只读事务快照内列出跟踪中且发送结果未知的原单，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 发送结果未知的跟踪中原单元组。
         """
-        return self.store.list_orders(tx, reconciliation="tracking", send_state="possibly_sent", limit=limit)
+        return self.store.list_orders(
+            tx, reconciliation="tracking", send_state="possibly_sent", environment=environment, limit=limit
+        )
 
-    def evidence_orders_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Order, ...]:
+    def evidence_orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Order, ...]:
         """
         在调用方只读事务快照内列出等待补录或核对证据的原单，供首屏待处理聚合使用。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param limit: 可选最大返回条数。
+        :param environment: 可选交易环境筛选。
         :return: 待补证据原单元组。
         """
-        return self.store.list_orders(tx, reconciliation="needs_evidence", limit=limit)
+        return self.store.list_orders(tx, reconciliation="needs_evidence", environment=environment, limit=limit)
 
     def pending_resource_rejections_in_tx(self, tx: ReadTx) -> tuple[PendingResourceRejection, ...]:
         """
@@ -1100,10 +1227,9 @@ class WorkbenchExecution(Planner):
         :param key: 可选幂等命令键；存在时视为人工补录证据，不登记终端资源拒单核对。
         :return: (更新后的原单, 可选的资源拒单核对需求)。
         """
-        if key is not None:
-            current = self.store.get_order(tx, order_id)
-            if current.environment == "simulated":
-                raise Rejected(Problem("blocked", "模拟委托不支持补录实盘终端证据"))
+        current = self.store.get_order(tx, order_id)
+        if current.environment == "simulated":
+            raise Rejected(Problem("blocked", "模拟委托不支持实盘终端核对或补录证据"))
         result = apply_evidence(tx, self.store, self.ledger, order_id, evidence, self.clock.now(), key)
         demand = self._record_resource_rejection(tx, result, evidence) if key is None else None
         return result, demand

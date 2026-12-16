@@ -7,10 +7,14 @@ import type { components } from "./schema";
 type S = components["schemas"];
 
 export type ServiceStatus = S["ServiceStatus"];
+export type PendingCounts = S["PendingCounts"];
 export type PendingOverview = S["PendingOverview"];
 export type Plan = S["Plan"];
 export type Order = S["Order"];
 export type OrderSummary = S["OrderSummary"];
+export type FillRecord = S["FillRecord"];
+export type SimulatedMatch = S["SimulatedMatch"];
+export type SimulatedMatchLevel = S["SimulatedMatchLevel"];
 export type Run = S["Run"];
 export type Unit = S["Unit"];
 export type TradingEnvironment = S["TradingEnvironment"];
@@ -97,19 +101,46 @@ export const api = {
   selectCapabilityPlugins: (capabilityId: string, body: CapabilitySelectionBody) =>
     write<CapabilitySummaryView>("PUT", `/plugins/capabilities/${seg(capabilityId)}`, body),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
-  pending: (signal?: AbortSignal) => get<PendingOverview>("/pending", undefined, signal),
+  pending: (q?: { environment?: TradingEnvironment }, signal?: AbortSignal) =>
+    get<PendingOverview>("/pending", q, signal),
   plans: (
-    q: Paging & { status?: Plan["status"]; batch_id?: string; unit_id?: string; expired?: boolean },
+    q: Paging & {
+      status?: Plan["status"];
+      batch_id?: string;
+      unit_id?: string;
+      cycle_id?: string;
+      expired?: boolean;
+      environment?: TradingEnvironment;
+    },
     signal?: AbortSignal,
   ) => get<Page<Plan>>("/plans", q, signal),
   orders: (
-    q: Paging & { plan_id?: string; unit_id?: string; reconciliation?: Order["reconciliation"] },
+    q: Paging & {
+      plan_id?: string;
+      unit_id?: string;
+      cycle_id?: string;
+      reconciliation?: Order["reconciliation"];
+      environment?: TradingEnvironment;
+      open_only?: boolean;
+    },
     signal?: AbortSignal,
   ) => get<Page<Order>>("/orders", q, signal),
-  orderSummary: (signal?: AbortSignal) => get<OrderSummary>("/orders/summary", undefined, signal),
+  orderSummary: (
+    q?: { environment?: TradingEnvironment; unit_id?: string; cycle_id?: string },
+    signal?: AbortSignal,
+  ) => get<OrderSummary>("/orders/summary", q, signal),
+  fillsList: (
+    q: Paging & {
+      environment?: TradingEnvironment;
+      unit_id?: string;
+      order_id?: string;
+      cycle_id?: string;
+    },
+    signal?: AbortSignal,
+  ) => get<Page<FillRecord>>("/fills", q, signal),
   runs: (q: Paging & { status?: Run["status"] }, signal?: AbortSignal) => get<Page<Run>>("/runs", q, signal),
   workflows: (q: Paging, signal?: AbortSignal) => get<Page<Workflow>>("/workflows", q, signal),
-  units: (q: Paging, signal?: AbortSignal) => get<Page<Unit>>("/units", q, signal),
+  units: (q: Paging & { environment?: TradingEnvironment }, signal?: AbortSignal) => get<Page<Unit>>("/units", q, signal),
   batches: (q: Paging & { run_id: string }, signal?: AbortSignal) => get<Page<Batch>>("/batches", q, signal),
   batch: (id: string, signal?: AbortSignal) => get<Batch>(`/batches/${seg(id)}`, undefined, signal),
   batchSkips: (id: string, q: Paging, signal?: AbortSignal) =>
@@ -124,6 +155,8 @@ export const api = {
   order: (id: string, signal?: AbortSignal) => get<Order>(`/orders/${seg(id)}`, undefined, signal),
   plan: (id: string, signal?: AbortSignal) => get<Plan>(`/plans/${seg(id)}`, undefined, signal),
   fills: (id: string, q: Paging, signal?: AbortSignal) => get<Page<BookedFill>>(`/orders/${seg(id)}/fills`, q, signal),
+  orderMatches: (id: string, q: Paging, signal?: AbortSignal) =>
+    get<Page<SimulatedMatch>>(`/orders/${seg(id)}/matches`, q, signal),
   evidence: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<Evidence>>(`/orders/${seg(id)}/evidence`, q, signal),
   addEvidence: (key: string, id: string, body: EvidenceInput) =>
@@ -230,9 +263,11 @@ export const api = {
   updateUnit: (id: string, config: UnitConfig) => write<Unit>("PUT", `/units/${seg(id)}`, config),
   archiveUnit: (id: string) => write<Unit>("POST", `/units/${seg(id)}/archive`),
   returnUnitCash: (id: string, amount: string) => write<Unit>("POST", `/units/${seg(id)}/return-cash`, { amount }),
-  positions: (q: Paging & { unit_id?: string }, signal?: AbortSignal) => get<Page<Position>>("/positions", q, signal),
-  lots: (q: Paging & { unit_id?: string }, signal?: AbortSignal) => get<Page<Lot>>("/lots", q, signal),
-  reservations: (q: Paging & { unit_id?: string }, signal?: AbortSignal) =>
+  positions: (q: Paging & { unit_id?: string; environment?: TradingEnvironment }, signal?: AbortSignal) =>
+    get<Page<Position>>("/positions", q, signal),
+  lots: (q: Paging & { unit_id?: string; environment?: TradingEnvironment }, signal?: AbortSignal) =>
+    get<Page<Lot>>("/lots", q, signal),
+  reservations: (q: Paging & { unit_id?: string; environment?: TradingEnvironment }, signal?: AbortSignal) =>
     get<Page<Reservation>>("/reservations", q, signal),
   previewAllocation: (body: AllocationInput) => write<AllocationView>("POST", "/allocations", body),
   confirmAllocation: (id: string) =>

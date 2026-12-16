@@ -1342,8 +1342,26 @@
           "P08"
         ],
         "summary": "Pending Overview",
-        "description": "先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合。\n\n:param execution: 交易执行服务，提供计划与原单只读事务查询接口。\n:param workflows: 工作流服务，提供轮次与目录只读事务查询接口。\n:param ledger: 资产账本服务，提供交易单元只读事务查询接口。\n:param clock: 工作台统一时钟。\n:return: 单一快照一致的待处理总览视图。",
+        "description": "先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合与完整范围计数。\n\n:param execution: 交易执行服务，提供计划与原单只读事务查询接口。\n:param workflows: 工作流服务，提供轮次与目录只读事务查询接口。\n:param ledger: 资产账本服务，提供交易单元只读事务查询接口。\n:param clock: 工作台统一时钟。\n:param environment: 可选交易环境筛选（live 或 simulated）；为空时返回全部环境。\n:return: 单一快照一致的待处理总览视图及完整范围统计。",
         "operationId": "pending_overview",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6644,6 +6662,22 @@
               "default": 50,
               "title": "Limit"
             }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
           }
         ],
         "responses": {
@@ -7964,6 +7998,22 @@
             }
           },
           {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
             "name": "offset",
             "in": "query",
             "required": false,
@@ -8092,6 +8142,22 @@
                 }
               ],
               "title": "Unit Id"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           },
           {
@@ -8255,6 +8321,22 @@
                 }
               ],
               "title": "Unit Id"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           },
           {
@@ -9779,6 +9861,22 @@
             }
           },
           {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "required": false,
@@ -10377,6 +10475,22 @@
             }
           },
           {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          },
+          {
             "name": "reconciliation",
             "in": "query",
             "required": false,
@@ -10406,6 +10520,16 @@
                 }
               ],
               "title": "Environment"
+            }
+          },
+          {
+            "name": "open_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Open Only"
             }
           }
         ],
@@ -10499,8 +10623,58 @@
           "P06"
         ],
         "summary": "Order Summary",
-        "description": "统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。",
+        "description": "统计各核对状态及发送结果未知的原单计数，支持按交易环境、交易单元与模拟周期过滤，供执行与核对页单次读取筛选标签角标。",
         "operationId": "order_summary",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -10836,6 +11010,186 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/fills": {
+      "get": {
+        "tags": [
+          "P06"
+        ],
+        "summary": "List Fills",
+        "description": "按入账倒序分页查询工作台已入账成交记录，支持按交易环境、交易单元、原单与模拟周期筛选，返回完整筛选范围计数与上游溯源身份。",
+        "operationId": "list_fills",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "order_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_FillRecord_"
                 }
               }
             }
@@ -13713,6 +14067,136 @@
         "title": "Fill",
         "description": "成交证据的 fill_id 是凭证上的券商成交编号原文，保留前导零。"
       },
+      "FillRecord": {
+        "properties": {
+          "fill_id": {
+            "type": "string",
+            "title": "Fill Id",
+            "description": "已入账成交的稳定本地身份"
+          },
+          "broker_fill_id": {
+            "type": "string",
+            "title": "Broker Fill Id",
+            "description": "券商凭证成交编号原文；模拟成交留空"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "所属本地原单身份"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id",
+            "description": "所属固定计划身份"
+          },
+          "batch_id": {
+            "type": "string",
+            "title": "Batch Id",
+            "description": "所属交易批次身份"
+          },
+          "workflow_id": {
+            "type": "string",
+            "title": "Workflow Id",
+            "description": "所属交易工作流身份"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "所属工作流轮次身份"
+          },
+          "main_node_id": {
+            "type": "string",
+            "title": "Main Node Id",
+            "description": "生成该计划的主买卖节点身份"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id",
+            "description": "所属模拟周期身份；实盘为空"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "成交所属交易环境：实盘或模拟"
+          },
+          "position": {
+            "$ref": "#/components/schemas/PositionKey-Output",
+            "description": "成交归属的交易单元与证券"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "买卖方向"
+          },
+          "trading_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trading Date",
+            "description": "成交北京交易日"
+          },
+          "filled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filled At",
+            "description": "成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）"
+          },
+          "shares": {
+            "type": "integer",
+            "title": "Shares",
+            "description": "本次成交股数"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "description": "本次成交均价（元/股），按成交金额除以股数计算"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "本次成交金额（元）"
+          },
+          "fee": {
+            "type": "string",
+            "title": "Fee",
+            "description": "本次成交分摊的累计费用增量（元）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fill_id",
+          "broker_fill_id",
+          "order_id",
+          "plan_id",
+          "batch_id",
+          "workflow_id",
+          "run_id",
+          "main_node_id",
+          "cycle_id",
+          "environment",
+          "position",
+          "side",
+          "trading_date",
+          "filled_at",
+          "shares",
+          "price",
+          "amount",
+          "fee"
+        ],
+        "title": "FillRecord",
+        "description": "面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。"
+      },
       "FormulaCondition-Input": {
         "properties": {
           "use": {
@@ -15801,6 +16285,34 @@
         "title": "Page",
         "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
       },
+      "Page_FillRecord_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FillRecord"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
       "Page_Lot_": {
         "properties": {
           "items": {
@@ -16316,6 +16828,94 @@
         "title": "Parameter",
         "description": "参数默认值及闭区间；整数参数不得用非整数代替。"
       },
+      "PendingCounts": {
+        "properties": {
+          "pending_plans": {
+            "type": "integer",
+            "title": "Pending Plans",
+            "description": "当前筛选范围内全部待确认固定计划总数"
+          },
+          "authorized_plans": {
+            "type": "integer",
+            "title": "Authorized Plans",
+            "description": "当前筛选范围内全部等待账户证据的已授权计划总数"
+          },
+          "invalid_plans": {
+            "type": "integer",
+            "title": "Invalid Plans",
+            "description": "当前筛选范围内全部失效固定计划总数"
+          },
+          "unknown_orders": {
+            "type": "integer",
+            "title": "Unknown Orders",
+            "description": "当前筛选范围内全部发送结果未知的在途原单总数"
+          },
+          "evidence_orders": {
+            "type": "integer",
+            "title": "Evidence Orders",
+            "description": "当前筛选范围内全部需补录证据的原单总数"
+          },
+          "failed_runs": {
+            "type": "integer",
+            "title": "Failed Runs",
+            "description": "当前筛选范围内北京时间当日失败轮次总数"
+          },
+          "timed_out_runs": {
+            "type": "integer",
+            "title": "Timed Out Runs",
+            "description": "当前筛选范围内北京时间当日超时轮次总数"
+          },
+          "units": {
+            "type": "integer",
+            "title": "Units",
+            "description": "当前筛选范围内交易单元总数"
+          },
+          "active_units": {
+            "type": "integer",
+            "title": "Active Units",
+            "description": "当前筛选范围内未归档活跃单元总数"
+          },
+          "active_unit_cash": {
+            "type": "string",
+            "title": "Active Unit Cash",
+            "description": "活跃单元现金合计（元）；筛选模拟时统计模拟单元，筛选实盘或全部时仅统计实盘单元，不混算虚拟资金"
+          },
+          "active_cash_units": {
+            "type": "integer",
+            "title": "Active Cash Units",
+            "description": "计入活跃单元现金合计的未归档单元数"
+          },
+          "active_workflows": {
+            "type": "integer",
+            "title": "Active Workflows",
+            "description": "未归档工作流总数"
+          },
+          "running_workflows": {
+            "type": "integer",
+            "title": "Running Workflows",
+            "description": "运行中（未归档且未暂停）工作流总数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pending_plans",
+          "authorized_plans",
+          "invalid_plans",
+          "unknown_orders",
+          "evidence_orders",
+          "failed_runs",
+          "timed_out_runs",
+          "units",
+          "active_units",
+          "active_unit_cash",
+          "active_cash_units",
+          "active_workflows",
+          "running_workflows"
+        ],
+        "title": "PendingCounts",
+        "description": "待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。"
+      },
       "PendingOverview": {
         "properties": {
           "pending_plans": {
@@ -16398,6 +16998,21 @@
             "title": "Workflows",
             "description": "工作流目录，供首屏展示名称，最多 200 条"
           },
+          "counts": {
+            "$ref": "#/components/schemas/PendingCounts",
+            "description": "当前筛选条件下的完整范围计数，不受快照切片上限截断"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TradingEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本份快照使用的交易环境筛选；为空表示全部环境"
+          },
           "refreshed_at": {
             "type": "string",
             "format": "date-time",
@@ -16418,10 +17033,11 @@
           "recent_runs",
           "units",
           "workflows",
+          "counts",
           "refreshed_at"
         ],
         "title": "PendingOverview",
-        "description": "待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。"
+        "description": "待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次、关联目录与完整范围统计，消除跨接口撕裂。"
       },
       "Permission": {
         "properties": {

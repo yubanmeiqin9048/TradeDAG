@@ -6,6 +6,7 @@ import { useRoute, type ParsedRoute } from "@/hooks/use-route";
 import { StatusProvider } from "@/hooks/use-status";
 import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
 import { ExecutionPage } from "@/pages/execution";
+import { FillsPage } from "@/pages/fills";
 import { FormulasPage } from "@/pages/formulas";
 import { PendingPage } from "@/pages/pending";
 import { PluginsPage } from "@/pages/plugins";
@@ -34,6 +35,12 @@ function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
           label: "原单与核对",
           href: "#/execution",
           active: parsed.route === "execution",
+        },
+        {
+          id: "fills",
+          label: "成交记录",
+          href: "#/fills",
+          active: parsed.route === "fills",
         },
         {
           id: "unassigned",
@@ -80,6 +87,9 @@ export function App() {
     orderId,
     pluginsTab,
     pluginId,
+    filterUnitId,
+    filterCycleId,
+    filterOrderId,
   } = parsed;
 
   return (
@@ -95,7 +105,9 @@ export function App() {
               ) : route === "units" ? (
                 <UnitsPage tab={unitsTab} unitId={unitId} embedded />
               ) : route === "execution" ? (
-                <ExecutionPage orderId={orderId} />
+                <ExecutionPage orderId={orderId} unitId={filterUnitId} cycleId={filterCycleId} />
+              ) : route === "fills" ? (
+                <FillsPage unitId={filterUnitId} cycleId={filterCycleId} orderId={filterOrderId} />
               ) : route === "workflows" ? (
                 <WorkflowsPage workflowId={workflowId} runId={runId} editing={workflowEdit} />
               ) : (

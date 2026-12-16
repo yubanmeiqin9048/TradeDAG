@@ -4,7 +4,7 @@
 import { CheckCircle2, FileSearch, Layers, Send, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { EvidenceInput, Order } from "@/api/resources";
+import type { EvidenceInput, Order, SimulatedMatch } from "@/api/resources";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -59,6 +59,27 @@ export const FACT_ORDER: EvidenceInput["fact"][] = [
   "unknown",
 ];
 
+export const SIM_MATCH_MODE: Record<SimulatedMatch["mode"], string> = {
+  continuous: "连续竞价",
+  open_auction: "开盘集合竞价",
+  close_auction: "收盘集合竞价",
+};
+
+export const SIM_MATCH_OUTCOME: Record<SimulatedMatch["outcome"], [string, Tone]> = {
+  filled: ["全部成交", "ok"],
+  partial: ["部分成交", "live"],
+  waiting: ["继续等待", "warn"],
+  skipped: ["已跳过", "mute"],
+};
+
+/** 区分模拟委托人工撤余（cancel_state=confirmed）与日终/跨日自动释放余量（cancel_state=none）。 */
+export function orderTerminationLabel(order: Order): string {
+  if (order.environment === "simulated" && order.termination === "remainder_cancelled") {
+    return order.cancel_state === "confirmed" ? "已手动撤余" : "日终释放余量";
+  }
+  return TERMINATION[order.termination];
+}
+
 export const SOURCE_PRESETS = ["交割单", "券商成交回报", "终端委托截图"] as const;
 
 export const FILTERS: FilterKey[] = ["all", "needs_evidence", "tracking", "reconciled"];
@@ -102,7 +123,7 @@ export function cancelTone(c: Order["cancel_state"]): Tone {
 /** 不可撤单时直接说明原因，避免原因只藏在悬浮提示里。 */
 export function nonCancellableReason(order: Order): string | null {
   if (order.termination !== "open") {
-    return `当前终态为「${TERMINATION[order.termination]}」，仅未终结原单支持撤单`;
+    return `当前终态为「${orderTerminationLabel(order)}」，仅未终结原单支持撤单`;
   }
   if (order.cancel_state === "requested") return "撤单请求在途中，等待终端或券商回报";
   if (order.cancel_state === "unknown") return "上次撤单结果未知，请先按原身份查询或补录证据";

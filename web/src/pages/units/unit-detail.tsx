@@ -16,6 +16,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { api, type Unit, type UnitConfig } from "@/api/resources";
+import { EnvironmentPill } from "@/components/environment-pill";
 import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -326,7 +327,7 @@ export function UnitDetail({
           <div className="min-w-[180px] flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold">{unit.config.name}</h2>
-              <Badge tone={unit.environment === "live" ? "live" : "mute"}>{unit.environment === "live" ? "实盘" : "虚拟 · 模拟交易"}</Badge>
+              <EnvironmentPill environment={unit.environment} full />
               <CopyableId value={id} prefix="U-" label="单元编号" />
               {unit.archived && <Badge>已归档</Badge>}
               {!!unit.blockers.length && <Badge tone="warn">受阻</Badge>}
@@ -448,7 +449,12 @@ export function UnitDetail({
               {positions.data && <CountBadge value={posItems.length} />}
             </>
           }
-          hint="当前单元持仓数量、T+1 可卖股数、在途预占与含费单位成本"
+          hint={
+            <span className="inline-flex items-center gap-1.5">
+              <EnvironmentPill environment={unit.environment} />
+              <span>{unit.config.name} · 持仓数量、T+1 可卖股数、在途预占与含费单位成本</span>
+            </span>
+          }
           aside={
             <RefreshButton
               tip="刷新持仓、批次与预占"

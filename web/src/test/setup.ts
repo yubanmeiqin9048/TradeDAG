@@ -1,4 +1,11 @@
 import "@testing-library/jest-dom/vitest";
+import { afterEach } from "vitest";
+
+import { resetEnvironmentFilter } from "@/hooks/use-environment-filter";
+
+afterEach(() => {
+  resetEnvironmentFilter();
+});
 
 /**
  * Node 25+ 自带全局 localStorage，未指定 --localstorage-file 时为 undefined，并遮蔽 jsdom 的实现。

@@ -223,13 +223,14 @@ export interface paths {
         };
         /**
          * Pending Overview
-         * @description 先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合。
+         * @description 先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合与完整范围计数。
          *
          *     :param execution: 交易执行服务，提供计划与原单只读事务查询接口。
          *     :param workflows: 工作流服务，提供轮次与目录只读事务查询接口。
          *     :param ledger: 资产账本服务，提供交易单元只读事务查询接口。
          *     :param clock: 工作台统一时钟。
-         *     :return: 单一快照一致的待处理总览视图。
+         *     :param environment: 可选交易环境筛选（live 或 simulated）；为空时返回全部环境。
+         *     :return: 单一快照一致的待处理总览视图及完整范围统计。
          */
         get: operations["pending_overview"];
         put?: never;
@@ -1519,7 +1520,7 @@ export interface paths {
         };
         /**
          * Order Summary
-         * @description 统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。
+         * @description 统计各核对状态及发送结果未知的原单计数，支持按交易环境、交易单元与模拟周期过滤，供执行与核对页单次读取筛选标签角标。
          */
         get: operations["order_summary"];
         put?: never;
@@ -1575,6 +1576,26 @@ export interface paths {
         put?: never;
         /** Cancel Order */
         post: operations["cancel_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/fills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Fills
+         * @description 按入账倒序分页查询工作台已入账成交记录，支持按交易环境、交易单元、原单与模拟周期筛选，返回完整筛选范围计数与上游溯源身份。
+         */
+        get: operations["list_fills"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2872,6 +2893,94 @@ export interface components {
             amount: string;
         };
         /**
+         * FillRecord
+         * @description 面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。
+         */
+        FillRecord: {
+            /**
+             * Fill Id
+             * @description 已入账成交的稳定本地身份
+             */
+            fill_id: string;
+            /**
+             * Broker Fill Id
+             * @description 券商凭证成交编号原文；模拟成交留空
+             */
+            broker_fill_id: string;
+            /**
+             * Order Id
+             * @description 所属本地原单身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 所属固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Batch Id
+             * @description 所属交易批次身份
+             */
+            batch_id: string;
+            /**
+             * Workflow Id
+             * @description 所属交易工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Run Id
+             * @description 所属工作流轮次身份
+             */
+            run_id: string;
+            /**
+             * Main Node Id
+             * @description 生成该计划的主买卖节点身份
+             */
+            main_node_id: string;
+            /**
+             * Cycle Id
+             * @description 所属模拟周期身份；实盘为空
+             */
+            cycle_id: string | null;
+            /** @description 成交所属交易环境：实盘或模拟 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 成交归属的交易单元与证券 */
+            position: components["schemas"]["PositionKey-Output"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Trading Date
+             * Format: date
+             * @description 成交北京交易日
+             */
+            trading_date: string;
+            /**
+             * Filled At
+             * @description 成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）
+             */
+            filled_at: string | null;
+            /**
+             * Shares
+             * @description 本次成交股数
+             */
+            shares: number;
+            /**
+             * Price
+             * @description 本次成交均价（元/股），按成交金额除以股数计算
+             */
+            price: string;
+            /**
+             * Amount
+             * @description 本次成交金额（元）
+             */
+            amount: string;
+            /**
+             * Fee
+             * @description 本次成交分摊的累计费用增量（元）
+             */
+            fee: string;
+        };
+        /**
          * FormulaCondition
          * @description 命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
          */
@@ -3880,6 +3989,21 @@ export interface components {
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
+        Page_FillRecord_: {
+            /** Items */
+            items: components["schemas"]["FillRecord"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
         Page_Lot_: {
             /** Items */
             items: components["schemas"]["Lot"][];
@@ -4151,8 +4275,79 @@ export interface components {
             maximum: number;
         };
         /**
+         * PendingCounts
+         * @description 待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。
+         */
+        PendingCounts: {
+            /**
+             * Pending Plans
+             * @description 当前筛选范围内全部待确认固定计划总数
+             */
+            pending_plans: number;
+            /**
+             * Authorized Plans
+             * @description 当前筛选范围内全部等待账户证据的已授权计划总数
+             */
+            authorized_plans: number;
+            /**
+             * Invalid Plans
+             * @description 当前筛选范围内全部失效固定计划总数
+             */
+            invalid_plans: number;
+            /**
+             * Unknown Orders
+             * @description 当前筛选范围内全部发送结果未知的在途原单总数
+             */
+            unknown_orders: number;
+            /**
+             * Evidence Orders
+             * @description 当前筛选范围内全部需补录证据的原单总数
+             */
+            evidence_orders: number;
+            /**
+             * Failed Runs
+             * @description 当前筛选范围内北京时间当日失败轮次总数
+             */
+            failed_runs: number;
+            /**
+             * Timed Out Runs
+             * @description 当前筛选范围内北京时间当日超时轮次总数
+             */
+            timed_out_runs: number;
+            /**
+             * Units
+             * @description 当前筛选范围内交易单元总数
+             */
+            units: number;
+            /**
+             * Active Units
+             * @description 当前筛选范围内未归档活跃单元总数
+             */
+            active_units: number;
+            /**
+             * Active Unit Cash
+             * @description 活跃单元现金合计（元）；筛选模拟时统计模拟单元，筛选实盘或全部时仅统计实盘单元，不混算虚拟资金
+             */
+            active_unit_cash: string;
+            /**
+             * Active Cash Units
+             * @description 计入活跃单元现金合计的未归档单元数
+             */
+            active_cash_units: number;
+            /**
+             * Active Workflows
+             * @description 未归档工作流总数
+             */
+            active_workflows: number;
+            /**
+             * Running Workflows
+             * @description 运行中（未归档且未暂停）工作流总数
+             */
+            running_workflows: number;
+        };
+        /**
          * PendingOverview
-         * @description 待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。
+         * @description 待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次、关联目录与完整范围统计，消除跨接口撕裂。
          */
         PendingOverview: {
             /**
@@ -4205,6 +4400,10 @@ export interface components {
              * @description 工作流目录，供首屏展示名称，最多 200 条
              */
             workflows: components["schemas"]["Workflow"][];
+            /** @description 当前筛选条件下的完整范围计数，不受快照切片上限截断 */
+            counts: components["schemas"]["PendingCounts"];
+            /** @description 本份快照使用的交易环境筛选；为空表示全部环境 */
+            environment?: components["schemas"]["TradingEnvironment"] | null;
             /**
              * Refreshed At
              * Format: date-time
@@ -7371,7 +7570,9 @@ export interface operations {
     };
     pending_overview: {
         parameters: {
-            query?: never;
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11381,6 +11582,7 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
             };
             header?: never;
             path?: never;
@@ -12434,6 +12636,7 @@ export interface operations {
         parameters: {
             query?: {
                 unit_id?: string | null;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
                 offset?: number;
                 limit?: number;
             };
@@ -12521,6 +12724,7 @@ export interface operations {
         parameters: {
             query?: {
                 unit_id?: string | null;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
                 market?: string | null;
                 code?: string | null;
                 offset?: number;
@@ -12610,6 +12814,7 @@ export interface operations {
         parameters: {
             query?: {
                 unit_id?: string | null;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
                 order_id?: string | null;
                 offset?: number;
                 limit?: number;
@@ -13804,6 +14009,7 @@ export interface operations {
                 limit?: number;
                 batch_id?: string | null;
                 unit_id?: string | null;
+                cycle_id?: string | null;
                 status?: string | null;
                 expired?: boolean;
                 environment?: components["schemas"]["TradingEnvironment"] | null;
@@ -14235,8 +14441,10 @@ export interface operations {
                 limit?: number;
                 plan_id?: string | null;
                 unit_id?: string | null;
+                cycle_id?: string | null;
                 reconciliation?: string | null;
                 environment?: components["schemas"]["TradingEnvironment"] | null;
+                open_only?: boolean;
             };
             header?: never;
             path?: never;
@@ -14320,7 +14528,11 @@ export interface operations {
     };
     order_summary: {
         parameters: {
-            query?: never;
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                unit_id?: string | null;
+                cycle_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14593,6 +14805,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Order"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_fills: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                unit_id?: string | null;
+                order_id?: string | null;
+                cycle_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FillRecord_"];
                 };
             };
             /** @description 正文无法解析 */

@@ -2,16 +2,17 @@
  * 全站统一类型化 Hash 路由（任务导向 3 工作区 + 底部设置）：
  * - 盘中执行（desk）：pending（含计划深链）
  * - 策略编排（strategy）：workflows / formulas
- * - 账户账本（ledger）：units（交易单元、未分配资产、交易费率） / execution（原单与核对）
+ * - 账户账本（ledger）：units（交易单元、未分配资产、交易费率） / execution（原单与核对） / fills（成交记录）
  * - 设置（settings）：plugins（插件与终端、数据备份）
- * 完整保留所有旧版 Hash 深链（含 `#/system`、`#/plugins/fee-rule`），刷新与跳转零破坏。
+ * 完整保留所有旧版 Hash 深链（含 `#/system`、`#/plugins/fee-rule`），并支持 query 参数筛选（unit_id/cycle_id/order_id/env）。
  */
 import { useSyncExternalStore } from "react";
 
+import type { EnvironmentFilter } from "@/hooks/use-environment-filter";
 import { navigationSnapshot, subscribeNavigation } from "@/lib/navigation";
 export { navigateHash } from "@/lib/navigation";
 
-export const ROUTES = ["pending", "workflows", "formulas", "units", "execution", "plugins"] as const;
+export const ROUTES = ["pending", "workflows", "formulas", "units", "execution", "fills", "plugins"] as const;
 export type Route = (typeof ROUTES)[number];
 export type WorkspaceId = "desk" | "strategy" | "ledger" | "settings";
 export type PluginsTab = "plugins" | "backups";
@@ -30,6 +31,10 @@ export interface ParsedRoute {
   orderId?: string;
   pluginsTab: PluginsTab;
   pluginId?: string;
+  filterUnitId?: string;
+  filterCycleId?: string;
+  filterOrderId?: string;
+  filterEnv?: EnvironmentFilter;
 }
 
 export function workspaceOf(route: Route): WorkspaceId {
@@ -41,6 +46,7 @@ export function workspaceOf(route: Route): WorkspaceId {
       return "strategy";
     case "units":
     case "execution":
+    case "fills":
       return "ledger";
     case "plugins":
       return "settings";
@@ -56,11 +62,19 @@ function decodeSegment(raw: string | undefined): string | undefined {
   }
 }
 
+function parseEnvParam(raw: string | null): EnvironmentFilter | undefined {
+  if (raw === "all" || raw === "live" || raw === "simulated") return raw;
+  return undefined;
+}
+
 export function parseRoute(hash: string): ParsedRoute {
-  const parts = hash
-    .replace(/^#\/?/, "")
-    .split("/")
-    .filter((segment) => segment.length > 0);
+  const cleaned = hash.replace(/^#\/?/, "");
+  const qIndex = cleaned.indexOf("?");
+  const pathPart = qIndex >= 0 ? cleaned.slice(0, qIndex) : cleaned;
+  const queryPart = qIndex >= 0 ? cleaned.slice(qIndex + 1) : "";
+  const params = new URLSearchParams(queryPart);
+
+  const parts = pathPart.split("/").filter((segment) => segment.length > 0);
   const [head, s1, s2, s3] = parts;
 
   const base: ParsedRoute = {
@@ -69,6 +83,10 @@ export function parseRoute(hash: string): ParsedRoute {
     workflowEdit: false,
     unitsTab: "units",
     pluginsTab: "plugins",
+    filterUnitId: params.get("unit_id") || undefined,
+    filterCycleId: params.get("cycle_id") || undefined,
+    filterOrderId: params.get("order_id") || undefined,
+    filterEnv: parseEnvParam(params.get("env") ?? params.get("environment")),
   };
 
   if (head === "system" || head === "settings") {
@@ -129,6 +147,12 @@ export function parseRoute(hash: string): ParsedRoute {
         route,
         workspace,
         orderId: s1 === "orders" ? decodeSegment(s2) : undefined,
+      };
+    case "fills":
+      return {
+        ...base,
+        route,
+        workspace,
       };
     case "plugins": {
       if (s1 === "backups") {

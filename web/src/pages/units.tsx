@@ -7,7 +7,9 @@
 import { Layers, Plus, Receipt, RefreshCw, Search, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { api, type Unit } from "@/api/resources";
+import { api, type TradingEnvironment, type Unit } from "@/api/resources";
+import { EnvironmentFilterControl } from "@/components/environment-filter";
+import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -21,8 +23,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
+import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, type UnitsTab } from "@/hooks/use-route";
+import { navigateHash, useRoute, type UnitsTab } from "@/hooks/use-route";
 import { isPositiveDecimal, sumDecimal } from "@/lib/decimal";
 import { shortId, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -33,11 +36,11 @@ import { AllocationSheet } from "./units/allocation-sheet";
 import { ACCOUNT_CHANGES, NEW_LOT, type AllocationPreset } from "./units/shared";
 import { UnitConfigDialog, UnitDetail } from "./units/unit-detail";
 
-async function loadUnits(signal: AbortSignal) {
-  const first = await api.units({ limit: 200 }, signal);
+async function loadUnits(environment: TradingEnvironment | undefined, signal: AbortSignal) {
+  const first = await api.units({ environment, limit: 200 }, signal);
   const items = [...first.items];
   while (items.length < first.total) {
-    const next = await api.units({ limit: 200, offset: items.length }, signal);
+    const next = await api.units({ environment, limit: 200, offset: items.length }, signal);
     if (!next.items.length) break;
     items.push(...next.items);
   }
@@ -53,8 +56,10 @@ export function UnitsPage({
   unitId?: string;
   embedded?: boolean;
 } = {}) {
+  const route = useRoute();
+  const { filter, environment, setFilter } = useEnvironmentFilter(route.filterEnv);
   const [activeTab, setActiveTab] = useState<UnitsTab>(tab);
-  const units = usePoll(loadUnits, [], ACCOUNT_CHANGES);
+  const units = usePoll((s) => loadUnits(environment, s), [environment], ACCOUNT_CHANGES);
   const account = usePoll((s) => api.account(s), [], ACCOUNT_CHANGES);
   const unassigned = usePoll((s) => api.unassigned(s), [], ACCOUNT_CHANGES);
   const fee = usePoll((s) => api.feeRule(s), [], {
@@ -66,7 +71,6 @@ export function UnitsPage({
   const [selectedUnitId, setSelectedUnitId] = useState<string | undefined>(unitId);
   const [createOpen, setCreateOpen] = useState(false);
   const [copyFrom, setCopyFrom] = useState<Unit>();
-  const [filter, setFilter] = useState("all");
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [allocationSheet, setAllocationSheet] = useState<AllocationPreset | null>(null);
@@ -241,11 +245,9 @@ export function UnitsPage({
               }
             />
 
-            <ToggleGroup aria-label="交易类型筛选" className="mx-3 mb-2" value={[filter]} onValueChange={([kind]) => kind && setFilter(kind)}>
-              <ToggleGroupItem value="all">全部</ToggleGroupItem>
-              <ToggleGroupItem value="live">实盘</ToggleGroupItem>
-              <ToggleGroupItem value="simulated">模拟</ToggleGroupItem>
-            </ToggleGroup>
+            <div className="mx-3 mb-2">
+              <EnvironmentFilterControl value={filter} onChange={setFilter} />
+            </div>
             {(visible.length > 4 || search !== "") && (
               <div className="flex-none border-b border-border-soft bg-inset/50 px-3 py-2">
                 <div className="relative">
@@ -317,7 +319,7 @@ export function UnitsPage({
                           )}
                         >
                           <div className="flex items-center gap-1.5">
-                            <Badge tone={u.environment === "live" ? "live" : "mute"}>{u.environment === "live" ? "实盘" : "模拟"}</Badge>
+                            <EnvironmentPill environment={u.environment} />
                             <span className="truncate text-xs font-semibold text-foreground">{u.config.name}</span>
                             {u.archived && <Badge>已归档</Badge>}
                             {!!u.blockers.length && (

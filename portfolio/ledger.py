@@ -3,7 +3,7 @@
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -71,16 +71,22 @@ class WorkbenchLedger(ExternalSettlement):
         self.unit_references = unit_references
         self.end_simulation_cycle = end_simulation_cycle
 
-    def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
+    def units(
+        self, tx: ReadTx, unit_ids: tuple[str, ...], *, environment: TradingEnvironment | None = None
+    ) -> tuple[Unit, ...]:
         """
-        按稳定顺序返回单元；空筛选表示账户内全部单元。
+        按稳定顺序返回单元；空筛选表示账户内全部单元，可按交易环境过滤。
         """
+        records = self.store.list_units(tx, unit_ids, environment=environment)
+        if not records:
+            return ()
+        scoped_ids = tuple(record.unit_id for record in records) if environment is not None else unit_ids
         holdings: defaultdict[str, set[Security]] = defaultdict(set)
         reserved: defaultdict[str, Decimal] = defaultdict(lambda: ZERO)
         blockers = self.store.list_unit_differences(tx)
-        for lot in self.lots(tx, unit_ids):
+        for lot in self.lots(tx, scoped_ids):
             holdings[lot.position.unit_id].add(lot.position.security)
-        for r in self.reservations(tx, unit_ids):
+        for r in self.reservations(tx, scoped_ids):
             if r.status == "active" and r.cash:
                 holdings[r.position.unit_id].add(r.position.security)
                 reserved[r.position.unit_id] += r.cash
@@ -98,8 +104,18 @@ class WorkbenchLedger(ExternalSettlement):
                 record.cycle_id,
                 record.submission_paused,
             )
-            for record in self.store.list_units(tx, unit_ids)
+            for record in records
         )
+
+    def fill_fees_in_tx(self, tx: ReadTx, fill_ids: Sequence[str] = ()) -> dict[str, Decimal]:
+        """
+        在调用方只读事务快照内读取已入账成交的费用增量映射（元），供全局成交视图组合使用。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param fill_ids: 可选的本地成交身份序列；为空时返回全部已记账成交费用。
+        :return: fill_id 到费用金额（元）的映射。
+        """
+        return self.store.list_fill_fees(tx, fill_ids)
 
     def get_unit(self, tx: ReadTx, unit_id: str) -> Unit:
         """
