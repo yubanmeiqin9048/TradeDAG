@@ -1,5 +1,5 @@
 """
-行情来源能力 v2 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
+行情来源能力 v3 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
 """
 
 from __future__ import annotations
@@ -8,21 +8,46 @@ from abc import ABC, abstractmethod
 from datetime import date, datetime
 
 from contracts.common import Problem, Rejected, Security
-from contracts.data import DragonBoard, History, InputSpec, LimitBasis, LimitEvent, LimitEvents, Quote, SecurityFacts
+from contracts.data import (
+    AuctionResult,
+    AuctionSession,
+    DragonBoard,
+    History,
+    InputSpec,
+    LimitBasis,
+    LimitEvent,
+    LimitEvents,
+    Quote,
+    SecurityFacts,
+)
 
 from .plugin import StopSignal
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 2
+MARKET_API_VERSION = 3
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v2）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v3）。
 
     仅承担原生读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
     """
+
+    def auction(
+        self,
+        security: Security,
+        day: date,
+        session: AuctionSession,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> AuctionResult:
+        """
+        读取当日指定场次最终成交价量，无法验证的字段保留缺失原因。整场不可用时可直接拒绝。
+        """
+        raise Rejected(Problem("missing_input", "行情来源未提供该场最终竞价结果。", subject=security))
 
     def dragon_board(
         self, day: date, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
@@ -158,6 +183,8 @@ class MarketCapability(ABC):
 __all__ = [
     "MARKET_API_VERSION",
     "MARKET_CAPABILITY_ID",
+    "AuctionResult",
+    "AuctionSession",
     "DragonBoard",
     "LimitBasis",
     "LimitEvent",

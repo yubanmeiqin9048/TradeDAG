@@ -263,6 +263,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/market/updates/{market}/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest Market Update
+         * @description 返回该证券的最新调度结果及采集依据。尚无需求或尚未采集时为空。
+         */
+        get: operations["latest_market_update"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/snapshots/{snapshot_id}": {
         parameters: {
             query?: never;
@@ -1944,6 +1964,23 @@ export interface components {
             status: "preview" | "confirmed";
         };
         /**
+         * AuctionResult
+         * @description 指定证券、交易日和场次的最终竞价结果。价格为元，成交量为整股，零股和未知分别表达。
+         *     缺失时保留已核实的字段和原因，交易日取 stamp.trading_date。
+         */
+        AuctionResult: {
+            security: components["schemas"]["Security-Output"];
+            stamp: components["schemas"]["Stamp"];
+            session: components["schemas"]["AuctionSession"];
+            /** Price */
+            price: string | null;
+            /** Shares */
+            shares: number | null;
+            problem?: components["schemas"]["Problem"] | null;
+        };
+        /** @enum {string} */
+        AuctionSession: "open" | "close";
+        /**
          * Backup
          * @description 新格式备份引用，不直接向管理 API 提供任意源文件的文本。
          */
@@ -2009,6 +2046,18 @@ export interface components {
             plan_seconds: number;
         };
         BeijingTime: string;
+        /**
+         * BookLevel
+         * @description 单个盘口档位（元/股、股），缺档不以相邻档替代。
+         */
+        BookLevel: {
+            /** Rank */
+            rank: number;
+            /** Price */
+            price: string;
+            /** Shares */
+            shares: string;
+        };
         /**
          * BookedFill
          * @description 已入账成交：fill_id 为稳定本地复合身份；broker_fill_id 保留原始券商编号。
@@ -3128,6 +3177,51 @@ export interface components {
              * @enum {string}
              */
             mode: "manual";
+        };
+        /**
+         * MarketUpdate
+         * @description 宿主对一次行情采集的判断。仅 new 可提供新流动性，时间和价格取自独立盘口或最终竞价。
+         */
+        MarketUpdate: {
+            /** @description 证券身份 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Observed At
+             * Format: date-time
+             * @description 宿主本次判断时刻
+             */
+            observed_at: string;
+            /**
+             * Status
+             * @description 新更新、重复或不可用
+             * @enum {string}
+             */
+            status: "new" | "duplicate" | "unavailable";
+            /**
+             * Update Id
+             * @description 同一市场更新的稳定标识
+             */
+            update_id: string | null;
+            /** @description 盘口或竞价采集依据 */
+            stamp: components["schemas"]["Stamp"] | null;
+            /**
+             * Bids
+             * @description 买一至买五，数量为股
+             * @default []
+             */
+            bids: components["schemas"]["BookLevel"][];
+            /**
+             * Asks
+             * @description 卖一至卖五，数量为股
+             * @default []
+             */
+            asks: components["schemas"]["BookLevel"][];
+            /** @description 最终竞价价量及可用性 */
+            auction?: components["schemas"]["AuctionResult"] | null;
+            /** @description 请求的竞价场次，连续竞价为空 */
+            session?: components["schemas"]["AuctionSession"] | null;
+            /** @description 无法使用的原因 */
+            problem?: components["schemas"]["Problem"] | null;
         };
         /**
          * Member
@@ -5463,7 +5557,8 @@ export interface components {
         };
         /**
          * Stamp
-         * @description 固定输入身份和采集依据；无源时点不补造。received_at 是成功接收时点。
+         * @description 固定输入身份和采集依据。received_at 是成功接收时点。盘口的 source_time 和 sequence
+         *     仅填写可核实的市场更新时间和当日递增序号，两者均缺失时用 identity_problem 说明。
          */
         Stamp: {
             /** Input Id */
@@ -5487,6 +5582,10 @@ export interface components {
              * @default []
              */
             limit_basis: components["schemas"]["LimitBasis"][];
+            /** Sequence */
+            sequence?: number | null;
+            /** Identity Problem */
+            identity_problem?: string | null;
         };
         /**
          * Strategy
@@ -7125,6 +7224,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StrategyGroup"][];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    latest_market_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                market: "SH" | "SZ";
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketUpdate"] | null;
                 };
             };
             /** @description 正文无法解析 */

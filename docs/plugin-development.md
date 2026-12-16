@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `terminal` | 终端接入 | `1` | 单选 | `app.plugin_api.terminal` |
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
-| `market` | 行情来源 | `2` | 单选 | `app.plugin_api.market` |
+| `market` | 行情来源 | `3` | 单选 | `app.plugin_api.market` |
 
 外部插件均作为独立仓库维护，安装时放入工作台忽略的 `plugins/<plugin_id>/` 目录中。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为"未选择/不可用"。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)。
 
@@ -115,9 +115,12 @@
   - `"failed"`：读取失败，保留脱敏后的 `problem` 并给出建议重试时刻 `next_check_at`。
 - 宿主选股来源服务负责共享在途读取、观测去重合并、快照持久化（按 `plugin_id + 配置摘要 + 交易日 + 策略` 区分，其中 `secret` 只取单向摘要且不包含插件 `version`）、来源截止后迟到响应隔离与 `pending` 不交付部分名单（见 [ADR-0006](adr/0006-shared-source-publications.md)）。插件只需表达外部协议与分批窗口完整性规则，并在网络等待前检查 `stop.is_set()`。
 
-### 行情来源能力（`market` v2）
+### 行情来源能力（`market` v3）
 
-- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`2`（单选）。
+- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`3`（单选）。
+- `quote` 的 `bids` 和 `asks` 分别按买一至买五、卖一至卖五返回 `BookLevel(rank, price, shares)`。保留原始档次、正价和非负整数股数。缺失档位省略，无法核实价量时通过 `Quote.problems` 说明原因。盘口使用独立的 `book_stamp`，`received_at` 是接收时刻，`source_time` 是可验证的带时区市场更新时间，`sequence` 是当日递增市场序号。后两者均未知时填写 `identity_problem`，宿主将连续相同五档视为同一更新。
+- `auction(security, day, session, deadline, *, stop)` 按交易日和场次（`open` 开盘、`close` 收盘）返回 `app.plugin_api.market.AuctionResult(security, stamp, session, price, shares, problem)`。只采信最终成交价和实际成交股数，已核实的零股填 0，缺失字段填 `None` 并附 `Problem`。默认实现用 `missing_input` 拒绝未支持的场次。
+- `GET /api/workbench/market/updates/{market}/{code}` 返回最近一次待撮合行情判断（`new`、`duplicate` 或 `unavailable`）、更新标识、盘口或竞价依据和缺失原因。查询只读，尚无记录时返回 `null`。
 - 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现 `limit_events`、`quote`、`quote_many`、`facts`、`facts_many`、`history` 读取方法。
 - 插件自行决定分批上限、分页、涨跌停推算、内部串行与重试策略，并在等待/分页前检查协作停止信号 `stop.is_set()`。
 - 返回的 `contracts.data` 标准模型必须严格遵守以下业务口径：
