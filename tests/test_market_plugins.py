@@ -164,6 +164,7 @@ def _make_market_plugin(
     *,
     price: Decimal,
     fail_start_secret: str | None = None,
+    reader: MarketCapability | None = None,
 ) -> type[Plugin]:
     class _MarketPlugin(Plugin):
         plugin_id = pid
@@ -187,7 +188,7 @@ def _make_market_plugin(
         def start(self) -> None:
             if fail_start_secret is not None:
                 raise RuntimeError(f"failed with {fail_start_secret}")
-            self._cap = _make_market_capability(self.context.clock, price=price, raw_source=f"raw_{pid}")
+            self._cap = reader or _make_market_capability(self.context.clock, price=price, raw_source=f"raw_{pid}")
 
         def capability(self, capability_id: str) -> object | None:
             return self._cap if capability_id == MARKET_CAPABILITY_ID else None

@@ -30,6 +30,7 @@ from execution_rules.terminal import WorkbenchTerminal
 from factors.builtin_formulas import LIMIT_STATUS
 from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
+from market.updates import MarketUpdates
 from storage.backups import Backups
 from storage.database import FormatError, WorkbenchDatabase
 from storage.execution import ExecutionStore
@@ -144,6 +145,8 @@ def open_workbench(
             services.orchestrator,
         )
         stack.callback(workflows.close)
+        market_updates = MarketUpdates(market, db)
+        stack.callback(market_updates.close)
         with db.write() as tx:
             if formulas.store.get_definition(tx, LIMIT_STATUS.formula_id) is None:
                 formulas.store.save_definition(tx, LIMIT_STATUS)
@@ -224,6 +227,7 @@ def open_workbench(
                 reconciliation_wake.set()
             workflows.tick(now)
             execution.expire_due_plans(now)
+            market_updates.tick(now)
             return now
 
         def reconcile() -> datetime | Literal["idle"] | None:
@@ -273,4 +277,5 @@ def open_workbench(
             port=port,
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
+        app.state.market_updates = market_updates
         yield app
