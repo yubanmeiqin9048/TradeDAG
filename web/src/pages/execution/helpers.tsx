@@ -1,7 +1,7 @@
 /**
  * 执行与核对页面共用的常量、状态映射和加载占位组件。
  */
-import { CheckCircle2, FileSearch, Layers, Send, type LucideIcon } from "lucide-react";
+import { CheckCircle2, Clock, FileSearch, Layers, Send, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { EvidenceInput, Order, SimulatedMatch } from "@/api/resources";
@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-export type FilterKey = Order["reconciliation"] | "all";
+export type FilterKey = Order["reconciliation"] | "open" | "all";
 
 export const PLAN_CHANGES = { topics: ["plans"] } as const;
 export const ORDER_CHANGES = { topics: ["orders"] } as const;
@@ -82,9 +82,10 @@ export function orderTerminationLabel(order: Order): string {
 
 export const SOURCE_PRESETS = ["交割单", "券商成交回报", "终端委托截图"] as const;
 
-export const FILTERS: FilterKey[] = ["all", "needs_evidence", "tracking", "reconciled"];
+export const FILTERS: FilterKey[] = ["all", "open", "needs_evidence", "tracking", "reconciled"];
 
 export const FILTER_META: Record<FilterKey, { label: string; icon: LucideIcon; hint: string }> = {
+  open: { label: "未完成", icon: Clock, hint: "尚未核清终结的全部原单（跟踪中加需补证据）" },
   needs_evidence: { label: "需补证据", icon: FileSearch, hint: "待录入券商回报或交割凭证" },
   tracking: { label: "跟踪中", icon: Send, hint: "等待终端回报或终态确认" },
   reconciled: { label: "已核对", icon: CheckCircle2, hint: "已确认终态并完成持仓资金入账" },

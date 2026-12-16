@@ -75,9 +75,10 @@ interface FilterChipSpec {
   extra?: ReactNode;
 }
 
-export function PendingPage({ planId }: { planId?: string }) {
+export function PendingPage({ planId, initialFilter }: { planId?: string; initialFilter?: QueueFilter }) {
   const now = useNow();
   const route = useRoute();
+  const routedFilter = initialFilter ?? route.pendingFilter;
   const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(route.filterEnv);
   const compact = useMediaQuery("(max-width: 1024px)");
   const overview = usePoll(
@@ -90,8 +91,12 @@ export function PendingPage({ planId }: { planId?: string }) {
     planId ? { id: planId } : undefined,
   );
   const [compactOpen, setCompactOpen] = useState(Boolean(planId));
-  const [filter, setFilter] = useState<QueueFilter>("all");
+  const [filter, setFilter] = useState<QueueFilter>(routedFilter ?? "all");
   const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    if (routedFilter) setFilter(routedFilter);
+  }, [routedFilter]);
 
   const data = overview.data;
   const unitList = data?.units ?? [];
@@ -171,7 +176,11 @@ export function PendingPage({ planId }: { planId?: string }) {
   const sourcePool: Item[] = filter === "invalid" ? closed : items;
 
   const visibleItems = sourcePool.filter((item) => {
-    if (filter !== "all" && filter !== "invalid" && item.kind !== filter) return false;
+    if (filter === "attention") {
+      if (item.kind !== "unknown" && item.kind !== "evidence" && item.kind !== "run") return false;
+    } else if (filter !== "all" && filter !== "invalid" && item.kind !== filter) {
+      return false;
+    }
     if (!keyword) return true;
     if ("plan" in item) {
       const p = item.plan;
@@ -270,6 +279,17 @@ export function PendingPage({ planId }: { planId?: string }) {
     },
     ...(counts.authorized > 0
       ? [{ id: "authorized" as const, label: "等待证据", count: counts.authorized, tone: "live" as const }]
+      : []),
+    ...(filter === "attention" || counts.unknown + counts.evidence + counts.run > 0
+      ? [
+          {
+            id: "attention" as const,
+            label: "异常事项",
+            count: counts.unknown + counts.evidence + counts.run,
+            tone: "warn" as const,
+            icon: AlertTriangle,
+          },
+        ]
       : []),
     { id: "unknown", label: "结果未知", count: counts.unknown, tone: "warn", icon: AlertTriangle },
     { id: "evidence", label: "需补证据", count: counts.evidence, tone: "live", icon: FileSearch },

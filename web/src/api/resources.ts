@@ -7,6 +7,11 @@ import type { components } from "./schema";
 type S = components["schemas"];
 
 export type ServiceStatus = S["ServiceStatus"];
+export type WorkbenchOverview = S["WorkbenchOverview"];
+export type OverviewLiveAccount = S["OverviewLiveAccount"];
+export type OverviewCounts = S["OverviewCounts"];
+export type OverviewUnit = S["OverviewUnit"];
+export type OverviewFill = S["OverviewFill"];
 export type PendingCounts = S["PendingCounts"];
 export type PendingOverview = S["PendingOverview"];
 export type Plan = S["Plan"];
@@ -101,6 +106,8 @@ export const api = {
   selectCapabilityPlugins: (capabilityId: string, body: CapabilitySelectionBody) =>
     write<CapabilitySummaryView>("PUT", `/plugins/capabilities/${seg(capabilityId)}`, body),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
+  overview: (q?: { environment?: TradingEnvironment; fills_limit?: number }, signal?: AbortSignal) =>
+    get<WorkbenchOverview>("/overview", q, signal),
   pending: (q?: { environment?: TradingEnvironment }, signal?: AbortSignal) =>
     get<PendingOverview>("/pending", q, signal),
   plans: (

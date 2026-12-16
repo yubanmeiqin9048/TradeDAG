@@ -214,6 +214,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workbench Overview
+         * @description 聚合工作台默认首页快照：真实账户四项资产指标、全范围四项工作状态统计、可筛选活跃交易单元表与最近成交。
+         *     普通只读访问绝不触发外部终端连接或账户刷新，行情缺失或终端未连接时明确返回空值与中文原因。
+         *
+         *     :param execution: 交易执行服务，提供计划、原单与成交只读查询。
+         *     :param workflows: 工作流服务，提供运行中工作流与当日异常轮次统计。
+         *     :param ledger: 资产账本服务，提供交易单元、持仓批次、已实现盈亏与费用映射。
+         *     :param account: 账户服务，提供已保存账户推算基准与资源视图。
+         *     :param market: 共享行情服务，用于持仓估值与当日盈亏。
+         *     :param clock: 工作台统一时钟。
+         *     :param admin: 后台管理依赖，用于被动读取终端能力状态。
+         *     :param environment: 可选交易单元表环境筛选（live 或 simulated）；为空时返回全部活跃单元。
+         *     :param fills_limit: 最近成交返回条数上限（默认 10，最大 50）。
+         *     :return: 单一快照一致的总览视图。
+         */
+        get: operations["workbench_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/pending": {
         parameters: {
             query?: never;
@@ -3896,6 +3928,290 @@ export interface components {
             kind: "number" | "signal";
         };
         /**
+         * OverviewCounts
+         * @description 工作台全范围工作状态统计，不受分页上限截断，与各对应业务页范围保持一致。
+         */
+        OverviewCounts: {
+            /**
+             * Running Workflows
+             * @description 运行中（未归档且未暂停）工作流总数
+             */
+            running_workflows: number;
+            /**
+             * Active Workflows
+             * @description 未归档工作流总数
+             */
+            active_workflows: number;
+            /**
+             * Pending Plans
+             * @description 全部待确认固定计划总数（跨实盘与模拟）
+             */
+            pending_plans: number;
+            /**
+             * Open Orders
+             * @description 全部未完成原单总数（跟踪中加需补证据，跨实盘与模拟）
+             */
+            open_orders: number;
+            /**
+             * Anomalies
+             * @description 全部异常事项总数（结果未知原单加需补证据原单加当日失败与超时轮次）
+             */
+            anomalies: number;
+            /**
+             * Unknown Orders
+             * @description 发送结果未知的在途原单总数
+             */
+            unknown_orders: number;
+            /**
+             * Evidence Orders
+             * @description 需补充证据的原单总数
+             */
+            evidence_orders: number;
+            /**
+             * Failed Runs
+             * @description 北京时间当日失败轮次总数
+             */
+            failed_runs: number;
+            /**
+             * Timed Out Runs
+             * @description 北京时间当日超时轮次总数
+             */
+            timed_out_runs: number;
+        };
+        /**
+         * OverviewFill
+         * @description 总览最近成交行视图，包含单元名称、方向、价格、数量及交易环境标识。
+         */
+        OverviewFill: {
+            /**
+             * Fill Id
+             * @description 本地成交稳定身份
+             */
+            fill_id: string;
+            /**
+             * Order Id
+             * @description 所属本地原单身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 关联固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元身份
+             */
+            unit_id: string;
+            /**
+             * Unit Name
+             * @description 所属交易单元名称
+             */
+            unit_name: string;
+            /** @description 交易环境：live（实盘）或 simulated（模拟） */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 成交证券 */
+            security: components["schemas"]["Security-Output"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Price
+             * @description 成交价（元）
+             */
+            price: string;
+            /**
+             * Shares
+             * @description 成交股数
+             */
+            shares: number;
+            /**
+             * Amount
+             * @description 成交金额（元）
+             */
+            amount: string;
+            /**
+             * Fee
+             * @description 本次成交费用增量（元）
+             */
+            fee: string;
+            /**
+             * Trading Date
+             * Format: date
+             * @description 成交交易日（北京时间）
+             */
+            trading_date: string;
+            /**
+             * Filled At
+             * @description 成交或观测时间；缺失时按交易日展示
+             */
+            filled_at?: string | null;
+        };
+        /**
+         * OverviewLiveAccount
+         * @description 真实证券账户四项资产概览；严格排除虚拟交易单元，未连接或证据/行情缺失时字段为空并附中文原因，绝不以零替代未知。
+         */
+        OverviewLiveAccount: {
+            /**
+             * Connected
+             * @description 实盘终端当前是否已连接且最近核验可用
+             */
+            connected: boolean;
+            /**
+             * Terminal State
+             * @description 实盘终端能力状态
+             * @enum {string}
+             */
+            terminal_state: "available" | "limited" | "failed" | "unknown";
+            /**
+             * Status Reason
+             * @description 终端未连接、受限或无核对基准时的中文说明
+             */
+            status_reason?: string | null;
+            /**
+             * Total Asset
+             * @description 实盘总资产（总现金加实盘持仓市值，单位元）；未知时为空
+             */
+            total_asset?: string | null;
+            /**
+             * Total Asset Reason
+             * @description 实盘总资产未知时的中文原因
+             */
+            total_asset_reason?: string | null;
+            /**
+             * Available Cash
+             * @description 实盘账户推算可用资金（单位元）；未知时为空
+             */
+            available_cash?: string | null;
+            /**
+             * Available Cash Reason
+             * @description 实盘可用资金未知时的中文原因
+             */
+            available_cash_reason?: string | null;
+            /**
+             * Market Value
+             * @description 实盘持仓总市值（单位元）；零持仓为 0，持仓或行情未知时为空
+             */
+            market_value?: string | null;
+            /**
+             * Market Value Reason
+             * @description 实盘持仓市值未知时的中文原因
+             */
+            market_value_reason?: string | null;
+            /**
+             * Daily Pnl
+             * @description 实盘当日盈亏（含老仓涨跌与当日实盘买卖及费用，单位元）；未知时为空
+             */
+            daily_pnl?: string | null;
+            /**
+             * Daily Pnl Reason
+             * @description 实盘当日盈亏未知时的中文原因
+             */
+            daily_pnl_reason?: string | null;
+            /**
+             * Snapshot Received At
+             * @description 最近账户核对基准快照的采集时间
+             */
+            snapshot_received_at?: string | null;
+            /**
+             * Covered Through
+             * @description 账户核对连续覆盖的北京时间交易日
+             */
+            covered_through?: string | null;
+        };
+        /**
+         * OverviewUnit
+         * @description 总览交易单元表行视图；口径与单元管理页相同范围（活跃单元、可用现金、持仓数及交易盈亏）保持一致。
+         */
+        OverviewUnit: {
+            /**
+             * Unit Id
+             * @description 交易单元稳定身份
+             */
+            unit_id: string;
+            /**
+             * Name
+             * @description 交易单元名称
+             */
+            name: string;
+            /** @description 交易环境：live（实盘）或 simulated（模拟） */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Archived
+             * @description 是否已归档
+             */
+            archived: boolean;
+            /**
+             * Cash
+             * @description 单元现金余额（元）
+             */
+            cash: string;
+            /**
+             * Reserved Cash
+             * @description 在途买入预占现金（元）
+             */
+            reserved_cash: string;
+            /**
+             * Available Cash
+             * @description 单元可用资金（现金扣减在途预占，不低于零，单位元）
+             */
+            available_cash: string;
+            /**
+             * Position Count
+             * @description 当前仍有剩余份额的不同持仓证券只数
+             */
+            position_count: number;
+            /**
+             * Market Value
+             * @description 持仓市值（元）；无持仓为 0，缺行情时为空
+             */
+            market_value?: string | null;
+            /**
+             * Total Asset
+             * @description 单元总资产（现金加持仓市值，元）；缺行情时为空
+             */
+            total_asset?: string | null;
+            /**
+             * Realized Pnl
+             * @description 已实现盈亏（卖出净收入扣已售含费成本，排除资金调整，单位元）
+             */
+            realized_pnl: string;
+            /**
+             * Unrealized Pnl
+             * @description 当前持仓浮动盈亏（元）；无持仓为 0，缺行情时为空
+             */
+            unrealized_pnl?: string | null;
+            /**
+             * Pnl
+             * @description 单元盈亏合计（已实现加浮动盈亏，排除资金调整，单位元）；缺行情时为空
+             */
+            pnl?: string | null;
+            /**
+             * Valuation Reason
+             * @description 总资产或盈亏因缺少有效行情而未知时的中文说明
+             */
+            valuation_reason?: string | null;
+            /**
+             * Occupied Holding Quota
+             * @description 已占用的持股名额数（持仓与在途买单去重）
+             */
+            occupied_holding_quota: number;
+            /**
+             * Max Holdings
+             * @description 最大持股名额上限
+             */
+            max_holdings: number;
+            /**
+             * Has Blockers
+             * @description 是否存在待核对的账户差异阻断
+             */
+            has_blockers: boolean;
+            /**
+             * Submission Paused
+             * @description 虚拟单元重置后是否暂停接受新委托
+             */
+            submission_paused: boolean;
+        };
+        /**
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
@@ -6427,6 +6743,44 @@ export interface components {
             warnings: components["schemas"]["GraphWarning"][];
         };
         /**
+         * WorkbenchOverview
+         * @description 工作台默认首页聚合快照：实盘四指标、全范围工作状态统计、可筛选交易单元表与最近成交。
+         */
+        WorkbenchOverview: {
+            /** @description 真实证券账户四项资产指标及连接状态（严格排除虚拟单元） */
+            live_account: components["schemas"]["OverviewLiveAccount"];
+            /** @description 全范围工作状态计数 */
+            counts: components["schemas"]["OverviewCounts"];
+            /**
+             * Units
+             * @description 当前筛选范围内的活跃交易单元列表及估值
+             */
+            units: components["schemas"]["OverviewUnit"][];
+            /**
+             * Units Total
+             * @description 当前筛选范围内活跃交易单元总数
+             */
+            units_total: number;
+            /**
+             * Recent Fills
+             * @description 按入账倒序排列的最近工作台成交记录
+             */
+            recent_fills: components["schemas"]["OverviewFill"][];
+            /**
+             * Fills Total
+             * @description 工作台全部已入账成交总数
+             */
+            fills_total: number;
+            /** @description 交易单元表使用的环境筛选；为空表示全部 */
+            environment?: components["schemas"]["TradingEnvironment"] | null;
+            /**
+             * Refreshed At
+             * Format: date-time
+             * @description 本次聚合读取时刻
+             */
+            refreshed_at: string;
+        };
+        /**
          * Workflow
          * @description 当前保存身份及控制状态；整图实盘与模拟提交授权只是入口状态汇总。
          */
@@ -7501,6 +7855,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Restored"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    workbench_overview: {
+        parameters: {
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                fills_limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkbenchOverview"];
                 };
             };
             /** @description 正文无法解析 */

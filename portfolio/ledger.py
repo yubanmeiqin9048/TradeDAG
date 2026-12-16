@@ -9,7 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from contracts.common import Clock, PositionKey, Problem, Rejected, Security, market_for
+from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, market_for
 from contracts.data import MarketData
 from contracts.execution import Plan
 from contracts.ledger import (
@@ -116,6 +116,28 @@ class WorkbenchLedger(ExternalSettlement):
         :return: fill_id 到费用金额（元）的映射。
         """
         return self.store.list_fill_fees(tx, fill_ids)
+
+    def unit_realized_pnl_in_tx(self, tx: ReadTx, unit_ids: Sequence[str] = ()) -> dict[str, Decimal]:
+        """
+        在调用方只读事务快照内读取各交易单元已实现交易盈亏（排除资金调整，单位元）。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param unit_ids: 可选单元身份过滤序列；为空时返回全部单元映射。
+        :return: unit_id 到已实现盈亏（元）的映射。
+        """
+        return self.store.list_unit_realized_pnl(tx, unit_ids)
+
+    def live_fills_on_day_in_tx(
+        self, tx: ReadTx, trading_day: date
+    ) -> tuple[tuple[Security, Side, int, Decimal, Decimal], ...]:
+        """
+        在调用方事务快照内读取指定交易日的真实账户成交明细（严格排除模拟成交），供实盘当日盈亏计算使用。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param trading_day: 北京时间交易日。
+        :return: `(证券, 方向, 股数, 金额元, 费用元)` 元组序列。
+        """
+        return self.store.list_live_fills_on_day(tx, trading_day)
 
     def get_unit(self, tx: ReadTx, unit_id: str) -> Unit:
         """

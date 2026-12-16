@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+from decimal import Decimal
 
 from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Plan, PlanResources
@@ -20,7 +21,7 @@ from contracts.ledger import (
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workbench import Allocation, AllocationView, Unassigned
-from storage.account import AccountStore
+from storage.account import AccountBaselineRecord, AccountStore
 from storage.account_state import resource_revision
 
 from .resources import BEIJING, ZERO, AccountLedger, project_resources
@@ -85,6 +86,32 @@ class AccountService:
         :return: 最近的 AccountReconciliation 或 None。
         """
         return self.store.latest_reconciliation(tx)
+
+    def baseline_record_in_tx(self, tx: ReadTx) -> AccountBaselineRecord | None:
+        """
+        在调用方事务内读取当前滚动资源推算基准及其关联的实测快照与基准账本余额。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 当前 AccountBaselineRecord，未建立基准时返回 None。
+        """
+        return self.store.get_baseline(tx)
+
+    def projected_total_cash_in_tx(self, tx: ReadTx) -> Decimal | None:
+        """
+        在调用方事务内基于当前滚动核对基准与真实账户账本变动推算账户总现金（可用加冻结，单位元）；
+        受全局或现金阻断、缺少当日核对基准或快照缺少现金证据时返回 None。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 推算账户总现金（元），未知时返回 None。
+        """
+        resources = self.account_resources(tx)
+        if resources.baseline is None or resources.available_cash is None:
+            return None
+        record = self.store.get_baseline(tx)
+        if record is None or record.snapshot.available_cash is None or record.snapshot.frozen_cash is None:
+            return None
+        account_book_cash, _ = self.ledger.account_book(tx, resources.baseline.covered_through)
+        return record.snapshot.available_cash + record.snapshot.frozen_cash + (account_book_cash - record.cash_at_read)
 
     def account_resources(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> AccountResources:
         """

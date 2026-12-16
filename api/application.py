@@ -22,6 +22,7 @@ from api.execution import router as execution_router
 from api.factors import router as formula_router
 from api.http import create_http_app, create_http_shell
 from api.market import router as market_router
+from api.overview import router as overview_router
 from api.pending import router as pending_router
 from api.plugins import router as plugins_router
 from api.portfolio import router as ledger_router
@@ -55,6 +56,7 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
             terminal_router,
             status_router,
             backups_router,
+            overview_router,
             pending_router,
             source_router,
             market_router,
