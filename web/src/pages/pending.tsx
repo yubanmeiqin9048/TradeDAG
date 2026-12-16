@@ -617,21 +617,21 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="@container min-h-0 flex-1 overflow-auto">
           {queueInitialLoading ? (
             <QueueSkeleton />
           ) : visibleItems.length > 0 ? (
-            <table className="w-full min-w-[760px] table-fixed border-collapse text-xs">
+            <table className="w-full min-w-[728px] table-fixed border-collapse text-xs">
               <colgroup>
-                <col className="w-[88px]" />
-                <col className="w-[116px]" />
-                <col className="w-[144px]" />
+                <col className="w-[80px]" />
+                <col className={filter === "invalid" ? "w-[76px]" : "w-[108px]"} />
+                <col className="w-[152px] @[880px]:w-[180px] @[1040px]:w-[220px]" />
                 <col />
-                <col className="w-[86px]" />
-                <col className="w-[8.5rem]" />
+                <col className="w-[84px] @[880px]:w-[132px]" />
+                <col className={filter === "invalid" ? "w-[76px]" : "w-[112px]"} />
               </colgroup>
               <thead className="sticky top-0 z-10 bg-inset/95 backdrop-blur-[2px]">
-                <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:border-border-soft [&>th]:px-3 [&>th]:font-medium [&>th:first-child]:pl-5 [&>th:last-child]:pr-5">
+                <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:border-border-soft [&>th]:px-2 [&>th]:font-medium [&>th:first-child]:pl-4 [&>th:last-child]:pr-4">
                   <th>编号</th>
                   <th>类型</th>
                   <th>对象</th>
@@ -833,7 +833,7 @@ function QueueRow({
         <td className="truncate text-body">
           <span className="inline-flex max-w-full items-center gap-1.5">
             <EnvironmentPill environment={p.environment} muted={isInvalid} />
-            <span className="truncate">{unitName(p.position.unit_id)}</span>
+            <span className="truncate" title={unitName(p.position.unit_id)}>{unitName(p.position.unit_id)}</span>
           </span>
         </td>
         <td className="truncate">
@@ -930,7 +930,7 @@ function QueueRow({
       aria-current={selected ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:py-1 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5",
+        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2 [&>td]:py-1 [&>td:first-child]:pl-4 [&>td:last-child]:pr-4",
         urgent && !selected && "[&>td]:bg-destructive/[.035]",
         selected && "[&>td]:bg-muted/80",
       )}
