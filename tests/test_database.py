@@ -116,7 +116,7 @@ def test_crash_inside_write_leaves_journal_that_reopen_rolls_back(tmp_path: Path
         assert FormulaStore().get_snapshot(view, "snap-0") is None
 
 
-@pytest.mark.parametrize("version", [13, 99])
+@pytest.mark.parametrize("version", [13, 14, 99])
 def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Path, version: int) -> None:
     WorkbenchDatabase.initialize(tmp_path)
     with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:

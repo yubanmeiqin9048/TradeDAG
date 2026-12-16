@@ -14,6 +14,7 @@ from .account_state import install_resource_revision_table, install_resource_tri
 from .change_tracking import TOPICS, install_change_table, install_change_triggers, trigger_names_for
 from .execution import EXECUTION_SCHEMA
 from .formulas import FORMULAS_SCHEMA
+from .market import MARKET_SCHEMA
 from .portfolio import PORTFOLIO_SCHEMA
 from .schema import SchemaComponent
 from .sources import SOURCES_SCHEMA
@@ -37,6 +38,7 @@ SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     CORE_SCHEMA,
     FORMULAS_SCHEMA,
     SOURCES_SCHEMA,
+    MARKET_SCHEMA,
     WORKFLOWS_SCHEMA,
     ACCOUNT_SCHEMA,
     PORTFOLIO_SCHEMA,
