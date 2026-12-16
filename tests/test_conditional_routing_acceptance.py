@@ -245,19 +245,24 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
         # 新入口默认暂停且禁止提交（授权保护未改变）
         entries = s.call("GET", f"{wf_path}/entries")["items"]
         assert len(entries) == 1
-        assert entries[0]["paused"] is True and entries[0]["authorized"] is False
+        assert (
+            entries[0]["paused"] is True
+            and entries[0]["live_authorized"] is False
+            and entries[0]["simulated_authorized"] is False
+        )
 
-        # 仅恢复运行、不授予提交许可：可正常计算四路分流，但不交接生成任何交易计划
+        # 仅恢复运行、不授予提交许可：可正常计算四路分流并生成预览计划，不能直接提交
         s.call("POST", f"{wf_path}/resume")
         s.call("POST", f"{wf_path}/entries/entry/resume")
         unauth_run = s.call("POST", f"{wf_path}/entries/entry/runs", {"revision_id": rev1_id})
         s.wait_run(unauth_run["run_id"], expected_status="partial")
-        unauth_results = {r["node_id"]: r for r in s.call("GET", f"runs/{unauth_run['run_id']}/results")["items"]}
-        assert unauth_results["sell_mid"]["submission_problem"]["code"] == "unauthorized"
-        assert s.call("GET", "plans")["items"] == []
+        assert s.call("GET", "plans?status=pending")["items"] == []
+        preview_plans = s.call("GET", "plans?status=preview")["items"]
+        assert len(preview_plans) == 1
+        assert s.http.post(f"plans/{preview_plans[0]['plan_id']}/confirm").is_error
 
-        # 授予入口提交许可后再运行：仅 r_10 的 600002（unit_a）生成 1 张固定卖出计划
-        s.call("PUT", f"{wf_path}/entries/entry/authorization", {"authorized": True})
+        # 授予入口实盘提交许可后再运行：仅 r_10 的 600002（unit_a）生成 1 张待确认卖出计划
+        s.call("PUT", f"{wf_path}/entries/entry/authorization", {"environment": "live", "authorized": True})
         auth_run = s.call("POST", f"{wf_path}/entries/entry/runs", {"revision_id": rev1_id})
         s.wait_run(auth_run["run_id"], expected_status="partial")
         run_id = auth_run["run_id"]
@@ -280,7 +285,7 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
         assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p_inc] == [(unit_a, "600003")]
         assert p_inc[0]["problem"]["code"] == "missing_input"
 
-        plans = s.call("GET", "plans")["items"]
+        plans = s.call("GET", "plans?status=pending")["items"]
         assert [(p["side"], p["position"]["unit_id"], p["position"]["security"]["code"]) for p in plans] == [
             ("sell", unit_a, "600002")
         ]
@@ -357,7 +362,7 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
         source_before = list(scene.requests)
 
         reopened_entries = s.call("GET", f"{wf_path}/entries")["items"]
-        assert reopened_entries[0]["authorized"] is False
+        assert reopened_entries[0]["live_authorized"] is False and reopened_entries[0]["simulated_authorized"] is False
 
         orig_rev = s.call("GET", f"{revisions_path}/{rev1_id}")
         orig_tiers = next(n for n in orig_rev["graph"]["nodes"] if n["node_id"] == "tiers")
@@ -560,7 +565,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
         rev1 = s.call("POST", f"{wf_path}/revisions", {"expected_revision_id": wf["revision_id"], "graph": graph_ok})
         s.call("POST", f"{wf_path}/resume")
         s.call("POST", f"{wf_path}/entries/entry/resume")
-        s.call("PUT", f"{wf_path}/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", f"{wf_path}/entries/entry/authorization", {"environment": "live", "authorized": True})
 
         scene.market_capability.calls.clear()
         run1 = s.call("POST", f"{wf_path}/entries/entry/runs", {"revision_id": rev1["revision_id"]})
@@ -927,7 +932,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         saved = s.call("POST", f"{wf_path}/revisions", {"expected_revision_id": rev0, "graph": valid_graph})
         s.call("POST", f"{wf_path}/resume")
         s.call("POST", f"{wf_path}/entries/entry/resume")
-        s.call("PUT", f"{wf_path}/entries/entry/authorization", {"authorized": True})
+        s.call("PUT", f"{wf_path}/entries/entry/authorization", {"environment": "live", "authorized": True})
 
         scene.market_capability.calls.clear()
         run = s.call("POST", f"{wf_path}/entries/entry/runs", {"revision_id": saved["revision_id"]})
@@ -975,7 +980,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
 
         # 最终计划核对：000004（再次未知/纯常量/差集减数未知）不出现在任何计划中。
         # 单元 max_holdings=2，按优先级的买卖批次规划出 000001 与 000003（或受名额限制的合格目标），不含 000004
-        plans = s.call("GET", "plans")["items"]
+        plans = s.call("GET", "plans?status=pending")["items"]
         planned_codes = {p["position"]["security"]["code"] for p in plans}
         assert "000004" not in planned_codes
         assert planned_codes <= {"000001", "000002", "000003"}

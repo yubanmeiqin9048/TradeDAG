@@ -22,7 +22,8 @@ const WF: Workflow = {
   revision_id: "rev-1",
   paused: true,
   archived: false,
-  authorized: false,
+  live_authorized: false,
+  simulated_authorized: false,
 };
 
 const REV: Revision = {

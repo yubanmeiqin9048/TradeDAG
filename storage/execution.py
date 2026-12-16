@@ -15,13 +15,14 @@ from pydantic import TypeAdapter
 
 from contracts.common import Problem, Rejected
 from contracts.execution import Batch, BookedFill, Order, OrderEvidence, OrderSummary, Plan, PlanningSkip
+from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
 
 from .change_tracking import ChangeRule
 from .schema import ResourceTrigger, SchemaComponent
 from .tx import _read_conn, _write_conn
 
-type PlanStatus = Literal["pending", "authorized", "invalid", "submitted"]
+type PlanStatus = Literal["preview", "pending", "authorized", "invalid", "submitted"]
 type ReconciliationStatus = Literal["tracking", "needs_evidence", "reconciled"]
 type SendState = Literal["not_sent", "possibly_sent", "terminal_received"]
 type ResourceRejectionState = Literal["pending", "checking", "checked"]
@@ -127,7 +128,9 @@ EXECUTION_SCHEMA = SchemaComponent(
         ResourceTrigger(
             "ex_order",
             "UPDATE",
-            "json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') AND NEW.body != OLD.body",
+            "COALESCE(json_extract(NEW.body,'$.environment'),'live')='live' "
+            "AND json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') "
+            "AND NEW.body != OLD.body",
         ),
     ),
     change_rules=(
@@ -288,15 +291,17 @@ class ExecutionStore:
         unit_id: str | None = None,
         status: PlanStatus | None = None,
         reason: str | None = None,
+        environment: TradingEnvironment | None = None,
     ) -> tuple[Plan, ...]:
         """
-        按插入顺序查询固定计划，支持按批次、交易单元、状态与失效原因组合过滤。
+        按插入顺序查询固定计划，支持按批次、交易单元、状态、失效原因与交易环境组合过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param batch_id: 可选交易批次身份筛选。
         :param unit_id: 可选交易单元身份筛选。
         :param status: 可选计划状态筛选。
         :param reason: 可选计划原因文案筛选。
+        :param environment: 可选交易环境筛选（live 或 simulated）。
         :return: 符合条件的固定计划元组。
         """
         clauses: list[str] = []
@@ -313,6 +318,9 @@ class ExecutionStore:
         if reason is not None:
             clauses.append("json_extract(body,'$.reason')=?")
             args.append(reason)
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(body,'$.environment'),'live')=?")
+            args.append(environment)
         where = " AND ".join(clauses) if clauses else "1"
         rows = _read_conn(tx).execute(f"SELECT body FROM ex_plan WHERE {where} ORDER BY rowid", args)
         return tuple(_PLAN.validate_json(row[0]) for row in rows)
@@ -391,16 +399,18 @@ class ExecutionStore:
         unit_id: str | None = None,
         reconciliation: ReconciliationStatus | None = None,
         send_state: SendState | None = None,
+        environment: TradingEnvironment | None = None,
         limit: int | None = None,
     ) -> tuple[Order, ...]:
         """
-        按插入顺序查询原单，支持按计划、交易单元、核对状态、发送认知状态及条数上限过滤。
+        按插入顺序查询原单，支持按计划、交易单元、核对状态、发送认知状态、交易环境及条数上限过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param plan_id: 可选固定计划身份筛选。
         :param unit_id: 可选交易单元身份筛选。
         :param reconciliation: 可选核对状态筛选。
         :param send_state: 可选发送认知状态筛选。
+        :param environment: 可选交易环境筛选。
         :param limit: 可选最大返回条数；为空时不限制。
         :return: 符合条件的原单元组。
         """
@@ -415,6 +425,9 @@ class ExecutionStore:
         if send_state is not None:
             clauses.append("json_extract(o.body,'$.send_state')=?")
             args.append(send_state)
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(o.body,'$.environment'),'live')=?")
+            args.append(environment)
         join = ""
         if unit_id is not None:
             join = " JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id')"
@@ -430,16 +443,26 @@ class ExecutionStore:
         )
         return tuple(_ORDER.validate_json(row[0]) for row in rows)
 
-    def list_unreconciled_orders(self, tx: ReadTx) -> tuple[Order, ...]:
+    def list_unreconciled_orders(
+        self, tx: ReadTx, *, environment: TradingEnvironment | None = None
+    ) -> tuple[Order, ...]:
         """
-        按插入顺序查询全部尚未核清的原单（tracking 或 needs_evidence）。
+        按插入顺序查询全部尚未核清的原单（tracking 或 needs_evidence），可按交易环境筛选。
 
         :param tx: 调用方活动只读或写事务句柄。
+        :param environment: 可选交易环境筛选；为空时返回全部环境。
         :return: 未核清原单元组。
         """
-        rows = _read_conn(tx).execute(
-            "SELECT body FROM ex_order WHERE json_extract(body,'$.reconciliation')<>'reconciled' ORDER BY rowid"
-        )
+        if environment is None:
+            rows = _read_conn(tx).execute(
+                "SELECT body FROM ex_order WHERE json_extract(body,'$.reconciliation')<>'reconciled' ORDER BY rowid"
+            )
+        else:
+            rows = _read_conn(tx).execute(
+                "SELECT body FROM ex_order WHERE json_extract(body,'$.reconciliation')<>'reconciled' "
+                "AND COALESCE(json_extract(body,'$.environment'),'live')=? ORDER BY rowid",
+                (environment,),
+            )
         return tuple(_ORDER.validate_json(row[0]) for row in rows)
 
     def order_summary(self, tx: ReadTx, *, refreshed_at: datetime) -> OrderSummary:
@@ -536,7 +559,7 @@ class ExecutionStore:
 
     def list_bound_origins(self, tx: ReadTx) -> tuple[BoundOrigin, ...]:
         """
-        列出全部已绑定外部合同编号的原单来源及对应固定计划，供终端证据关联。
+        列出全部已绑定外部合同编号的实盘原单来源及对应固定计划，供终端证据关联。
 
         :param tx: 调用方活动只读或写事务句柄。
         :return: 已绑定原单来源元组。
@@ -547,6 +570,7 @@ class ExecutionStore:
             "JOIN ex_order o ON o.id=g.id "
             "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
             "WHERE g.external_id IS NOT NULL "
+            "AND COALESCE(json_extract(o.body,'$.environment'),'live')='live' "
             "ORDER BY g.rowid"
         )
         return tuple(
@@ -559,20 +583,34 @@ class ExecutionStore:
             for day, external_id, order_id, plan_body in rows
         )
 
-    def list_order_origins(self, tx: ReadTx) -> tuple[OrderOrigin, ...]:
+    def list_order_origins(
+        self, tx: ReadTx, *, environment: TradingEnvironment | None = None
+    ) -> tuple[OrderOrigin, ...]:
         """
-        按插入顺序列出全部原单及其对应固定计划与原委托交易日。
+        按插入顺序列出原单及其对应固定计划与原委托交易日，可按交易环境筛选。
 
         :param tx: 调用方活动只读或写事务句柄。
+        :param environment: 可选交易环境筛选；为空时返回全部环境。
         :return: 原单来源组合记录元组。
         """
-        rows = _read_conn(tx).execute(
-            "SELECT o.body, p.body, g.day, g.external_id "
-            "FROM ex_order o "
-            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
-            "JOIN ex_origin g ON g.id=o.id "
-            "ORDER BY o.rowid"
-        )
+        if environment is None:
+            rows = _read_conn(tx).execute(
+                "SELECT o.body, p.body, g.day, g.external_id "
+                "FROM ex_order o "
+                "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+                "JOIN ex_origin g ON g.id=o.id "
+                "ORDER BY o.rowid"
+            )
+        else:
+            rows = _read_conn(tx).execute(
+                "SELECT o.body, p.body, g.day, g.external_id "
+                "FROM ex_order o "
+                "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+                "JOIN ex_origin g ON g.id=o.id "
+                "WHERE COALESCE(json_extract(o.body,'$.environment'),'live')=? "
+                "ORDER BY o.rowid",
+                (environment,),
+            )
         return tuple(
             OrderOrigin(
                 order=_ORDER.validate_json(order_body),

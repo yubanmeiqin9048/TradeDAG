@@ -777,7 +777,7 @@ class AccountCollection:
         generation = self.readiness.generation if generation is None else generation
         with self.uow.read() as tx:
             coverage = self.store.get_coverage(tx)
-            order_origins = self.execution.order_origins_in_tx(tx)
+            order_origins = self.execution.order_origins_in_tx(tx, environment="live")
         local = tuple(item.order for item in order_origins)
         origins = {item.order.order_id: item.trading_date for item in order_origins}
         baseline = coverage.baseline_at

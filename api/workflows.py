@@ -73,7 +73,7 @@ def node_types() -> tuple[NodeType, ...]:
         ("set", "集合运算", both, SetNode("set", "union")),
         ("sort", "排序", both, SortNode("sort", "single", ())),
         ("take", "截取", both, TakeNode("take", 5)),
-        ("buy", "买入", ("candidate",), BuyNode("buy", "", rule)),
+        ("buy", "买入", ("candidate",), BuyNode("buy", (), rule)),
         ("sell", "卖出", ("position",), SellNode("sell", rule)),
     )
     return tuple(NodeType(kind=k, name=n, input_types=ins, ports=node_ports(cfg)) for k, n, ins, cfg in samples)
@@ -116,7 +116,7 @@ for _action in ("archive", "restore", "pause", "resume"):
 
 @router.put("/workflows/{workflow_id}/authorization", operation_id="set_authorization")
 def authorization(service: WorkflowsDep, workflow_id: str, body: Permission) -> Workflow:
-    return service.authorize(workflow_id, body.authorized)
+    return service.authorize(workflow_id, body.environment, body.authorized)
 
 
 @router.post("/workflows/{workflow_id}/validate", operation_id="validate_graph")
@@ -164,7 +164,7 @@ def resume_entry(service: WorkflowsDep, workflow_id: str, entry_id: str) -> Entr
 
 @router.put("/workflows/{workflow_id}/entries/{entry_id}/authorization", operation_id="set_entry_authorization")
 def entry_authorization(service: WorkflowsDep, workflow_id: str, entry_id: str, body: Permission) -> Entry:
-    return service.authorize_entry(workflow_id, entry_id, body.authorized)
+    return service.authorize_entry(workflow_id, entry_id, body.environment, body.authorized)
 
 
 @router.post("/workflows/{workflow_id}/entries/{entry_id}/runs", operation_id="trigger_run")

@@ -72,7 +72,7 @@ function chain(): Graph {
       }),
       node("flt", route([{ kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } }])),
       node("take", { kind: "take", count: 2 }),
-      node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
+      node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig),
     ],
     edges: [
       edge("src", "sort"),
@@ -398,7 +398,7 @@ describe("图本地校验", () => {
   it("盘口定价不得与集合竞价并用，未选公式提示", () => {
     const g = chain();
     const buy = defaultConfig("buy") as Extract<NodeConfig, { kind: "buy" }>;
-    buy.unit_id = "u1";
+    buy.unit_ids = ["u1"];
     buy.rule = {
       ...buy.rule,
       opening_auction: true,
@@ -478,7 +478,7 @@ it("来源节点必须同时具备 plugin_id 与 strategy_id", () => {
 it("autoLayoutGraph 按拓扑数据流分层排列节点并对齐 8px 网格", () => {
   const messy: Graph = {
     nodes: [
-      { ...node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig), x: 10, y: 300 },
+      { ...node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig), x: 10, y: 300 },
       { ...node("flt", defaultConfig("route", "exclusive")), x: 500, y: 15 },
       { ...node("src1", { kind: "source", plugin_id: "g", strategy_id: "s1" }), x: 400, y: 200 },
       { ...node("src2", { kind: "source", plugin_id: "g", strategy_id: "s2" }), x: 400, y: 50 },
@@ -519,7 +519,7 @@ it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链
       { ...node("a2", defaultConfig("sort")), x: 300, y: 0 },
       { ...node("a3", defaultConfig("take")), x: 400, y: 0 },
       { ...node("a4", defaultConfig("route", "exclusive")), x: 500, y: 0 },
-      { ...node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig), x: 600, y: 0 },
+      { ...node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig), x: 600, y: 0 },
       // 分支 B（短 2 步变体）
       { ...node("b1", defaultConfig("sort")), x: 200, y: 120 },
       { ...node("b2", defaultConfig("take")), x: 300, y: 120 },
@@ -579,7 +579,7 @@ it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链
     node("var-sort", defaultConfig("sort")),
     node("var-take", defaultConfig("take")),
     node("main-flt", defaultConfig("route", "exclusive")),
-    node("main-buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
+    node("main-buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig),
   ];
   const edges = [
     edge("src", "var-sort"),
@@ -643,7 +643,7 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
       node("inter", { kind: "set", operation: "intersection" }),
       node("diff", { kind: "set", operation: "difference" }),
       node("u_mixed", { kind: "set", operation: "union" }),
-      node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
+      node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig),
     ],
     edges: [
       edge("trg", "src", "start"),
@@ -1034,6 +1034,25 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
         field: "comparisons",
         message: "信号输出不能作为数值比较的右操作数或区间端点",
       }),
+    );
+  });
+
+  it("买入节点校验多选单元：拒绝空列表、空项或重复单元，允许同时选择实盘与模拟单元", () => {
+    const withUnits = (unit_ids: string[]): Graph => {
+      const g = chain();
+      g.nodes[4] = node("buy", { ...defaultConfig("buy"), unit_ids } as NodeConfig);
+      return g;
+    };
+    const formulas = [{ formula_id: "f", outputs: [{ name: "值", kind: "number" as const }] }];
+    expect(validate(withUnits(["u-live", "u-sim"]), formulas)).toEqual([]);
+    expect(validate(withUnits([]), formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "buy", field: "unit_ids" }),
+    );
+    expect(validate(withUnits(["u-live", "u-live"]), formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "buy", field: "unit_ids" }),
+    );
+    expect(validate(withUnits(["  "]), formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "buy", field: "unit_ids" }),
     );
   });
 });

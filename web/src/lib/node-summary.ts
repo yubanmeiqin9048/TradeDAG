@@ -6,6 +6,7 @@
 import type { GraphNode, StrategyGroup, Unit } from "@/api/resources";
 import { shortId } from "@/lib/format";
 import type { NodeConfig } from "@/lib/graph";
+import { ENVIRONMENT_LABEL } from "@/lib/labels";
 import { formatSourceIdLabel, formatSourceRefLabel, type SourceRef } from "@/lib/source-catalog";
 
 /** 摘要需要的目录：按插件分组的策略目录与交易单元名称。 */
@@ -39,6 +40,15 @@ export function strategyLabel(ref: string | SourceRef, catalog: SummaryCatalog):
  */
 export function unitLabel(id: string, catalog: SummaryCatalog): string {
   return catalog.units.find((u) => u.unit_id === id)?.config.name ?? shortId(id, "U-");
+}
+
+/**
+ * 带交易类型标注的单元名称，如「主仓（实盘）」「试验（模拟）」。
+ */
+export function unitLabelWithType(id: string, catalog: SummaryCatalog): string {
+  const unit = catalog.units.find((u) => u.unit_id === id);
+  if (!unit) return shortId(id, "U-");
+  return `${unit.config.name}（${ENVIRONMENT_LABEL[unit.environment]}）`;
 }
 
 function countConditionLeaves(
@@ -91,7 +101,10 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
     case "take":
       return `取前 ${c.count} 只`;
     case "buy":
-      return c.unit_id ? `买入到 ${unitLabel(c.unit_id, catalog)}` : "未选单元";
+      if (!c.unit_ids.length) return "未选单元";
+      return c.unit_ids.length <= 2
+        ? `买入到 ${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")}`
+        : `买入到 ${c.unit_ids.length} 个单元`;
     case "sell":
       return "卖出原单元持仓";
   }

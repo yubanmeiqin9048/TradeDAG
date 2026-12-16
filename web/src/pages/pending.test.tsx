@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { App } from "@/App";
 import { ApiError } from "@/api/client";
-import { api, type Order, type Plan, type Run, type ServiceStatus } from "@/api/resources";
+import { api, type Order, type Plan, type Run, type ServiceStatus, type Unit } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -34,6 +34,7 @@ const WAITING: Plan = {
   deadline: "2099-11-30T02:00:00+00:00",
   status: "authorized",
   reason: "等待有效账户证据",
+  environment: "live",
 };
 
 const EXPIRED: Plan = {
@@ -68,6 +69,7 @@ const ORIGINAL: Order = {
   filled_amount: "0",
   calculated_fee: "0",
   reconciliation: "tracking",
+  environment: "live",
 };
 
 const UNKNOWN_ORDER: Order = {
@@ -82,6 +84,7 @@ const UNKNOWN_ORDER: Order = {
   filled_amount: "0",
   calculated_fee: "0",
   reconciliation: "tracking",
+  environment: "live",
 };
 
 function renderPending(planId?: string) {
@@ -94,7 +97,7 @@ function renderPending(planId?: string) {
 
 function mockQueue(
   plans: Plan[],
-  options?: { orders?: Order[]; runs?: Run[]; status?: ServiceStatus[] },
+  options?: { orders?: Order[]; runs?: Run[]; status?: ServiceStatus[]; units?: Unit[] },
 ) {
   vi.spyOn(api, "pending").mockImplementation(async () => {
     const allOrders = options?.orders ?? [];
@@ -110,7 +113,7 @@ function mockQueue(
       failed_runs: allRuns.filter((run) => run.status === "failed"),
       timed_out_runs: allRuns.filter((run) => run.status === "timed_out"),
       recent_runs: allRuns.slice(0, 6),
-      units: [],
+      units: options?.units ?? [],
       workflows: [],
       refreshed_at: EXPIRED.deadline,
     };
@@ -159,6 +162,7 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
   mockQueue([]);
   vi.mocked(api.plan).mockResolvedValue(EXPIRED);
   vi.spyOn(api, "planResources").mockResolvedValue({
+    environment: "live",
     plan_amount: "1000",
     account_available_cash: "100000",
     unit_available_cash: "60060",
@@ -182,6 +186,7 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
 it("计划显示推算基准时间与现金证据的影响范围", async () => {
   mockQueue([WAITING]);
   vi.spyOn(api, "planResources").mockResolvedValue({
+    environment: "live",
     plan_amount: "1000",
     unit_available_cash: "60060",
     remaining_holding_quota: 2,
@@ -204,7 +209,7 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
 
   const detail = within(await screen.findByRole("complementary"));
   expect(await detail.findByText(/等待有效账户证据，不能重复确认/)).toBeInTheDocument();
-  expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ })).not.toBeInTheDocument();
 
   // 切换到「最近失效」筛选胶囊查阅失效计划
   fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
@@ -215,7 +220,7 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
   expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("row", { name: /固定计划已过期/ }));
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
-  expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ })).not.toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
 });
 
@@ -256,7 +261,7 @@ it.each(["pending", "authorized"] as const)(
     await waitFor(() => expect(cancel).toHaveBeenCalledWith(WAITING.plan_id));
     expect(await detail.findByText("失效原因：用户已取消计划")).toBeInTheDocument();
     expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
-    expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+    expect(detail.queryByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
     expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
@@ -347,4 +352,102 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   expect(screen.queryByRole("row", { name: /600000/ })).not.toBeInTheDocument();
   fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
   expect(await screen.findByRole("row", { name: /600000/ })).toBeInTheDocument();
+});
+
+it("待确认预览区分实盘交易与模拟交易，展示方向、单元、证券、价格、数量与费用估算及显式确认按钮", async () => {
+  const liveBuy: Plan = {
+    ...WAITING,
+    plan_id: "plan-live-buy",
+    position: { unit_id: "u-live", security: { market: "SH", code: "600000" } },
+    side: "buy",
+    limit_price: "10.25",
+    shares: 200,
+    estimated_fee: "5.12",
+    status: "pending",
+    reason: null,
+    environment: "live",
+  };
+  const simSell: Plan = {
+    ...WAITING,
+    plan_id: "plan-sim-sell",
+    position: { unit_id: "u-sim", security: { market: "SZ", code: "000001" } },
+    side: "sell",
+    limit_price: "12.50",
+    shares: 300,
+    estimated_fee: "6.88",
+    status: "pending",
+    reason: null,
+    environment: "simulated",
+  };
+  const units: Unit[] = [
+    {
+      unit_id: "u-live",
+      config: { name: "实盘一号", max_holdings: 2, allocation: "remaining_holding_quota" },
+      archived: false,
+      cash: "10000",
+      reserved_cash: "0",
+      environment: "live",
+      submission_paused: false,
+      occupied_holding_quota: 0,
+      blockers: [],
+    },
+    {
+      unit_id: "u-sim",
+      config: { name: "模拟一号", max_holdings: 2, allocation: "remaining_holding_quota" },
+      archived: false,
+      cash: "20000",
+      reserved_cash: "0",
+      environment: "simulated",
+      submission_paused: false,
+      occupied_holding_quota: 1,
+      blockers: [],
+    },
+  ];
+  mockQueue([liveBuy, simSell], { units });
+  vi.mocked(api.units).mockResolvedValue(page(units));
+  vi.spyOn(api, "planResources").mockImplementation(async (planId) =>
+    planId === "plan-sim-sell"
+      ? {
+          environment: "simulated",
+          plan_amount: "3750",
+          unit_available_cash: "20000",
+          unit_sellable_shares: 300,
+          remaining_holding_quota: 1,
+          account_available_cash: null,
+          account_sellable_shares: null,
+          account_baseline: null,
+          account_resource_issues: [],
+        }
+      : {
+          environment: "live",
+          plan_amount: "2050",
+          unit_available_cash: "10000",
+          unit_sellable_shares: 0,
+          remaining_holding_quota: 2,
+          account_available_cash: "80000",
+          account_sellable_shares: 0,
+          account_baseline: BASIS,
+          account_resource_issues: [],
+        },
+  );
+
+  renderPending();
+
+  const detail = within(await screen.findByRole("complementary"));
+  expect((await detail.findAllByText("实盘交易")).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getByRole("button", { name: "确认实盘买入" })).toBeEnabled();
+  expect(detail.getAllByText(/实盘一号/).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getByText(/10\.25/)).toBeInTheDocument();
+  expect(detail.getByText(/5\.12/)).toBeInTheDocument();
+  expect(await detail.findByText("账户推算可用现金")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("row", { name: /000001/ }));
+  expect((await detail.findAllByText("模拟交易")).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getByRole("button", { name: "确认模拟卖出" })).toBeEnabled();
+  expect(detail.getAllByText(/模拟一号/).length).toBeGreaterThanOrEqual(1);
+  expect(detail.getByText(/12\.50/)).toBeInTheDocument();
+  expect(detail.getByText(/6\.88/)).toBeInTheDocument();
+  expect(detail.queryByText("账户推算可用现金")).not.toBeInTheDocument();
+  expect(await detail.findByText(/虚拟单元可卖数量/)).toBeInTheDocument();
+  expect(detail.getByText(/不调用真实终端或占用实盘账户/)).toBeInTheDocument();
 });

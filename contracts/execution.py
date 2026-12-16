@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import ConfigDict, Field, with_config
 
 from .common import PositionKey, Problem, Side
-from .ledger import AccountBaseline, AccountResourceIssue, FeeRule
+from .ledger import AccountBaseline, AccountResourceIssue, FeeRule, TradingEnvironment
 from .runtime import WriteTx
 from .workflows import TradeRule
 
@@ -29,6 +29,7 @@ class Intent:
     side: Side
     rule: TradeRule
     deadline: datetime
+    environment: Annotated[TradingEnvironment, Field(description="意图所属交易环境：实盘或模拟")] = "live"
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ class PlanResources:
     account_sellable_shares: Annotated[
         int | None, Field(description="账户扣除在途预占后该证券可卖股数，证据不足时为空")
     ]
+    environment: Annotated[TradingEnvironment, Field(description="计划所属交易环境：实盘或模拟")] = "live"
 
 
 @dataclass(frozen=True)
@@ -99,9 +101,10 @@ class Plan:
     input_ids: tuple[str, ...]
     generated_at: Annotated[datetime, Field(description="固定计划采用本地交易单元账本与行情事实生成的时间")]
     deadline: datetime
-    status: Literal["pending", "authorized", "invalid", "submitted"]
+    status: Literal["preview", "pending", "authorized", "invalid", "submitted"]
     reason: str | None
     cycle_id: Annotated[str | None, Field(description="固定计划所属模拟周期，实盘为空")] = None
+    environment: Annotated[TradingEnvironment, Field(description="固定计划所属交易环境：实盘或模拟")] = "live"
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,7 @@ class Order:
     filled_amount: Decimal
     calculated_fee: Decimal
     reconciliation: Literal["tracking", "needs_evidence", "reconciled"]
+    environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境：实盘或模拟")] = "live"
 
 
 @dataclass(frozen=True)
@@ -196,12 +200,18 @@ class OrderEvidence:
 
 class Execution(Protocol):
     """
-    P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内使未发计划失效。
+    P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内按环境使未发计划失效。
     """
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]: ...
     def invalidate_unsent(
-        self, tx: WriteTx, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        reason: str,
+        *,
+        run_ids: frozenset[str] | None = None,
+        environment: TradingEnvironment | None = None,
     ) -> None: ...
 
 

@@ -663,7 +663,12 @@ class WorkbenchLedger(ExternalSettlement):
         own = next((r for r in rs if r.order_id == order_id), None)
         rs = [r for r in rs if r.order_id != order_id]
         if any((r.shares > 0) == (side == "buy") for r in rs):
-            raise Rejected(Problem("blocked", "同一账户同股存在反向原单占用"))
+            raise Rejected(
+                Problem(
+                    "blocked",
+                    "同一账户同股存在反向原单占用" if account is not None else "本模拟单元同股存在反向原单占用",
+                )
+            )
         holding = next((p for p in self.positions(tx, (key,)) if p.position == pos), None)
         cash, shares = ZERO, 0
         if side == "buy":

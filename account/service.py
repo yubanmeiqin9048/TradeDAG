@@ -172,6 +172,7 @@ class AccountService:
                 (),
                 None,
                 None,
+                environment="simulated",
             )
         account = self.account_resources(tx)
         account_holding = next((h for h in account.holdings if h.security == pos.security), None)
@@ -195,6 +196,7 @@ class AccountService:
             relevant,
             account.available_cash,
             None if holdings_unknown else account_holding.sellable_shares if account_holding else 0,
+            environment="live",
         )
 
     def latest_unassigned(self) -> Unassigned:

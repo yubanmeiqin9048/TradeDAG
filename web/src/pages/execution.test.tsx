@@ -41,6 +41,7 @@ const SAMPLE_PLAN: Plan = {
   deadline: "2026-11-20T02:10:00Z",
   status: "submitted",
   reason: null,
+  environment: "live",
 };
 
 const SAMPLE_UNIT: Unit = {
@@ -77,6 +78,7 @@ it("先显示原单要点，各明细进入视口后才读取", async () => {
     filled_shares: 100,
     filled_amount: "10000.00",
     calculated_fee: "5.00",
+    environment: "live",
   };
   vi.spyOn(api, "orders").mockResolvedValue({ ...EMPTY_PAGE, items: [order], total: 1 });
   vi.spyOn(api, "orderSummary").mockResolvedValue({
@@ -120,6 +122,7 @@ it("阻挡链接能打开已核对且已离开队列的原单", async () => {
     filled_shares: 100,
     filled_amount: "1000",
     calculated_fee: "5",
+    environment: "live",
   };
   vi.spyOn(api, "orders").mockResolvedValue(EMPTY_PAGE);
   vi.spyOn(api, "order").mockResolvedValue(order);
@@ -148,6 +151,7 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
     filled_shares: 0,
     filled_amount: "0",
     calculated_fee: "0",
+    environment: "live",
   };
   const reconciledOrder: Order = {
     order_id: "ord-done-02",
@@ -161,6 +165,7 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
     filled_shares: 300,
     filled_amount: "30015.00",
     calculated_fee: "12.80",
+    environment: "live",
   };
   const fills: BookedFill[] = [
     {
@@ -264,6 +269,7 @@ it("按原身份查询与通过 ConfirmDialog 确认撤单（不使用 window.co
     filled_shares: 100,
     filled_amount: "10000.00",
     calculated_fee: "5.00",
+    environment: "live",
   };
   let currentOrder = openOrder;
 
@@ -320,6 +326,7 @@ it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿�
     filled_shares: 0,
     filled_amount: "0",
     calculated_fee: "0",
+    environment: "live",
   };
   let currentOrder = needsOrder;
   const submitted: { key: string; body: EvidenceInput }[] = [];

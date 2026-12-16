@@ -33,7 +33,7 @@ import { usePoll, type Poll } from "@/hooks/use-poll";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { avgFillPrice, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
-import { ACCEPTANCE, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
+import { ACCEPTANCE, ENVIRONMENT_LABEL, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import { EvidenceSheet } from "./evidence-sheet";
@@ -143,6 +143,9 @@ export function OrderDetail({
         <div className="flex flex-wrap items-start justify-between gap-4 px-[18px] pt-4 pb-3.5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={order.environment === "live" ? "live" : "mute"}>
+                {ENVIRONMENT_LABEL[order.environment]}
+              </Badge>
               <Badge tone={tone} dot>
                 {label}
               </Badge>
@@ -208,10 +211,12 @@ export function OrderDetail({
               {!query.pending && <RefreshCw />}
               {query.uncertain ? "按原身份重试查询" : "按原身份查询"}
             </Button>
-            <Button size="sm" variant={needsActionPrimary ? "primary" : "secondary"} onClick={() => setEvidenceOpen(true)}>
-              <Plus />
-              补录证据
-            </Button>
+            {order.environment === "live" && (
+              <Button size="sm" variant={needsActionPrimary ? "primary" : "secondary"} onClick={() => setEvidenceOpen(true)}>
+                <Plus />
+                补录证据
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"

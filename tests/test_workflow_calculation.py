@@ -161,8 +161,8 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         (2, 50, 200),
     ]
     assert states["sell"].deadline == now + timedelta(seconds=56)
-    assert states["sell"].submission_problem.code == "unauthorized"
-    execution.plan_batch.assert_not_called()
+    assert states["sell"].submission_problem is None
+    assert execution.plan_batch.call_count == 1
     assert formulas.evaluate.call_count == 2
     assert {s.input_id for s in states["sell"].inputs} >= {"q"}
     svc.control(wid, "archive")
@@ -335,7 +335,7 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
             _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))),
             _n("sort", SortNode("sort", "single", (SortTerm(USE, "descending", 1),))),
             _n("after_sort", TakeNode("take", 1)),
-            _n("buy", BuyNode("buy", "u1", TradeRule(0, Pricing("ask", rank=1)))),
+            _n("buy", BuyNode("buy", ("u1",), TradeRule(0, Pricing("ask", rank=1)))),
         ),
         (
             Edge("e0", "src", "out", "route", "in", "data"),
@@ -495,8 +495,8 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
     (member,) = svc.members(states["sell"].result_id).items
     assert (member.subject.unit_id, member.rank, member.score) == ("u2", 1, 50)
     assert states["sell"].skipped_total == 1
-    assert states["sell"].submission_problem.code == "unauthorized"
-    execution.plan_batch.assert_not_called()
+    assert states["sell"].submission_problem is None
+    assert execution.plan_batch.call_count == 1
 
 
 def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):
@@ -731,8 +731,8 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
         (
             _n("src", SourceNode("source", "niulai", "s")),
             _n("route", route_cfg),
-            _n("buy_hit", BuyNode("buy", "u1", TradeRule(1, Pricing("ask", rank=1)))),
-            _n("buy_other", BuyNode("buy", "u2", TradeRule(2, Pricing("ask", rank=1)))),
+            _n("buy_hit", BuyNode("buy", ("u1",), TradeRule(1, Pricing("ask", rank=1)))),
+            _n("buy_other", BuyNode("buy", ("u2",), TradeRule(2, Pricing("ask", rank=1)))),
         ),
         (
             Edge("e0", "src", "out", "route", "in", "data"),
@@ -741,7 +741,7 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
         ),
     )
     wid, rev = _ready(svc, graph)
-    svc.authorize_entry(wid, "entry", True)
+    svc.authorize_entry(wid, "entry", "live", True)
     run = svc.trigger(wid, "entry", rev, "two-port-route")
     assert _finished(svc, run.run_id).status == "partial"
 
@@ -2582,7 +2582,7 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
             _n("sort1", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
             _n("route", RouteNode("route", rules, match_mode="exclusive")),
             _n("union", SetNode("set", "union")),
-            _n("buy", BuyNode("buy", "u1", buy_rule)),
+            _n("buy", BuyNode("buy", ("u1",), buy_rule)),
         ]
         edges = [
             Edge("e0", "src", "out", "sort1", "in", "data"),
@@ -2646,7 +2646,7 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
             _n("src_h", SourceNode("source", "niulai", "a")),
             _n("src_l", SourceNode("source", "niulai", "b")),
             _n("union", SetNode("set", "union")),
-            _n("buy", BuyNode("buy", "u1", buy_rule)),
+            _n("buy", BuyNode("buy", ("u1",), buy_rule)),
         ),
         (
             Edge("e0", "src_h", "out", "union", "in", "data"),
@@ -2704,7 +2704,7 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
             _n("sort", SortNode("sort", "weighted", (SortTerm(USE, "descending", 1),))),
             _n("route", rank_route),
             _n("take", TakeNode("take", 2)),
-            _n("buy", BuyNode("buy", "u1", TradeRule(0, Pricing("ask", rank=1)))),
+            _n("buy", BuyNode("buy", ("u1",), TradeRule(0, Pricing("ask", rank=1)))),
         ),
         (
             Edge("e0", "src", "out", "sort", "in", "data"),

@@ -223,8 +223,8 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
                 assert allow_reader_finish.wait(timeout=3)
             return orig_workflows_in_tx(tx, offset=offset, limit=limit)
 
-        def traced_invalidate_unsent(tx, workflow_id: str, reason: str, *, run_ids=None):
-            orig_invalidate_unsent(tx, workflow_id, reason, run_ids=run_ids)
+        def traced_invalidate_unsent(tx, workflow_id: str, reason: str, *, run_ids=None, environment=None):
+            orig_invalidate_unsent(tx, workflow_id, reason, run_ids=run_ids, environment=environment)
             writer_mutated.set()
 
         execution.pending_plans_in_tx = traced_pending_plans
@@ -237,7 +237,9 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
                 reader_future = pool.submit(s.call, "GET", "pending")
                 assert reader_entered_snapshot.wait(timeout=3)
                 # 读快照已持有（pending_plans 已读完）；并发线程发起整图撤权并确定性执行至写事务提交前。
-                writer_future = pool.submit(s.call, "PUT", f"workflows/{wid}/authorization", {"authorized": False})
+                writer_future = pool.submit(
+                    s.call, "PUT", f"workflows/{wid}/authorization", {"environment": "live", "authorized": False}
+                )
                 assert writer_mutated.wait(timeout=3)
                 allow_reader_finish.set()
                 snapshot = reader_future.result(timeout=5)
@@ -254,14 +256,14 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
         assert len(set(seen_tx_ids.values())) == 1
         assert [p["plan_id"] for p in snapshot["pending_plans"]] == [plan["plan_id"]]
         assert snapshot["invalid_plans"] == []
-        assert [w["authorized"] for w in snapshot["workflows"] if w["workflow_id"] == wid] == [True]
-        assert updated_wf["authorized"] is False
+        assert [w["live_authorized"] for w in snapshot["workflows"] if w["workflow_id"] == wid] == [True]
+        assert updated_wf["live_authorized"] is False
 
         # 并发写提交后，下一次待处理聚合同时看到撤权与计划失效。
         after = s.call("GET", "pending")
         assert after["pending_plans"] == []
         assert [p["plan_id"] for p in after["invalid_plans"]] == [plan["plan_id"]]
-        assert [w["authorized"] for w in after["workflows"] if w["workflow_id"] == wid] == [False]
+        assert [w["live_authorized"] for w in after["workflows"] if w["workflow_id"] == wid] == [False]
 
 
 def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurrent_mutation(tmp_path: Path) -> None:
@@ -459,7 +461,7 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
                 # 3. workflows 主题：创建并保存工作流，收到通知后立刻通过 GET /workflows/{id} 读到已授权图。
                 wid, rev = s.graph({"source": source("auction_long"), "buy": trade(base_unit)}, [("source", "buy")])
                 assert "workflows" in await next_topics_until({"workflows"})
-                assert s.call("GET", f"workflows/{wid}")["authorized"] is True
+                assert s.call("GET", f"workflows/{wid}")["live_authorized"] is True
 
                 # 4. runs + plans 主题：执行工作流产出计划，收到通知后立刻通过 GET /pending 读到轮次与待确认计划。
                 run_id = s.run(wid, rev)

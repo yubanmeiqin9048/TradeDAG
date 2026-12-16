@@ -1187,3 +1187,70 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
   expect(screen.getByRole("combobox", { name: "比较 比较符" })).toBeInTheDocument();
   expect(screen.queryByRole("radiogroup", { name: "比较 信号判断" })).not.toBeInTheDocument();
 });
+
+it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示类型标记", () => {
+  const mixedUnits: Catalog["units"] = [
+    {
+      unit_id: "u-live",
+      config: { name: "实盘主仓", max_holdings: 3, allocation: "remaining_holding_quota" },
+      archived: false,
+      cash: "30000",
+      reserved_cash: "0",
+      environment: "live",
+      submission_paused: false,
+      occupied_holding_quota: 0,
+      blockers: [],
+    },
+    {
+      unit_id: "u-sim",
+      config: { name: "模拟对照", max_holdings: 3, allocation: "remaining_holding_quota" },
+      archived: false,
+      cash: "50000",
+      reserved_cash: "0",
+      environment: "simulated",
+      submission_paused: false,
+      occupied_holding_quota: 1,
+      blockers: [],
+    },
+  ];
+  const mixedCatalog: Catalog = { ...catalog, units: mixedUnits };
+
+  let savedBuy: NodeConfig = {
+    kind: "buy",
+    unit_ids: [],
+    rule: {
+      priority: 0,
+      pricing: { mode: "ask", rank: 1, price: null, offset_pct: "0" },
+      confirmation: "manual",
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+  };
+  function BuyEditor() {
+    const [config, setConfig] = useState<NodeConfig>(savedBuy);
+    savedBuy = config;
+    return <NodeForm config={config} catalog={mixedCatalog} inputs={[]} onChange={setConfig} />;
+  }
+  const { unmount } = render(<BuyEditor />);
+  expect(screen.getByText("实盘主仓")).toBeInTheDocument();
+  expect(screen.getByText("模拟对照")).toBeInTheDocument();
+  expect(screen.getByText("实盘")).toBeInTheDocument();
+  expect(screen.getByText("模拟")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: /实盘主仓/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /模拟对照/ }));
+  expect(savedBuy).toMatchObject({ kind: "buy", unit_ids: ["u-live", "u-sim"] });
+  unmount();
+
+  let savedPositions: NodeConfig = { kind: "positions", unit_ids: ["u-live"] };
+  function PositionsEditor() {
+    const [config, setConfig] = useState<NodeConfig>(savedPositions);
+    savedPositions = config;
+    return <NodeForm config={config} catalog={mixedCatalog} inputs={[]} onChange={setConfig} />;
+  }
+  render(<PositionsEditor />);
+  expect(screen.getByText("实盘")).toBeInTheDocument();
+  expect(screen.getByText("模拟")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: /模拟对照/ }));
+  expect(savedPositions).toMatchObject({ kind: "positions", unit_ids: ["u-live", "u-sim"] });
+});

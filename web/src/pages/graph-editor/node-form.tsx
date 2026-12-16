@@ -867,8 +867,11 @@ export function NodeForm({
                   >
                     <Checkbox className="size-3.5" value={u.unit_id} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-foreground">
-                        {u.config.name}
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">{u.config.name}</span>
+                        <Badge tone={u.environment === "live" ? "live" : "mute"}>
+                          {u.environment === "live" ? "实盘" : "模拟"}
+                        </Badge>
                       </span>
                       <span className="block font-mono text-2xs text-faint">
                         名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
@@ -994,28 +997,54 @@ export function NodeForm({
         </Section>
       );
     case "buy": {
-      const selectedUnit = catalog.units.find((u) => u.unit_id === c.unit_id);
+      const units = catalog.units.filter(
+        (u) => !u.archived || c.unit_ids.includes(u.unit_id),
+      );
       return (
         <>
           <Section
-            title="交易单元"
-            aside={
-              selectedUnit
-                ? `名额 ${selectedUnit.occupied_holding_quota}/${selectedUnit.config.max_holdings}`
-                : undefined
-            }
+            title="买入目标单元"
+            aside={units.length ? `已选 ${c.unit_ids.length} / ${units.length}` : undefined}
           >
-            <Field label="买入计入">
-              <Select
-                ariaLabel="买入计入"
-                value={c.unit_id}
-                placeholder="选择单元"
-                options={catalog.units
-                  .filter((u) => !u.archived)
-                  .map((u) => [u.unit_id, u.config.name])}
-                onChange={(v) => onChange({ ...c, unit_id: v })}
-              />
-            </Field>
+            {units.length ? (
+              <CheckboxGroup
+                aria-label="买入计入"
+                className="flex flex-col gap-1.5"
+                value={c.unit_ids}
+                onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
+              >
+                {units.map((u) => {
+                  const checked = c.unit_ids.includes(u.unit_id);
+                  return (
+                    <Label
+                      key={u.unit_id}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
+                        checked
+                          ? "border-primary/35 bg-primary/[.07]"
+                          : "border-border-soft bg-card hover:border-input",
+                      )}
+                    >
+                      <Checkbox className="size-3.5" value={u.unit_id} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">{u.config.name}</span>
+                          <Badge tone={u.environment === "live" ? "live" : "mute"}>
+                            {u.environment === "live" ? "实盘" : "模拟"}
+                          </Badge>
+                        </span>
+                        <span className="block font-mono text-2xs text-faint">
+                          名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
+                        </span>
+                      </span>
+                      {u.archived && <Badge>已归档</Badge>}
+                    </Label>
+                  );
+                })}
+              </CheckboxGroup>
+            ) : (
+              <Empty>尚无交易单元</Empty>
+            )}
           </Section>
           <RuleForm
             rule={c.rule}

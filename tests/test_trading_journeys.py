@@ -430,7 +430,8 @@ class Scene:
         }
         rev = self.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
         self.call("POST", path + "/resume")
-        self.call("PUT", path + "/authorization", {"authorized": True})
+        self.call("PUT", path + "/authorization", {"environment": "live", "authorized": True})
+        self.call("PUT", path + "/authorization", {"environment": "simulated", "authorized": True})
         for entry in entries:
             self.call("POST", f"{path}/entries/{entry}/resume")
         return w["workflow_id"], rev["revision_id"]
@@ -481,7 +482,10 @@ def source(key, plugin_id="niulai"):
 
 def trade(unit=None, priority=0, confirmation="manual"):
     rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
-    return {"kind": "buy", "unit_id": unit, "rule": rule} if unit else {"kind": "sell", "rule": rule}
+    if not unit:
+        return {"kind": "sell", "rule": rule}
+    unit_ids = [unit] if isinstance(unit, str) else list(unit)
+    return {"kind": "buy", "unit_ids": unit_ids, "rule": rule}
 
 
 def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path, monkeypatch) -> None:
@@ -663,24 +667,29 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
         assert stale["account_available_cash"] is stale["account_sellable_shares"] is None
 
 
-def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):
+def test_unauthorized_trade_round_previews_plans_without_allowing_submission(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
         unit = s.setup_unit("候选单元", 6000)
         wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
-        s.call("PUT", f"workflows/{wid}/authorization", {"authorized": False})
+        s.call("PUT", f"workflows/{wid}/authorization", {"environment": "live", "authorized": False})
 
         rid = s.run(wid, rev)
         result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")
         assert (result["status"], result["total"], result["problem"]) == ("succeeded", 2, None)
-        assert result["submission_problem"]["code"] == "unauthorized"
+        assert result["submission_problem"] is None
         assert s.call("GET", f"results/{result['result_id']}/members")["total"] == 2
-        assert s.call("GET", f"batches?run_id={rid}")["total"] == 0
+        (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
+        plans = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
+        assert len(plans) == 2 and all(p["status"] == "preview" for p in plans)
+        assert s.call("GET", "plans?status=pending")["total"] == 0
+        resp = s.http.post(f"plans/{plans[0]['plan_id']}/confirm")
+        assert resp.is_error and resp.json()["code"] == "unauthorized"
         assert not s.window.commands
 
-        s.call("PUT", f"workflows/{wid}/authorization", {"authorized": True})
-        states = s.call("GET", f"runs/{rid}/results")["items"]
-        assert next(r for r in states if r["node_id"] == "buy")["submission_problem"] == result["submission_problem"]
+        s.call("PUT", f"workflows/{wid}/authorization", {"environment": "live", "authorized": True})
+        assert s.call("GET", f"plans/{plans[0]['plan_id']}")["status"] == "preview"
+        assert s.http.post(f"plans/{plans[0]['plan_id']}/confirm").is_error
 
 
 def test_entry_controls_invalidate_only_owned_unsent_plans(tmp_path: Path) -> None:
@@ -704,18 +713,18 @@ def test_entry_controls_invalidate_only_owned_unsent_plans(tmp_path: Path) -> No
 
         original = plan("first", rev)
         other = plan("second", rev)
-        s.call("PUT", first + "/authorization", {"authorized": False})
+        s.call("PUT", first + "/authorization", {"environment": "live", "authorized": False})
         assert s.call("GET", original)["status"] == "invalid"
-        s.call("PUT", first + "/authorization", {"authorized": True})
+        s.call("PUT", first + "/authorization", {"environment": "live", "authorized": True})
         assert s.call("GET", original)["status"] == "invalid"
         before_pause = plan("first", rev)
-        assert s.call("POST", first + "/pause")["authorized"]
+        assert s.call("POST", first + "/pause")["live_authorized"]
         assert s.call("GET", before_pause)["status"] == "invalid"
         s.call("POST", first + "/resume")
         before_delete = plan("first", rev)
         graph = s.call("GET", path + "/revisions/" + rev)["graph"]
         saved = s.call("POST", path + "/revisions", {"expected_revision_id": rev, "graph": graph})
-        assert all(e["authorized"] and not e["paused"] for e in s.call("GET", path + "/entries")["items"])
+        assert all(e["live_authorized"] and not e["paused"] for e in s.call("GET", path + "/entries")["items"])
         assert s.call("GET", before_delete)["status"] == "pending"
         graph["nodes"] = [n for n in graph["nodes"] if n["node_id"] != "first"]
         graph["edges"] = [e for e in graph["edges"] if e["source_node_id"] != "first"]
@@ -747,18 +756,19 @@ def test_reauthorizing_during_planning_cannot_restore_old_round(
         try:
             assert started.wait(8)
             auth = f"workflows/{wid}/entries/entry/authorization"
-            s.call("PUT", auth, {"authorized": False})
-            s.call("PUT", auth, {"authorized": True})
+            s.call("PUT", auth, {"environment": "live", "authorized": False})
+            s.call("PUT", auth, {"environment": "live", "authorized": True})
         finally:
             monkeypatch.setattr(s.market_capability, "quote", original_quote)
             resume.set()
         s.wait_run(rid)
         result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")
-        assert s.call("GET", "plans")["total"] == 0
-        assert result["total"] == 1 and result["submission_problem"]["code"] == "unauthorized"
-        assert s.call("GET", f"batches?run_id={rid}")["total"] == 0
+        assert result["total"] == 1
+        assert s.call("GET", "plans?status=pending")["total"] == 0
+        (preview_plan,) = s.call("GET", "plans?status=preview")["items"]
+        assert s.http.post(f"plans/{preview_plan['plan_id']}/confirm").is_error
         s.run(wid, rev)
-        assert s.call("GET", "plans")["total"] == 1
+        assert s.call("GET", "plans?status=pending")["total"] == 1
 
 
 def test_auto_round_finishes_while_terminal_send_is_pending(tmp_path: Path, monkeypatch) -> None:
@@ -819,8 +829,8 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
                 path = f"workflows/{wid}"
                 if action == "revoke":
                     auth = path + "/entries/entry/authorization"
-                    s.call("PUT", auth, {"authorized": False})
-                    s.call("PUT", auth, {"authorized": True})
+                    s.call("PUT", auth, {"environment": "live", "authorized": False})
+                    s.call("PUT", auth, {"environment": "live", "authorized": True})
                 else:
                     graph = s.call("GET", path + "/revisions/" + rev)["graph"]
                     saved = s.call(
@@ -828,8 +838,9 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
                     )
                     s.call("POST", path + "/revisions", {"expected_revision_id": saved["revision_id"], "graph": graph})
                     entry = path + "/entries/entry"
-                    assert not s.call("POST", entry + "/resume")["authorized"]
-                    s.call("PUT", entry + "/authorization", {"authorized": True})
+                    resumed_entry = s.call("POST", entry + "/resume")
+                    assert not resumed_entry["live_authorized"] and not resumed_entry["simulated_authorized"]
+                    s.call("PUT", entry + "/authorization", {"environment": "live", "authorized": True})
             finally:
                 resume.set()
             response = sent.result(timeout=10)
@@ -989,19 +1000,36 @@ def test_restart_and_backup_reset_both_permissions_and_archive_restores_paused(t
         with scene.open(directory) as s:
             workflow = s.call("GET", path)
             (control,) = s.call("GET", path + "/entries")["items"]
-            assert not (workflow["paused"] or workflow["authorized"] or control["paused"] or control["authorized"])
+            assert not (
+                workflow["paused"]
+                or workflow["live_authorized"]
+                or workflow["simulated_authorized"]
+                or control["paused"]
+                or control["live_authorized"]
+                or control["simulated_authorized"]
+            )
             assert s.call("GET", "plans/" + plan["plan_id"])["status"] == "invalid"
             assert s.call("GET", f"runs/{before}")["entry_id"] == "entry"
             after = s.run(wid, rev)
-            assert s.call("GET", f"batches?run_id={after}")["total"] == 0
-            s.call("PUT", path + "/authorization", {"authorized": True})
-            s.call("PUT", entry + "/authorization", {"authorized": True})
+            (after_batch,) = s.call("GET", f"batches?run_id={after}")["items"]
+            after_plans = s.call("GET", f"plans?batch_id={after_batch['batch_id']}")["items"]
+            assert after_plans and all(p["status"] == "preview" for p in after_plans)
+            assert s.call("GET", "plans?status=pending")["total"] == 0
+            s.call("PUT", path + "/authorization", {"environment": "live", "authorized": True})
+            s.call("PUT", entry + "/authorization", {"environment": "live", "authorized": True})
             s.run(wid, rev)
             assert s.call("GET", "plans?status=pending")["total"] == 1
             s.call("POST", path + "/archive")
             wf = s.call("POST", path + "/restore")
             (control,) = s.call("GET", path + "/entries")["items"]
-            assert wf["paused"] and not wf["authorized"] and control["paused"] and not control["authorized"]
+            assert (
+                wf["paused"]
+                and not wf["live_authorized"]
+                and not wf["simulated_authorized"]
+                and control["paused"]
+                and not control["live_authorized"]
+                and not control["simulated_authorized"]
+            )
             assert s.call("GET", "plans?status=pending")["total"] == 0
 
 
@@ -1376,7 +1404,7 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         s.call("POST", f"backups/{saved}/restore", {"directory": str(copy)})
         assert s.call("GET", f"runs/{wrun}")["status"] == "running"
         s.call("POST", f"workflows/{graph[0]}/entries/ready/pause")
-        s.call("PUT", f"workflows/{graph[0]}/entries/ready/authorization", {"authorized": False})
+        s.call("PUT", f"workflows/{graph[0]}/entries/ready/authorization", {"environment": "live", "authorized": False})
         assert s.call("GET", f"reservations?order_id={oid}")["items"] == original
     for directory in [copy, scene.path]:
         with scene.open(directory) as s:

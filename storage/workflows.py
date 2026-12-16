@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from contracts.common import PositionKey, Problem, Rejected, Subject
+from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import Member, NodeResult, PortResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
 
@@ -48,9 +49,14 @@ class RunMemberEntry:
 
 
 _WORKFLOW_SUMMARY_DATA = (
-    "json_set(w.data, '$.authorized', json(CASE WHEN "
+    "json_set(w.data, "
+    "'$.live_authorized', json(CASE WHEN "
     "EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id) AND NOT EXISTS "
-    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.authorized=0) "
+    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.live_authorized=0) "
+    "THEN 'true' ELSE 'false' END), "
+    "'$.simulated_authorized', json(CASE WHEN "
+    "EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id) AND NOT EXISTS "
+    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.simulated_authorized=0) "
     "THEN 'true' ELSE 'false' END))"
 )
 
@@ -64,7 +70,8 @@ class EntryRecord:
     entry_id: str
     name: str
     paused: bool
-    authorized: bool
+    live_authorized: bool
+    simulated_authorized: bool
     config: TriggerNode
 
 
@@ -76,19 +83,22 @@ class SchedulableEntry:
 
     workflow: Workflow
     entry_id: str
-    authorized: bool
+    live_authorized: bool
+    simulated_authorized: bool
     config: TriggerNode
 
 
 @dataclass(frozen=True)
 class SubmissionGateState:
     """
-    发送前许可复查所需的入口暂停、入口授权及本轮许可状态。
+    发送前许可复查所需的入口暂停、按环境入口授权及本轮按环境许可状态。
     """
 
     entry_paused: bool
-    entry_authorized: bool
-    run_permitted: bool
+    entry_live_authorized: bool
+    entry_simulated_authorized: bool
+    run_live_permitted: bool
+    run_simulated_permitted: bool
 
 
 def install_workflows_tables(conn: Connection) -> None:
@@ -100,10 +110,10 @@ def install_workflows_tables(conn: Connection) -> None:
     for sql in (
         "CREATE TABLE wf_workflows (id TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT NOT NULL)",
         "CREATE TABLE wf_revisions (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), data TEXT NOT NULL)",
-        "CREATE TABLE wf_entries (workflow TEXT REFERENCES wf_workflows(id), entry TEXT, name TEXT NOT NULL, paused INTEGER NOT NULL, authorized INTEGER NOT NULL, config TEXT NOT NULL, PRIMARY KEY(workflow,entry))",
+        "CREATE TABLE wf_entries (workflow TEXT REFERENCES wf_workflows(id), entry TEXT, name TEXT NOT NULL, paused INTEGER NOT NULL, live_authorized INTEGER NOT NULL, simulated_authorized INTEGER NOT NULL, config TEXT NOT NULL, PRIMARY KEY(workflow,entry))",
         "CREATE TABLE wf_schedule_checks (workflow TEXT NOT NULL REFERENCES wf_workflows(id), entry TEXT NOT NULL, scheduled TEXT NOT NULL, skipped INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(workflow,entry,scheduled))",
         "CREATE INDEX wf_skips ON wf_schedule_checks(workflow,entry,scheduled DESC) WHERE skipped=1",
-        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), entry TEXT NOT NULL, trigger TEXT NOT NULL, active INTEGER NOT NULL, permitted INTEGER NOT NULL, data TEXT NOT NULL)",
+        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), entry TEXT NOT NULL, trigger TEXT NOT NULL, active INTEGER NOT NULL, live_permitted INTEGER NOT NULL, simulated_permitted INTEGER NOT NULL, data TEXT NOT NULL)",
         "CREATE UNIQUE INDEX wf_trigger_once ON wf_runs(workflow,entry,trigger)",
         "CREATE UNIQUE INDEX wf_one_active ON wf_runs(workflow,entry) WHERE active=1",
         "CREATE TABLE wf_results (id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run,node))",
@@ -130,7 +140,9 @@ WORKFLOWS_SCHEMA = SchemaComponent(
     change_rules=(
         ChangeRule("wf_workflows", ("revision", "data"), ("workflows",)),
         ChangeRule("wf_revisions", ("workflow", "data"), ("workflows",)),
-        ChangeRule("wf_entries", ("name", "paused", "authorized", "config"), ("workflows",)),
+        ChangeRule(
+            "wf_entries", ("name", "paused", "live_authorized", "simulated_authorized", "config"), ("workflows",)
+        ),
         ChangeRule("wf_runs", ("data",), ("runs",)),
         ChangeRule("wf_results", ("data",), ("runs",)),
         ChangeRule("wf_port_results", ("data",), ("runs",)),
@@ -303,18 +315,19 @@ class WorkflowStore:
         row = (
             _read_conn(tx)
             .execute(
-                "SELECT entry,name,paused,authorized,config FROM wf_entries WHERE workflow=? AND entry=?",
+                "SELECT entry,name,paused,live_authorized,simulated_authorized,config "
+                "FROM wf_entries WHERE workflow=? AND entry=?",
                 (workflow_id, entry_id),
             )
             .fetchone()
         )
         if row is None:
             return None
-        return EntryRecord(row[0], row[1], bool(row[2]), bool(row[3]), _load(TriggerNode, row[4]))
+        return EntryRecord(row[0], row[1], bool(row[2]), bool(row[3]), bool(row[4]), _load(TriggerNode, row[5]))
 
     def upsert_entry(self, tx: WriteTx, workflow_id: str, entry_id: str, config: TriggerNode) -> None:
         """
-        新增或更新触发入口的名称与配置；新增入口默认暂停且不授权，既有入口保留原暂停与授权状态。
+        新增或更新触发入口的名称与配置；新增入口默认暂停且两项授权关闭，既有入口保留原暂停与授权状态。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param workflow_id: 工作流标识。
@@ -322,7 +335,8 @@ class WorkflowStore:
         :param config: 入口节点配置。
         """
         _write_conn(tx).execute(
-            "INSERT INTO wf_entries (workflow,entry,name,paused,authorized,config) VALUES (?,?,?,1,0,?) "
+            "INSERT INTO wf_entries (workflow,entry,name,paused,live_authorized,simulated_authorized,config) "
+            "VALUES (?,?,?,1,0,0,?) "
             "ON CONFLICT(workflow,entry) DO UPDATE SET name=excluded.name, config=excluded.config",
             (workflow_id, entry_id, config.name, _dump(config)),
         )
@@ -352,13 +366,14 @@ class WorkflowStore:
         conn = _read_conn(tx)
         total = int(conn.execute("SELECT count(*) FROM wf_entries WHERE workflow=?", (workflow_id,)).fetchone()[0])
         rows = conn.execute(
-            "SELECT entry,name,paused,authorized,config FROM wf_entries WHERE workflow=? ORDER BY rowid LIMIT ? OFFSET ?",
+            "SELECT entry,name,paused,live_authorized,simulated_authorized,config "
+            "FROM wf_entries WHERE workflow=? ORDER BY rowid LIMIT ? OFFSET ?",
             (workflow_id, limit, offset),
         ).fetchall()
         return (
             tuple(
-                EntryRecord(eid, name, bool(paused), bool(authorized), _load(TriggerNode, cfg))
-                for eid, name, paused, authorized, cfg in rows
+                EntryRecord(eid, name, bool(paused), bool(live_auth), bool(sim_auth), _load(TriggerNode, cfg))
+                for eid, name, paused, live_auth, sim_auth, cfg in rows
             ),
             total,
         )
@@ -377,52 +392,71 @@ class WorkflowStore:
             (int(paused), workflow_id, entry_id),
         )
 
-    def set_entry_authorized(self, tx: WriteTx, workflow_id: str, entry_id: str, authorized: bool) -> None:
+    def set_entry_authorized(
+        self, tx: WriteTx, workflow_id: str, entry_id: str, environment: TradingEnvironment, authorized: bool
+    ) -> None:
         """
-        更新单个触发入口的提交授权状态。
+        按交易环境更新单个触发入口的提交授权状态。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param workflow_id: 工作流标识。
         :param entry_id: 入口标识。
+        :param environment: 目标交易环境（live 或 simulated）。
         :param authorized: True 表示允许新轮提交，False 表示禁止。
         """
+        column = "live_authorized" if environment == "live" else "simulated_authorized"
         _write_conn(tx).execute(
-            "UPDATE wf_entries SET authorized=? WHERE workflow=? AND entry=?",
+            f"UPDATE wf_entries SET {column}=? WHERE workflow=? AND entry=?",
             (int(authorized), workflow_id, entry_id),
         )
 
-    def set_workflow_entries_authorized(self, tx: WriteTx, workflow_id: str, authorized: bool) -> None:
+    def set_workflow_entries_authorized(
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        authorized: bool,
+        *,
+        environment: TradingEnvironment | None = None,
+    ) -> None:
         """
-        批量设置指定工作流下所有入口的提交授权状态。
+        批量设置指定工作流下所有入口的提交授权状态；指定环境时仅更新该环境，未指定时同时更新两项授权。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param workflow_id: 工作流标识。
         :param authorized: 目标提交授权状态。
+        :param environment: 可选交易环境；为空时同时设置实盘和模拟授权。
         """
+        if environment is None:
+            _write_conn(tx).execute(
+                "UPDATE wf_entries SET live_authorized=?,simulated_authorized=? WHERE workflow=?",
+                (int(authorized), int(authorized), workflow_id),
+            )
+            return
+        column = "live_authorized" if environment == "live" else "simulated_authorized"
         _write_conn(tx).execute(
-            "UPDATE wf_entries SET authorized=? WHERE workflow=?",
+            f"UPDATE wf_entries SET {column}=? WHERE workflow=?",
             (int(authorized), workflow_id),
         )
 
     def reset_workflow_entries_on_restore(self, tx: WriteTx, workflow_id: str) -> None:
         """
-        归档图恢复时将全部入口重置为暂停且未授权。
+        归档图恢复时将全部入口重置为暂停且两项授权关闭。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param workflow_id: 工作流标识。
         """
         _write_conn(tx).execute(
-            "UPDATE wf_entries SET paused=1,authorized=0 WHERE workflow=?",
+            "UPDATE wf_entries SET paused=1,live_authorized=0,simulated_authorized=0 WHERE workflow=?",
             (workflow_id,),
         )
 
     def clear_all_entries_authorized(self, tx: WriteTx) -> None:
         """
-        重启恢复时撤销全部工作流入口的提交授权，保留入口暂停控制。
+        重启恢复时撤销全部工作流入口的实盘与模拟提交授权，保留入口暂停控制。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         """
-        _write_conn(tx).execute("UPDATE wf_entries SET authorized=0")
+        _write_conn(tx).execute("UPDATE wf_entries SET live_authorized=0,simulated_authorized=0")
 
     def list_schedulable_entries(self, tx: ReadTx) -> tuple[SchedulableEntry, ...]:
         """
@@ -434,7 +468,7 @@ class WorkflowStore:
         rows = (
             _read_conn(tx)
             .execute(
-                "SELECT e.entry,e.config,e.authorized,w.data FROM wf_entries e "
+                "SELECT e.entry,e.config,e.live_authorized,e.simulated_authorized,w.data FROM wf_entries e "
                 "JOIN wf_workflows w ON w.id=e.workflow WHERE e.paused=0 "
                 "AND json_extract(e.config,'$.schedule.mode')!='manual' AND json_extract(w.data,'$.paused')=0 "
                 "AND json_extract(w.data,'$.archived')=0 ORDER BY e.rowid"
@@ -442,8 +476,8 @@ class WorkflowStore:
             .fetchall()
         )
         return tuple(
-            SchedulableEntry(_load(Workflow, wf_data), eid, bool(authorized), _load(TriggerNode, cfg))
-            for eid, cfg, authorized, wf_data in rows
+            SchedulableEntry(_load(Workflow, wf_data), eid, bool(live_auth), bool(sim_auth), _load(TriggerNode, cfg))
+            for eid, cfg, live_auth, sim_auth, wf_data in rows
         )
 
     def has_schedule_check(self, tx: ReadTx, workflow_id: str, entry_id: str, scheduled_iso: str) -> bool:
@@ -597,16 +631,17 @@ class WorkflowStore:
             ).fetchall()
         return tuple(_load(Run, row[0]) for row in rows)
 
-    def insert_run(self, tx: WriteTx, run: Run, *, permitted: bool) -> None:
+    def insert_run(self, tx: WriteTx, run: Run, *, live_permitted: bool, simulated_permitted: bool) -> None:
         """
-        写入新接纳的活动轮次记录，并固定本轮提交许可初值。
+        写入新接纳的活动轮次记录，并固定本轮实盘与模拟两项提交许可初值。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param run: 新建轮次对象。
-        :param permitted: 接纳时入口是否允许提交。
+        :param live_permitted: 接纳时入口是否允许实盘提交。
+        :param simulated_permitted: 接纳时入口是否允许模拟提交。
         """
         _write_conn(tx).execute(
-            "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 run.run_id,
                 run.workflow_id,
@@ -614,7 +649,8 @@ class WorkflowStore:
                 run.entry_id,
                 run.trigger_id,
                 1,
-                int(permitted),
+                int(live_permitted),
+                int(simulated_permitted),
                 _dump(run),
             ),
         )
@@ -631,41 +667,67 @@ class WorkflowStore:
             (_dump(run), run.run_id),
         )
 
-    def revoke_entry_runs(self, tx: WriteTx, workflow_id: str, entry_id: str) -> frozenset[str]:
+    def revoke_entry_runs(
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        entry_id: str,
+        *,
+        environment: TradingEnvironment | None = None,
+    ) -> frozenset[str]:
         """
-        撤销指定入口下所有尚具提交许可的轮次，并返回被撤销的轮次标识集合。
+        撤销指定入口下尚具提交许可的轮次，并返回被撤销的轮次标识集合；指定环境时仅撤销该环境。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param workflow_id: 工作流标识。
         :param entry_id: 入口标识。
+        :param environment: 可选交易环境；为空时同时撤销实盘与模拟许可。
         :return: 本次由允许变为禁止提交的轮次标识集合。
         """
-        rows = _write_conn(tx).execute(
-            "UPDATE wf_runs SET permitted=0 WHERE workflow=? AND entry=? AND permitted=1 RETURNING id",
-            (workflow_id, entry_id),
-        )
+        if environment is None:
+            rows = _write_conn(tx).execute(
+                "UPDATE wf_runs SET live_permitted=0,simulated_permitted=0 "
+                "WHERE workflow=? AND entry=? AND (live_permitted=1 OR simulated_permitted=1) RETURNING id",
+                (workflow_id, entry_id),
+            )
+        else:
+            column = "live_permitted" if environment == "live" else "simulated_permitted"
+            rows = _write_conn(tx).execute(
+                f"UPDATE wf_runs SET {column}=0 WHERE workflow=? AND entry=? AND {column}=1 RETURNING id",
+                (workflow_id, entry_id),
+            )
         return frozenset(str(run_id) for (run_id,) in rows)
 
-    def revoke_workflow_runs(self, tx: WriteTx, workflow_id: str) -> None:
+    def revoke_workflow_runs(
+        self, tx: WriteTx, workflow_id: str, *, environment: TradingEnvironment | None = None
+    ) -> None:
         """
-        撤销指定工作流下全部轮次的提交许可。
+        撤销指定工作流下全部轮次的提交许可；指定环境时仅撤销该环境。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param workflow_id: 工作流标识。
+        :param environment: 可选交易环境；为空时同时撤销实盘与模拟许可。
         """
-        _write_conn(tx).execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (workflow_id,))
+        if environment is None:
+            _write_conn(tx).execute(
+                "UPDATE wf_runs SET live_permitted=0,simulated_permitted=0 WHERE workflow=?",
+                (workflow_id,),
+            )
+            return
+        column = "live_permitted" if environment == "live" else "simulated_permitted"
+        _write_conn(tx).execute(f"UPDATE wf_runs SET {column}=0 WHERE workflow=?", (workflow_id,))
 
     def clear_all_runs_permitted(self, tx: WriteTx) -> None:
         """
-        重启恢复时撤销全部轮次的提交许可。
+        重启恢复时撤销全部轮次的实盘与模拟提交许可。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         """
-        _write_conn(tx).execute("UPDATE wf_runs SET permitted=0")
+        _write_conn(tx).execute("UPDATE wf_runs SET live_permitted=0,simulated_permitted=0")
 
     def get_submission_gate_state(self, tx: ReadTx, workflow_id: str, run_id: str) -> SubmissionGateState | None:
         """
-        读取发送前许可校验所需的入口控制与本轮许可快照。
+        读取发送前许可校验所需的入口控制与本轮按环境许可快照。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param workflow_id: 工作流标识。
@@ -675,7 +737,8 @@ class WorkflowStore:
         row = (
             _read_conn(tx)
             .execute(
-                "SELECT e.paused,e.authorized,r.permitted FROM wf_runs r "
+                "SELECT e.paused,e.live_authorized,e.simulated_authorized,r.live_permitted,r.simulated_permitted "
+                "FROM wf_runs r "
                 "JOIN wf_entries e ON e.workflow=r.workflow AND e.entry=r.entry "
                 "WHERE r.id=? AND r.workflow=?",
                 (run_id, workflow_id),
@@ -684,17 +747,17 @@ class WorkflowStore:
         )
         if row is None:
             return None
-        return SubmissionGateState(bool(row[0]), bool(row[1]), bool(row[2]))
+        return SubmissionGateState(bool(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), bool(row[4]))
 
-    def is_run_active_and_permitted(self, tx: ReadTx, run_id: str) -> bool:
+    def is_run_active(self, tx: ReadTx, run_id: str) -> bool:
         """
-        检查指定轮次当前是否仍处于活动状态且持有提交许可。
+        检查指定轮次当前是否仍处于活动状态。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :param run_id: 轮次标识。
-        :return: 活动且允许提交时返回 True，否则返回 False。
+        :return: 活动时返回 True，否则返回 False。
         """
-        row = _read_conn(tx).execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (run_id,)).fetchone()
+        row = _read_conn(tx).execute("SELECT active FROM wf_runs WHERE id=?", (run_id,)).fetchone()
         return bool(row[0]) if row is not None else False
 
     @staticmethod
