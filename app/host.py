@@ -146,6 +146,7 @@ def open_workbench(
         )
         stack.callback(workflows.close)
         market_updates = MarketUpdates(market, db)
+        market_updates.bind(execution.market_demands, execution.consume_market_update)
         stack.callback(market_updates.close)
         with db.write() as tx:
             if formulas.store.get_definition(tx, LIMIT_STATUS.formula_id) is None:

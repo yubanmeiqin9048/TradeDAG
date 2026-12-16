@@ -282,6 +282,8 @@ class Planner:
                             termination="remainder_cancelled",
                             cancel_state="confirmed",
                             reconciliation="reconciled",
+                            remaining_shares=0,
+                            waiting_reason=None,
                         ),
                     )
 

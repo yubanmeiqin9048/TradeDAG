@@ -144,6 +144,12 @@ class MarketUpdates:
             problem = None
             try:
                 quote = self.market.collect_quote(demand.security, now + timedelta(seconds=5))
+                try:
+                    sec_facts = self.market.facts(demand.security, now + timedelta(seconds=5))
+                    if sec_facts.suspended is True:
+                        problem = Problem("blocked", "证券处于停牌状态。", subject=demand.security)
+                except Rejected:
+                    pass
             except Rejected as exc:
                 problem = exc.problem
             with self.db.write() as tx:
@@ -179,7 +185,7 @@ class MarketUpdates:
                         sequence=cached.book_stamp.sequence,
                         source_time=cached.book_stamp.source_time,
                     )
-                if quote:
+                if quote and problem is None:
                     problem = _book_problem(quote, now, state)
                 if problem or stamp is None or quote is None:
                     update = replace(missing, problem=problem)

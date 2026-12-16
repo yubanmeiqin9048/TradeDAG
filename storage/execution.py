@@ -13,8 +13,18 @@ from typing import Literal
 
 from pydantic import TypeAdapter
 
-from contracts.common import Problem, Rejected
-from contracts.execution import Batch, BookedFill, Order, OrderEvidence, OrderSummary, Plan, PlanningSkip
+from contracts.common import Problem, Rejected, Security
+from contracts.data import BookLevel
+from contracts.execution import (
+    Batch,
+    BookedFill,
+    Order,
+    OrderEvidence,
+    OrderSummary,
+    Plan,
+    PlanningSkip,
+    SimulatedMatch,
+)
 from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
 
@@ -26,12 +36,14 @@ type PlanStatus = Literal["preview", "pending", "authorized", "invalid", "submit
 type ReconciliationStatus = Literal["tracking", "needs_evidence", "reconciled"]
 type SendState = Literal["not_sent", "possibly_sent", "terminal_received"]
 type ResourceRejectionState = Literal["pending", "checking", "checked"]
+type SimBookSide = Literal["ask", "bid", "auction"]
 
 _BATCH = TypeAdapter(Batch)
 _PLAN = TypeAdapter(Plan)
 _ORDER = TypeAdapter(Order)
 _FILL = TypeAdapter(BookedFill)
 _EVIDENCE = TypeAdapter(OrderEvidence)
+_SIM_MATCH = TypeAdapter(SimulatedMatch)
 
 _NOT_FOUND_MESSAGE = "指定的交易记录不存在"
 
@@ -82,6 +94,21 @@ class PendingResourceRejection:
     plan: Plan
 
 
+@dataclass(frozen=True)
+class SimulatedBaseline:
+    """
+    模拟委托提交生效时已见过的盘口基线，用于排除多笔委托并发时的提交前缓存复用。
+    """
+
+    bids: tuple[BookLevel, ...]
+    asks: tuple[BookLevel, ...]
+    sequence: int | None
+    source_time: datetime | None
+
+
+_SIM_BASELINE = TypeAdapter(SimulatedBaseline)
+
+
 def install_execution_tables(conn: Connection) -> None:
     """
     在新工作台初始化事务内创建执行域全部持久化表与唯一身份索引。
@@ -103,6 +130,10 @@ def install_execution_tables(conn: Connection) -> None:
         "CREATE TABLE ex_manual_evidence(evidence_id TEXT PRIMARY KEY REFERENCES ex_evidence(id))",
         "CREATE TABLE ex_resource_rejection(order_id TEXT PRIMARY KEY REFERENCES ex_order(id), state TEXT NOT NULL)",
         "CREATE TABLE ex_decision(batch_id TEXT REFERENCES ex_batch(id), intent_id TEXT, reason TEXT NOT NULL, basis TEXT NOT NULL, PRIMARY KEY(batch_id,intent_id))",
+        "CREATE TABLE ex_sim_consumption(unit_id TEXT NOT NULL, cycle_id TEXT NOT NULL, update_id TEXT NOT NULL, side TEXT NOT NULL, rank INTEGER NOT NULL, consumed_shares INTEGER NOT NULL, PRIMARY KEY(unit_id,cycle_id,update_id,side,rank))",
+        "CREATE TABLE ex_sim_match(id TEXT PRIMARY KEY NOT NULL, order_id TEXT NOT NULL REFERENCES ex_order(id), body TEXT NOT NULL)",
+        "CREATE INDEX ex_sim_match_order ON ex_sim_match(order_id)",
+        "CREATE TABLE ex_sim_baseline(order_id TEXT PRIMARY KEY REFERENCES ex_order(id), body TEXT NOT NULL)",
     ):
         conn.execute(sql)
 
@@ -121,8 +152,11 @@ EXECUTION_SCHEMA = SchemaComponent(
         "ex_manual_evidence",
         "ex_resource_rejection",
         "ex_decision",
+        "ex_sim_consumption",
+        "ex_sim_match",
+        "ex_sim_baseline",
     ),
-    indexes=("ex_one_batch", "ex_one_order"),
+    indexes=("ex_one_batch", "ex_one_order", "ex_sim_match_order"),
     install=install_execution_tables,
     resource_triggers=(
         ResourceTrigger(
@@ -139,6 +173,7 @@ EXECUTION_SCHEMA = SchemaComponent(
         ChangeRule("ex_order", ("body",), ("orders",)),
         ChangeRule("ex_fill", ("body",), ("orders",)),
         ChangeRule("ex_evidence", ("body",), ("orders",)),
+        ChangeRule("ex_sim_match", ("body",), ("orders",)),
         ChangeRule("ex_account", ("account_id",), ("account",)),
     ),
 )
@@ -956,3 +991,181 @@ class ExecutionStore:
         """
         row = _read_conn(tx).execute("SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1").fetchone()
         return row is not None
+
+    def list_open_simulated_origins(
+        self,
+        tx: ReadTx,
+        *,
+        security: Security | None = None,
+        trading_date: date | None = None,
+    ) -> tuple[OrderOrigin, ...]:
+        """
+        按插入顺序列出当前仍处于开放跟踪状态的模拟原单及其计划与交易日，支持按证券与交易日过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param security: 可选证券身份筛选。
+        :param trading_date: 可选原委托北京交易日筛选。
+        :return: 符合条件的开放模拟原单来源记录元组。
+        """
+        clauses = [
+            "COALESCE(json_extract(o.body,'$.environment'),'live')='simulated'",
+            "json_extract(o.body,'$.reconciliation')<>'reconciled'",
+            "json_extract(o.body,'$.termination')='open'",
+        ]
+        args: list[str] = []
+        if security is not None:
+            clauses.append("json_extract(p.body,'$.position.security.market')=?")
+            clauses.append("json_extract(p.body,'$.position.security.code')=?")
+            args.extend((security.market, security.code))
+        if trading_date is not None:
+            clauses.append("g.day=?")
+            args.append(trading_date.isoformat())
+        rows = _read_conn(tx).execute(
+            "SELECT o.body, p.body, g.day, g.external_id "
+            "FROM ex_order o "
+            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+            "JOIN ex_origin g ON g.id=o.id "
+            f"WHERE {' AND '.join(clauses)} "
+            "ORDER BY o.rowid",
+            args,
+        )
+        return tuple(
+            OrderOrigin(
+                order=_ORDER.validate_json(order_body),
+                plan=_PLAN.validate_json(plan_body),
+                trading_date=date.fromisoformat(day),
+                external_order_id=external_id,
+            )
+            for order_body, plan_body, day, external_id in rows
+        )
+
+    def save_sim_baseline(self, tx: WriteTx, order_id: str, baseline: SimulatedBaseline) -> None:
+        """
+        保存模拟原单提交生效时的盘口基线，避免并发委托复用提交前缓存。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 模拟原单身份。
+        :param baseline: 提交时采集到的盘口基线。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_sim_baseline(order_id,body) VALUES (?,?) "
+            "ON CONFLICT(order_id) DO UPDATE SET body=excluded.body",
+            (order_id, _SIM_BASELINE.dump_json(baseline).decode()),
+        )
+
+    def find_sim_baseline(self, tx: ReadTx, order_id: str) -> SimulatedBaseline | None:
+        """
+        读取模拟原单提交生效时的盘口基线，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 模拟原单身份。
+        :return: 盘口基线，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_sim_baseline WHERE order_id=?", (order_id,)).fetchone()
+        return None if row is None else _SIM_BASELINE.validate_json(row[0])
+
+    def get_sim_consumption(
+        self,
+        tx: ReadTx,
+        unit_id: str,
+        cycle_id: str,
+        update_id: str,
+        side: SimBookSide,
+        rank: int,
+    ) -> int:
+        """
+        查询指定虚拟单元及模拟周期在某次市场行情更新指定盘口档位上已消耗的股数。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param unit_id: 虚拟交易单元身份。
+        :param cycle_id: 所属模拟周期身份。
+        :param update_id: 市场行情更新稳定身份。
+        :param side: 盘口方向（ask、bid 或 auction）。
+        :param rank: 档位序号（连续竞价 1 至 5，集合竞价为 0）。
+        :return: 已消耗股数，尚无记录时返回 0。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT consumed_shares FROM ex_sim_consumption "
+                "WHERE unit_id=? AND cycle_id=? AND update_id=? AND side=? AND rank=?",
+                (unit_id, cycle_id, update_id, side, rank),
+            )
+            .fetchone()
+        )
+        return int(row[0]) if row is not None else 0
+
+    def add_sim_consumption(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        cycle_id: str,
+        update_id: str,
+        side: SimBookSide,
+        rank: int,
+        shares: int,
+    ) -> int:
+        """
+        在同一事务内累加指定虚拟单元及模拟周期在某次行情更新档位上的消耗股数。
+
+        :param tx: 调用方活动写事务句柄。
+        :param unit_id: 虚拟交易单元身份。
+        :param cycle_id: 所属模拟周期身份。
+        :param update_id: 市场行情更新稳定身份。
+        :param side: 盘口方向（ask、bid 或 auction）。
+        :param rank: 档位序号（连续竞价 1 至 5，集合竞价为 0）。
+        :param shares: 本次新增消耗股数。
+        :return: 累加后的总消耗股数。
+        """
+        conn = _write_conn(tx)
+        conn.execute(
+            "INSERT INTO ex_sim_consumption(unit_id,cycle_id,update_id,side,rank,consumed_shares) "
+            "VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(unit_id,cycle_id,update_id,side,rank) "
+            "DO UPDATE SET consumed_shares=consumed_shares+excluded.consumed_shares",
+            (unit_id, cycle_id, update_id, side, rank, shares),
+        )
+        row = conn.execute(
+            "SELECT consumed_shares FROM ex_sim_consumption "
+            "WHERE unit_id=? AND cycle_id=? AND update_id=? AND side=? AND rank=?",
+            (unit_id, cycle_id, update_id, side, rank),
+        ).fetchone()
+        return int(row[0])
+
+    def save_sim_match(self, tx: WriteTx, match: SimulatedMatch) -> None:
+        """
+        按稳定身份保存或刷新模拟撮合依据记录。
+
+        :param tx: 调用方活动写事务句柄。
+        :param match: 待持久化的模拟撮合依据记录。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_sim_match(id,order_id,body) VALUES (?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            (match.match_id, match.order_id, _SIM_MATCH.dump_json(match).decode()),
+        )
+
+    def find_sim_match(self, tx: ReadTx, match_id: str) -> SimulatedMatch | None:
+        """
+        按稳定身份查询模拟撮合依据记录，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param match_id: 撮合依据稳定身份。
+        :return: 匹配的撮合依据记录，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_sim_match WHERE id=?", (match_id,)).fetchone()
+        return None if row is None else _SIM_MATCH.validate_json(row[0])
+
+    def list_sim_matches(self, tx: ReadTx, *, order_id: str) -> tuple[SimulatedMatch, ...]:
+        """
+        按插入顺序列出指定模拟原单的全部撮合依据记录。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 模拟原单身份。
+        :return: 模拟撮合依据元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT body FROM ex_sim_match WHERE order_id=? ORDER BY rowid",
+            (order_id,),
+        )
+        return tuple(_SIM_MATCH.validate_json(row[0]) for row in rows)

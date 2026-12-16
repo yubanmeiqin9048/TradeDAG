@@ -97,6 +97,9 @@ EXPECTED_EXECUTION_TABLES = (
     "ex_manual_evidence",
     "ex_resource_rejection",
     "ex_decision",
+    "ex_sim_consumption",
+    "ex_sim_match",
+    "ex_sim_baseline",
 )
 
 
@@ -180,7 +183,7 @@ def _sample_order(
 def test_execution_schema_registered_with_expected_tables_and_triggers() -> None:
     assert EXECUTION_SCHEMA in SCHEMA_COMPONENTS
     assert EXECUTION_SCHEMA.tables == EXPECTED_EXECUTION_TABLES
-    assert EXECUTION_SCHEMA.indexes == ("ex_one_batch", "ex_one_order")
+    assert EXECUTION_SCHEMA.indexes == ("ex_one_batch", "ex_one_order", "ex_sim_match_order")
     assert tuple(trigger.table for trigger in EXECUTION_SCHEMA.resource_triggers) == ("ex_order",)
     assert {rule.table: rule.topics for rule in EXECUTION_SCHEMA.change_rules} == {
         "ex_batch": ("runs",),
@@ -188,6 +191,7 @@ def test_execution_schema_registered_with_expected_tables_and_triggers() -> None
         "ex_order": ("orders",),
         "ex_fill": ("orders",),
         "ex_evidence": ("orders",),
+        "ex_sim_match": ("orders",),
         "ex_account": ("account",),
     }
 

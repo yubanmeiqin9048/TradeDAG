@@ -48,6 +48,14 @@ def tracks_stable_orders(now: datetime) -> bool:
     return time(9, 15) <= t < time(11, 30) or time(13) <= t < time(15)
 
 
+def is_continuous_trading(now: datetime) -> bool:
+    """
+    返回北京时间是否处于连续竞价撮合时段（09:30–11:30 或 13:00–14:57，左闭右开）。
+    """
+    t = now.astimezone(BEIJING).time()
+    return time(9, 30) <= t < time(11, 30) or time(13) <= t < time(14, 57)
+
+
 def quantity_rule(security: Security) -> tuple[int, int, int]:
     """
     返回普通股限价单的最低股数、增量及含端点单笔上限。
