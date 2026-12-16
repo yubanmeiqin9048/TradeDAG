@@ -1,10 +1,11 @@
 /**
- * 全站统一类型化 Hash 路由（任务导向 3 工作区 + 底部设置）：
- * - 盘中执行（desk）：pending（含计划深链）
+ * 全站统一类型化 Hash 路由（总览默认首页 + 3 个任务工作区 + 底部设置）：
+ * - 总览（overview）：默认首页（# / #/ / #/overview）
+ * - 盘中执行（desk）：pending（含计划深链与分类筛选）
  * - 策略编排（strategy）：workflows / formulas
  * - 账户账本（ledger）：units（交易单元、未分配资产、交易费率） / execution（原单与核对） / fills（成交记录）
  * - 设置（settings）：plugins（插件与终端、数据备份）
- * 完整保留所有旧版 Hash 深链（含 `#/system`、`#/plugins/fee-rule`），并支持 query 参数筛选（unit_id/cycle_id/order_id/env）。
+ * 完整保留所有旧版 Hash 深链（含 `#/system`、`#/plugins/fee-rule`），并支持 query 参数筛选（unit_id/cycle_id/order_id/env/filter/open/status）。
  */
 import { useSyncExternalStore } from "react";
 
@@ -12,11 +13,14 @@ import type { EnvironmentFilter } from "@/hooks/use-environment-filter";
 import { navigationSnapshot, subscribeNavigation } from "@/lib/navigation";
 export { navigateHash } from "@/lib/navigation";
 
-export const ROUTES = ["pending", "workflows", "formulas", "units", "execution", "fills", "plugins"] as const;
+export const ROUTES = ["overview", "pending", "workflows", "formulas", "units", "execution", "fills", "plugins"] as const;
 export type Route = (typeof ROUTES)[number];
-export type WorkspaceId = "desk" | "strategy" | "ledger" | "settings";
+export type WorkspaceId = "overview" | "desk" | "strategy" | "ledger" | "settings";
 export type PluginsTab = "plugins" | "backups";
 export type UnitsTab = "units" | "unassigned" | "fee-rule";
+export type PendingFilterParam = "all" | "pending" | "authorized" | "attention" | "unknown" | "evidence" | "run" | "invalid";
+export type ExecutionFilterParam = "all" | "open" | "needs_evidence" | "tracking" | "reconciled";
+export type WorkflowStatusParam = "running";
 
 export interface ParsedRoute {
   route: Route;
@@ -35,10 +39,15 @@ export interface ParsedRoute {
   filterCycleId?: string;
   filterOrderId?: string;
   filterEnv?: EnvironmentFilter;
+  pendingFilter?: PendingFilterParam;
+  executionFilter?: ExecutionFilterParam;
+  workflowStatus?: WorkflowStatusParam;
 }
 
 export function workspaceOf(route: Route): WorkspaceId {
   switch (route) {
+    case "overview":
+      return "overview";
     case "pending":
       return "desk";
     case "workflows":
@@ -67,6 +76,35 @@ function parseEnvParam(raw: string | null): EnvironmentFilter | undefined {
   return undefined;
 }
 
+function parsePendingFilter(raw: string | null): PendingFilterParam | undefined {
+  if (
+    raw === "all" ||
+    raw === "pending" ||
+    raw === "authorized" ||
+    raw === "attention" ||
+    raw === "unknown" ||
+    raw === "evidence" ||
+    raw === "run" ||
+    raw === "invalid"
+  ) {
+    return raw;
+  }
+  return undefined;
+}
+
+function parseExecutionFilter(params: URLSearchParams): ExecutionFilterParam | undefined {
+  if (params.get("open") === "true" || params.get("open") === "1") return "open";
+  const raw = params.get("filter") ?? params.get("reconciliation");
+  if (raw === "all" || raw === "open" || raw === "needs_evidence" || raw === "tracking" || raw === "reconciled") {
+    return raw;
+  }
+  return undefined;
+}
+
+function parseWorkflowStatus(raw: string | null): WorkflowStatusParam | undefined {
+  return raw === "running" ? "running" : undefined;
+}
+
 export function parseRoute(hash: string): ParsedRoute {
   const cleaned = hash.replace(/^#\/?/, "");
   const qIndex = cleaned.indexOf("?");
@@ -78,8 +116,8 @@ export function parseRoute(hash: string): ParsedRoute {
   const [head, s1, s2, s3] = parts;
 
   const base: ParsedRoute = {
-    route: "pending",
-    workspace: "desk",
+    route: "overview",
+    workspace: "overview",
     workflowEdit: false,
     unitsTab: "units",
     pluginsTab: "plugins",
@@ -97,16 +135,23 @@ export function parseRoute(hash: string): ParsedRoute {
     return { ...base, route: "plugins", workspace: "settings", pluginsTab: tab };
   }
 
-  const route: Route = (ROUTES as readonly string[]).includes(head ?? "") ? (head as Route) : "pending";
+  const route: Route = (ROUTES as readonly string[]).includes(head ?? "") ? (head as Route) : "overview";
   const workspace = workspaceOf(route);
 
   switch (route) {
+    case "overview":
+      return {
+        ...base,
+        route,
+        workspace,
+      };
     case "pending":
       return {
         ...base,
         route,
         workspace,
         planId: s1 === "plans" ? decodeSegment(s2) : undefined,
+        pendingFilter: parsePendingFilter(params.get("filter")),
       };
     case "workflows": {
       const workflowId = decodeSegment(s1);
@@ -117,6 +162,7 @@ export function parseRoute(hash: string): ParsedRoute {
         workflowId,
         runId: workflowId && s2 === "runs" ? decodeSegment(s3) : undefined,
         workflowEdit: Boolean(workflowId && s2 === "edit"),
+        workflowStatus: parseWorkflowStatus(params.get("status")),
       };
     }
     case "formulas":
@@ -147,6 +193,7 @@ export function parseRoute(hash: string): ParsedRoute {
         route,
         workspace,
         orderId: s1 === "orders" ? decodeSegment(s2) : undefined,
+        executionFilter: parseExecutionFilter(params),
       };
     case "fills":
       return {

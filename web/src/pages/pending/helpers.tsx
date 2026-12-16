@@ -9,7 +9,7 @@ import { SIDE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export type PlanMode = "pending" | "authorized" | "invalid" | "submitted";
-export type QueueFilter = "all" | "pending" | "authorized" | "unknown" | "evidence" | "run" | "invalid";
+export type QueueFilter = "all" | "pending" | "authorized" | "attention" | "unknown" | "evidence" | "run" | "invalid";
 
 export type Item =
   | { kind: PlanMode; id: string; plan: Plan }

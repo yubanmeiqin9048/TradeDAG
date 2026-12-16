@@ -46,13 +46,16 @@ export function ExecutionPage({
   orderId,
   unitId,
   cycleId,
+  initialFilter,
 }: {
   orderId?: string;
   unitId?: string;
   cycleId?: string;
+  initialFilter?: FilterKey;
 } = {}) {
   const route = useRoute();
   const routedId = orderId ?? route.orderId;
+  const routedFilter = initialFilter ?? route.executionFilter;
   const scopedUnitId = unitId ?? route.filterUnitId;
   const scopedCycleId = cycleId ?? route.filterCycleId;
   const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(route.filterEnv);
@@ -63,14 +66,19 @@ export function ExecutionPage({
     setSelected(routedId);
   }, [routedId]);
 
-  const [filter, setFilter] = useState<FilterKey>("all");
+  const [filter, setFilter] = useState<FilterKey>(routedFilter ?? "all");
   const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    if (routedFilter) setFilter(routedFilter);
+  }, [routedFilter]);
 
   const orders = usePoll(
     (s) =>
       api.orders(
         {
-          reconciliation: filter === "all" ? undefined : filter,
+          reconciliation: filter === "all" || filter === "open" ? undefined : filter,
+          open_only: filter === "open" ? true : undefined,
           environment,
           unit_id: scopedUnitId,
           cycle_id: scopedCycleId,
@@ -118,6 +126,7 @@ export function ExecutionPage({
 
   const sum = summary.data;
   const counts: Record<FilterKey, number | undefined> = {
+    open: sum ? sum.tracking + sum.needs_evidence : undefined,
     needs_evidence: sum?.needs_evidence,
     tracking: sum?.tracking,
     reconciled: sum?.reconciled,
@@ -234,7 +243,7 @@ export function ExecutionPage({
             <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
               <TabsList
                 aria-label="原单核对状态筛选"
-                className="grid w-full grid-cols-4 gap-0.5 rounded-lg bg-muted p-0.5"
+                className="grid w-full grid-cols-5 gap-0.5 rounded-lg bg-muted p-0.5"
               >
                 {FILTERS.map((f) => {
                   const active = filter === f;
@@ -417,7 +426,13 @@ export function ExecutionPage({
                 compact
                 tone={filter === "needs_evidence" ? "ok" : "mute"}
                 icon={filter === "needs_evidence" ? CheckCircle2 : ClipboardCheck}
-                title={filter === "all" ? "尚无原单" : `没有${RECON[filter][0]}的原单`}
+                title={
+                  filter === "all"
+                    ? "尚无原单"
+                    : filter === "open"
+                      ? "没有未完成的原单"
+                      : `没有${RECON[filter][0]}的原单`
+                }
                 description={
                   filter === "needs_evidence"
                     ? "当前没有需要人工补录券商证据的原单"

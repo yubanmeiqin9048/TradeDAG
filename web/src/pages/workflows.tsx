@@ -108,7 +108,7 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { navigateHash, useRoute, type WorkflowStatusParam } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
@@ -200,17 +200,38 @@ function submissionState(entries: EntryOverview[], environment: TradingEnvironme
   return allowed === entries.length ? ["全允许", "ok"] : ["部分允许", "warn"];
 }
 
-export function WorkflowsPage(props?: { workflowId?: string; runId?: string; editing?: boolean }) {
-  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
+async function loadAllWorkflows(signal: AbortSignal) {
+  const first = await api.workflows({ limit: 200 }, signal);
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const next = await api.workflows({ limit: 200, offset: items.length }, signal);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
+export function WorkflowsPage(props?: {
+  workflowId?: string;
+  runId?: string;
+  editing?: boolean;
+  statusFilter?: WorkflowStatusParam;
+}) {
+  const route = useRoute();
+  const workflows = usePoll((s) => loadAllWorkflows(s), [], { topics: ["workflows"] });
   const link = useDeepLink(props);
+  const statusFilter = props?.statusFilter ?? route.workflowStatus;
   const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   // 编辑模式下由图编辑器登记，切换工作流前若有未保存修改则通过 AlertDialog 确认。
   const leaveGuard = useRef<LeaveGuard | null>(null);
   const all = workflows.data?.items ?? [];
-  const list = all.filter(
-    (w) => showArchived || !w.archived || w.workflow_id === link.workflow,
-  );
+  const runningOnly = statusFilter === "running";
+  const list = all.filter((w) => {
+    if (w.workflow_id === link.workflow) return true;
+    if (runningOnly) return !w.archived && !w.paused;
+    return showArchived || !w.archived;
+  });
   const archivedCount = all.filter((w) => w.archived).length;
   const current = all.find((w) => w.workflow_id === link.workflow) ?? list[0];
 
@@ -220,16 +241,31 @@ export function WorkflowsPage(props?: { workflowId?: string; runId?: string; edi
   };
 
   const switcher = (
-    <WorkflowSwitcher
-      list={list}
-      current={current}
-      archivedCount={archivedCount}
-      showArchived={showArchived}
-      onShowArchived={setShowArchived}
-      poll={workflows}
-      onSelect={(w) => guarded(() => go(w.workflow_id))}
-      onCreate={() => setCreateOpen(true)}
-    />
+    <div className="flex min-w-0 items-center gap-1.5">
+      <WorkflowSwitcher
+        list={list}
+        current={current}
+        archivedCount={runningOnly ? 0 : archivedCount}
+        showArchived={showArchived}
+        onShowArchived={setShowArchived}
+        poll={workflows}
+        onSelect={(w) => guarded(() => go(w.workflow_id))}
+        onCreate={() => setCreateOpen(true)}
+      />
+      {runningOnly && (
+        <span className="inline-flex items-center gap-1 rounded-md border border-ok/25 bg-ok/8 px-2 py-0.5 text-2xs font-medium text-ok-fg">
+          <span>仅看运行中（{list.length}）</span>
+          <button
+            type="button"
+            onClick={() => navigateHash("#/workflows")}
+            className="ml-0.5 rounded px-1 text-faint hover:bg-overlay/10 hover:text-foreground"
+            aria-label="清除运行中筛选"
+          >
+            查看全部
+          </button>
+        </span>
+      )}
+    </div>
   );
 
   const createDialog = (

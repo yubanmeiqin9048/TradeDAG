@@ -509,6 +509,67 @@ class PortfolioStore:
             rows = conn.execute(f"SELECT fill_id, fee FROM wb_posting WHERE fill_id IN ({placeholders})", unique)
         return {str(fid): Decimal(fee) for fid, fee in rows}
 
+    def list_unit_realized_pnl(self, tx: ReadTx, unit_ids: Sequence[str] = ()) -> dict[str, Decimal]:
+        """
+        按交易单元汇总已实现交易盈亏（卖出净收入扣除已售含费成本，排除资金调整，单位元）。
+        虚拟单元仅统计当前未结束模拟周期，实盘单元统计全部已入账实盘卖出记账。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param unit_ids: 可选的单元身份过滤序列；为空时汇总全部单元。
+        :return: unit_id 到已实现盈亏（元）的映射。
+        """
+        conn = _read_conn(tx)
+        target = set(unit_ids)
+        realized: defaultdict[str, Decimal] = defaultdict(lambda: _ZERO)
+        rows = conn.execute(
+            "SELECT r.unit_id, r.plan, p.evidence, p.fee, p.cost_removed "
+            "FROM wb_posting p "
+            "JOIN wb_reservation r ON r.order_id=p.order_id "
+            "LEFT JOIN wb_cycle c ON c.id=r.cycle_id "
+            "WHERE r.cycle_id IS NULL OR c.ended IS NULL"
+        )
+        for uid, raw_plan, raw_evidence, fee, removed in rows:
+            if target and uid not in target:
+                continue
+            plan = _PLAN.validate_json(raw_plan)
+            if plan.side == "sell":
+                fill = _FILL.validate_json(raw_evidence)
+                realized[str(uid)] += fill.amount - Decimal(fee) - Decimal(removed)
+        return dict(realized)
+
+    def list_live_fills_on_day(
+        self, tx: ReadTx, trading_day: date
+    ) -> tuple[tuple[Security, Side, int, Decimal, Decimal], ...]:
+        """
+        读取指定北京时间交易日内真实证券账户的全部已入账成交明细（含工作台实盘成交与实盘外部人工成交，严格排除模拟成交）。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param trading_day: 目标北京时间交易日。
+        :return: `(证券, 买卖方向, 股数, 成交金额元, 费用元)` 元组序列。
+        """
+        conn = _read_conn(tx)
+        result: list[tuple[Security, Side, int, Decimal, Decimal]] = []
+        for raw_plan, raw_evidence, fee in conn.execute(
+            "SELECT r.plan, p.evidence, p.fee "
+            "FROM wb_posting p "
+            "JOIN wb_reservation r ON r.order_id=p.order_id "
+            "WHERE r.cycle_id IS NULL"
+        ):
+            fill = _FILL.validate_json(raw_evidence)
+            if fill.trading_date != trading_day:
+                continue
+            plan = _PLAN.validate_json(raw_plan)
+            result.append((plan.position.security, plan.side, fill.shares, fill.amount, Decimal(fee)))
+        for trade in self.list_external_trades(tx):
+            if trade.fill_date != trading_day:
+                continue
+            qty = sum(a.shares for a in trade.allocations)
+            amount = sum((a.amount for a in trade.allocations), _ZERO)
+            fee_total = sum((a.calculated_fee for a in trade.allocations), _ZERO)
+            if qty > 0:
+                result.append((trade.security, trade.side, qty, amount, fee_total))
+        return tuple(result)
+
     def list_active_lots(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Lot, ...]:
         """
         按买入日及入账次序返回仍有剩余份额的单元持仓批次；已清仓批次不返回。

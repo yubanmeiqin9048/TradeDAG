@@ -63,7 +63,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("导航收敛为 3 个任务工作区与底部设置，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断", async () => {
+it("导航包含总览默认入口与 3 个任务工作区及底部设置，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断", async () => {
   mockShellApis({ status: DEGRADED_STATUS, pendingTotal: 3 });
 
   render(
@@ -76,7 +76,9 @@ it("导航收敛为 3 个任务工作区与底部设置，顶栏以单一聚合�
     </TooltipProvider>,
   );
 
-  expect(NAV).toHaveLength(3);
+  expect(NAV).toHaveLength(4);
+  expect(NAV[0]).toMatchObject({ id: "overview", route: "overview", href: "#/", label: "总览" });
+  expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("href", "#/");
   expect(screen.getByRole("link", { name: "设置" })).toHaveAttribute("href", "#/plugins");
   const pulseBtn = await screen.findByRole("button", { name: "系统运行状态：3 项运行异常" });
   fireEvent.click(pulseBtn);
