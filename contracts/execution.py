@@ -125,6 +125,55 @@ class Order:
     calculated_fee: Decimal
     reconciliation: Literal["tracking", "needs_evidence", "reconciled"]
     environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境：实盘或模拟")] = "live"
+    effective_at: Annotated[datetime | None, Field(description="模拟委托本地提交生效时间；实盘为空")] = None
+    remaining_shares: Annotated[int | None, Field(description="模拟委托剩余未成交股数；已终结为零，实盘为空")] = None
+    waiting_reason: Annotated[
+        str | None, Field(description="模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空")
+    ] = None
+
+
+@dataclass(frozen=True)
+class SimulatedMatchLevel:
+    """
+    连续竞价单档撮合明细：记录对手盘档位序号、成交价、可见股数、本单前可用股数、成交股数、成交金额与关联成交身份。
+    """
+
+    rank: Annotated[int, Field(description="对手盘档位序号（1 至 5）")]
+    price: Annotated[Decimal, Field(description="该档实际成交价格（元/股）")]
+    visible_shares: Annotated[int, Field(description="本次行情该档可见股数")]
+    available_shares: Annotated[int, Field(description="本单撮合前所属单元在该档尚余可用股数")]
+    filled_shares: Annotated[int, Field(description="本单在该档成交股数")]
+    amount: Annotated[Decimal, Field(description="本单在该档成交金额（元）")]
+    fill_id: Annotated[str, Field(description="对应已入账成交的稳定本地身份")]
+
+
+@dataclass(frozen=True)
+class SimulatedMatch:
+    """
+    模拟委托的一次撮合依据记录；保留生效与行情时间、逐档价量或竞价依据、费用差额、剩余数量与等待原因，不伪造券商证据。
+    """
+
+    match_id: Annotated[str, Field(description="本次撮合依据记录的稳定身份")]
+    order_id: Annotated[str, Field(description="所属模拟原单身份")]
+    mode: Annotated[
+        Literal["continuous", "open_auction", "close_auction"], Field(description="撮合类型：连续竞价或开收盘集合竞价")
+    ]
+    outcome: Annotated[Literal["filled", "partial", "waiting", "skipped"], Field(description="本次撮合结果")]
+    update_id: Annotated[str | None, Field(description="所依据的市场行情更新稳定身份；行情不可用时为空")]
+    effective_at: Annotated[datetime, Field(description="模拟委托生效时间")]
+    observed_at: Annotated[datetime, Field(description="宿主判定该次行情更新的时间")]
+    quote_received_at: Annotated[datetime | None, Field(description="所依据行情盘口或竞价的采集时间")]
+    quote_source_time: Annotated[datetime | None, Field(description="所依据行情的可靠市场更新时间，缺失时为空")]
+    quote_sequence: Annotated[int | None, Field(description="所依据行情的可靠当日递增序号，缺失时为空")]
+    levels: Annotated[tuple[SimulatedMatchLevel, ...], Field(description="本次连续竞价逐档成交明细")]
+    auction_price: Annotated[Decimal | None, Field(description="集合竞价最终成交价（元/股）；连续竞价为空")] = None
+    auction_shares: Annotated[int | None, Field(description="集合竞价最终总成交股数；连续竞价为空")] = None
+    filled_shares: Annotated[int, Field(description="本次行情为本单新增的成交股数")] = 0
+    filled_amount: Annotated[Decimal, Field(description="本次行情为本单新增的成交金额（元）")] = Decimal(0)
+    fee_delta: Annotated[Decimal, Field(description="本次成交分摊的累计费用差额（元）")] = Decimal(0)
+    cumulative_filled_shares: Annotated[int, Field(description="本次撮合后原单累计成交股数")] = 0
+    remaining_shares: Annotated[int, Field(description="本次撮合后原单剩余未成交股数")] = 0
+    waiting_reason: Annotated[str | None, Field(description="未全部成交或跳过时的等待原因；全部成交后为空")] = None
 
 
 @dataclass(frozen=True)

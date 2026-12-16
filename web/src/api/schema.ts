@@ -1598,6 +1598,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/orders/{order_id}/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Order Matches
+         * @description 查询模拟委托的逐次撮合依据、各档成交价量、费用差额、剩余数量与等待原因。
+         */
+        get: operations["order_matches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/orders/{order_id}/evidence": {
         parameters: {
             query?: never;
@@ -3608,6 +3628,21 @@ export interface components {
              * @default live
              */
             environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Effective At
+             * @description 模拟委托本地提交生效时间；实盘为空
+             */
+            effective_at?: string | null;
+            /**
+             * Remaining Shares
+             * @description 模拟委托剩余未成交股数；已终结为零，实盘为空
+             */
+            remaining_shares?: number | null;
+            /**
+             * Waiting Reason
+             * @description 模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空
+             */
+            waiting_reason?: string | null;
         };
         /**
          * OrderEvidence
@@ -4028,6 +4063,21 @@ export interface components {
         Page_ScheduleSkip_: {
             /** Items */
             items: components["schemas"]["ScheduleSkip"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_SimulatedMatch_: {
+            /** Items */
+            items: components["schemas"]["SimulatedMatch"][];
             /** Total */
             total: number;
             /**
@@ -5404,6 +5454,157 @@ export interface components {
         };
         /** @enum {string} */
         Side: "buy" | "sell";
+        /**
+         * SimulatedMatch
+         * @description 模拟委托的一次撮合依据记录；保留生效与行情时间、逐档价量或竞价依据、费用差额、剩余数量与等待原因，不伪造券商证据。
+         */
+        SimulatedMatch: {
+            /**
+             * Match Id
+             * @description 本次撮合依据记录的稳定身份
+             */
+            match_id: string;
+            /**
+             * Order Id
+             * @description 所属模拟原单身份
+             */
+            order_id: string;
+            /**
+             * Mode
+             * @description 撮合类型：连续竞价或开收盘集合竞价
+             * @enum {string}
+             */
+            mode: "continuous" | "open_auction" | "close_auction";
+            /**
+             * Outcome
+             * @description 本次撮合结果
+             * @enum {string}
+             */
+            outcome: "filled" | "partial" | "waiting" | "skipped";
+            /**
+             * Update Id
+             * @description 所依据的市场行情更新稳定身份；行情不可用时为空
+             */
+            update_id: string | null;
+            /**
+             * Effective At
+             * Format: date-time
+             * @description 模拟委托生效时间
+             */
+            effective_at: string;
+            /**
+             * Observed At
+             * Format: date-time
+             * @description 宿主判定该次行情更新的时间
+             */
+            observed_at: string;
+            /**
+             * Quote Received At
+             * @description 所依据行情盘口或竞价的采集时间
+             */
+            quote_received_at: string | null;
+            /**
+             * Quote Source Time
+             * @description 所依据行情的可靠市场更新时间，缺失时为空
+             */
+            quote_source_time: string | null;
+            /**
+             * Quote Sequence
+             * @description 所依据行情的可靠当日递增序号，缺失时为空
+             */
+            quote_sequence: number | null;
+            /**
+             * Levels
+             * @description 本次连续竞价逐档成交明细
+             */
+            levels: components["schemas"]["SimulatedMatchLevel"][];
+            /**
+             * Auction Price
+             * @description 集合竞价最终成交价（元/股）；连续竞价为空
+             */
+            auction_price?: string | null;
+            /**
+             * Auction Shares
+             * @description 集合竞价最终总成交股数；连续竞价为空
+             */
+            auction_shares?: number | null;
+            /**
+             * Filled Shares
+             * @description 本次行情为本单新增的成交股数
+             * @default 0
+             */
+            filled_shares: number;
+            /**
+             * Filled Amount
+             * @description 本次行情为本单新增的成交金额（元）
+             * @default 0
+             */
+            filled_amount: string;
+            /**
+             * Fee Delta
+             * @description 本次成交分摊的累计费用差额（元）
+             * @default 0
+             */
+            fee_delta: string;
+            /**
+             * Cumulative Filled Shares
+             * @description 本次撮合后原单累计成交股数
+             * @default 0
+             */
+            cumulative_filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 本次撮合后原单剩余未成交股数
+             * @default 0
+             */
+            remaining_shares: number;
+            /**
+             * Waiting Reason
+             * @description 未全部成交或跳过时的等待原因；全部成交后为空
+             */
+            waiting_reason?: string | null;
+        };
+        /**
+         * SimulatedMatchLevel
+         * @description 连续竞价单档撮合明细：记录对手盘档位序号、成交价、可见股数、本单前可用股数、成交股数、成交金额与关联成交身份。
+         */
+        SimulatedMatchLevel: {
+            /**
+             * Rank
+             * @description 对手盘档位序号（1 至 5）
+             */
+            rank: number;
+            /**
+             * Price
+             * @description 该档实际成交价格（元/股）
+             */
+            price: string;
+            /**
+             * Visible Shares
+             * @description 本次行情该档可见股数
+             */
+            visible_shares: number;
+            /**
+             * Available Shares
+             * @description 本单撮合前所属单元在该档尚余可用股数
+             */
+            available_shares: number;
+            /**
+             * Filled Shares
+             * @description 本单在该档成交股数
+             */
+            filled_shares: number;
+            /**
+             * Amount
+             * @description 本单在该档成交金额（元）
+             */
+            amount: string;
+            /**
+             * Fill Id
+             * @description 对应已入账成交的稳定本地身份
+             */
+            fill_id: string;
+        };
         /**
          * SimulationCycle
          * @description 单元一次独立模拟的现金与盈亏，净追加资金排除在交易盈亏外。
@@ -14480,6 +14681,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_BookedFill_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    order_matches: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SimulatedMatch_"];
                 };
             };
             /** @description 正文无法解析 */

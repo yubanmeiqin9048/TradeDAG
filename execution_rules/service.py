@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from app.plugin_api.terminal import BeforeSendError
 from contracts.common import Clock, Problem, Rejected
-from contracts.data import MarketData, Quote, SecurityFacts
+from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.execution import (
     Batch,
     BookedFill,
@@ -23,6 +23,7 @@ from contracts.execution import (
     Plan,
     PlanCancellationConflict,
     PlanningSkip,
+    SimulatedMatch,
     TradingTerminal,
 )
 from contracts.ledger import AccountRefreshNeeded, AccountResources, Ledger, TradingEnvironment
@@ -36,9 +37,11 @@ from storage.execution import (
     PlanStatus,
     ReconciliationStatus,
     SendState,
+    SimulatedBaseline,
 )
 
 from .evidence import apply_evidence
+from .matching import INITIAL_WAITING_REASON, consume_continuous_update, continuous_demands
 from .planning import EXPIRED_REASON, PLANNED_REASON, Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, quantity_rule, sell_quantity, tracks_stable_orders
 
@@ -388,6 +391,36 @@ class WorkbenchExecution(Planner):
         """
         self.store.get_order(tx, order_id)
         return self.store.list_evidence(tx, order_id=order_id)
+
+    def list_order_matches_in_tx(self, tx: ReadTx, order_id: str) -> tuple[SimulatedMatch, ...]:
+        """
+        在调用方只读事务快照内按插入顺序列出指定模拟原单已记录的撮合依据；原单不存在时抛出 not_found。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 本地原单稳定身份。
+        :return: 指定原单的模拟撮合依据元组。
+        """
+        self.store.get_order(tx, order_id)
+        return self.store.list_sim_matches(tx, order_id=order_id)
+
+    def market_demands(self, now: datetime) -> tuple[MarketDemand, ...]:
+        """
+        汇总当前待连续竞价撮合的开放模拟委托行情需求，供宿主统一行情调度去重采集。
+
+        :param now: 当前调度时刻。
+        :return: 待采集的行情需求元组。
+        """
+        with self.uow.read() as tx:
+            return continuous_demands(tx, self.store, self.ledger, self.market, now)
+
+    def consume_market_update(self, tx: WriteTx, update: MarketUpdate) -> None:
+        """
+        在统一行情调度传入的短写事务内消费一次市场行情更新并撮合所有相关模拟委托。
+
+        :param tx: 行情调度持有的活动写事务句柄。
+        :param update: 宿主判断后的市场行情更新事件。
+        """
+        consume_continuous_update(tx, self.store, self.ledger, self.market, update)
 
     def pending_plans_in_tx(self, tx: ReadTx, *, limit: int | None = None) -> tuple[Plan, ...]:
         """
@@ -739,10 +772,25 @@ class WorkbenchExecution(Planner):
                     Decimal(0),
                     "tracking",
                     environment="simulated",
+                    effective_at=now,
+                    remaining_shares=p.shares,
+                    waiting_reason=INITIAL_WAITING_REASON,
                 )
                 self.ledger.reserve(tx, order.order_id, p, None)
                 self.store.save_order(tx, order)
                 self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
+                quote = data[0]
+                if quote.book_stamp is not None:
+                    self.store.save_sim_baseline(
+                        tx,
+                        order.order_id,
+                        SimulatedBaseline(
+                            quote.bids,
+                            quote.asks,
+                            quote.book_stamp.sequence,
+                            quote.book_stamp.source_time,
+                        ),
+                    )
                 saved_plan = replace(p, status="submitted", reason=None)
                 self.store.save_plan(tx, saved_plan)
             return order, saved_plan
@@ -1201,6 +1249,8 @@ class WorkbenchExecution(Planner):
                     termination="remainder_cancelled",
                     cancel_state="confirmed",
                     reconciliation="reconciled",
+                    remaining_shares=0,
+                    waiting_reason=None,
                 )
                 self.store.save_order(tx, cancelled)
                 return cancelled

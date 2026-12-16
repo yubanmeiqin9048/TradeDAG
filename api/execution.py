@@ -20,6 +20,7 @@ from contracts.execution import (
     PlanCancellationConflict,
     PlanningSkip,
     PlanResources,
+    SimulatedMatch,
 )
 from contracts.ledger import TradingEnvironment
 from execution_rules.service import WorkbenchExecution
@@ -182,6 +183,17 @@ def cancel_order(commands: ExecutionCommandsDep, order_id: str, key: Key) -> Ord
 def order_fills(execution: ExecutionDep, order_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[BookedFill]:
     with execution.uow.read() as tx:
         return _page(execution, execution.list_order_fills_in_tx(tx, order_id), offset, limit)
+
+
+@router.get("/orders/{order_id}/matches", operation_id="order_matches")
+def order_matches(
+    execution: ExecutionDep, order_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[SimulatedMatch]:
+    """
+    查询模拟委托的逐次撮合依据、各档成交价量、费用差额、剩余数量与等待原因。
+    """
+    with execution.uow.read() as tx:
+        return _page(execution, execution.list_order_matches_in_tx(tx, order_id), offset, limit)
 
 
 @router.get("/orders/{order_id}/evidence", operation_id="order_evidence")

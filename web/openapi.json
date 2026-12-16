@@ -11037,6 +11037,131 @@
         }
       }
     },
+    "/api/workbench/orders/{order_id}/matches": {
+      "get": {
+        "tags": [
+          "P06"
+        ],
+        "summary": "Order Matches",
+        "description": "查询模拟委托的逐次撮合依据、各档成交价量、费用差额、剩余数量与等待原因。",
+        "operationId": "order_matches",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SimulatedMatch_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/orders/{order_id}/evidence": {
       "get": {
         "tags": [
@@ -15152,6 +15277,43 @@
             "$ref": "#/components/schemas/TradingEnvironment",
             "description": "委托所属交易环境：实盘或模拟",
             "default": "live"
+          },
+          "effective_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective At",
+            "description": "模拟委托本地提交生效时间；实盘为空"
+          },
+          "remaining_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Shares",
+            "description": "模拟委托剩余未成交股数；已终结为零，实盘为空"
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Reason",
+            "description": "模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空"
           }
         },
         "additionalProperties": false,
@@ -15980,6 +16142,34 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/ScheduleSkip"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
+      "Page_SimulatedMatch_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimulatedMatch"
             },
             "type": "array",
             "title": "Items"
@@ -18776,6 +18966,244 @@
           "buy",
           "sell"
         ]
+      },
+      "SimulatedMatch": {
+        "properties": {
+          "match_id": {
+            "type": "string",
+            "title": "Match Id",
+            "description": "本次撮合依据记录的稳定身份"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "所属模拟原单身份"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "continuous",
+              "open_auction",
+              "close_auction"
+            ],
+            "title": "Mode",
+            "description": "撮合类型：连续竞价或开收盘集合竞价"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "filled",
+              "partial",
+              "waiting",
+              "skipped"
+            ],
+            "title": "Outcome",
+            "description": "本次撮合结果"
+          },
+          "update_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Id",
+            "description": "所依据的市场行情更新稳定身份；行情不可用时为空"
+          },
+          "effective_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Effective At",
+            "description": "模拟委托生效时间"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At",
+            "description": "宿主判定该次行情更新的时间"
+          },
+          "quote_received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Received At",
+            "description": "所依据行情盘口或竞价的采集时间"
+          },
+          "quote_source_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Source Time",
+            "description": "所依据行情的可靠市场更新时间，缺失时为空"
+          },
+          "quote_sequence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Sequence",
+            "description": "所依据行情的可靠当日递增序号，缺失时为空"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/SimulatedMatchLevel"
+            },
+            "type": "array",
+            "title": "Levels",
+            "description": "本次连续竞价逐档成交明细"
+          },
+          "auction_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auction Price",
+            "description": "集合竞价最终成交价（元/股）；连续竞价为空"
+          },
+          "auction_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auction Shares",
+            "description": "集合竞价最终总成交股数；连续竞价为空"
+          },
+          "filled_shares": {
+            "type": "integer",
+            "title": "Filled Shares",
+            "description": "本次行情为本单新增的成交股数",
+            "default": 0
+          },
+          "filled_amount": {
+            "type": "string",
+            "title": "Filled Amount",
+            "description": "本次行情为本单新增的成交金额（元）",
+            "default": "0"
+          },
+          "fee_delta": {
+            "type": "string",
+            "title": "Fee Delta",
+            "description": "本次成交分摊的累计费用差额（元）",
+            "default": "0"
+          },
+          "cumulative_filled_shares": {
+            "type": "integer",
+            "title": "Cumulative Filled Shares",
+            "description": "本次撮合后原单累计成交股数",
+            "default": 0
+          },
+          "remaining_shares": {
+            "type": "integer",
+            "title": "Remaining Shares",
+            "description": "本次撮合后原单剩余未成交股数",
+            "default": 0
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Reason",
+            "description": "未全部成交或跳过时的等待原因；全部成交后为空"
+          }
+        },
+        "type": "object",
+        "required": [
+          "match_id",
+          "order_id",
+          "mode",
+          "outcome",
+          "update_id",
+          "effective_at",
+          "observed_at",
+          "quote_received_at",
+          "quote_source_time",
+          "quote_sequence",
+          "levels"
+        ],
+        "title": "SimulatedMatch",
+        "description": "模拟委托的一次撮合依据记录；保留生效与行情时间、逐档价量或竞价依据、费用差额、剩余数量与等待原因，不伪造券商证据。"
+      },
+      "SimulatedMatchLevel": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank",
+            "description": "对手盘档位序号（1 至 5）"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "description": "该档实际成交价格（元/股）"
+          },
+          "visible_shares": {
+            "type": "integer",
+            "title": "Visible Shares",
+            "description": "本次行情该档可见股数"
+          },
+          "available_shares": {
+            "type": "integer",
+            "title": "Available Shares",
+            "description": "本单撮合前所属单元在该档尚余可用股数"
+          },
+          "filled_shares": {
+            "type": "integer",
+            "title": "Filled Shares",
+            "description": "本单在该档成交股数"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "本单在该档成交金额（元）"
+          },
+          "fill_id": {
+            "type": "string",
+            "title": "Fill Id",
+            "description": "对应已入账成交的稳定本地身份"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "price",
+          "visible_shares",
+          "available_shares",
+          "filled_shares",
+          "amount",
+          "fill_id"
+        ],
+        "title": "SimulatedMatchLevel",
+        "description": "连续竞价单档撮合明细：记录对手盘档位序号、成交价、可见股数、本单前可用股数、成交股数、成交金额与关联成交身份。"
       },
       "SimulationCycle": {
         "properties": {
