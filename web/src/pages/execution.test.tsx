@@ -653,7 +653,7 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
 
   // 展示模拟等待原因与完整上游溯源链（工作流、轮次、节点、批次、计划、周期）。
   expect(screen.getByText(/对手盘不足，余量 1,200 股继续挂单等待/)).toBeInTheDocument();
-  expect(await screen.findByRole("link", { name: "五档实时模拟策略" })).toHaveAttribute("href", "#/workflows/wf-sim-01");
+  expect(await screen.findByRole("link", { name: "五档实时模拟策略" })).toHaveAttribute("href", expect.stringContaining("#/workflows/wf-sim-01?from="));
   expect(screen.getByText("buy-sim")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /模拟周期 C-CYCL/i })).toBeInTheDocument();
 
@@ -704,3 +704,32 @@ it("原单页支持全部/实盘/模拟筛选并同步请求列表与统计摘�
   );
 });
 
+
+it("切换筛选后 URL 保留 filter，Esc 取消选中", async () => {
+  const order: Order = {
+    order_id: "ord-url-01",
+    plan_id: SAMPLE_PLAN.plan_id,
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "open",
+    cancel_state: "none",
+    reconciliation: "needs_evidence",
+    external_order_id: "00888",
+    filled_shares: 0,
+    filled_amount: "0",
+    calculated_fee: "0",
+    environment: "live",
+  };
+  vi.spyOn(api, "orders").mockResolvedValue({ ...EMPTY_PAGE, items: [order], total: 1 });
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 1, needs_evidence: 1, tracking: 0, reconciled: 0, possibly_sent: 0, refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plan").mockResolvedValue(SAMPLE_PLAN);
+  vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
+  window.location.hash = "#/execution";
+  render(<ExecutionPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /O-/ }));
+  await waitFor(() => expect(window.location.hash).toBe("#/execution/orders/ord-url-01"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await waitFor(() => expect(window.location.hash).toBe("#/execution"));
+});

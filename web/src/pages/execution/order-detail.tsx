@@ -47,6 +47,7 @@ import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { avgFillPrice, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ACCEPTANCE, ENVIRONMENT_TRADE_LABEL, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
+import { linkFrom } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 import { EvidenceSheet } from "./evidence-sheet";
@@ -202,7 +203,7 @@ export function OrderDetail({
               <CopyableId value={id} prefix="O-" label="原单编号" />
               {p && unitName && (
                 <a
-                  href={`#/units/${encodeURIComponent(p.position.unit_id)}`}
+                  href={linkFrom(`#/units/${encodeURIComponent(p.position.unit_id)}`)}
                   className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-info-fg"
                 >
                   <Layers className="size-2.5 text-faint" />
@@ -231,7 +232,7 @@ export function OrderDetail({
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-faint">
               <Tip content={`完整计划编号：${order.plan_id}`}>
                 <a
-                  href={`#/pending/plans/${encodeURIComponent(order.plan_id)}`}
+                  href={linkFrom(`#/pending/plans/${encodeURIComponent(order.plan_id)}`)}
                   className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-info-fg"
                 >
                   计划 {shortId(order.plan_id, "P-")}
@@ -252,7 +253,7 @@ export function OrderDetail({
                         ·
                       </span>
                       <a
-                        href={`#/units/${encodeURIComponent(p.position.unit_id)}`}
+                        href={linkFrom(`#/units/${encodeURIComponent(p.position.unit_id)}`)}
                         className="font-mono text-muted-foreground hover:text-info-fg hover:underline"
                       >
                         模拟周期 {shortId(p.cycle_id, "C-")}
@@ -439,7 +440,7 @@ export function OrderDetail({
                 <span className="text-faint">
                   工作流{" "}
                   <a
-                    href={`#/workflows/${encodeURIComponent(batch.data.workflow_id)}`}
+                    href={linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}`)}
                     className="font-medium text-info-fg hover:underline"
                   >
                     {workflowName}
@@ -448,7 +449,7 @@ export function OrderDetail({
                 <span className="text-faint">
                   轮次{" "}
                   <a
-                    href={`#/workflows/${encodeURIComponent(batch.data.workflow_id)}/runs/${encodeURIComponent(batch.data.run_id)}`}
+                    href={linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}/runs/${encodeURIComponent(batch.data.run_id)}`)}
                     className="font-mono font-medium text-info-fg hover:underline"
                   >
                     {shortId(batch.data.run_id, "#")}
@@ -465,7 +466,7 @@ export function OrderDetail({
             <span className="text-faint">
               计划{" "}
               <a
-                href={`#/pending/plans/${encodeURIComponent(p.plan_id)}`}
+                href={linkFrom(`#/pending/plans/${encodeURIComponent(p.plan_id)}`)}
                 className="font-mono font-medium text-info-fg hover:underline"
               >
                 {shortId(p.plan_id, "P-")}
@@ -475,7 +476,7 @@ export function OrderDetail({
               <span className="text-faint">
                 周期{" "}
                 <a
-                  href={`#/fills?unit_id=${encodeURIComponent(p.position.unit_id)}&cycle_id=${encodeURIComponent(p.cycle_id)}`}
+                  href={linkFrom(`#/fills?unit_id=${encodeURIComponent(p.position.unit_id)}&cycle_id=${encodeURIComponent(p.cycle_id)}`)}
                   className="font-mono font-medium text-info-fg hover:underline"
                 >
                   {shortId(p.cycle_id, "C-")}
@@ -612,9 +613,9 @@ function StageCell({
             tone === "fail"
               ? "text-fail-fg"
               : tone === "warn" && !calm
-                ? "text-warn-fg"
+                ? "text-foreground"
                 : tone === "live"
-                  ? "text-info-fg"
+                  ? "text-foreground"
                   : tone === "mute"
                     ? "text-body"
                     : "text-foreground",
@@ -1015,7 +1016,7 @@ function EvidenceLine({ e }: { e: Evidence }) {
           {e.cumulative_amount ? `${yuan(e.cumulative_amount)} 元` : "金额未知"}
         </span>
         {e.cancelled_shares !== null && e.cancelled_shares > 0 && (
-          <span className="font-mono text-warn-fg">已撤 {shares(e.cancelled_shares)} 股</span>
+          <span className="font-mono text-body">已撤 {shares(e.cancelled_shares)} 股</span>
         )}
         {e.external_order_id && <span className="font-mono text-faint">券商号 {e.external_order_id}</span>}
         <span className="font-mono text-faint">明细 {e.fills.length} 笔</span>

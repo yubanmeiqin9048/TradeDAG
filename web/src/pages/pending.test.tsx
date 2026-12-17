@@ -342,7 +342,7 @@ it("发送胜出时显示原单状态并定位到对应委托，即使它不在�
   expect(await detail.findByText(/已收到终端回报/)).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
   const link = detail.getByRole("link", { name: /查看原单/ });
-  expect(link).toHaveAttribute("href", "#/execution/orders/original-order");
+  expect(link).toHaveAttribute("href", expect.stringContaining("#/execution/orders/original-order?from="));
   queue.unmount();
 
   vi.spyOn(api, "order").mockResolvedValue(ORIGINAL);
@@ -604,5 +604,31 @@ it("盘中执行页支持全部/实盘/模拟筛选、使用后端全范围统�
   expect(summary).toHaveTextContent("10.03");
   expect(summary).toHaveTextContent("500");
   expect(summary).toHaveTextContent("5.05");
-  expect(detail.getByRole("link", { name: /C-CYCL/i })).toHaveAttribute("href", "#/units/u-sim");
+  expect(detail.getByRole("link", { name: /C-CYCL/i })).toHaveAttribute("href", expect.stringContaining("#/units/u-sim?from="));
+});
+
+it("选中计划后用 replace 写入 URL，不新增历史条目", async () => {
+  const NEAR: Plan = { ...WAITING, plan_id: "near-plan", status: "pending", deadline: "2098-01-01T00:00:00+00:00" };
+  mockQueue([NEAR]);
+  window.location.hash = "#/pending";
+  const before = window.history.length;
+  renderPending();
+  const detail = within(await screen.findByRole("complementary"));
+  await detail.findByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ });
+  // URL 只记录用户主动选中的项，默认展示的第一项不写入。
+  fireEvent.click(screen.getByRole("button", { name: /查看计划/ }));
+  await waitFor(() => expect(window.location.hash).toContain("#/pending/plans/near-plan"));
+  expect(window.history.length).toBe(before);
+});
+
+it("确认后自动选中截止最早的下一个待确认计划", async () => {
+  const FIRST: Plan = { ...WAITING, plan_id: "first-plan", status: "pending", deadline: "2098-01-01T00:00:00+00:00" };
+  const SECOND: Plan = { ...WAITING, plan_id: "second-plan", status: "pending", deadline: "2098-06-01T00:00:00+00:00" };
+  const THIRD: Plan = { ...WAITING, plan_id: "third-plan", status: "pending", deadline: "2098-03-01T00:00:00+00:00" };
+  mockQueue([FIRST, SECOND, THIRD]);
+  vi.spyOn(api, "confirmPlan").mockResolvedValue({ ...ORIGINAL, plan_id: FIRST.plan_id });
+  renderPending();
+  const detail = within(await screen.findByRole("complementary"));
+  fireEvent.click(await detail.findByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ }));
+  await waitFor(() => expect(window.location.hash).toContain("third-plan"));
 });

@@ -158,3 +158,29 @@ it("服务状态初次读取失败时在统一诊断浮层内展示错误并支�
   await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(2));
   expect(await screen.findByRole("button", { name: /系统运行状态：运行正常/ })).toBeInTheDocument();
 });
+
+it("带来源参数时显示返回条，链接指向来源页并带出来源条目", async () => {
+  mockShellApis();
+  render(
+    <TooltipProvider>
+      <Shell route="execution" from="#/pending/plans/plan-abcdef123456">
+        <div>原单正文</div>
+      </Shell>
+    </TooltipProvider>,
+  );
+  const back = await screen.findByRole("link", { name: /返回 盘中执行 · P-/ });
+  expect(back).toHaveAttribute("href", "#/pending/plans/plan-abcdef123456");
+});
+
+it("没有来源参数时不显示返回条", async () => {
+  mockShellApis();
+  render(
+    <TooltipProvider>
+      <Shell route="execution">
+        <div>原单正文</div>
+      </Shell>
+    </TooltipProvider>,
+  );
+  await screen.findByText("原单正文");
+  expect(screen.queryByRole("navigation", { name: "返回来源" })).not.toBeInTheDocument();
+});

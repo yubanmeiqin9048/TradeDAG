@@ -28,33 +28,38 @@ function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
       return [
         {
           id: "units",
+          group: "account",
           label: "交易单元",
           href: "#/units",
           active: parsed.route === "units" && parsed.unitsTab === "units",
         },
         {
-          id: "execution",
-          label: "原单与核对",
-          href: "#/execution",
-          active: parsed.route === "execution",
-        },
-        {
-          id: "fills",
-          label: "成交记录",
-          href: "#/fills",
-          active: parsed.route === "fills",
-        },
-        {
           id: "unassigned",
+          group: "account",
           label: "未分配资产",
           href: "#/units/unassigned",
           active: parsed.route === "units" && parsed.unitsTab === "unassigned",
         },
         {
           id: "fee-rule",
+          group: "account",
           label: "交易费率",
           href: "#/units/fee-rule",
           active: parsed.route === "units" && parsed.unitsTab === "fee-rule",
+        },
+        {
+          id: "execution",
+          group: "trace",
+          label: "原单与核对",
+          href: "#/execution",
+          active: parsed.route === "execution",
+        },
+        {
+          id: "fills",
+          group: "trace",
+          label: "成交记录",
+          href: "#/fills",
+          active: parsed.route === "fills",
         },
       ];
     case "settings":

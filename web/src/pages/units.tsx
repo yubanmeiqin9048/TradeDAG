@@ -4,8 +4,8 @@
  * - 二级视图导航：将原先被塞在左栏列表脚底的全局「未分配资产」与「A 股交易费用」解耦为顶层切页（支持 `#/units`、`#/units/unassigned`、`#/units/fee-rule` 深链），
  *   让左栏纯粹服务于交易单元列表管理。
  */
-import { Layers, Plus, Receipt, RefreshCw, Search, Wallet, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Layers, Plus, RefreshCw, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api, type TradingEnvironment, type Unit } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
@@ -21,7 +21,6 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
@@ -107,10 +106,8 @@ export function UnitsPage({
       ? undefined
       : (list.find((u) => u.unit_id === selectedUnitId) ?? list[0]);
 
-  const ua = unassigned.data;
   const feeMissing = !fee.data && fee.error?.problem.code === "missing_input";
 
-  const blockedCount = visible.filter((u) => u.blockers.length > 0).length;
   const totalOccupied = visible.reduce((n, u) => n + u.occupied_holding_quota, 0);
   const totalMax = visible.reduce((n, u) => n + u.config.max_holdings, 0);
   const cashLabel = filter === "simulated" ? "模拟现金" : "实盘现金";
@@ -120,6 +117,44 @@ export function UnitsPage({
     const hash = next === "units" ? "#/units" : `#/units/${next}`;
     navigateHash(hash, () => setActiveTab(next));
   };
+
+  // 选中单元用 replace 写入 URL 并保留环境范围，不占后退步数。
+  const unitHash = (id: string | undefined) => {
+    const path = id ? `#/units/${encodeURIComponent(id)}` : "#/units";
+    return route.filterEnv ? `${path}?env=${route.filterEnv}` : path;
+  };
+  const selectUnit = (id: string) => {
+    setSelectedUnitId(id);
+    navigateHash(unitHash(id), undefined, { replace: true });
+  };
+
+  // ↑/↓ 切换单元，Esc 取消选中；只响应页面空白处或列表内的按键，与盘中执行一致。
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (viewingUnassigned || viewingFee) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      const inList = Boolean(target && listRef.current?.contains(target));
+      if (!inList && target !== document.body && target !== document.documentElement) return;
+      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (list.length === 0) return;
+        event.preventDefault();
+        const idx = list.findIndex((u) => u.unit_id === current?.unit_id);
+        const nextIdx = event.key === "ArrowDown" ? Math.min(list.length - 1, idx + 1) : Math.max(0, idx - 1);
+        const next = list[nextIdx];
+        if (!next) return;
+        selectUnit(next.unit_id);
+        if (inList) listRef.current?.querySelectorAll("button")[nextIdx]?.focus();
+      } else if (event.key === "Escape" && unitId) {
+        setSelectedUnitId(undefined);
+        navigateHash(unitHash(undefined), undefined, { replace: true });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   const openAllocate = (preset: AllocationPreset) => {
     setAllocationSheet(preset);
@@ -134,42 +169,6 @@ export function UnitsPage({
         onViewUnassigned={() => switchTab("unassigned")}
         onRefreshed={() => void units.refresh()}
       />
-
-      {/* 顶层二级视图导航：嵌入 Shell 时由顶栏统一承载，独立渲染时保留切换条 */}
-      {!embedded && (
-        <ToggleGroup
-          role="toolbar"
-          aria-label="交易单元与账户视图切换"
-          value={[activeTab]}
-          onValueChange={([next]) => {
-            if (next) switchTab(next);
-          }}
-          className="flex-none flex-wrap gap-1.5 self-start"
-        >
-          <ToggleGroupItem value="units" className="h-7 gap-1.5 px-2.5 text-xs font-medium">
-            <Layers className="size-3.5" />
-            <span>交易单元</span>
-            <span className="font-mono text-2xs text-muted-foreground">{visible.length}</span>
-            {blockedCount > 0 && <Badge tone="warn">{blockedCount} 受阻</Badge>}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="unassigned" className="h-7 gap-1.5 px-2.5 text-xs font-medium">
-            <Wallet className="size-3.5" />
-            <span>未分配资产与人工成交</span>
-            {!!ua?.differences.length && <Badge tone="warn">待核对</Badge>}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="fee-rule" className="h-7 gap-1.5 px-2.5 text-xs font-medium">
-            <Receipt className="size-3.5" />
-            <span>A 股交易费用</span>
-            {feeMissing ? (
-              <Badge tone="warn">未配置</Badge>
-            ) : fee.data ? (
-              <span className="font-mono text-2xs text-faint">
-                佣金 {fee.data.commission_rate} · 最低 {fee.data.minimum_commission} 元
-              </span>
-            ) : null}
-          </ToggleGroupItem>
-        </ToggleGroup>
-      )}
 
       {viewingUnassigned ? (
         <section className="flex flex-none flex-col gap-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
@@ -297,7 +296,7 @@ export function UnitsPage({
                   }
                 />
               ) : list.length > 0 ? (
-                <ul>
+                <ul ref={listRef}>
                   {list.map((u) => {
                     const active = current?.unit_id === u.unit_id;
                     const ratio =
@@ -307,10 +306,7 @@ export function UnitsPage({
                       <li key={u.unit_id}>
                         <button
                           type="button"
-                          onClick={() => {
-                            setSelectedUnitId(u.unit_id);
-                            navigateHash(`#/units/${encodeURIComponent(u.unit_id)}`);
-                          }}
+                          onClick={() => selectUnit(u.unit_id)}
                           aria-current={active || undefined}
                           className={cn(
                             "group block w-full border-b border-border-soft px-4 py-3 text-left transition-colors hover:bg-overlay/[.025]",
@@ -473,7 +469,7 @@ export function UnitsPage({
         onDone={(u) => {
           setFilter("all");
           setSearch("");
-          setSelectedUnitId(u.unit_id);
+          selectUnit(u.unit_id);
           void units.refresh();
           toast.success("已创建交易单元", u.config.name);
         }}

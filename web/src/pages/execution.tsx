@@ -5,7 +5,7 @@
  * - 接入统一类型化路由、带驻留确认手感的 `RefreshButton`、原位反馈 `CopyableId` 与半屏自适应布局。
  */
 import { ArrowUpRight, CheckCircle2, ClipboardCheck, RefreshCw, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api, type Unit } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
@@ -69,8 +69,9 @@ export function ExecutionPage({
   const [filter, setFilter] = useState<FilterKey>(routedFilter ?? "all");
   const [search, setSearch] = useState("");
 
+  // URL 是筛选条件的唯一来源：没有 filter 参数即「全部」。
   useEffect(() => {
-    if (routedFilter) setFilter(routedFilter);
+    setFilter(routedFilter ?? "all");
   }, [routedFilter]);
 
   const orders = usePoll(
@@ -137,16 +138,56 @@ export function ExecutionPage({
   const refreshAll = () =>
     Promise.all([orders.reload(), summary.reload(), detail.reload()]).then((results) => results.every(Boolean));
 
+  // 选中项与筛选条件一并写入 URL，并保留单元、周期与环境范围。
+  const hashFor = (orderKey: string | undefined, nextFilter: FilterKey) => {
+    const query = new URLSearchParams();
+    if (route.filterEnv) query.set("env", route.filterEnv);
+    if (scopedUnitId) query.set("unit_id", scopedUnitId);
+    if (scopedCycleId) query.set("cycle_id", scopedCycleId);
+    if (nextFilter !== "all") query.set("filter", nextFilter);
+    const qs = query.toString();
+    const path = orderKey ? `#/execution/orders/${encodeURIComponent(orderKey)}` : "#/execution";
+    return qs ? `${path}?${qs}` : path;
+  };
+
   const selectFilter = (next: FilterKey) => {
     setFilter(next);
     setSelected(undefined);
-    navigateHash("#/execution");
+    navigateHash(hashFor(undefined, next), undefined, { replace: true });
   };
 
   const selectOrder = (nextId: string) => {
     setSelected(nextId);
-    navigateHash(`#/execution/orders/${encodeURIComponent(nextId)}`);
+    navigateHash(hashFor(nextId, filter), undefined, { replace: true });
   };
+
+  // ↑/↓ 切换原单，Esc 取消选中；只响应页面空白处或列表内的按键，与盘中执行一致。
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      const inList = Boolean(target && listRef.current?.contains(target));
+      if (!inList && target !== document.body && target !== document.documentElement) return;
+      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (visibleList.length === 0) return;
+        event.preventDefault();
+        const idx = visibleList.findIndex((o) => o.order_id === current?.order_id);
+        const nextIdx =
+          event.key === "ArrowDown" ? Math.min(visibleList.length - 1, idx + 1) : Math.max(0, idx - 1);
+        const next = visibleList[nextIdx];
+        if (!next) return;
+        selectOrder(next.order_id);
+        if (inList) listRef.current?.querySelectorAll("button")[nextIdx]?.focus();
+      } else if (event.key === "Escape" && selected) {
+        setSelected(undefined);
+        navigateHash(hashFor(undefined, filter), undefined, { replace: true });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   const initialLoading = orders.loading && !orders.data;
   const hasScopedQuery = Boolean(scopedUnitId || scopedCycleId);
@@ -333,7 +374,7 @@ export function ExecutionPage({
             {initialLoading ? (
               <OrderListSkeleton />
             ) : visibleList.length > 0 ? (
-              <ul>
+              <ul ref={listRef}>
                 {visibleList.map((o) => {
                   const [label, tone] = RECON[o.reconciliation];
                   const on = current?.order_id === o.order_id;

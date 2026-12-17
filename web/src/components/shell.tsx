@@ -135,6 +135,8 @@ function readStoredCollapsed(): boolean | null {
 
 export interface WorkspaceTab {
   id: string;
+  /** 同一分组的切页相邻显示，分组之间用细分隔线隔开。 */
+  group?: string;
   label: string;
   href: string;
   active: boolean;
@@ -371,7 +373,10 @@ export function Shell({
                   aria-label={`${title}子视图`}
                   className="inline-flex items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  {tabs.map((tab) => (
+                  {tabs.flatMap((tab, i) => [
+                    ...(i > 0 && tab.group !== tabs[i - 1]?.group
+                      ? [<span key={`${tab.id}-sep`} aria-hidden className="mx-1 h-3.5 w-px flex-none bg-border" />]
+                      : []),
                     <a
                       key={tab.id}
                       href={tab.href}
@@ -384,16 +389,16 @@ export function Shell({
                       )}
                     >
                       {tab.label}
-                    </a>
-                  ))}
+                    </a>,
+                  ])}
                 </nav>
               )}
-              <Badge tone={sessionTone} dot className="inline-flex">
-                {sessionLabel}
-              </Badge>
             </div>
 
             <div className="ml-auto flex flex-none items-center gap-2 whitespace-nowrap sm:gap-3">
+              <Badge tone={sessionTone} dot className="inline-flex">
+                {sessionLabel}
+              </Badge>
               <QuickSwitcher compact={mobile} />
               <SystemPulse status={status} route={route} compact={mobile} />
               <Separator orientation="vertical" className="hidden h-3.5 md:block" />
@@ -470,8 +475,8 @@ function SystemPulse({
         aria-label={`系统运行状态：${pillLabel}`}
         className={cn(
           "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] sm:px-2.5",
-          pillTone === "fail" && "border-destructive/25 bg-destructive/8 text-fail-fg hover:bg-destructive/12",
-          pillTone === "warn" && "border-warn/25 bg-warn/8 text-warn-fg hover:bg-warn/12",
+          pillTone === "fail" && "border-border bg-inset text-body hover:bg-accent",
+          pillTone === "warn" && "border-border bg-inset text-body hover:bg-accent",
           pillTone === "ok" && "border-border bg-inset text-body hover:bg-accent",
           pillTone === "mute" && "border-border bg-inset text-muted-foreground hover:bg-accent",
         )}

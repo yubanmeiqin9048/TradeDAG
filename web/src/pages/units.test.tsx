@@ -331,17 +331,12 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
     }),
   );
 
-  render(<UnitsPage />);
+  // 切页由顶栏承载，页面按路由直接渲染交易费率视图。
+  render(<UnitsPage embedded tab="fee-rule" />);
 
-  const entry = await screen.findByRole("button", { name: /A 股交易费用/ });
-  expect(entry).toHaveTextContent("最低 5 元");
-  expect(entry).toHaveAttribute("aria-pressed", "false");
-  fireEvent.click(entry);
-  expect(entry).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(entry);
-  expect(entry).toHaveAttribute("aria-pressed", "true");
-
-  expect(await screen.findByRole("heading", { name: "A 股交易费用" })).toBeInTheDocument();
+  // 费率读取返回后 FeeCard 会按数据重新挂载，先等表单稳定再断言标题。
+  await screen.findByLabelText(/佣金费率/);
+  expect(screen.getByRole("heading", { name: "A 股交易费用" })).toBeInTheDocument();
   expect(screen.getByText(/对本账户所有实盘交易单元生效/)).toBeInTheDocument();
   expect(screen.getByText("每笔委托")).toBeInTheDocument();
   expect(screen.getByText(/仅卖出/)).toBeInTheDocument();

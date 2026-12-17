@@ -3,6 +3,7 @@
  * 来源只接受站内已知路由，且不嵌套（来源自身带的 `from` 会被剥离），避免返回链越积越长。
  */
 import { shortId } from "@/lib/format";
+import { navigationSnapshot } from "@/lib/navigation";
 
 const WORKSPACE_LABEL: Record<string, string> = {
   pending: "盘中执行",
@@ -27,6 +28,11 @@ function stripFrom(hash: string): string {
 export function withFrom(href: string, origin: string): string {
   const sep = href.includes("?") ? "&" : "?";
   return `${href}${sep}from=${encodeURIComponent(stripFrom(origin))}`;
+}
+
+/** 以当前页面为来源生成跨页链接，渲染时读取当前 hash。 */
+export function linkFrom(href: string): string {
+  return withFrom(href, navigationSnapshot());
 }
 
 /** 只接受以 `#/` 开头、指向已知工作区路由且不含嵌套 `from` 的来源。 */

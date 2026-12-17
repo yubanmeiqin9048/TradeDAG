@@ -17,6 +17,7 @@ import { useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, ENVIRONMENT_TRADE_LABEL, RUN_STATUS, SEND_STATE, SIDE, pricingText, sessionsText } from "@/lib/labels";
+import { linkFrom } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 import {
@@ -261,7 +262,7 @@ export function PlanDetail({
             <Chain
               k="工作流"
               v={batch.data ? wfName(batch.data.workflow_id) : "…"}
-              href={batch.data ? `#/workflows/${encodeURIComponent(batch.data.workflow_id)}` : undefined}
+              href={batch.data ? linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}`) : undefined}
               tip={batch.data?.workflow_id}
             />
             <Chain
@@ -269,7 +270,7 @@ export function PlanDetail({
               v={batch.data ? shortId(batch.data.run_id, "#") : "…"}
               href={
                 batch.data
-                  ? `#/workflows/${encodeURIComponent(batch.data.workflow_id)}/runs/${encodeURIComponent(batch.data.run_id)}`
+                  ? linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}/runs/${encodeURIComponent(batch.data.run_id)}`)
                   : undefined
               }
               tip={batch.data?.run_id}
@@ -281,7 +282,7 @@ export function PlanDetail({
               <Chain
                 k="周期"
                 v={shortId(plan.cycle_id, "C-")}
-                href={`#/units/${encodeURIComponent(plan.position.unit_id)}`}
+                href={linkFrom(`#/units/${encodeURIComponent(plan.position.unit_id)}`)}
                 tip={plan.cycle_id}
                 mono
               />
@@ -297,7 +298,7 @@ export function PlanDetail({
                     ? "已生成原单"
                     : "原单未生成"
               }
-              extraHref={order ? `#/execution/orders/${encodeURIComponent(order.order_id)}` : undefined}
+              extraHref={order ? linkFrom(`#/execution/orders/${encodeURIComponent(order.order_id)}`) : undefined}
               mono
               current
             />
@@ -314,7 +315,7 @@ export function PlanDetail({
                 {SEND_STATE[order.send_state]}
               </span>
               <a
-                href={`#/execution/orders/${encodeURIComponent(order.order_id)}`}
+                href={linkFrom(`#/execution/orders/${encodeURIComponent(order.order_id)}`)}
                 className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
               >
                 查看原单
@@ -478,7 +479,7 @@ export function OtherDetail({
           </dl>
         </div>
         <div className="flex flex-none flex-col border-t border-border-soft bg-inset/70 px-5 pt-3.5 pb-4">
-          <DetailLink href={`#/workflows/${encodeURIComponent(r.workflow_id)}/runs/${encodeURIComponent(r.run_id)}`}>
+          <DetailLink href={linkFrom(`#/workflows/${encodeURIComponent(r.workflow_id)}/runs/${encodeURIComponent(r.run_id)}`)}>
             查看轮次详情
           </DetailLink>
         </div>
@@ -558,7 +559,7 @@ export function OtherDetail({
             {query.uncertain ? "按原身份重试查询" : "按原身份查询"}
           </Button>
         )}
-        <DetailLink href={`#/execution/orders/${encodeURIComponent(o.order_id)}`}>
+        <DetailLink href={linkFrom(`#/execution/orders/${encodeURIComponent(o.order_id)}`)}>
           {isUnknown ? "在执行与核对中查看原单" : "到执行与核对补录证据"}
         </DetailLink>
       </div>
