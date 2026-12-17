@@ -38,7 +38,7 @@ import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
-import { useRoute } from "@/hooks/use-route";
+import { navigateHash, useRoute } from "@/hooks/use-route";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { sumDecimal } from "@/lib/decimal";
 import { beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
@@ -220,6 +220,51 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
   const isDeepLoading = Boolean(planId && selection?.id === planId && !current);
   const showDetailPane = Boolean(current || isDeepLoading);
 
+  // 选中项与筛选条件同步到 URL（replace，不占后退步数）；URL 被外部改写（如返回条）时反向恢复选中。
+  const routedItem = route.pendingItem;
+  const routedEnv = route.filterEnv;
+  useEffect(() => {
+    const found = [...items, ...closed].find((i) => i.id === selection?.id);
+    let segment: string | undefined;
+    if (found) segment = found.kind === "run" ? "runs" : found.kind === "unknown" || found.kind === "evidence" ? "orders" : "plans";
+    else if (selection && selection.id === routedItem?.id) segment = routedItem.segment;
+    else if (selection?.plan) segment = "plans";
+    const query = new URLSearchParams();
+    if (routedEnv) query.set("env", routedEnv);
+    if (filter !== "all") query.set("filter", filter);
+    const qs = query.toString();
+    const path = selection && segment ? `#/pending/${segment}/${encodeURIComponent(selection.id)}` : "#/pending";
+    navigateHash(qs ? `${path}?${qs}` : path, undefined, { replace: true });
+  });
+  useEffect(() => {
+    if (routedItem && routedItem.id !== selection?.id) setSelection({ id: routedItem.id });
+    // 仅在 URL 里的选中项变化时同步，用户自己的选择由上面的 effect 写回 URL。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routedItem?.id]);
+
+  /** 处理完一项后选中下一项：优先未到期的待确认计划（截止最早，同刻按计划号），其次结果未知、失败轮次、需补证据。只选中，不聚焦确认按钮。 */
+  const selectionOf = (item: Item): { id: string; plan?: Plan } =>
+    "plan" in item ? { id: item.id, plan: item.plan } : { id: item.id };
+  const advanceFrom = (doneId: string, result?: Plan) => {
+    const pool = (filter === "invalid" ? items : visibleItems).filter((i) => i.id !== doneId);
+    const nextPlan = pool
+      .filter((i): i is PlanItem => "plan" in i && i.kind === "pending" && secondsLeft(i.plan.deadline, now) > 0)
+      .sort((a, b) => a.plan.deadline.localeCompare(b.plan.deadline) || a.id.localeCompare(b.id))[0];
+    const next: Item | undefined =
+      nextPlan ??
+      pool.find((i) => i.kind === "unknown") ??
+      pool.find((i) => i.kind === "run") ??
+      pool.find((i) => i.kind === "evidence");
+    if (next) {
+      setSelection(selectionOf(next));
+    } else if (result) {
+      // 没有下一项时停在刚处理的这一项，继续显示最终状态与失效原因。
+      setSelection((selected) =>
+        selected?.id === result.plan_id ? { id: result.plan_id, plan: result } : selected,
+      );
+    }
+  };
+
   const refreshAll = () =>
     Promise.all([overview.reload(), status.reload(), tracked.reload()]).then(([ok]) => ok);
 
@@ -321,11 +366,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
         }
         onStart={() => setSelection({ id: current.id, plan: current.plan })}
         onDone={(result) => {
-          if (result) {
-            setSelection((selected) =>
-              selected?.id === result.plan_id ? { id: result.plan_id, plan: result } : selected,
-            );
-          }
+          advanceFrom(current.id, result);
           void overview.refresh();
           void tracked.refresh();
         }}

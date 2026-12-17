@@ -322,8 +322,9 @@ it.each(["pending", "authorized"] as const)(
     expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
     queue.unmount();
 
+    // 筛选条件已写入 URL，重新挂载后直接恢复「最近失效」视图，无需再点一次（再点会把它关掉）。
+    expect(window.location.hash).toContain("filter=invalid");
     renderPending();
-    fireEvent.click(await screen.findByRole("button", { name: /最近失效/ }));
     expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
   },
 );

@@ -11,6 +11,7 @@ import { useSyncExternalStore } from "react";
 
 import type { EnvironmentFilter } from "@/hooks/use-environment-filter";
 import { navigationSnapshot, subscribeNavigation } from "@/lib/navigation";
+import { parseFrom } from "@/lib/return-link";
 export { navigateHash } from "@/lib/navigation";
 
 export const ROUTES = ["overview", "pending", "workflows", "formulas", "units", "execution", "fills", "plugins"] as const;
@@ -42,6 +43,10 @@ export interface ParsedRoute {
   pendingFilter?: PendingFilterParam;
   executionFilter?: ExecutionFilterParam;
   workflowStatus?: WorkflowStatusParam;
+  /** 盘中执行当前选中项：计划、原单或失败轮次，对应 `#/pending/{plans|orders|runs}/{id}`。 */
+  pendingItem?: { segment: "plans" | "orders" | "runs"; id: string };
+  /** 跨页跳转时的来源深链，目标页据此显示返回条。 */
+  from?: string;
 }
 
 export function workspaceOf(route: Route): WorkspaceId {
@@ -125,6 +130,7 @@ export function parseRoute(hash: string): ParsedRoute {
     filterCycleId: params.get("cycle_id") || undefined,
     filterOrderId: params.get("order_id") || undefined,
     filterEnv: parseEnvParam(params.get("env") ?? params.get("environment")),
+    from: parseFrom(params.get("from")),
   };
 
   if (head === "system" || head === "settings") {
@@ -151,6 +157,10 @@ export function parseRoute(hash: string): ParsedRoute {
         route,
         workspace,
         planId: s1 === "plans" ? decodeSegment(s2) : undefined,
+        pendingItem:
+          (s1 === "plans" || s1 === "orders" || s1 === "runs") && decodeSegment(s2)
+            ? { segment: s1, id: decodeSegment(s2) as string }
+            : undefined,
         pendingFilter: parsePendingFilter(params.get("filter")),
       };
     case "workflows": {

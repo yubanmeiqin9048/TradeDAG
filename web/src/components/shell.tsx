@@ -27,6 +27,7 @@ import { useState, type ReactNode } from "react";
 
 import { api, type ServiceStatus } from "@/api/resources";
 import { QuickSwitcher } from "@/components/quick-switcher";
+import { ReturnBar } from "@/components/return-bar";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
@@ -142,10 +143,13 @@ export interface WorkspaceTab {
 export function Shell({
   route,
   tabs,
+  from,
   children,
 }: {
   route: Route;
   tabs?: WorkspaceTab[];
+  /** 跨页跳转的来源深链，存在时在顶栏下方显示返回条。 */
+  from?: string;
   children: ReactNode;
 }) {
   const now = useNow();
@@ -401,6 +405,7 @@ export function Shell({
               </span>
             </div>
           </header>
+          {from && <ReturnBar from={from} />}
           <main className="min-h-0 flex-1 overflow-auto">{children}</main>
         </div>
       </div>

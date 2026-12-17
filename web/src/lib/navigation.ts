@@ -97,17 +97,24 @@ export function setNavigationBlocker(next: Blocker) {
   return () => { if (blocker === next) blocker = undefined; };
 }
 
-export function navigateHash(nextHash: string, onNavigate?: () => void) {
+export interface NavigateOptions {
+  /** 替换当前历史条目而不新增，用于列表选中、筛选等不应占用后退步数的状态变化。 */
+  replace?: boolean;
+}
+
+export function navigateHash(nextHash: string, onNavigate?: () => void, options?: NavigateOptions) {
   const hash = nextHash.startsWith("#") ? nextHash : `#/${nextHash.replace(/^\/+/, "")}`;
   if (hash === navigationSnapshot()) { onNavigate?.(); return; }
+  const replace = options?.replace === true;
   const proceed = () => {
     if (!current) {
-      window.location.hash = hash;
+      if (replace) window.location.replace(hash);
+      else window.location.hash = hash;
       onNavigate?.();
       return;
     }
-    const next = { index: current.index + 1, hash };
-    stamp(next, false);
+    const next = { index: replace ? current.index : current.index + 1, hash };
+    stamp(next, replace);
     publish(next);
     onNavigate?.();
   };

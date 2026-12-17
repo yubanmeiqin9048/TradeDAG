@@ -102,11 +102,11 @@ export function App() {
       <LiveProvider>
         <StatusProvider>
           <UnsavedGuardProvider>
-            <Shell route={route} tabs={workspaceTabs(parsed)}>
+            <Shell route={route} tabs={workspaceTabs(parsed)} from={parsed.from}>
               {route === "overview" ? (
                 <OverviewPage />
               ) : route === "pending" ? (
-                <PendingPage key={planId} planId={planId} initialFilter={pendingFilter} />
+                <PendingPage planId={planId} initialFilter={pendingFilter} />
               ) : route === "plugins" ? (
                 <PluginsPage tab={pluginsTab} pluginId={pluginId} embedded />
               ) : route === "units" ? (
