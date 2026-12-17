@@ -154,7 +154,7 @@ export function AccountStrip({
                         </tbody>
                       </table>
                     ) : projectedHoldingsUnknown ? (
-                      <p className="py-2 text-warn-fg">推算持仓未知</p>
+                      <p className="py-2 text-body">推算持仓未知</p>
                     ) : (
                       <p className="py-2 text-faint">当前无持仓</p>
                     )}
@@ -216,7 +216,7 @@ export function AccountStrip({
               ) : account.loading ? (
                 <Skeleton className="h-3.5 w-28" />
               ) : (
-                <span className="text-warn-fg">{missing}</span>
+                <span className="text-body">{missing}</span>
               )}
             </span>
           </div>
@@ -273,18 +273,18 @@ export function AccountStrip({
       {refresh.error && <ErrorBanner error={refresh.error} className="mx-3.5 my-2.5" />}
 
       {!!projected?.issues.length && (
-        <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-4 py-2">
+        <Banner tone="warn" variant="strip" className="border-t border-b-0 px-4 py-2">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-semibold">本地推算受限</span>
+            <span className="font-medium text-foreground">本地推算受限</span>
             <span className="text-body">{projected.issues.map(formatResourceIssue).join("；")}</span>
           </div>
         </Banner>
       )}
 
       {latestCheck && !latestCheck.complete && (
-        <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-4 py-2">
+        <Banner tone="warn" variant="strip" className="border-t border-b-0 px-4 py-2">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-semibold">账户核对未完成</span>
+            <span className="font-medium text-foreground">账户核对未完成</span>
             <span className="text-body">{reconciliationIssues(latestCheck).join("；")}</span>
             <span className="font-mono text-muted-foreground">
               ·{" "}
@@ -300,10 +300,10 @@ export function AccountStrip({
         <Banner
           tone={largeCashSyncDelta ? "warn" : "info"}
           variant="strip"
-          className={cn("border-t border-b-0 px-4 py-2", largeCashSyncDelta ? "border-warn/25" : "border-info/25")}
+          className="border-t border-b-0 px-4 py-2"
         >
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-semibold">
+            <span className="font-medium text-foreground">
               {largeCashSyncDelta ? "大额现金同步差额提示" : "已按实测现金同步未分配余额"}
             </span>
             <span className="text-body">
@@ -322,7 +322,7 @@ export function AccountStrip({
         <Banner
           tone="warn"
           variant="strip"
-          className="border-t border-b-0 border-warn/25 px-4 py-2"
+          className="border-t border-b-0 px-4 py-2"
           action={
             <div className="flex items-center gap-1.5">
               {!viewingUnassigned && (
@@ -330,14 +330,14 @@ export function AccountStrip({
                   查看未分配资产
                 </Button>
               )}
-              <ButtonLink href="#/execution" size="sm" variant="secondary" className="gap-1 border-warn/30">
+              <ButtonLink href="#/execution" size="sm" variant="secondary" className="gap-1">
                 执行与核对
                 <ArrowUpRight className="size-3" />
               </ButtonLink>
             </div>
           }
         >
-          <span className="font-semibold">待核对差异 · 受影响交易不得继续：</span>
+          <span className="font-medium text-foreground">待核对差异 · 受影响交易不得继续：</span>
           <span className="text-body">{u.differences.join("；")}</span>
         </Banner>
       )}

@@ -45,8 +45,8 @@ function ToastList() {
               swipeDirection="right"
               className={cn(
                 "pointer-events-auto flex w-80 max-w-full touch-pan-y items-start gap-2.5 rounded-lg border bg-popover px-3.5 py-2.5 shadow-popover select-none data-limited:hidden",
-                "data-[type=ok]:border-ok/30 data-[type=ok]:text-ok-fg data-[type=info]:border-info/30 data-[type=info]:text-info",
-                "data-[type=warn]:border-warn/30 data-[type=warn]:text-warn-fg data-[type=fail]:border-destructive/35 data-[type=fail]:text-fail-fg",
+                "data-[type=ok]:border-border-soft data-[type=ok]:text-body data-[type=info]:border-border-soft data-[type=info]:text-body",
+                "data-[type=warn]:border-border-soft data-[type=warn]:text-body data-[type=fail]:border-destructive/35 data-[type=fail]:text-fail-fg",
                 "[transform:translateX(var(--toast-swipe-movement-x))] transition-[opacity,transform] duration-150 data-swiping:transition-none motion-reduce:transition-none",
                 "data-starting-style:[transform:translateY(0.5rem)] data-starting-style:opacity-0 data-ending-style:[transform:translateX(calc(100%+var(--toast-swipe-movement-x)))] data-ending-style:opacity-0",
               )}

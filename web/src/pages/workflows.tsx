@@ -839,7 +839,7 @@ function WorkflowStudio({
         <Banner
           tone="warn"
           action={
-            <Button size="sm" variant="secondary" className="h-6 border-warn/30 text-warn-fg hover:bg-warn/10" disabled={action.pending} onClick={() => runAction("resume")}>
+            <Button size="sm" variant="secondary" className="h-6 border-border-soft text-body hover:bg-accent" disabled={action.pending} onClick={() => runAction("resume")}>
               <Play />
               恢复调度
             </Button>
@@ -1198,7 +1198,7 @@ function EntryPopover({
               open
                 ? "border-border bg-accent/80 text-foreground"
                 : runningCount > 0
-                  ? "border-info/45 bg-info/[.07] text-foreground hover:bg-info/[.12]"
+                  ? "border-border-soft bg-inset text-foreground hover:bg-accent"
                   : "border-border-soft bg-inset/75 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
             )}
           >
@@ -1345,7 +1345,7 @@ function RunHistoryPopover({
               open
                 ? "border-border bg-accent/80 text-foreground"
                 : currentRun
-                  ? "border-info/45 bg-info/[.07] text-foreground hover:bg-info/[.12]"
+                  ? "border-border-soft bg-inset text-foreground hover:bg-accent"
                   : "border-border-soft bg-inset/75 text-body hover:border-border hover:bg-accent/70 hover:text-foreground",
             )}
           >
@@ -1391,7 +1391,7 @@ function RunHistoryPopover({
                       className={cn(
                         "h-6 w-auto max-w-[136px] gap-1 px-2 text-2xs shadow-none",
                         entryFilter
-                          ? "border-info/45 bg-info/[.07] font-medium text-foreground"
+                          ? "border-border-soft bg-inset font-medium text-foreground"
                           : "border-border-soft bg-card text-body",
                       )}
                     >
@@ -1541,7 +1541,7 @@ function EntryRow({
             <Tip content={entry.name}>
               <strong className="min-w-0 truncate text-xs font-semibold text-foreground">{entry.name}</strong>
             </Tip>
-            {entry.paused && <span className="flex-none text-2xs text-warn-fg">已暂停</span>}
+            {entry.paused && <span className="flex-none text-2xs text-body">已暂停</span>}
           </div>
           <Button
             size="sm"
@@ -1589,7 +1589,7 @@ function EntryRow({
                 </button>
               )}
               {entry.latest_skip && (
-                <CollapsibleTrigger className="group inline-flex min-w-0 cursor-pointer items-center gap-0.5 text-warn-fg hover:underline">
+                <CollapsibleTrigger className="group inline-flex min-w-0 cursor-pointer items-center gap-0.5 text-body hover:underline">
                   <span className="truncate">
                     跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}{" "}
                     {skipReason(entry.latest_skip)}
@@ -2027,7 +2027,7 @@ function ConditionEvalTree({
             {statusLabel}
           </Badge>
           {status === "not_computable" && evalNode?.problem?.message && (
-            <span className="text-[10.5px] text-warn-fg">{evalNode.problem.message}</span>
+            <span className="text-[10.5px] text-body">{evalNode.problem.message}</span>
           )}
         </div>
         <div className="flex flex-col gap-1">
@@ -2062,7 +2062,7 @@ function ConditionEvalTree({
             {statusLabel}
           </Badge>
           {status === "not_computable" && evalNode?.problem?.message && (
-            <span className="text-[10.5px] text-warn-fg">{evalNode.problem.message}</span>
+            <span className="text-[10.5px] text-body">{evalNode.problem.message}</span>
           )}
         </div>
         {status !== "not_evaluated" && outNames.length > 0 && (
@@ -2080,7 +2080,7 @@ function ConditionEvalTree({
                     {EVAL_STATUS_LABEL[outStatus]}
                   </Badge>
                   {outStatus === "not_computable" && evalNode?.output_problems?.[out]?.message && (
-                    <span className="text-warn-fg">{evalNode.output_problems[out].message}</span>
+                    <span className="text-body">{evalNode.output_problems[out].message}</span>
                   )}
                   {meas && (
                     <span className="rounded bg-card px-1.5 py-0.5 font-mono text-foreground tabular-nums">
@@ -2119,7 +2119,7 @@ function ConditionEvalTree({
         </span>
       )}
       {status === "not_computable" && evalNode?.problem?.message && (
-        <span className="text-[10.5px] text-warn-fg">{evalNode.problem.message}</span>
+        <span className="text-[10.5px] text-body">{evalNode.problem.message}</span>
       )}
     </div>
   );
@@ -2247,7 +2247,7 @@ function MemberTracePanel({
                       className={cn(
                         "rounded-md px-2 py-0.5 font-medium transition-colors",
                         hop.node_id === currentNodeId
-                          ? "bg-info/12 text-info-fg"
+                          ? "bg-muted text-info-fg"
                           : "text-muted-foreground hover:bg-inset hover:text-foreground",
                       )}
                     >
@@ -2274,7 +2274,7 @@ function MemberTracePanel({
                     data-trace-hop={hop.node_id}
                     className={cn(
                       "flex flex-col gap-2 px-5 py-3",
-                      isCurrent && "bg-info/[.03]",
+                      isCurrent && "bg-inset",
                     )}
                   >
                     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -3164,7 +3164,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
         />
         {dock}
         {tracedMember && (
-          <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-info/40 bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
+          <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-border-soft bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
             <StatusDot tone="live" />
             <span className="font-medium text-foreground">
               实际路径高亮：{pathHighlight?.label ?? subjectCodeText(tracedMember.subject)}
@@ -3280,7 +3280,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                               : ""}
                           {" · "}截止 {beijingTime(r.deadline)}
                         </div>
-                        {meta.outcome && <div className="text-warn-fg">{meta.outcome}</div>}
+                        {meta.outcome && <div className="text-body">{meta.outcome}</div>}
                         <div className="text-2xs text-faint">点击在右侧抽屉查看详情</div>
                       </div>
                     }
@@ -3293,7 +3293,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         active
                           ? "border-foreground/45 bg-inset font-medium text-foreground shadow-control"
                           : meta.attention
-                            ? "border-warn/35 bg-warn/[.07] text-foreground hover:border-warn/55"
+                            ? "border-border-soft bg-inset text-foreground hover:border-input"
                             : "border-border-soft bg-card text-muted-foreground hover:border-input hover:bg-inset/50 hover:text-foreground",
                       )}
                     >
@@ -3322,7 +3322,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             <Skeleton className="h-6 w-20 rounded-md" />
           </div>
         ) : results.error ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-2xs text-warn-fg">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-2xs text-body">
             <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
             <span className="truncate">{results.error.problem.message}</span>
             <Button size="sm" variant="ghost" className="h-6 shrink-0 px-2 text-2xs" onClick={results.refresh}>
@@ -3353,7 +3353,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                     setDrawerState({ mode: "overview", filter: "attention" });
                   }
                 }}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn/35 bg-warn/[.08] px-2 text-2xs font-medium text-warn-fg transition-colors hover:bg-warn/[.15] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:px-2.5"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset px-2 text-2xs font-medium text-body transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:px-2.5"
               >
                 <AlertTriangle aria-hidden className="size-3.5" />
                 <span className="hidden sm:inline">需关注</span>
@@ -3433,7 +3433,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           data-overview-result={r.result_id}
                           className={cn(
                             "group flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-inset/45",
-                            meta.attention && "bg-warn/[.025]",
+                            meta.attention && "bg-inset",
                           )}
                         >
                           <button
@@ -3471,7 +3471,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                       : r.total}
                                   </span>
                                   {!!r.skipped_total && (
-                                    <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
+                                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs text-body">
                                       {meta.independent ? "不可计算" : "跳过"} {r.skipped_total}
                                     </span>
                                   )}
@@ -3480,7 +3480,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                 <>
                                   <span className="text-2xs text-faint">—</span>
                                   {!!r.skipped_total && (
-                                    <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
+                                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs text-body">
                                       跳过 {r.skipped_total}
                                     </span>
                                   )}
@@ -3510,7 +3510,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                     className={cn(
                                       "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors hover:border-border hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                                       isIncompWarn
-                                        ? "border-warn/35 bg-warn/[.08] text-warn-fg"
+                                        ? "border-border-soft bg-inset text-body"
                                         : portKnown && p.total === 0
                                           ? "border-border-soft bg-inset/50 text-faint opacity-75"
                                           : "border-border-soft bg-inset/70 text-body",
@@ -3539,7 +3539,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                   className={cn(
                                     "inline-flex items-center gap-1.5 leading-relaxed",
                                     meta.outcomeTone === "fail" && "font-medium text-fail-fg",
-                                    meta.outcomeTone === "warn" && "text-warn-fg",
+                                    meta.outcomeTone === "warn" && "text-body",
                                     meta.outcomeTone === "ok" && "font-medium text-body",
                                     meta.outcomeTone === "info" && "font-medium text-info-fg",
                                     meta.outcomeTone === "mute" && "text-muted-foreground",
@@ -3558,7 +3558,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                       <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
                                         <a
                                           href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
-                                          className="inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-2 py-0.5 text-2xs font-medium text-info-fg transition-colors hover:bg-info/15"
+                                          className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs font-medium text-info-fg transition-colors hover:bg-accent"
                                         >
                                           <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
                                           <ArrowUpRight aria-hidden className="size-3 shrink-0" />
@@ -3567,7 +3567,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                     ) : (
                                       <span
                                         key={skip.intent_id}
-                                        className="inline-flex items-center rounded-md border border-warn/25 bg-warn/8 px-2 py-0.5 text-2xs text-warn-fg"
+                                        className="inline-flex items-center rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs text-body"
                                       >
                                         {label}
                                       </span>
@@ -3649,7 +3649,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                         ? ` · ${resultCountText(itemMeta.kind, r, itemMeta.independent ? "不可计算" : undefined)}`
                                         : ""}
                                   </div>
-                                  {itemMeta.outcome && <div className="text-warn-fg">{itemMeta.outcome}</div>}
+                                  {itemMeta.outcome && <div className="text-body">{itemMeta.outcome}</div>}
                                 </div>
                               }
                             >
@@ -3798,7 +3798,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                     {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
                       <div className={cn("pl-3", drawerMeta.trade && "pr-3")}>
                         <span className="block text-[10.5px] text-faint">不可计算</span>
-                        <b className={cn("font-mono text-xs font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
+                        <b className={cn("font-mono text-xs font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-body" : "text-muted-foreground")}>
                           {drawerResult.skipped_total ?? 0}
                         </b>
                       </div>
@@ -3806,7 +3806,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                     {drawerMeta.trade && (
                       <div className="pl-3">
                         <span className="block text-[10.5px] text-faint">执行跳过</span>
-                        <b className={cn("font-mono text-xs font-semibold tabular-nums", drawerMeta.skips.length > 0 ? "text-warn-fg" : "text-muted-foreground")}>
+                        <b className={cn("font-mono text-xs font-semibold tabular-nums", drawerMeta.skips.length > 0 ? "text-body" : "text-muted-foreground")}>
                           {drawerMeta.skips.length}
                         </b>
                       </div>
@@ -3885,7 +3885,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                             <a
                               key={skip.intent_id}
                               href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-2 py-1 text-2xs font-medium text-info-fg transition-colors hover:bg-info/15"
+                              className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs font-medium text-info-fg transition-colors hover:bg-accent"
                             >
                               <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
                               <ArrowUpRight aria-hidden className="size-3 shrink-0" />
@@ -3893,7 +3893,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           ) : (
                             <span
                               key={skip.intent_id}
-                              className="inline-flex items-center rounded-md border border-warn/25 bg-warn/8 px-2 py-1 text-2xs text-warn-fg"
+                              className="inline-flex items-center rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs text-body"
                             >
                               {label}
                             </span>
@@ -4258,7 +4258,7 @@ function Members({
                         className={cn(
                           "h-6 gap-1 py-0",
                           portKnown && p.total === 0 && "opacity-65",
-                          p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0 && "text-warn-fg",
+                          p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0 && "text-body",
                         )}
                       >
                         <span>
@@ -4471,7 +4471,7 @@ function Members({
                   onClick={() => onSelectMember(m)}
                   className={cn(
                     "cursor-pointer tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:text-right sm:[&>td]:px-4 [&:last-child>td]:border-b-0",
-                    isTraced && "bg-info/[.08] hover:bg-info/[.11]",
+                    isTraced && "bg-inset hover:bg-accent",
                   )}
                 >
                   {showSeq && (
@@ -4532,9 +4532,9 @@ function Members({
                                       item.status === "matched"
                                         ? "border-border-soft bg-inset text-body"
                                         : item.status === "not_matched"
-                                          ? "border-destructive/25 bg-destructive/8 text-fail-fg"
+                                          ? "border-destructive/25 bg-inset text-fail-fg"
                                           : item.status === "not_computable"
-                                            ? "border-warn/30 bg-warn/10 text-warn-fg"
+                                            ? "border-border-soft bg-muted text-body"
                                             : "border-border-soft bg-inset/40 text-faint",
                                     )}
                                   >
@@ -4624,7 +4624,7 @@ function Members({
                     </td>
                   )}
                   {hasProblem && (
-                    <td className="max-w-72 truncate !text-left text-2xs text-warn-fg">
+                    <td className="max-w-72 truncate !text-left text-2xs text-body">
                       <Tip content={m.problem?.message}>
                         <span>{m.problem?.message ?? "—"}</span>
                       </Tip>

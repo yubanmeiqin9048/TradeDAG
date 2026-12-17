@@ -843,7 +843,7 @@ function SimulatedMatchLine({ match: m, side }: { match: SimulatedMatch; side: P
         </div>
         <div className="flex items-baseline justify-between gap-2">
           <dt className="text-faint">市场行情时间</dt>
-          <dd className={cn("font-mono", m.quote_source_time ? "text-body" : "text-warn-fg")}>
+          <dd className={cn("font-mono", m.quote_source_time ? "text-body" : "text-body")}>
             {m.quote_source_time ? beijingDateTime(m.quote_source_time) : "行情时间不可用"}
           </dd>
         </div>
@@ -912,7 +912,7 @@ function SimulatedMatchLine({ match: m, side }: { match: SimulatedMatch; side: P
       )}
 
       {m.waiting_reason && (
-        <p className="mt-2 rounded-md border border-warn/25 bg-warn/[.06] px-2.5 py-1.5 text-2xs leading-relaxed text-body">
+        <p className="mt-2 rounded-md border border-border-soft bg-inset px-2.5 py-1.5 text-2xs leading-relaxed text-body">
           {m.waiting_reason}
         </p>
       )}

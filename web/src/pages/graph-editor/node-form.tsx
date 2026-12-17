@@ -393,7 +393,7 @@ function Item({
             </span>
             <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
             {warning && (
-              <span className="shrink-0 rounded bg-destructive/12 px-1.5 py-0.5 text-2xs font-medium text-fail-fg">
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-fail-fg">
                 {warning}
               </span>
             )}
@@ -435,7 +435,7 @@ function Item({
               <button
                 type="button"
                 aria-label={removeLabel}
-                className="grid size-6 place-items-center rounded-md text-faint hover:bg-destructive/10 hover:text-fail-fg focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                className="grid size-6 place-items-center rounded-md text-faint hover:bg-accent hover:text-fail-fg focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                 onClick={onRemove}
               >
                 <Trash2 className="size-3.5" />
@@ -642,7 +642,7 @@ function ScheduleForm({
                           windows: schedule.windows.filter((_, i) => i !== idx),
                         })
                       }
-                      className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-destructive/10 hover:text-fail-fg disabled:pointer-events-none disabled:opacity-35"
+                      className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-accent hover:text-fail-fg disabled:pointer-events-none disabled:opacity-35"
                     >
                       <Trash2 className="size-3.5" />
                     </button>
@@ -1509,7 +1509,7 @@ function RouteForm({
       {affectedRules.length > 0 && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/[.07] px-3 py-2 text-2xs text-fail-fg"
+          className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-inset px-3 py-2 text-2xs text-fail-fg"
         >
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           <div className="min-w-0 leading-relaxed">
@@ -1709,7 +1709,7 @@ function RouteForm({
                         aria-label={`删除规则 ${rule.name}`}
                         disabled={c.rules.length <= 1}
                         onClick={() => handleDeleteRule(rule.port_id)}
-                        className="grid size-6 place-items-center rounded text-faint hover:bg-destructive/10 hover:text-fail-fg disabled:pointer-events-none disabled:opacity-30"
+                        className="grid size-6 place-items-center rounded text-faint hover:bg-accent hover:text-fail-fg disabled:pointer-events-none disabled:opacity-30"
                       >
                         <Trash2 className="size-3" />
                       </button>
@@ -1717,18 +1717,18 @@ function RouteForm({
                   </div>
                 </div>
                 {isRenaming && inlineRename.error && (
-                  <p className="border-t border-destructive/20 bg-destructive/[.05] px-2.5 py-1 text-2xs text-fail-fg">
+                  <p className="border-t border-destructive/20 bg-inset px-2.5 py-1 text-2xs text-fail-fg">
                     {inlineRename.error}
                   </p>
                 )}
                 {ruleWarnings.length > 0 && (
-                  <div className="space-y-1 border-t border-warn/25 bg-warn/8 px-2.5 py-1.5">
+                  <div className="space-y-1 border-t border-border-soft bg-inset px-2.5 py-1.5">
                     {ruleWarnings.map((d, wi) => (
                       <p
                         key={`${d.kind}-${wi}`}
                         role="status"
                         data-rule-warning={d.kind}
-                        className="flex items-start gap-1.5 text-2xs leading-snug text-warn-fg"
+                        className="flex items-start gap-1.5 text-2xs leading-snug text-body"
                       >
                         <AlertTriangle aria-hidden className="mt-0.5 size-3 flex-none" />
                         <span>{d.message}</span>
@@ -2507,7 +2507,7 @@ function FormulaPicker({
                     <span
                       className={cn(
                         "rounded px-1 py-0.5",
-                        closedDayMismatch ? "bg-warn/15 text-warn-fg" : "bg-card",
+                        closedDayMismatch ? "bg-muted text-body" : "bg-card",
                       )}
                     >
                       {closedDayMismatch
@@ -2532,7 +2532,7 @@ function FormulaPicker({
           </CollapsibleTrigger>
           <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
             {closedDayMismatch && (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-warn/35 bg-warn/10 px-2.5 py-1.5 text-2xs text-warn-fg">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-border-soft bg-muted px-2.5 py-1.5 text-2xs text-body">
                 <span>逐日事件仅支持已收盘日线，当前配置保存时会被拒绝。</span>
                 <Button
                   type="button"

@@ -18,9 +18,9 @@ export function CountBadge({
       className={cn(
         "inline-grid h-[18px] min-w-[18px] place-items-center rounded-full px-1.5 font-mono text-2xs font-medium tabular-nums",
         isPositiveWarn
-          ? "bg-warn/12 text-warn-fg font-semibold"
+          ? "bg-muted text-body font-semibold"
           : tone === "live"
-            ? "bg-info/10 text-info-fg font-semibold"
+            ? "bg-muted text-foreground font-semibold"
             : "bg-muted text-muted-foreground",
         className,
       )}

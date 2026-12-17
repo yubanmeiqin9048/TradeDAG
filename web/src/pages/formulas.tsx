@@ -888,12 +888,12 @@ function FormulaDetail({
                             key={p.name.toUpperCase()}
                             className={cn(
                               "col-span-full grid grid-cols-subgrid items-center border-b border-border-soft px-3 py-1 last:border-b-0",
-                              outOfRange && "bg-warn/[.08]",
+                              outOfRange && "bg-inset",
                             )}
                           >
                             <ParamRow p={p} readOnly={readOnly} onChange={(patch) => setParam(i, patch)} />
                             {outOfRange && (
-                              <p className="col-span-full pb-1 text-2xs text-warn-fg">
+                              <p className="col-span-full pb-1 text-2xs text-body">
                                 默认值（{p.default}）超出范围（{p.minimum}–{p.maximum}）
                               </p>
                             )}
@@ -997,7 +997,7 @@ function FormulaDetail({
                     校验通过，可保存
                   </span>
                 ) : invalidReason ? (
-                  <span className="text-2xs font-medium text-warn-fg">{invalidReason}</span>
+                  <span className="text-2xs font-medium text-body">{invalidReason}</span>
                 ) : dirty ? (
                   <span className="text-2xs text-muted-foreground">
                     {isNew ? "新建公式草稿，校验或直接保存生效（Ctrl+S）" : "公式已修改，保存后下一轮生效（Ctrl+S）"}

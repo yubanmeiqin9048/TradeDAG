@@ -296,7 +296,7 @@ export function ExecutionPage({
                   const iconAccent = active
                     ? "text-foreground"
                     : hasWarn
-                      ? "text-warn-fg"
+                      ? "text-body"
                       : "text-muted-foreground";
                   const tipText =
                     f === "tracking" && possiblySentCount > 0
@@ -321,7 +321,7 @@ export function ExecutionPage({
                             <span
                               className={cn(
                                 "font-mono text-xs leading-none font-semibold tabular-nums",
-                                hasWarn && !active ? "text-warn-fg" : "text-foreground",
+                                hasWarn && !active ? "text-body" : "text-foreground",
                               )}
                             >
                               {c ?? "—"}
@@ -411,7 +411,7 @@ export function ExecutionPage({
 
                         <div className="mt-1.5 flex items-center justify-between gap-2 text-2xs">
                           <span
-                            className={cn("truncate", uncertainSend ? "font-medium text-warn-fg" : "text-muted-foreground")}
+                            className={cn("truncate", uncertainSend ? "font-medium text-body" : "text-muted-foreground")}
                           >
                             {statusSummary}
                           </span>

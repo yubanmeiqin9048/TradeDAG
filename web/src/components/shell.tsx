@@ -211,7 +211,7 @@ export function Shell({
         />
         {!isCollapsed && <span className="truncate">{item.label}</span>}
         {!!count && !isCollapsed && (
-          <span className="ml-auto inline-grid h-[18px] min-w-[20px] place-items-center rounded-full bg-destructive/12 px-1.5 font-mono text-2xs font-semibold text-fail-fg">
+          <span className="ml-auto inline-grid h-[18px] min-w-[20px] place-items-center rounded-full bg-muted px-1.5 font-mono text-2xs font-semibold text-fail-fg">
             {count}
           </span>
         )}
@@ -483,7 +483,7 @@ function SystemPulse({
       >
         <StatusDot tone={pillTone} ring />
         <span>{compact ? shortLabel : pillLabel}</span>
-        {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-warn-fg" />}
+        {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-body" />}
       </PopoverTrigger>
 
       <PopoverContent align="end" className="flex max-h-[min(520px,var(--available-height))] w-[min(368px,calc(100vw-1rem))] flex-col p-0">
@@ -535,7 +535,7 @@ function SystemPulse({
 
           {readFailed ? (
             <div className="flex flex-col gap-2.5 px-3.5 py-3.5">
-              <p className="text-xs leading-relaxed text-warn-fg">{status.error?.problem.message}</p>
+              <p className="text-xs leading-relaxed text-body">{status.error?.problem.message}</p>
               <div className="flex items-center justify-between">
                 <Button size="sm" variant="secondary" onClick={() => void status.refresh()}>
                   重试读取
@@ -564,7 +564,7 @@ function SystemPulse({
                     <p
                       className={cn(
                         "pl-3.5 text-2xs leading-relaxed break-words",
-                        tone === "fail" ? "text-fail-fg" : tone === "warn" ? "text-warn-fg" : "text-faint",
+                        tone === "fail" ? "text-fail-fg" : tone === "warn" ? "text-body" : "text-faint",
                       )}
                     >
                       {s.reason ?? serviceFallbackReason(s)}

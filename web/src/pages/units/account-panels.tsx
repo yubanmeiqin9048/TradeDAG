@@ -417,7 +417,7 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
           <ErrorBanner error={save.error} />
 
           <div className="flex items-center justify-end gap-2 border-t border-border-soft pt-3">
-            {!valid && dirty && <span className="mr-auto text-2xs text-warn-fg">四项均需填写非负十进制数</span>}
+            {!valid && dirty && <span className="mr-auto text-2xs text-body">四项均需填写非负十进制数</span>}
             <Button variant="ghost" disabled={!dirty || save.pending} onClick={() => setDraft(base)}>
               还原
             </Button>

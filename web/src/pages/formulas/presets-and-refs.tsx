@@ -171,7 +171,7 @@ export function PresetsCard({
                           aria-label={`删除预设 ${p.name}`}
                           disabled={remove.pending}
                           onClick={() => setDeleteTarget(p)}
-                          className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-destructive/10 hover:text-fail-fg disabled:opacity-45"
+                          className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-accent hover:text-fail-fg disabled:opacity-45"
                         >
                           <Trash2 className="size-3.5" />
                         </button>
@@ -330,7 +330,7 @@ function AddPresetDialog({
                     label={
                       <span className="flex items-center justify-between gap-1">
                         <span className="font-mono font-medium text-syntax-parameter">{p.name}</span>
-                        <span className={cn("font-mono", bad ? "text-warn-fg" : "text-faint")}>
+                        <span className={cn("font-mono", bad ? "text-body" : "text-faint")}>
                           {p.minimum}–{p.maximum}
                         </span>
                       </span>
@@ -351,7 +351,7 @@ function AddPresetDialog({
           {save.error && <ErrorBanner error={save.error} />}
 
           <DialogFooter className="items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-2xs text-warn-fg">{disabledReason ?? ""}</span>
+            <span className="min-w-0 truncate text-2xs text-body">{disabledReason ?? ""}</span>
             <div className="flex flex-none items-center gap-2">
               <Button variant="ghost" disabled={save.pending} onClick={() => onOpenChange(false)}>
                 取消

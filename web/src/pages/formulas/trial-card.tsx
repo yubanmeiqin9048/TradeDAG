@@ -273,7 +273,7 @@ export function TrialCard({
                     <ToggleGroupItem
                       key={o.name}
                       value={o.name}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-pressed:border-info/45 data-pressed:bg-info/8 data-pressed:font-medium data-pressed:text-foreground data-pressed:ring-0"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-pressed:border-border-soft data-pressed:bg-inset data-pressed:font-medium data-pressed:text-foreground data-pressed:ring-0"
                     >
                       <span className="font-mono">{o.name}</span>
                       <span className="text-2xs text-faint">

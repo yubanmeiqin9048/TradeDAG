@@ -486,9 +486,9 @@ function AllocationWorkflow({
 
           <div className="flex items-center justify-end gap-2">
             {!cashValid ? (
-              <span className="mr-auto text-2xs text-warn-fg">归属现金需填写非负十进制数</span>
+              <span className="mr-auto text-2xs text-body">归属现金需填写非负十进制数</span>
             ) : !lotsValid ? (
-              <span className="mr-auto text-2xs text-warn-fg">
+              <span className="mr-auto text-2xs text-body">
                 批次需填写 6 位代码、正整数股数、买入日、金额与费用
               </span>
             ) : null}

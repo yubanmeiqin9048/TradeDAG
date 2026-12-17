@@ -10,10 +10,11 @@ import { cn } from "@/lib/utils";
 export type BannerTone = "info" | "warn" | "fail" | "ok" | "mute";
 
 const TONE_CLASS: Record<BannerTone, string> = {
-  info: "border-info/20 bg-info/6 text-body [&_svg.banner-icon]:text-info",
-  warn: "border-warn/25 bg-warn/8 text-warn-fg [&_svg.banner-icon]:text-warn-fg",
-  fail: "border-destructive/25 bg-destructive/8 text-fail-fg [&_svg.banner-icon]:text-fail-fg",
-  ok: "border-ok/20 bg-ok/8 text-ok-fg [&_svg.banner-icon]:text-ok-fg",
+  // 状态色只落在图标上，底色、边框与文字保持中性（参考 Linear）。
+  info: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-info",
+  warn: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-warn",
+  fail: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-destructive",
+  ok: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-ok",
   mute: "border-border-soft bg-inset text-muted-foreground [&_svg.banner-icon]:text-faint",
 };
 

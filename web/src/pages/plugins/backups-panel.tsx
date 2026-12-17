@@ -204,7 +204,7 @@ export function BackupsPanel() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-faint">
-                    <span className={cn(!b.format && "text-warn-fg")}>{b.format ?? "清单异常"}</span>
+                    <span className={cn(!b.format && "text-body")}>{b.format ?? "清单异常"}</span>
                     <span aria-hidden>·</span>
                     {b.store_id ? (
                       <CopyableId

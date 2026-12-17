@@ -385,7 +385,7 @@ export function FormulaEditor({
               key={index}
               className={cn(
                 "h-5 tabular-nums",
-                warnLines.has(index + 1) && "text-warn-fg",
+                warnLines.has(index + 1) && "text-body",
                 marked?.line === index + 1 && "font-bold text-fail-fg",
               )}
             >
@@ -490,7 +490,7 @@ export function FormulaEditor({
             第 {marked.line} 行第 {marked.column ?? 1} 列 · {marked.message}
           </span>
         ) : here ? (
-          <span className="truncate text-warn-fg">{here.message}</span>
+          <span className="truncate text-body">{here.message}</span>
         ) : signature ? (
           <span className="truncate font-mono text-body">
             <span className="font-semibold text-syntax-function">{signature.spec.name}</span>(
@@ -502,11 +502,11 @@ export function FormulaEditor({
             ))}
             )<span className="ml-2 font-sans text-faint">{signature.spec.summary}</span>
             {signature.argument >= signature.spec.params.length && (
-              <span className="ml-2 font-sans text-warn-fg">参数超过 {signature.spec.params.length} 个</span>
+              <span className="ml-2 font-sans text-body">参数超过 {signature.spec.params.length} 个</span>
             )}
           </span>
         ) : first ? (
-          <span className="truncate text-warn-fg">
+          <span className="truncate text-body">
             第 {lineColumnAt(value, first.start).line} 行 · {first.message}
             {diagnostics.length > 1 && ` 等 ${diagnostics.length} 处`}（提示，以服务端校验为准）
           </span>

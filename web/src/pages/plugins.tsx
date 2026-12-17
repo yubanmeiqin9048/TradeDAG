@@ -563,7 +563,7 @@ function CapabilitySelectionRow({
         {selectionChanged && (
           <>
             <ArrowRight aria-hidden className="size-3 flex-none text-faint" />
-            <span className="flex-none text-warn-fg">重启后</span>
+            <span className="flex-none text-body">重启后</span>
             <span className="truncate font-medium text-foreground">
               {formatSelectionSummary(cap.configured_selection, pluginNames)}
             </span>
@@ -575,7 +575,7 @@ function CapabilitySelectionRow({
         <p
           className={cn(
             "text-2xs leading-relaxed break-words",
-            serviceTone === "fail" ? "text-fail-fg" : serviceTone === "warn" ? "text-warn-fg" : "text-muted-foreground",
+            serviceTone === "fail" ? "text-fail-fg" : serviceTone === "warn" ? "text-body" : "text-muted-foreground",
           )}
         >
           {cap.reason}
@@ -696,7 +696,7 @@ function CapabilitySelectionRow({
                   <Label
                     key={id}
                     htmlFor={checkboxId}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal text-warn-fg transition-colors hover:bg-inset/75"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal text-body transition-colors hover:bg-inset/75"
                   >
                     <Checkbox id={checkboxId} aria-label={pluginNames.get(id) ?? id} value={id} />
                     <span className="min-w-0 flex-1 truncate font-medium">{pluginNames.get(id) ?? id}</span>
@@ -852,7 +852,7 @@ function PluginsConfigCard({
                             stateTone === "fail"
                               ? "text-fail-fg"
                               : stateTone === "warn"
-                                ? "text-warn-fg"
+                                ? "text-body"
                                 : "text-muted-foreground",
                           )}
                         >
@@ -986,7 +986,7 @@ function PluginDetailBody({
             className={cn(
               "flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg px-3 py-2 text-2xs",
               plugin.state === "load_failed"
-                ? "border border-warn/30 bg-warn/8 text-warn-fg"
+                ? "border border-border-soft bg-inset text-body"
                 : "bg-inset text-body",
             )}
           >

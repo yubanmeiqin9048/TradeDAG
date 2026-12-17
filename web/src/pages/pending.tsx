@@ -322,7 +322,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
       icon: Clock,
       extra:
         nearest !== undefined && nearest > 0 ? (
-          <span className={cn("font-mono", nearestUrgent ? "text-fail-fg" : "text-warn-fg")}>
+          <span className={cn("font-mono", nearestUrgent ? "text-fail-fg" : "text-body")}>
             · {countdown(nearest)}
           </span>
         ) : undefined,
@@ -432,7 +432,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
                 <span
                   className={cn(
                     "font-mono font-semibold",
-                    nearestUrgent ? "text-fail-fg" : "text-warn-fg",
+                    nearestUrgent ? "text-fail-fg" : "text-body",
                   )}
                 >
                   最紧 {countdown(nearest)}
@@ -457,18 +457,18 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
           <div
             className={cn(
               "border-l border-border-soft px-4 py-3 sm:border-l-0 sm:px-5",
-              attentionTotal > 0 && "bg-warn/[.05]",
+              attentionTotal > 0 && "bg-inset",
             )}
           >
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>未知与异常</span>
-              {counts.unknown > 0 && <span className="font-medium text-warn-fg">{counts.unknown} 未知</span>}
+              {counts.unknown > 0 && <span className="font-medium text-body">{counts.unknown} 未知</span>}
             </div>
             <div className="mt-1 flex items-baseline gap-2">
               <span
                 className={cn(
                   "font-mono text-lg leading-none font-semibold tracking-tight",
-                  attentionTotal > 0 ? "text-warn-fg" : "text-muted-foreground",
+                  attentionTotal > 0 ? "text-body" : "text-muted-foreground",
                 )}
               >
                 {data ? attentionTotal : "—"}
@@ -541,7 +541,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
                 tone="warn"
                 variant="inline"
                 action={
-                  <ButtonLink href="#/plugins" size="sm" variant="secondary" className="gap-1 border-warn/30">
+                  <ButtonLink href="#/plugins" size="sm" variant="secondary" className="gap-1 border-border-soft">
                     插件与接入
                     <ArrowUpRight className="size-3" />
                   </ButtonLink>
@@ -598,7 +598,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
                   className={cn(
                     "h-7 shrink-0 px-2 text-xs whitespace-nowrap",
                     !active && hasItems && chip.tone === "fail" && "text-fail-fg hover:bg-card/60",
-                    !active && hasItems && chip.tone === "warn" && "text-warn-fg hover:bg-card/60",
+                    !active && hasItems && chip.tone === "warn" && "text-body hover:bg-card/60",
                   )}
                 >
                   {Icon && <Icon aria-hidden className="size-3.5" />}
@@ -908,9 +908,9 @@ function QueueRow({
               className={cn(
                 "inline-flex h-[22px] items-center gap-1 rounded-[5px] border px-1.5 font-mono text-2xs font-semibold whitespace-nowrap",
                 urgent
-                  ? "border-destructive/35 bg-destructive/12 text-fail-fg"
+                  ? "border-destructive/35 bg-muted text-fail-fg"
                   : left > 0
-                    ? "border-warn/25 bg-warn/10 text-warn-fg"
+                    ? "border-border-soft bg-muted text-body"
                     : "bg-overlay/[.025] font-sans font-medium text-faint",
               )}
             >
@@ -972,7 +972,7 @@ function QueueRow({
       data-selected={selected ? "true" : undefined}
       className={cn(
         "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2 [&>td]:py-1 [&>td:first-child]:pl-4 [&>td:last-child]:pr-4",
-        urgent && !selected && "[&>td]:bg-destructive/[.035]",
+        urgent && !selected && "[&>td]:bg-inset",
         selected && "[&>td]:bg-muted/80",
       )}
     >

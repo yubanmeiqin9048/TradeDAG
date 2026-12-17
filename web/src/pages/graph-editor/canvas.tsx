@@ -1381,8 +1381,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 pathDimmed && "opacity-35",
                 bad && "border-destructive/75 ring-2 ring-destructive/15",
                 res?.tone === "fail" && !bad && !pathActive && "border-destructive/55",
-                res?.tone === "warn" && !bad && !pathActive && "border-warn/50",
-                res?.tone === "live" && !on && !pathActive && "border-info/50",
+                res?.tone === "warn" && !bad && !pathActive && "border-border-soft",
+                res?.tone === "live" && !on && !pathActive && "border-border-soft",
                 on && !pathActive && "border-foreground/60 ring-2 ring-foreground/15",
                 pathActive && "border-primary ring-2 ring-primary/25 shadow-node-hover",
                 linkTargetValid && "border-primary ring-2 ring-primary/20",
@@ -1530,7 +1530,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                         "inline-flex flex-none items-center gap-0.5 rounded px-1 py-0.5 text-[10px] leading-none font-medium",
                         res.tone === "fail"
                           ? "bg-destructive/12 text-fail-fg"
-                          : "bg-warn/15 text-warn-fg",
+                          : "bg-muted text-body",
                       )}
                     >
                       <AlertTriangle aria-hidden className="size-2.5" />
@@ -1797,7 +1797,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                           className={cn(
                             "flex flex-none items-center justify-between rounded-[6px] px-2 text-[10.5px] transition-colors",
                             hasIncHits
-                              ? "bg-warn/10 text-warn-fg ring-1 ring-inset ring-warn/25"
+                              ? "bg-muted text-body ring-1 ring-inset ring-border-soft"
                               : "bg-muted/45 text-muted-foreground",
                             isPortPathActive && "bg-primary/[.10] ring-1 ring-inset ring-primary/30",
                             !isPortPathActive && focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID && "bg-primary/[.06] ring-1 ring-inset ring-primary/20",
@@ -1810,7 +1810,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                             )}
                             <span>不可计算</span>
                             {(!portStat || hasIncHits) && (
-                              <span className="rounded bg-warn/15 px-1 py-0.5 text-[9px] leading-none text-warn-fg">
+                              <span className="rounded bg-muted px-1 py-0.5 text-[9px] leading-none text-body">
                                 异常
                               </span>
                             )}
@@ -1823,7 +1823,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                               <span
                                 className={cn(
                                   "font-semibold",
-                                  isZeroHit ? "text-faint" : "text-warn-fg",
+                                  isZeroHit ? "text-faint" : "text-body",
                                 )}
                               >
                                 {portKnown ? portStat.total : "—"}

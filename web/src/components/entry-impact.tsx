@@ -52,7 +52,7 @@ export function EntryImpactSummary({ entries, saved = false }: { entries: EntryI
       aria-label={title}
       className={cn(
         "flex flex-none flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b px-4 py-2 text-xs",
-        saved ? "border-ok/20 bg-ok/[.06]" : "border-info/20 bg-info/[.06]",
+        saved ? "border-ok/20 bg-ok/[.06]" : "border-border-soft bg-inset",
       )}
     >
       <h3 className={cn("flex flex-none items-center gap-1.5 font-semibold", saved ? "text-ok-fg" : "text-info")}>
@@ -110,7 +110,7 @@ export function EntryImpactPreview({ load }: { load: () => Promise<EntryImpact[]
   if (entries) return <EntryImpactSummary entries={entries} />;
   if (error) {
     return (
-      <p className="flex-none border-b border-warn/25 bg-warn/8 px-4 py-2 text-2xs text-warn-fg">
+      <p className="flex-none border-b border-border-soft bg-inset px-4 py-2 text-2xs text-body">
         入口影响预览失败：{error}
       </p>
     );
@@ -206,11 +206,11 @@ export function EntryImpactPopover({
           isSaved
             ? "border-ok/30 bg-ok/[.08] text-ok-fg hover:bg-ok/15"
             : error
-              ? "border-warn/35 bg-warn/10 text-warn-fg hover:bg-warn/15"
+              ? "border-border-soft bg-muted text-body hover:bg-accent"
               : hasDelete
-                ? "border-destructive/35 bg-destructive/10 text-fail-fg hover:bg-destructive/15"
+                ? "border-destructive/35 bg-muted text-fail-fg hover:bg-accent"
                 : list && list.length > 0
-                  ? "border-info/30 bg-info/[.08] text-info hover:bg-info/15"
+                  ? "border-border-soft bg-inset text-info hover:bg-accent"
                   : "border-border bg-inset/70 text-muted-foreground hover:bg-overlay/[.04] hover:text-foreground",
         )}
       >
@@ -226,7 +226,7 @@ export function EntryImpactPopover({
               isSaved
                 ? "border-ok/20 bg-ok/[.06]"
                 : hasDelete
-                  ? "border-destructive/20 bg-destructive/[.06]"
+                  ? "border-destructive/20 bg-inset"
                   : "border-border-soft bg-inset/50",
             )}
           >
@@ -246,7 +246,7 @@ export function EntryImpactPopover({
 
           <div className="max-h-72 overflow-y-auto">
             {error && (
-              <p className="border-b border-warn/25 bg-warn/8 px-3.5 py-2 text-2xs text-warn-fg">
+              <p className="border-b border-border-soft bg-inset px-3.5 py-2 text-2xs text-body">
                 入口影响预览失败：{error}
               </p>
             )}

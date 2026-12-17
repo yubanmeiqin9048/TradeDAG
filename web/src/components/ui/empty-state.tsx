@@ -39,7 +39,7 @@ export function EmptyState({
             "grid place-items-center rounded-xl border",
             compact ? "size-8" : "size-11",
             tone === "primary" && "border-border bg-muted text-foreground",
-            tone === "warn" && "border-warn/20 bg-warn/8 text-warn-fg",
+            tone === "warn" && "border-border-soft bg-inset text-body",
             tone === "ok" && "border-ok/20 bg-ok/8 text-ok-fg",
             tone === "mute" && "border-border-soft bg-inset text-faint",
           )}

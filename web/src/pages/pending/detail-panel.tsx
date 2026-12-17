@@ -121,8 +121,8 @@ export function PlanDetail({
               mode === "invalid" || mode === "submitted" || left <= 0
                 ? "text-faint"
                 : urgent
-                  ? "bg-destructive/10 text-fail-fg"
-                  : "bg-warn/10 text-warn-fg",
+                  ? "bg-muted text-fail-fg"
+                  : "bg-muted text-body",
             )}
           >
             {mode === "submitted" ? (
@@ -376,7 +376,7 @@ export function PlanDetail({
             pending={cancel.pending}
             pendingText="取消中…"
             onClick={() => setCancelOpen(true)}
-            className="hover:border-destructive/40 hover:bg-destructive/8 hover:text-fail-fg"
+            className="hover:border-destructive/40 hover:bg-accent hover:text-fail-fg"
           >
             取消计划
           </Button>
@@ -689,7 +689,7 @@ function Chain({
               {extra}
             </a>
           ) : (
-            <span className="ml-1.5 font-normal text-warn-fg">{extra}</span>
+            <span className="ml-1.5 font-normal text-body">{extra}</span>
           ))}
       </span>
     </li>

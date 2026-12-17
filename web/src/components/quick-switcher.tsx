@@ -234,7 +234,7 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
             {workflows.loading && !workflows.data ? (
               <div className="px-3.5 py-2.5 text-2xs text-faint">读取工作流列表…</div>
             ) : workflows.error && !workflows.data ? (
-              <div className="px-3.5 py-2.5 text-2xs text-warn-fg">
+              <div className="px-3.5 py-2.5 text-2xs text-body">
                 工作流列表读取失败：{workflows.error.problem.message}
               </div>
             ) : matchedWorkflows.length === 0 ? (

@@ -51,7 +51,7 @@ export function TerminalSessionBar({
             )}
           </div>
           {guidance && (
-            <p className={cn("text-2xs leading-relaxed", capability.restart_required ? "text-warn-fg" : "text-muted-foreground")}>
+            <p className={cn("text-2xs leading-relaxed", capability.restart_required ? "text-body" : "text-muted-foreground")}>
               {guidance}
             </p>
           )}

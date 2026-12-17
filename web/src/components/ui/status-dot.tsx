@@ -13,9 +13,9 @@ const DOT_BG: Record<Tone, string> = {
 };
 
 const DOT_RING: Record<Tone, string> = {
-  live: "ring-3 ring-info/15",
+  live: "ring-3 ring-border-soft",
   ok: "ring-3 ring-ok/15",
-  warn: "ring-3 ring-warn/15",
+  warn: "ring-3 ring-border-soft",
   fail: "ring-3 ring-destructive/20",
   mute: "",
 };

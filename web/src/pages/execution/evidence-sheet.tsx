@@ -377,9 +377,9 @@ export function EvidenceSheet({
           <div className="flex flex-none items-center justify-between gap-3 border-t bg-card px-5 py-3.5">
             <div className="min-w-0 flex-1 text-2xs">
               {validationHint ? (
-                <span className="text-warn-fg">{validationHint}</span>
+                <span className="text-body">{validationHint}</span>
               ) : save.uncertain ? (
-                <span className="text-warn-fg">上次提交结果未知，再次提交将沿用同一证据身份</span>
+                <span className="text-body">上次提交结果未知，再次提交将沿用同一证据身份</span>
               ) : (
                 <span className="text-faint">提交后将立即触发原单核对与状态刷新</span>
               )}

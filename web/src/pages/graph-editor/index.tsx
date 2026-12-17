@@ -1243,7 +1243,7 @@ export function GraphEditor({
           aria-label="校验问题"
           className="flex max-h-40 flex-none flex-col border-t border-destructive/25 bg-card shadow-danger-panel"
         >
-          <h3 className="flex flex-none items-center gap-2 border-b border-border-soft bg-destructive/[.06] px-5 py-2 text-2xs font-semibold text-fail-fg">
+          <h3 className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset px-5 py-2 text-2xs font-semibold text-fail-fg">
             <CircleExclamationPoint aria-hidden className="size-3.5" />
             校验问题 {issues.length + (problem ? 1 : 0)}
             <span className="font-normal text-muted-foreground">点问题定位到对应节点或连线</span>

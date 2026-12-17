@@ -58,7 +58,7 @@ export function DropdownMenuItem({
       className={cnState(
         className,
         "flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-body outline-none select-none transition-colors data-highlighted:bg-overlay/[.06] data-disabled:pointer-events-none data-disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0",
-        danger && "text-fail-fg data-highlighted:bg-destructive/10 data-highlighted:text-fail-fg",
+        danger && "text-fail-fg data-highlighted:bg-muted data-highlighted:text-fail-fg",
       )}
       {...props}
     />

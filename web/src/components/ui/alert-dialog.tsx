@@ -57,8 +57,8 @@ export function ConfirmDialog({
               className={cn(
                 "mt-0.5 grid size-9 flex-none place-items-center rounded-lg border",
                 tone === "danger"
-                  ? "border-destructive/30 bg-destructive/12 text-fail-fg"
-                  : "border-warn/25 bg-warn/10 text-warn-fg",
+                  ? "border-destructive/30 bg-muted text-fail-fg"
+                  : "border-border-soft bg-muted text-body",
               )}
             >
               {tone === "danger" ? <AlertTriangle className="size-4" /> : <ShieldAlert className="size-4" />}

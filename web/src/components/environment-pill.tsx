@@ -20,9 +20,7 @@ export function EnvironmentPill({
     <span
       className={cn(
         "inline-flex h-[18px] shrink-0 items-center gap-1 rounded border px-1.5 text-2xs font-semibold whitespace-nowrap",
-        environment === "live"
-          ? "border-info/35 bg-info/12 text-info-fg"
-          : "border-warn/35 bg-warn/12 text-warn-fg",
+        "border-border-soft bg-muted text-body",
         muted && "opacity-70",
         className,
       )}

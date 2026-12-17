@@ -166,7 +166,7 @@ function ConfigForm({
       {!initial && (
         <RadioGroup aria-label="交易类型" value={environment} onValueChange={setEnvironment} className="grid grid-cols-2 gap-3">
           {(["live", "simulated"] as const).map((kind) => (
-            <RadioGroupItem key={kind} value={kind} className="flex items-center justify-between rounded-lg border p-3 text-xs data-checked:border-info data-checked:bg-info/10">
+            <RadioGroupItem key={kind} value={kind} className="flex items-center justify-between rounded-lg border p-3 text-xs data-checked:border-info data-checked:bg-muted">
               {kind === "live" ? "实盘" : "虚拟（模拟交易）"}
               <RadioGroupIndicator><Check className="size-4" /></RadioGroupIndicator>
             </RadioGroupItem>
@@ -214,7 +214,7 @@ function ConfigForm({
               <RadioGroupItem
                 key={k}
                 value={k}
-                className="group flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-checked:border-info/50 data-checked:bg-info/6 data-checked:shadow-[inset_0_0_0_1px_var(--info)]"
+                className="group flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-checked:border-border-soft data-checked:bg-inset data-checked:shadow-[inset_0_0_0_1px_var(--info)]"
               >
                 <span className="flex w-full items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground group-data-checked:text-info-fg">
@@ -232,7 +232,7 @@ function ConfigForm({
       </div>
 
       {!valid && (name !== "" || max !== "") && (
-        <p className="text-2xs text-warn-fg">单元名称不能为空，持股名额上限需为大于等于 1 的整数。</p>
+        <p className="text-2xs text-body">单元名称不能为空，持股名额上限需为大于等于 1 的整数。</p>
       )}
 
       <ErrorBanner error={save.error} />
@@ -428,7 +428,7 @@ export function UnitDetail({
         </div>
 
         {!!unit.blockers.length && (
-          <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-[18px] py-2">
+          <Banner tone="warn" variant="strip" className="border-t border-b-0 border-border-soft px-[18px] py-2">
             <span className="font-semibold">单元受阻：</span>
             <span className="text-body">{unit.blockers.map((b) => b.message).join("；")}</span>
           </Banner>
@@ -647,7 +647,7 @@ export function UnitDetail({
                 <Toggle
                   pressed={onlyActiveRes}
                   onPressedChange={setOnlyActiveRes}
-                  className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border px-2 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-info/35 data-pressed:bg-info/10 data-pressed:text-info-fg"
+                  className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border px-2 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-border-soft data-pressed:bg-muted data-pressed:text-info-fg"
                 >
                   {onlyActiveRes ? `仅看占用中（${activeResCount}）` : `全部（${resItems.length}）`}
                 </Toggle>

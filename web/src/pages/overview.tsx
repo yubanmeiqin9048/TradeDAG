@@ -286,7 +286,7 @@ export function OverviewPage() {
               href={card.href}
               className={cn(
                 "group flex flex-col justify-between gap-2 rounded-xl border bg-card px-4 py-3.5 transition-[border-color,background-color,box-shadow] duration-150 hover:border-input hover:bg-accent/35 hover:shadow-control focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                card.highlight === "warn" ? "border-warn/30 bg-warn/[.03]" : "border-border",
+                "border-border",
               )}
             >
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -296,9 +296,9 @@ export function OverviewPage() {
                     className={cn(
                       "size-3.5",
                       card.highlight === "warn"
-                        ? "text-warn-fg"
+                        ? "text-warn"
                         : card.highlight === "live"
-                          ? "text-info-fg"
+                          ? "text-info"
                           : "text-muted-foreground",
                     )}
                   />
@@ -315,12 +315,7 @@ export function OverviewPage() {
                 ) : (
                   <span
                     className={cn(
-                      "font-mono text-2xl leading-none font-semibold tracking-tight tabular-nums",
-                      card.highlight === "warn"
-                        ? "text-warn-fg"
-                        : card.highlight === "live"
-                          ? "text-info-fg"
-                          : "text-foreground",
+                      "font-mono text-2xl leading-none font-semibold tracking-tight tabular-nums text-foreground",
                     )}
                   >
                     {card.count ?? "—"}
@@ -560,9 +555,8 @@ function RecentFillRow({ fill }: { fill: OverviewFill }) {
         <span
           className={cn(
             "inline-flex h-[18px] items-center rounded border px-1.5 text-2xs font-semibold",
-            fill.side === "buy"
-              ? "border-buy/25 bg-buy/10 text-buy-fg"
-              : "border-sell/25 bg-sell/10 text-sell-fg",
+            "border-border-soft bg-muted",
+            fill.side === "buy" ? "text-buy-fg" : "text-sell-fg",
           )}
         >
           {SIDE[fill.side]}

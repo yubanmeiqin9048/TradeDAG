@@ -8,9 +8,9 @@ const badge = cva(
   {
     variants: {
       tone: {
-        live: "border-info/20 bg-info/8 text-info-fg",
-        warn: "border-warn/25 bg-warn/10 text-warn-fg",
-        fail: "border-destructive/25 bg-destructive/10 text-fail-fg",
+        live: "border-border-soft bg-muted text-body",
+        warn: "border-border-soft bg-muted text-body",
+        fail: "border-border-soft bg-muted text-body",
         ok: "border-border-soft bg-inset text-body",
         mute: "border-border-soft bg-muted text-muted-foreground",
       },
@@ -37,7 +37,7 @@ export function Badge({
   const resolved = tone ?? "mute";
   return (
     <span {...props} className={cn(badge({ tone: resolved }), className)}>
-      {dot && <i aria-hidden className={cn("size-[5px] flex-none rounded-full", DOT_TONE[resolved])} />}
+      {(dot ?? (resolved === "live" || resolved === "warn" || resolved === "fail")) && <i aria-hidden className={cn("size-[5px] flex-none rounded-full", DOT_TONE[resolved])} />}
       {children}
     </span>
   );
