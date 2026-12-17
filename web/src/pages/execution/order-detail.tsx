@@ -204,7 +204,7 @@ export function OrderDetail({
               {p && unitName && (
                 <a
                   href={linkFrom(`#/units/${encodeURIComponent(p.position.unit_id)}`)}
-                  className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-info-fg"
+                  className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <Layers className="size-2.5 text-faint" />
                   {unitName}
@@ -233,7 +233,7 @@ export function OrderDetail({
               <Tip content={`完整计划编号：${order.plan_id}`}>
                 <a
                   href={linkFrom(`#/pending/plans/${encodeURIComponent(order.plan_id)}`)}
-                  className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-info-fg"
+                  className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-foreground"
                 >
                   计划 {shortId(order.plan_id, "P-")}
                   <ArrowUpRight className="size-3" />
@@ -254,7 +254,7 @@ export function OrderDetail({
                       </span>
                       <a
                         href={linkFrom(`#/units/${encodeURIComponent(p.position.unit_id)}`)}
-                        className="font-mono text-muted-foreground hover:text-info-fg hover:underline"
+                        className="font-mono text-muted-foreground hover:text-foreground hover:underline"
                       >
                         模拟周期 {shortId(p.cycle_id, "C-")}
                       </a>
@@ -441,7 +441,7 @@ export function OrderDetail({
                   工作流{" "}
                   <a
                     href={linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}`)}
-                    className="font-medium text-info-fg hover:underline"
+                    className="font-medium text-foreground hover:underline"
                   >
                     {workflowName}
                   </a>
@@ -450,7 +450,7 @@ export function OrderDetail({
                   轮次{" "}
                   <a
                     href={linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}/runs/${encodeURIComponent(batch.data.run_id)}`)}
-                    className="font-mono font-medium text-info-fg hover:underline"
+                    className="font-mono font-medium text-foreground hover:underline"
                   >
                     {shortId(batch.data.run_id, "#")}
                   </a>
@@ -467,7 +467,7 @@ export function OrderDetail({
               计划{" "}
               <a
                 href={linkFrom(`#/pending/plans/${encodeURIComponent(p.plan_id)}`)}
-                className="font-mono font-medium text-info-fg hover:underline"
+                className="font-mono font-medium text-foreground hover:underline"
               >
                 {shortId(p.plan_id, "P-")}
               </a>
@@ -477,7 +477,7 @@ export function OrderDetail({
                 周期{" "}
                 <a
                   href={linkFrom(`#/fills?unit_id=${encodeURIComponent(p.position.unit_id)}&cycle_id=${encodeURIComponent(p.cycle_id)}`)}
-                  className="font-mono font-medium text-info-fg hover:underline"
+                  className="font-mono font-medium text-foreground hover:underline"
                 >
                   {shortId(p.cycle_id, "C-")}
                 </a>

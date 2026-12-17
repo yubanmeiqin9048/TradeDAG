@@ -168,7 +168,7 @@ export function Figure({
         <b
           className={cn(
             "mt-0.5 block truncate font-mono text-[15px] font-semibold",
-            emphasis === "info" && "text-info-fg",
+            emphasis === "info" && "text-foreground",
           )}
         >
           {value === UNKNOWN ? "—" : value}

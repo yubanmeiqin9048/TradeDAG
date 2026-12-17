@@ -287,7 +287,7 @@ export function TrialCard({
                 <button
                   type="button"
                   onClick={() => setSelectedOutputs(allOutputNames)}
-                  className="ml-1 text-2xs font-medium text-info-fg hover:underline"
+                  className="ml-1 text-2xs font-medium text-foreground hover:underline"
                 >
                   全选
                 </button>

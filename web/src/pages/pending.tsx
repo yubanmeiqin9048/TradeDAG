@@ -482,7 +482,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
           <div className="px-4 py-3 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>策略调度与入口</span>
-              <a href="#/workflows" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-info-fg">
+              <a href="#/workflows" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground">
                 管理
               </a>
             </div>
@@ -503,7 +503,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
           <div className="border-l border-border-soft px-4 py-3 sm:border-l-0 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>{envFilter === "simulated" ? "活跃模拟现金" : "活跃实盘现金"}</span>
-              <a href="#/units" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-info-fg">
+              <a href="#/units" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground">
                 账本
               </a>
             </div>

@@ -181,7 +181,7 @@ export function EvidenceSheet({
                           {meta.label}
                         </span>
                         <RadioGroupIndicator className="ml-auto">
-                          <Check aria-hidden className="size-3.5 text-info" />
+                          <Check aria-hidden className="size-3.5 text-foreground" />
                         </RadioGroupIndicator>
                       </span>
                       <span className="mt-0.5 text-[11px] leading-snug text-faint">{meta.desc}</span>

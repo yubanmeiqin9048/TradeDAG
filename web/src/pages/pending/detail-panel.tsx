@@ -316,7 +316,7 @@ export function PlanDetail({
               </span>
               <a
                 href={linkFrom(`#/execution/orders/${encodeURIComponent(order.order_id)}`)}
-                className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
+                className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
               >
                 查看原单
                 <ArrowUpRight className="size-3" />
@@ -658,7 +658,7 @@ function Chain({
   current?: boolean;
 }) {
   const valueNode = href ? (
-    <a href={href} className={cn("text-info hover:underline", mono && "font-mono")}>
+    <a href={href} className={cn("text-foreground hover:underline", mono && "font-mono")}>
       {v}
     </a>
   ) : (
@@ -685,7 +685,7 @@ function Chain({
         )}
         {extra &&
           (extraHref ? (
-            <a href={extraHref} className="ml-1.5 font-normal text-info hover:underline">
+            <a href={extraHref} className="ml-1.5 font-normal text-foreground hover:underline">
               {extra}
             </a>
           ) : (

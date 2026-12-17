@@ -577,7 +577,7 @@ function SystemPulse({
                         <a
                           href={target.href}
                           onClick={() => setOpen(false)}
-                          className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
+                          className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
                         >
                           {target.label}
                           <ArrowUpRight className="size-3" />
@@ -602,7 +602,7 @@ function SystemPulse({
               <a
                 href="#/plugins"
                 onClick={() => setOpen(false)}
-                className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
+                className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
               >
                 前往设置
                 <ArrowUpRight className="size-3" />

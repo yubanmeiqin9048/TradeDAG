@@ -377,7 +377,7 @@ function AllocationWorkflow({
                         },
                       ])
                     }
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 font-mono text-2xs text-body transition-colors hover:border-primary/40 hover:bg-primary/8 hover:text-info"
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 font-mono text-2xs text-body transition-colors hover:border-primary/40 hover:bg-primary/8 hover:text-foreground"
                   >
                     <Plus className="size-3" />
                     {h.security.market}
@@ -516,7 +516,7 @@ function StepPill({ index, label, active, done }: { index: number; label: string
     <span
       className={cn(
         "inline-flex items-center gap-1.5 font-medium",
-        active ? "text-info" : done ? "text-ok-fg" : "text-faint",
+        active ? "text-foreground" : done ? "text-ok-fg" : "text-faint",
       )}
     >
       <span

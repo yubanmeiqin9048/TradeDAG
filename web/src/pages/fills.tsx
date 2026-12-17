@@ -327,7 +327,7 @@ function FillRow({
           <EnvironmentPill environment={record.environment} />
           <a
             href={`#/units/${encodeURIComponent(record.position.unit_id)}`}
-            className="font-medium text-foreground transition-colors hover:text-info-fg"
+            className="font-medium text-foreground transition-colors hover:text-foreground"
           >
             {unitName}
           </a>
@@ -362,7 +362,7 @@ function FillRow({
           <Tip content={`原单 ${record.order_id}`}>
             <a
               href={`#/execution/orders/${encodeURIComponent(record.order_id)}`}
-              className="inline-flex items-center gap-0.5 font-mono text-info-fg hover:underline"
+              className="inline-flex items-center gap-0.5 font-mono text-foreground hover:underline"
             >
               {shortId(record.order_id, "O-")}
               <ArrowUpRight className="size-3" />
@@ -370,13 +370,13 @@ function FillRow({
           </Tip>
           <a
             href={`#/pending/plans/${encodeURIComponent(record.plan_id)}`}
-            className="font-mono text-muted-foreground hover:text-info-fg hover:underline"
+            className="font-mono text-muted-foreground hover:text-foreground hover:underline"
           >
             {shortId(record.plan_id, "P-")}
           </a>
           <a
             href={`#/workflows/${encodeURIComponent(record.workflow_id)}/runs/${encodeURIComponent(record.run_id)}`}
-            className="truncate text-muted-foreground hover:text-info-fg hover:underline"
+            className="truncate text-muted-foreground hover:text-foreground hover:underline"
           >
             {wfName} · {record.main_node_id}
           </a>

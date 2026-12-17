@@ -79,13 +79,13 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
             <div className="mt-1 mb-1.5 flex flex-wrap items-center gap-3 text-2xs">
               <a
                 href={`#/execution?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`}
-                className="font-medium text-info-fg hover:underline"
+                className="font-medium text-foreground hover:underline"
               >
                 查看本周期委托
               </a>
               <a
                 href={`#/fills?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`}
-                className="font-medium text-info-fg hover:underline"
+                className="font-medium text-foreground hover:underline"
               >
                 查看本周期成交
               </a>
@@ -101,7 +101,7 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
                   </span>
                   <a
                     href={`#/execution/orders/${encodeURIComponent(trade.order_id)}`}
-                    className="font-mono text-2xs text-info-fg hover:underline"
+                    className="font-mono text-2xs text-foreground hover:underline"
                   >
                     原单详情
                   </a>

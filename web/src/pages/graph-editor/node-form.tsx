@@ -303,7 +303,7 @@ function OutputOptions({ outputs }: { outputs: Definition["outputs"] }) {
   return outputs.map(({ name, kind }) => (
     <Label
       key={name}
-      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-soft bg-card px-2.5 py-1 text-xs font-normal text-body transition-colors hover:border-input has-data-checked:border-primary/40 has-data-checked:bg-primary/10 has-data-checked:font-medium has-data-checked:text-info"
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-soft bg-card px-2.5 py-1 text-xs font-normal text-body transition-colors hover:border-input has-data-checked:border-primary/40 has-data-checked:bg-primary/10 has-data-checked:font-medium has-data-checked:text-foreground"
     >
       <Checkbox className="size-3.5" value={name} />
       {kind === "signal" ? `${name} · 信号` : name}
@@ -386,7 +386,7 @@ function Item({
           <span
             className={cn(
               "grid size-5 shrink-0 place-items-center rounded-md font-mono text-2xs font-semibold",
-              open ? "bg-primary/14 text-info" : "bg-overlay/[.06] text-muted-foreground",
+              open ? "bg-primary/14 text-foreground" : "bg-overlay/[.06] text-muted-foreground",
             )}
           >
             {index + 1}
@@ -2348,7 +2348,7 @@ function FormulaPicker({
             def && (
               <a
                 href={`#/formulas/${encodeURIComponent(def.formula_id)}`}
-                className="inline-flex items-center gap-0.5 font-normal text-info hover:underline"
+                className="inline-flex items-center gap-0.5 font-normal text-foreground hover:underline"
               >
                 打开公式
                 <ArrowUpRight className="size-3" />

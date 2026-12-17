@@ -1101,7 +1101,7 @@ function SkipHistory({
             <button
               type="button"
               onClick={onOpenDrawer}
-              className="inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline"
+              className="inline-flex items-center gap-1 text-2xs font-medium text-foreground hover:underline"
             >
               <PanelRightOpen className="size-3" />
               抽屉查看全部（{entry.skip_count}）
@@ -1222,7 +1222,7 @@ function EntryPopover({
             count={entries.data?.total}
             aside={
               summaryParts.length > 0 ? (
-                <span className={cn("truncate text-2xs font-normal", runningCount > 0 ? "text-info-fg" : "text-faint")}>
+                <span className={cn("truncate text-2xs font-normal", runningCount > 0 ? "text-foreground" : "text-faint")}>
                   {summaryParts.join(" · ")}
                 </span>
               ) : undefined
@@ -1556,7 +1556,7 @@ function EntryRow({
               }
             }}
           >
-            <Play className={cn(canRun && "text-info-fg")} />
+            <Play className={cn(canRun && "text-foreground")} />
             {trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
           </Button>
         </div>
@@ -1582,7 +1582,7 @@ function EntryRow({
                 <button
                   type="button"
                   onClick={() => onNavigateRun(entry.current_run_id!)}
-                  className="inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-info hover:underline"
+                  className="inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-foreground hover:underline"
                 >
                   <StatusDot tone="live" pulse />
                   当前轮次 {shortId(entry.current_run_id)}
@@ -1800,14 +1800,14 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
           latestRun.revision_id !== wf.revision_id ? (
             <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
               当前修订尚无轮次 · 最近一轮使用旧修订 {shortId(latestRun.revision_id, "r-")}
-              <button type="button" className="font-medium text-info-fg hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
+              <button type="button" className="font-medium text-foreground hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
                 查看轮次 {shortId(latestRun.run_id, "#")}
               </button>
             </span>
           ) : (
             <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
               最近一轮 {beijingTime(latestRun.started_at)}（{RUN_STATUS[latestRun.status][0]}）
-              <button type="button" className="font-medium text-info-fg hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
+              <button type="button" className="font-medium text-foreground hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
                 查看轮次 {shortId(latestRun.run_id, "#")}
               </button>
             </span>
@@ -2247,7 +2247,7 @@ function MemberTracePanel({
                       className={cn(
                         "rounded-md px-2 py-0.5 font-medium transition-colors",
                         hop.node_id === currentNodeId
-                          ? "bg-muted text-info-fg"
+                          ? "bg-muted text-foreground"
                           : "text-muted-foreground hover:bg-inset hover:text-foreground",
                       )}
                     >
@@ -3113,7 +3113,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             </Tip>
             <button
               type="button"
-              className="font-medium text-info-fg hover:underline"
+              className="font-medium text-foreground hover:underline"
               onClick={() => (onClearRun ? onClearRun() : go(run.workflow_id))}
             >
               回到当前修订
@@ -3130,7 +3130,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
               <Tip content="取消选择轮次，返回当前修订纯净画布">
                 <button
                   type="button"
-                  className="inline-flex items-center gap-0.5 font-medium text-info-fg hover:underline"
+                  className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
                   onClick={onClearRun}
                 >
                   <X aria-hidden className="size-3" />
@@ -3178,7 +3178,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-5 px-1.5 text-2xs text-info-fg"
+                className="h-5 px-1.5 text-2xs text-foreground"
                 onClick={() => openDrawerFor(activeTrace.hops[0]!.result_id, activeTrace.hops[0]!.port_id ?? undefined)}
               >
                 查看依据
@@ -3541,7 +3541,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                     meta.outcomeTone === "fail" && "font-medium text-fail-fg",
                                     meta.outcomeTone === "warn" && "text-body",
                                     meta.outcomeTone === "ok" && "font-medium text-body",
-                                    meta.outcomeTone === "info" && "font-medium text-info-fg",
+                                    meta.outcomeTone === "info" && "font-medium text-foreground",
                                     meta.outcomeTone === "mute" && "text-muted-foreground",
                                   )}
                                 >
@@ -3558,7 +3558,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                       <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
                                         <a
                                           href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
-                                          className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs font-medium text-info-fg transition-colors hover:bg-accent"
+                                          className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
                                         >
                                           <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
                                           <ArrowUpRight aria-hidden className="size-3 shrink-0" />
@@ -3885,7 +3885,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                             <a
                               key={skip.intent_id}
                               href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs font-medium text-info-fg transition-colors hover:bg-accent"
+                              className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
                             >
                               <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
                               <ArrowUpRight aria-hidden className="size-3 shrink-0" />
@@ -4328,7 +4328,7 @@ function Members({
                           className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs text-body outline-none select-none transition-colors data-highlighted:bg-overlay/[.06]"
                         >
                           <span className="flex min-w-0 items-center gap-1.5">
-                            <DropdownMenuRadioItemIndicator keepMounted className="shrink-0 text-info data-unchecked:invisible">
+                            <DropdownMenuRadioItemIndicator keepMounted className="shrink-0 text-foreground data-unchecked:invisible">
                               <Check aria-hidden className="size-3.5" />
                             </DropdownMenuRadioItemIndicator>
                             <span className="truncate">

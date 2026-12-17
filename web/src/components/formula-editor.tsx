@@ -497,7 +497,7 @@ export function FormulaEditor({
             {signature.spec.params.map((param, index) => (
               <span key={index}>
                 {index > 0 && ","}
-                <span className={cn(index === signature.argument && "font-bold text-info underline underline-offset-2")}>{param}</span>
+                <span className={cn(index === signature.argument && "font-bold text-foreground underline underline-offset-2")}>{param}</span>
               </span>
             ))}
             )<span className="ml-2 font-sans text-faint">{signature.spec.summary}</span>

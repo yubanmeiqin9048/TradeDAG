@@ -488,7 +488,7 @@ function UnitOverviewRow({ unit }: { unit: OverviewUnit }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <a
             href={`#/units/${encodeURIComponent(unit.unit_id)}`}
-            className="font-medium text-foreground transition-colors hover:text-info-fg hover:underline"
+            className="font-medium text-foreground transition-colors hover:text-foreground hover:underline"
           >
             {unit.name}
           </a>
@@ -542,7 +542,7 @@ function RecentFillRow({ fill }: { fill: OverviewFill }) {
       <td>
         <a
           href={`#/units/${encodeURIComponent(fill.unit_id)}`}
-          className="font-medium text-foreground transition-colors hover:text-info-fg hover:underline"
+          className="font-medium text-foreground transition-colors hover:text-foreground hover:underline"
         >
           {fill.unit_name}
         </a>
@@ -567,7 +567,7 @@ function RecentFillRow({ fill }: { fill: OverviewFill }) {
       <td className="text-right whitespace-nowrap">
         <a
           href={`#/execution/orders/${encodeURIComponent(fill.order_id)}`}
-          className="inline-flex items-center gap-0.5 font-mono text-2xs text-info-fg hover:underline"
+          className="inline-flex items-center gap-0.5 font-mono text-2xs text-foreground hover:underline"
         >
           {shortId(fill.order_id, "O-")}
           <ArrowUpRight className="size-3" />

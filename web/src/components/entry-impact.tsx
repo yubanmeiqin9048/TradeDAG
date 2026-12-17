@@ -55,7 +55,7 @@ export function EntryImpactSummary({ entries, saved = false }: { entries: EntryI
         saved ? "border-ok/20 bg-ok/[.06]" : "border-border-soft bg-inset",
       )}
     >
-      <h3 className={cn("flex flex-none items-center gap-1.5 font-semibold", saved ? "text-ok-fg" : "text-info")}>
+      <h3 className={cn("flex flex-none items-center gap-1.5 font-semibold", saved ? "text-ok-fg" : "text-foreground")}>
         <Icon aria-hidden className="size-3.5" />
         {title}
       </h3>
@@ -210,7 +210,7 @@ export function EntryImpactPopover({
               : hasDelete
                 ? "border-destructive/35 bg-muted text-fail-fg hover:bg-accent"
                 : list && list.length > 0
-                  ? "border-border-soft bg-inset text-info hover:bg-accent"
+                  ? "border-border-soft bg-inset text-foreground hover:bg-accent"
                   : "border-border bg-inset/70 text-muted-foreground hover:bg-overlay/[.04] hover:text-foreground",
         )}
       >
@@ -233,7 +233,7 @@ export function EntryImpactPopover({
             <h3
               className={cn(
                 "flex items-center gap-1.5 font-semibold",
-                isSaved ? "text-ok-fg" : hasDelete ? "text-fail-fg" : "text-info",
+                isSaved ? "text-ok-fg" : hasDelete ? "text-fail-fg" : "text-foreground",
               )}
             >
               <TriggerIcon aria-hidden className="size-3.5" />

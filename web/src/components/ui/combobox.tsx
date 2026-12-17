@@ -93,7 +93,7 @@ export function ComboboxItem({
       {...props}
     >
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      <ComboboxPrimitive.ItemIndicator className="pointer-events-none absolute right-2 text-info">
+      <ComboboxPrimitive.ItemIndicator className="pointer-events-none absolute right-2 text-foreground">
         <Check className="size-3.5" strokeWidth={2.2} />
       </ComboboxPrimitive.ItemIndicator>
     </ComboboxPrimitive.Item>

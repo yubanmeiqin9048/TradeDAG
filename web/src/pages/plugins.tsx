@@ -551,7 +551,7 @@ function CapabilitySelectionRow({
           <button
             type="button"
             onClick={() => onFocusPlugin(cap.active_selection[0])}
-            className="truncate font-medium text-foreground underline decoration-border underline-offset-3 transition-colors hover:text-info-fg hover:decoration-info-fg"
+            className="truncate font-medium text-foreground underline decoration-border underline-offset-3 transition-colors hover:text-foreground hover:decoration-foreground"
           >
             {formatSelectionSummary(cap.active_selection, pluginNames)}
           </button>

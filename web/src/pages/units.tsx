@@ -346,7 +346,7 @@ export function UnitsPage({
                               <b
                                 className={cn(
                                   "font-mono font-medium",
-                                  hasReserved ? "font-semibold text-info-fg" : "text-muted-foreground",
+                                  hasReserved ? "font-semibold text-foreground" : "text-muted-foreground",
                                 )}
                               >
                                 {yuan(u.reserved_cash)}

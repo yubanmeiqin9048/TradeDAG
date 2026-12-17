@@ -435,7 +435,7 @@ export function ReferencesCard({ formulaId, formulaText }: { formulaId: string; 
                 >
                   <a
                     href={`#/workflows/${r.workflow_id}`}
-                    className="inline-flex items-center gap-0.5 font-medium text-info-fg hover:underline"
+                    className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
                   >
                     {wfName(r.workflow_id)}
                     <ArrowUpRight className="size-3" />

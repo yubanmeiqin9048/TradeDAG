@@ -217,11 +217,11 @@ function ConfigForm({
                 className="group flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-checked:border-border-soft data-checked:bg-inset data-checked:shadow-[inset_0_0_0_1px_var(--info)]"
               >
                 <span className="flex w-full items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground group-data-checked:text-info-fg">
+                  <span className="text-xs font-semibold text-foreground group-data-checked:text-foreground">
                     {meta.label}
                   </span>
                   <RadioGroupIndicator>
-                    <Check aria-hidden className="size-3.5 text-info-fg" />
+                    <Check aria-hidden className="size-3.5 text-foreground" />
                   </RadioGroupIndicator>
                 </span>
                 <span className="text-2xs leading-relaxed text-faint">{meta.desc}</span>
@@ -536,7 +536,7 @@ export function UnitDetail({
                 ),
                 <span
                   key="rs"
-                  className={cn("font-mono", p.reserved_shares > 0 ? "font-semibold text-info-fg" : "text-faint")}
+                  className={cn("font-mono", p.reserved_shares > 0 ? "font-semibold text-foreground" : "text-faint")}
                 >
                   {shares(p.reserved_shares)}
                 </span>,
@@ -647,7 +647,7 @@ export function UnitDetail({
                 <Toggle
                   pressed={onlyActiveRes}
                   onPressedChange={setOnlyActiveRes}
-                  className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border px-2 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-border-soft data-pressed:bg-muted data-pressed:text-info-fg"
+                  className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border px-2 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-border-soft data-pressed:bg-muted data-pressed:text-foreground"
                 >
                   {onlyActiveRes ? `仅看占用中（${activeResCount}）` : `全部（${resItems.length}）`}
                 </Toggle>
@@ -843,7 +843,7 @@ function ReturnCashDialog({
             </div>
             <div>
               <dt className="text-faint">可转回未预占</dt>
-              <dd className="mt-0.5 font-mono text-xs font-medium text-info-fg">{yuan(unreservedCash)} 元</dd>
+              <dd className="mt-0.5 font-mono text-xs font-medium text-foreground">{yuan(unreservedCash)} 元</dd>
             </div>
           </dl>
           <div className="flex flex-col gap-1.5">
@@ -851,7 +851,7 @@ function ReturnCashDialog({
               <Label htmlFor="return-cash-amount">转回金额（元）</Label>
               <button
                 type="button"
-                className="text-2xs font-medium text-info-fg hover:underline"
+                className="text-2xs font-medium text-foreground hover:underline"
                 onClick={() => {
                   setAmount(unreservedCash);
                   setValidationError(null);

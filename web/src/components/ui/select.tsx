@@ -99,7 +99,7 @@ export function SelectItem({
       <SelectPrimitive.ItemText className="min-w-0 flex-1 truncate">
         {children}
       </SelectPrimitive.ItemText>
-      <SelectPrimitive.ItemIndicator className="pointer-events-none absolute right-2 text-info">
+      <SelectPrimitive.ItemIndicator className="pointer-events-none absolute right-2 text-foreground">
         <Check className="size-3.5" strokeWidth={2.2} />
       </SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>
