@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal
+from sqlite3 import SQLITE_BUSY, OperationalError
 from threading import Event
 from typing import Literal
 from unittest.mock import patch
@@ -363,6 +364,7 @@ def test_multi_port_public_failure_after_partial_calculation_publishes_zero_cons
     results = {item.node_id: item for item in svc.results(run.run_id).items}
     router_res = results["router"]
     assert router_res.status == expected_status
+    assert router_res.input_total == 3
     assert router_res.total == 0 and router_res.skipped_total == 0
     assert router_res.problem is not None and router_res.problem.code == error_code
     assert [(p.port_id, p.status, p.total, p.skipped_total) for p in router_res.ports] == [
@@ -379,6 +381,21 @@ def test_multi_port_public_failure_after_partial_calculation_publishes_zero_cons
     for downstream_id in ("high_a", "high_b", "low_consumer", "merged"):
         assert results[downstream_id].status == "blocked"
         assert svc.port_members(run.run_id, downstream_id, "out").items == ()
+
+
+def test_unexpected_calculation_failure_keeps_input_and_hides_exception_text(workflow_setup, caplog) -> None:
+    def route(members: tuple[Member, ...], evidence: Evidence) -> NodeExecution:
+        raise ValueError("模拟外部异常详情")
+
+    svc, _, _, _, run, runner = _setup_multi_port_round(workflow_setup, members=(SEC,), router_fn=route)
+    svc._drive(runner)
+    results = {item.node_id: item for item in svc.results(run.run_id).items}
+    assert results["src"].status == "succeeded"
+    result = results["router"]
+    assert result.status == "failed" and result.input_total == 1
+    assert result.problem is not None and "节点计算失败" in result.problem.message
+    assert "ValueError" in caplog.text and run.run_id in caplog.text
+    assert "模拟外部异常详情" not in caplog.text + result.problem.message
 
 
 def test_multi_port_mid_publish_write_failure_rolls_back_all_ports_atomically(workflow_setup) -> None:
@@ -417,10 +434,70 @@ def test_multi_port_mid_publish_write_failure_rolls_back_all_ports_atomically(wo
     assert svc.get_run(run.run_id).status == "failed"
     results = {item.node_id: item for item in svc.results(run.run_id).items}
     assert results["router"].status == "failed"
+    assert results["router"].input_total == 3
+    problem = results["router"].problem
+    assert problem is not None and problem.node_id == "router"
+    assert "写入" in problem.message and "3" in problem.message
+    assert "模拟写入第二出口失败" not in problem.message
+    assert results["merged"].problem is not None and results["merged"].problem.code == "blocked"
     for port_id in ("high", "low", "unconnected"):
         port_res = svc.port_result(run.run_id, "router", port_id)
         assert port_res.status == "failed" and port_res.total == 0
         assert svc.port_members(run.run_id, "router", port_id).items == ()
+
+
+@pytest.mark.parametrize("conflict", ["transient", "persistent", "after_commit"])
+def test_busy_publish_reuses_calculation_and_records_persistent_lock(workflow_setup, conflict: str) -> None:
+    calls = 0
+
+    def route(members: tuple[Member, ...], evidence: Evidence) -> NodeExecution:
+        nonlocal calls
+        calls += 1
+        return NodeExecution("succeeded", (PortDelivery("high", delivered=members),))
+
+    svc, db, _, _, run, runner = _setup_multi_port_round(workflow_setup, members=(SEC, SEC_B), router_fn=route)
+    publish = svc.store.publish_node_result
+    attempts = 0
+
+    def locked():
+        error = OperationalError("模拟锁冲突")
+        error.sqlite_errorcode = SQLITE_BUSY
+        raise error
+
+    def busy(tx, state, batches):
+        nonlocal attempts
+        publish(tx, state, batches)
+        if state.node_id == "router" and state.status == "succeeded":
+            attempts += 1
+            if conflict == "persistent" or (conflict == "transient" and attempts == 1):
+                locked()
+
+    def fail_notification(topics):
+        if attempts:
+            db.on_change = None
+            locked()
+
+    if conflict == "after_commit":
+        db.on_change = fail_notification
+    with patch.object(svc.store, "publish_node_result", side_effect=busy):
+        if conflict == "persistent":
+            with pytest.raises(OperationalError):
+                runner.drive()
+        else:
+            runner.drive()
+
+    assert calls == 1
+    assert attempts == (1 if conflict == "after_commit" else 2)
+    result = next(item for item in svc.results(run.run_id).items if item.node_id == "router")
+    assert result.input_total == 2
+    delivered = svc.port_members(run.run_id, "router", "high").items
+    if conflict == "persistent":
+        assert result.status == "failed" and not delivered
+        assert result.problem is not None and result.problem.code == "busy"
+        assert "数据库" in result.problem.message and "模拟锁冲突" not in result.problem.message
+    else:
+        assert svc.get_run(run.run_id).status == "succeeded"
+        assert [m.subject for m in delivered] == [SEC, SEC_B]
 
 
 def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_requests(workflow_setup) -> None:

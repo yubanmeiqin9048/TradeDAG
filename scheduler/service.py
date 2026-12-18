@@ -165,8 +165,10 @@ class WorkflowService(WorkflowCommands):
         try:
             runner.drive()
         # 线程边界不回显外部异常文本；轮次已由推进器落盘。
-        except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).error("工作流轮次异常终止：%s", runner.run.run_id)
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).error(
+                "工作流轮次异常终止：%s，异常类型：%s", runner.run.run_id, type(exc).__name__
+            )
         finally:
             with self._lock:
                 self._workers.pop(runner.run.run_id, None)

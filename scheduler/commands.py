@@ -400,13 +400,23 @@ class WorkflowCommands:
             self._end(tx, run, "interrupted")
 
     def _end(
-        self, tx: WriteTx, r: Run, status: Literal["interrupted", "timed_out", "failed", "succeeded", "partial"]
+        self,
+        tx: WriteTx,
+        r: Run,
+        status: Literal["interrupted", "timed_out", "failed", "succeeded", "partial"],
+        failure: Problem | None = None,
     ) -> None:
         for result in self.store.list_run_results(tx, r.run_id):
             if result.status in ("waiting", "running") and status in ("interrupted", "timed_out", "failed"):
                 problem = result.problem
                 if status == "timed_out":
                     problem = Problem("timeout", "已到本轮最长运行期限", r.workflow_id, node_id=result.node_id)
+                elif failure is not None:
+                    problem = (
+                        failure
+                        if result.node_id == failure.node_id
+                        else Problem("blocked", "轮次因其他节点异常终止", r.workflow_id, node_id=result.node_id)
+                    )
                 updated_ports = tuple(replace(port, status=status, total=0, skipped_total=0) for port in result.ports)
                 self.store.update_result(tx, replace(result, status=status, problem=problem, ports=updated_ports))
         self.store.finish_run(tx, replace(r, status=status, ended_at=self.clock.now()))

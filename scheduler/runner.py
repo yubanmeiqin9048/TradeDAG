@@ -5,6 +5,7 @@
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError
 from threading import Event
 from typing import Literal, cast
 
@@ -43,6 +44,25 @@ class _Interrupted(Exception):
     pass
 
 
+def _database_busy(exc: Exception) -> bool:
+    return isinstance(exc, OperationalError) and (getattr(exc, "sqlite_errorcode", 0) & 255) in (
+        SQLITE_BUSY,
+        SQLITE_LOCKED,
+    )
+
+
+def _input_total(step: Step, rows: dict[tuple[str, str], tuple[Member, ...]]) -> int:
+    valid = (
+        member.subject
+        for inp in step.inputs
+        for member in rows[inp.source_node_id, inp.source_port_id]
+        if member.problem is None
+    )
+    if isinstance(step.node.config, (SetNode, StrategyHitsNode)):
+        return len(set(valid))
+    return sum(1 for _ in valid)
+
+
 @dataclass(frozen=True)
 class PortDelivery:
     """
@@ -65,7 +85,6 @@ class NodeExecution:
     problem: Problem | None = None
     total: int | None = None
     skipped_total: int | None = None
-    input_total: int = 0
 
 
 def _has_problem(condition: ConditionEvaluation) -> bool:
@@ -217,6 +236,8 @@ class Round:
             if step.node.node_id in required:
                 required.update(step.parents)
         remaining = sorted(steps, key=lambda s: s.node.node_id not in required)
+        active_node: str | None = None
+        phase = "节点执行"
         try:
             while remaining:
                 if self.stop.is_set():
@@ -240,6 +261,8 @@ class Round:
                         {s.input_id: s for i in step.parents for s in self.states[i].inputs},
                     )
                     state = self.states[nid]
+                    active_node = nid
+                    phase = "节点状态写入"
                     member_batches: list[PortMemberBatch] = []
                     deliveries_by_port: dict[str, PortDelivery] | None = None
                     plan_key = None
@@ -267,6 +290,7 @@ class Round:
                         )
                     else:
                         try:
+                            state = replace(state, input_total=_input_total(step, rows))
                             self._check(evidence)
                             self._publish(
                                 replace(
@@ -278,6 +302,7 @@ class Round:
                                 ),
                                 (),
                             )
+                            phase = "节点计算"
                             plan_key = plans.key(step, svc.clock.now())
                             shared = plans.published.get(plan_key) if plan_key is not None else None
                             if shared is not None:
@@ -288,6 +313,7 @@ class Round:
                                 # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
                                 wait_until = self.source_deadlines[nid]
                                 next_read[nid] = min(wait_until, outcome.next_check_at or wait_until)
+                                phase = "来源等待状态写入"
                                 self._publish(
                                     replace(
                                         state,
@@ -298,6 +324,7 @@ class Round:
                                     ),
                                     (),
                                 )
+                                active_node = None
                                 continue
                             self._check(evidence)
                             deliveries_by_port = {d.port_id: d for d in outcome.deliveries}
@@ -338,7 +365,7 @@ class Round:
                                 status=outcome.status,
                                 total=total,
                                 skipped_total=skipped_total,
-                                input_total=outcome.input_total,
+                                input_total=total + skipped_total if not step.inputs else state.input_total,
                                 problem=outcome.problem,
                                 ports=next_ports,
                             )
@@ -365,7 +392,9 @@ class Round:
                             member_batches = []
                             deliveries_by_port = None
                     state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
+                    phase = "节点结果写入"
                     self._publish(state, tuple(member_batches))
+                    active_node = None
                     if state.status in ("succeeded", "partial") and deliveries_by_port is not None:
                         if plan_key is not None and isinstance(outcome, NodeExecution):
                             plans.record(plan_key, step, outcome, evidence)
@@ -422,8 +451,18 @@ class Round:
             )
         except _Interrupted:
             self._finish("interrupted")
-        except Exception:
-            self._finish("failed")
+        except Exception as exc:
+            failure = None
+            if active_node is not None:
+                current = self.states[active_node]
+                message = f"{phase}失败"
+                busy = _database_busy(exc)
+                if busy:
+                    message += "，数据库被锁定"
+                if current.input_total:
+                    message += f"，已接收 {current.input_total} 个有效输入成员"
+                failure = Problem("busy" if busy else "blocked", message, r.workflow_id, node_id=active_node)
+            self._finish("failed", failure)
             raise
 
     def _plan(self, steps: tuple[Step, ...], rows: dict[tuple[str, str], tuple[Member, ...]]) -> None:
@@ -504,20 +543,38 @@ class Round:
                         (),
                     )
 
-    def _finish(self, status) -> None:
+    def _finish(
+        self,
+        status: Literal["interrupted", "timed_out", "failed", "succeeded", "partial"],
+        failure: Problem | None = None,
+    ) -> None:
         with self.service.uow.write() as tx:
             if self.service._require_run(tx, self.run.run_id).status == "running":
-                self.service._end(tx, self.run, status)
+                self.service._end(tx, self.run, status, failure)
 
     def _publish(
         self,
         state: NodeResult,
         member_batches: tuple[PortMemberBatch, ...],
     ) -> None:
-        with self.service.uow.write() as tx:
-            if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
-                raise _Interrupted
-            self.service.store.publish_node_result(tx, state, member_batches)
+        # 只重试同一份节点结果。重取写锁后核对上次提交，避免重复写成员或重新执行节点。
+        def publish(previous_error: OperationalError | None = None) -> None:
+            with self.service.uow.write() as tx:
+                if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
+                    raise _Interrupted
+                if previous_error is not None:
+                    if self.service._require_result(tx, state.result_id) == state:
+                        return
+                    if self.service.clock.now() >= state.deadline:
+                        raise previous_error
+                self.service.store.publish_node_result(tx, state, member_batches)
+
+        try:
+            publish()
+        except OperationalError as exc:
+            if not _database_busy(exc) or self.service.clock.now() >= state.deadline:
+                raise
+            publish(exc)
         self.states[state.node_id] = state
 
     def _check(self, e: Evidence) -> None:
@@ -582,13 +639,11 @@ class Round:
             )
             status: Literal["succeeded", "partial", "not_computable"] = "partial" if routed.skipped else "succeeded"
             routed_total = len({member.subject for items in routed.by_port.values() for member in items})
-            input_total = len(members) - len(routed.upstream_skipped)
             return NodeExecution(
                 status,
                 deliveries,
                 total=routed_total,
                 skipped_total=len(routed.skipped),
-                input_total=input_total,
             )
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
@@ -613,20 +668,6 @@ class Round:
             skipped = tuple(m for m in fetched if m.problem is not None)
             result = tuple(m for m in fetched if m.problem is None)
         self._check(e)
-        if isinstance(s.node.config, (SourceNode, PositionsNode)):
-            input_total = len(result) + len(skipped)
-        elif isinstance(s.node.config, (SetNode, StrategyHitsNode)):
-            input_total = len(
-                {
-                    m.subject
-                    for inp in s.inputs
-                    for m in rows[inp.source_node_id, inp.source_port_id]
-                    if m.problem is None
-                }
-            )
-        else:
-            inp = s.inputs[0]
-            input_total = sum(1 for m in rows[inp.source_node_id, inp.source_port_id] if m.problem is None)
         if skipped and not result and not isinstance(s.node.config, (SetNode, StrategyHitsNode, TakeNode)):
             status = "not_computable"
             problem = skipped[0].problem
@@ -639,7 +680,6 @@ class Round:
             (PortDelivery(port_id, result, skipped),),
             problem,
             skipped_total=len(skipped),
-            input_total=input_total,
         )
 
     def _execute(
