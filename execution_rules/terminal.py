@@ -34,7 +34,7 @@ from app.plugin_api.terminal import (
 from app.plugin_api.terminal import (
     Security as TerminalSecurity,
 )
-from contracts.common import Clock, Problem, Rejected, Security
+from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.diagnostics import logger
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
@@ -42,7 +42,7 @@ from contracts.runtime import UnitOfWork
 from storage.execution import ExecutionStore
 
 from .evidence import validate_amounts
-from .rules import BEIJING, cancellable, phase_end
+from .rules import cancellable, phase_end
 
 CENT = Decimal("0.01")
 

@@ -423,10 +423,11 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     from unittest.mock import Mock, create_autospec
 
     from contracts.common import Clock
-    from contracts.data import InputSpec, MarketData, SourceResult, Sources, Strategy
+    from contracts.data import InputSpec, MarketData
     from contracts.execution import Execution
     from contracts.formulas import Definition, FormulaUse, Output
     from contracts.ledger import Ledger
+    from contracts.sources import SourceResult, Sources, Strategy
     from contracts.workflows import Comparison, FormulaCondition, RouteNode, RouteRule
     from factors.service import FormulaService
     from scheduler.service import WorkflowService

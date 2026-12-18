@@ -9,9 +9,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.sources import router
+from app.plugin_api.sources import ObservedMember, SourceObservation, SourceStrategy
 from contracts.common import Security
-from market.source_reader import ObservedMember, SourceObservation, SourceStrategy
-from market.source_service import SourcePublicationService
+from sources.publication import SourcePublicationService
 from tests.memory_uow import MemoryUnitOfWork
 
 BJ = timezone(timedelta(hours=8))

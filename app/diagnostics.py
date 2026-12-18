@@ -9,15 +9,15 @@ import os
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from threading import Condition, Thread
 from time import time_ns
 from typing import BinaryIO
 
+from contracts.common import BEIJING
 from contracts.diagnostics import Record, capture_logs, logger
 
-_BEIJING = timezone(timedelta(hours=8))
 _BACKUPS = 10
 
 
@@ -131,7 +131,7 @@ class _Writer:
         for record in batch:
             millis = record.pop("time_ms")
             assert isinstance(millis, int)
-            record["timestamp"] = datetime.fromtimestamp(millis / 1000, _BEIJING).isoformat(timespec="milliseconds")
+            record["timestamp"] = datetime.fromtimestamp(millis / 1000, BEIJING).isoformat(timespec="milliseconds")
             line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
             lines.append(line)
             if record["level"] == "ERROR":

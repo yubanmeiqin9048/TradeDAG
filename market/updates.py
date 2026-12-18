@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from contracts.common import Problem, Rejected, Security
+from contracts.common import BEIJING, Problem, Rejected, Security
 from contracts.data import (
     AuctionResult,
     AuctionSession,
@@ -23,7 +23,6 @@ from contracts.runtime import UnitOfWork, WriteTx
 from storage.market import MarketCursor, cursor, save_cursor
 
 from .service import MarketService
-from .source_service import BEIJING
 
 
 def _valid_side(levels: tuple[BookLevel, ...], *, bids: bool) -> bool:

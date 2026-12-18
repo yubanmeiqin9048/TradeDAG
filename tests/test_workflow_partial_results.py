@@ -10,9 +10,10 @@ from unittest.mock import Mock
 import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security
-from contracts.data import Bar, History, InputSpec, Quote, SourceResult, Stamp
+from contracts.data import Bar, History, InputSpec, Quote, Stamp
 from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
 from contracts.ledger import Position, Unit, UnitConfig
+from contracts.sources import SourceResult
 from contracts.workflows import (
     Comparison,
     ConditionGroup,
@@ -989,7 +990,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
             plugin_id, strategy_id, day, "ready", members, clock.now(), snapshot_id=f"snap-{strategy_id}"
         )
 
-    from contracts.data import Strategy
+    from contracts.sources import Strategy
 
     sources.strategies.return_value = (Strategy("niulai", "s1", "策略1"), Strategy("niulai", "s2", "策略2"))
     sources.candidates.side_effect = candidates
@@ -1156,7 +1157,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
     同一条件分流的不同出口可接入同一集合运算（并集/交集/差集 minuend 与 subtrahend），
     并支持同一出口多连、任意无环嵌套与空输入/零命中空集汇合（无隐式合并或成对约束）。
     """
-    from contracts.data import Strategy
+    from contracts.sources import Strategy
     from contracts.workflows import BuyNode, SourceNode
 
     svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup

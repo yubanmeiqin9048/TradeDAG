@@ -9,13 +9,11 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
-from contracts.common import Problem, Rejected
+from contracts.common import BEIJING, Problem, Rejected
 from contracts.execution import BookedFill, Order, OrderEvidence, Plan
 from contracts.ledger import Ledger
 from contracts.runtime import WriteTx
 from storage.execution import ExecutionStore
-
-from .rules import BEIJING
 
 
 def _check(condition: bool, message: str) -> None:

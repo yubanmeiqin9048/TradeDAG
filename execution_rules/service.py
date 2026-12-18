@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from app.plugin_api.terminal import BeforeSendError
-from contracts.common import Clock, Problem, Rejected
+from contracts.common import BEIJING, Clock, Problem, Rejected
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.diagnostics import logger
 from contracts.execution import (
@@ -50,7 +50,6 @@ from .matching import (
 )
 from .planning import EXPIRED_REASON, PLANNED_REASON, Planner
 from .rules import (
-    BEIJING,
     cancel_rejection_reason,
     cancellable,
     initial_waiting_reason,

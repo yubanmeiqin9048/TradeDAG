@@ -742,7 +742,7 @@ class ConditionEvaluation:
     ]
     combine: Annotated[Literal["all", "any"] | None, Field(description="条件组或多输出公式的组合方式")] = None
     items: Annotated[
-        tuple["ConditionEvaluation", ...],
+        tuple[ConditionEvaluation, ...],
         Field(description="条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated"),
     ] = ()
     outputs: Annotated[

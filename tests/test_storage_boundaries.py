@@ -21,6 +21,7 @@ PRODUCTION_DIRS = (
     "market",
     "portfolio",
     "scheduler",
+    "sources",
     "web",
 )
 SQL_PATTERN = re.compile(
@@ -51,7 +52,8 @@ ALLOWED_STORAGE_IMPORTS: dict[str, frozenset[str]] = {
     "execution_rules": frozenset({"storage.execution", "storage.account_state"}),
     "factors": frozenset({"storage.formulas"}),
     "api": frozenset({"storage.backups", "storage.change_tracking"}),
-    "market": frozenset({"storage.market", "storage.sources"}),
+    "market": frozenset({"storage.market"}),
+    "sources": frozenset({"storage.sources"}),
     "portfolio": frozenset({"storage.portfolio", "storage.account_state"}),
     "scheduler": frozenset({"storage.workflows"}),
     "web": frozenset(),

@@ -48,7 +48,7 @@ from app.plugin_api.sources import (
     SourcesCapability,
     SourceStrategy,
 )
-from market.source_service import BEIJING
+from contracts.common import BEIJING
 from storage.database import DATABASE_NAME, WorkbenchDatabase
 from storage.execution import ExecutionStore
 from storage.settings import Settings

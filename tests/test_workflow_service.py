@@ -148,7 +148,7 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
 @pytest.mark.parametrize("second, expected", [(False, []), (True, [2])])
 def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, second, expected):
     from contracts.common import Security
-    from contracts.data import SourceResult
+    from contracts.sources import SourceResult
     from contracts.workflows import StrategyHitsNode
 
     service, _, sources, _, _, _, _, clock = workflow_setup
@@ -179,8 +179,9 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     from types import SimpleNamespace
 
     from contracts.common import Security
-    from contracts.data import InputSpec, SourceResult
+    from contracts.data import InputSpec
     from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output
+    from contracts.sources import SourceResult
     from contracts.workflows import (
         BuyNode,
         CompareCondition,

@@ -65,7 +65,7 @@ class _OpaqueAtom:
 @dataclass(frozen=True)
 class _GroupNode:
     combine: Literal["all", "any"]
-    items: tuple["_NormNode", ...]
+    items: tuple[_NormNode, ...]
 
 
 type _NormNode = _IntervalAtom | _OpaqueAtom | _GroupNode

@@ -10,13 +10,14 @@ from threading import Event, RLock, Thread
 from time import monotonic_ns
 from typing import Literal
 
-from contracts.common import Clock, Problem, Rejected, deadline_after
-from contracts.data import MarketData, Sources
+from contracts.common import BEIJING, Clock, Problem, Rejected, deadline_after
+from contracts.data import MarketData
 from contracts.diagnostics import logger
 from contracts.execution import Execution
 from contracts.formulas import Formulas, FormulaSnapshot
 from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork, WriteTx
+from contracts.sources import Sources
 from contracts.workflows import (
     Entry,
     Graph,
@@ -30,7 +31,7 @@ from contracts.workflows import (
 from scheduler.commands import WorkflowCommands, _expected
 from scheduler.graph import analyze, entry_scopes, uses
 from scheduler.runner import Round
-from scheduler.schedules import BEIJING, slot_on_day
+from scheduler.schedules import slot_on_day
 from scheduler.store import dump, identity
 from storage.workflows import SchedulableEntry, WorkflowStore
 

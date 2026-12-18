@@ -4,10 +4,12 @@
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal, Protocol
 
 from pydantic import Field
+
+BEIJING = timezone(timedelta(hours=8))
 
 
 @dataclass(frozen=True)

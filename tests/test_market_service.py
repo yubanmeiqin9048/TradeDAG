@@ -1,5 +1,5 @@
 """
-以内存替身 MarketReader 验证宿主行情服务的日历、缓存、新鲜度、截止、来源标记与在途排空语义。
+以 MarketCapability 内存替身验证宿主行情服务的日历、缓存、新鲜度、截止、来源标记与在途排空语义。
 """
 
 import ast
@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 
 from app.plugin_api.market import MarketCapability, StopSignal
-from contracts.common import Problem, Rejected, Security
+from contracts.common import BEIJING, Problem, Rejected, Security
 from contracts.data import (
     Bar,
     BookLevel,
@@ -29,7 +29,6 @@ from contracts.data import (
     Stamp,
 )
 from market.service import MarketService
-from market.source_service import BEIJING
 from tests.test_strategy_catalog import END, START, STOCK, Clock
 
 
@@ -841,12 +840,12 @@ def test_market_reader_system_exit_returns_sanitized_read_failed_and_does_not_ha
 
 def test_host_market_modules_do_not_import_eltdx() -> None:
     root = Path(__file__).resolve().parents[1] / "market"
-    for filename in ("service.py", "reader.py", "history.py", "calendar.py", "values.py"):
-        tree = ast.parse((root / filename).read_text(encoding="utf-8"))
+    for path in root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         imported: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 imported.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
-        assert "eltdx" not in imported, f"{filename} 不应导入 eltdx"
+        assert "eltdx" not in imported, f"{path.name} 不应导入 eltdx"

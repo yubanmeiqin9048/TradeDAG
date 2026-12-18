@@ -19,7 +19,7 @@ from app.plugin_api.sources import (
     SourceStrategy,
     StopSignal,
 )
-from contracts.data import Sources
+from contracts.sources import Sources
 from factors.builtin_formulas import BUILTIN_FORMULAS, LIMIT_STATUS
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings

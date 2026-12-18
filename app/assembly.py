@@ -8,8 +8,9 @@ from account.reconciliation import AccountCollection, AccountReadiness
 from account.service import AccountService
 from app.orchestration import WorkbenchOrchestrator
 from contracts.common import Clock
-from contracts.data import MarketData, Sources
+from contracts.data import MarketData
 from contracts.runtime import ReadTx, UnitOfWork
+from contracts.sources import Sources
 from execution_rules.service import WorkbenchExecution
 from execution_rules.terminal import WorkbenchTerminal
 from factors.service import FormulaService

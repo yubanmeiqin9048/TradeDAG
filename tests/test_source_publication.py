@@ -12,11 +12,12 @@ from typing import cast
 
 import pytest
 
+from app.plugin_api.sources import ObservedMember, SourceObservation, SourceStrategy
 from contracts.common import Problem, Rejected, Security
-from contracts.data import Strategy, StrategyGroup
 from contracts.runtime import TransactionError, UnitOfWork, WriteTx
-from market.source_reader import ObservedMember, SourceObservation, SourceStrategy
-from market.source_service import MultiSourceService, SourcePluginEntry, SourcePublicationService
+from contracts.sources import Strategy, StrategyGroup
+from sources.publication import SourcePublicationService
+from sources.service import MultiSourceService, SourcePluginEntry
 from storage.database import WorkbenchDatabase
 from storage.formulas import FormulaStore
 from storage.registry import SCHEMA_COMPONENTS, expected_tables
@@ -473,10 +474,6 @@ def test_different_source_contexts_do_not_reuse_complete_snapshot(setup, change)
 
 
 def test_multi_source_service_separates_identical_strategies_records_plugin_id_and_fails_on_missing() -> None:
-    from contracts.data import StrategyGroup
-    from market.source_reader import SourceStrategy
-    from market.source_service import MultiSourceService, SourcePluginEntry
-
     clock = Clock()
     clock.at = END
     db = MemoryUnitOfWork()

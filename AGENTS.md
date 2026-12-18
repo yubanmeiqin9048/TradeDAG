@@ -15,8 +15,8 @@
 
 ## 验证
 
-- 验证前在宿主虚拟环境中运行 `ruff --version` 和 `ty --version`，与 `pyproject.toml` 的 `dev` 依赖锁定版本核对。不一致时先运行 `python -m pip install -e ".[dev]"` 同步，再执行检查。若本地 Python 与 `.github/workflows/checks.yml` 不同，对相同检查目标另跑 `ty check --python-version <CI 的 Python 主次版本>`（如 `3.12`）；这不能替代在对应解释器上运行测试。
-- 修改宿主 Python 代码后，在项目虚拟环境中运行 `ruff check account app contracts execution_rules factors api market portfolio scheduler storage web/__init__.py main.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
+- 验证前在宿主虚拟环境中运行 `ruff --version` 和 `ty --version`，与 `pyproject.toml` 的 `dev` 依赖锁定版本核对。不一致时先运行 `python -m pip install -e ".[dev]"` 同步，再执行检查。若本地 Python 与 `.github/workflows/checks.yml` 不同，对相同检查目标另跑 `ty check --python-version <CI 的 Python 主次版本>`（如 `3.14`）；这不能替代在对应解释器上运行测试。
+- 修改宿主 Python 代码后，在项目虚拟环境中运行 `ruff check account app contracts execution_rules factors api market portfolio scheduler sources storage web/__init__.py main.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
 - 修改插件加载框架或 `app.plugin_api` 时，查看[通用插件安装与开发指南](docs/plugin-development.md)，并在宿主根目录对本地插件运行 `python -m app.plugin_api check plugins/<id>`。
 - 行为变更运行相关 `pytest` 测试；影响共享模型、成交规则、存储或任务生命周期时，运行完整测试 `pytest -q`。
 - Web 修改运行 `npm --prefix web run check`、`npm --prefix web test`、`npm --prefix web run build`，提交 `web/static` 产物；Vite 清理范围只限 static。

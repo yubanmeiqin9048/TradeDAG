@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from api.application import create_app, openapi_contract
 from api.http import create_http_app
-from contracts.data import Strategy, StrategyGroup
+from contracts.sources import Strategy, StrategyGroup
 
 
 @pytest.fixture(scope="module")

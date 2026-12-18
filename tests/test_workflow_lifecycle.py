@@ -5,7 +5,7 @@ from time import monotonic, sleep
 import pytest
 
 from contracts.common import Rejected, Security
-from contracts.data import SourceResult
+from contracts.sources import SourceResult
 from contracts.workflows import Edge, Graph, ManualSchedule, Node, SetNode, SourceNode, TriggerNode
 from scheduler.service import WorkflowService
 from storage.database import WorkbenchDatabase
@@ -225,9 +225,9 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
 
 
 def _batched_source_service(clock, db, calls, members_per_call):
+    from app.plugin_api.sources import SourceObservation, SourceStrategy
     from contracts.common import Security, market_for
-    from market.source_reader import SourceObservation, SourceStrategy
-    from market.source_service import SourcePublicationService
+    from sources.publication import SourcePublicationService
 
     window_end = clock.now() + timedelta(minutes=3)
 

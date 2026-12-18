@@ -9,7 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, market_for
+from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, market_for
 from contracts.data import MarketData
 from contracts.execution import Plan
 from contracts.ledger import (
@@ -35,7 +35,7 @@ from contracts.workbench import Allocation, AllocationView, Unassigned
 from storage.account_state import bump_resource_revision
 from storage.portfolio import ExternalLotDeduction, PortfolioStore
 
-from .book import BEIJING, ZERO
+from .book import ZERO
 from .external import ExternalSettlement
 from .settlement import CENT
 

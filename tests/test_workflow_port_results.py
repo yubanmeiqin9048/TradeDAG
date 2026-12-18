@@ -17,9 +17,10 @@ from unittest.mock import patch
 import pytest
 
 from contracts.common import Problem, Rejected, Security
-from contracts.data import Quote, SourceResult, Stamp
+from contracts.data import Quote, Stamp
 from contracts.diagnostics import capture_logs
 from contracts.formulas import Dependencies
+from contracts.sources import SourceResult
 from contracts.workflows import (
     Comparison,
     ConditionGroup,

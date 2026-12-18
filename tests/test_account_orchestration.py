@@ -34,10 +34,10 @@ from app.plugin_api.terminal import (
     Security as TerminalSecurity,
 )
 from contracts.common import PositionKey, Rejected, Security
-from contracts.data import Sources
 from contracts.execution import Batch, Intent
 from contracts.ledger import AccountRefreshNeeded, FeeRule, UnitConfig
 from contracts.runtime import UnitOfWork
+from contracts.sources import Sources
 from contracts.workbench import Allocation
 from contracts.workflows import (
     Edge,

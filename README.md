@@ -2,7 +2,7 @@
 
 TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图编排选股、通达信因子计算和买卖策略。工作台根据候选股票或持仓生成交易计划，跟踪原单，并按成交更新交易单元账本。
 
-`Windows` · `Python 3.12+` · `FastAPI + React` · `Web 界面仅限本机访问`
+`Windows` · `Python 3.14+` · `FastAPI + React` · `Web 界面仅限本机访问`
 
 [核心特性](#核心特性) · [架构概览](#架构概览) · [快速开始](#快速开始) · [插件机制](#插件机制) · [文档导航](#文档导航) · [本地开发](#本地开发)
 
@@ -37,14 +37,14 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
                     +---------------------------v---------------------------+
                     |               TradeDAG 核心宿主 (Python)              |
                     |  api          scheduler   execution_rules   factors   |
-                    |  portfolio    account     market            storage   |
+                    |  portfolio    account     market   sources  storage   |
                     +---------------------------+---------------------------+
                                                 | app.plugin_api (v1)
                        +------------------------+------------------------+
                        |                        |                        |
              +---------v---------+    +---------v---------+    +---------v---------+
              | plugins/<id>/     |    | plugins/<id>/     |    | plugins/<id>/     |
-             | terminal (v1)     |    | sources (v1)      |    | market (v1)       |
+             | terminal (v1)     |    | sources (v1)      |    | market (v3)       |
              +-------------------+    +-------------------+    +-------------------+
 ```
 
@@ -55,13 +55,14 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
 | --- | --- |
 | `main.py` / `start-tradedag.cmd` | Windows 正式启动入口与脚本 |
 | `app/` | 宿主生命周期装配、通用插件加载框架与 `app.plugin_api` 公开契约 |
-| `contracts/` | 跨模块共享领域模型、数值与错误定义 |
+| `contracts/` | 宿主跨模块共享的业务接口、领域模型、数值与错误定义 |
 | `factors/` | 通达信公式解析、试算引擎与内置公式定义 |
 | `scheduler/` | DAG 工作流编译、触发入口调度与轮次执行 |
 | `execution_rules/` | 交易意图、批次、固定计划、原单状态机与冲突裁决 |
 | `portfolio/` | 交易单元、持股名额、费率规则与持仓批次账本 |
 | `account/` | 账户核对、双口径资源推算与外部人工成交归属 |
-| `market/` | 行情与选股来源共享观测服务 |
+| `market/` | 行情读取与缓存、历史窗口、交易日历及模拟撮合行情更新判断 |
+| `sources/` | 选股策略目录、来源观测去重、发布等待及完整快照共享 |
 | `storage/` | SQLite + JSON 配对存储、显式短事务与本机备份恢复 |
 | `api/` | FastAPI 路由、请求校验、OpenAPI 导出与 SSE 变更通知 |
 | `web/` | React + TypeScript + Tailwind CSS 前端源码与 `web/static` 产物 |
@@ -73,7 +74,7 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
 
 ### 环境要求
 
-- Windows，Python **3.12** 或更新版本
+- Windows，Python **3.14** 或更新版本
 - 仓库已内置 `web/static` 静态构建产物，日常运行**无需**安装 Node.js
 
 ### 安装与启动
@@ -81,7 +82,7 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
 在源码根目录的 PowerShell 中执行：
 
 ```powershell
-py -3 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
 .\start-tradedag.cmd
 ```
@@ -113,7 +114,7 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 | --- | --- | --- | --- | --- |
 | `terminal` | 终端接入 | `1` | 单选 | `app.plugin_api.terminal` |
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
-| `market` | 行情来源 | `1` | 单选 | `app.plugin_api.market` |
+| `market` | 行情来源 | `3` | 单选 | `app.plugin_api.market` |
 
 安装外部插件源码到 `plugins/<plugin_id>/` 后，可在启动前执行离线契约检查：
 
@@ -143,7 +144,7 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 ```powershell
 # 后端依赖、静态检查与测试
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
-$targets = 'account app contracts execution_rules factors api market portfolio scheduler storage web/__init__.py main.py tests'.Split(' ')
+$targets = 'account app contracts execution_rules factors api market portfolio scheduler sources storage web/__init__.py main.py tests'.Split(' ')
 .\.venv\Scripts\ruff.exe check @targets
 .\.venv\Scripts\ruff.exe format --check @targets
 .\.venv\Scripts\ty.exe check --python .\.venv\Scripts\python.exe @targets

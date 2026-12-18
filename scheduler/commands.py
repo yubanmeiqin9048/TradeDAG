@@ -9,11 +9,12 @@ from dataclasses import replace
 from typing import Literal
 
 from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected, Subject
-from contracts.data import MarketData, Sources
+from contracts.data import MarketData
 from contracts.execution import Execution, Plan
 from contracts.formulas import Dependencies, Formulas
 from contracts.ledger import Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
+from contracts.sources import Sources
 from contracts.workflows import (
     Entry,
     EntryOverview,

@@ -7,9 +7,10 @@ from unittest.mock import Mock, patch
 import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Subject
-from contracts.data import Bar, History, InputSpec, Quote, SecurityFacts, SourceResult, Stamp
+from contracts.data import Bar, History, InputSpec, Quote, SecurityFacts, Stamp
 from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
 from contracts.ledger import Position, Unit, UnitConfig
+from contracts.sources import SourceResult
 from contracts.workflows import (
     BuyNode,
     CompareCondition,

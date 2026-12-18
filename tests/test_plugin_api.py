@@ -392,14 +392,13 @@ def test_market_capability_exports_and_cli_check(tmp_path: Path) -> None:
         MARKET_API_VERSION,
         MARKET_CAPABILITY_ID,
         MarketCapability,
-        StopSignal,
     )
-    from market.reader import StopSignal as ReaderStopSignal
+    from app.plugin_api.market import StopSignal as MarketStopSignal
 
     assert MARKET_CAPABILITY_ID == "market"
     assert MARKET_API_VERSION == 3
     assert callable(MarketCapability.auction)
-    assert ReaderStopSignal is StopSignal
+    assert MarketStopSignal is StopSignal
     assert {
         "quote",
         "quote_many",

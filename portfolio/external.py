@@ -11,13 +11,13 @@ from uuid import uuid4
 
 from app.plugin_api.terminal import ExternalOrderReference, FillEvidence
 from app.plugin_api.terminal import Side as TerminalSide
-from contracts.common import PositionKey, Problem, Rejected, Security, Side
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Side
 from contracts.ledger import AccountSnapshot, ExternalAllocation, ExternalTrade, FeeRule
 from contracts.runtime import ReadTx, WriteTx
 from storage.account_state import bump_resource_revision
 from storage.portfolio import ExternalLotDeduction, ExternalLotRecord, LotConsumption
 
-from .book import BEIJING, ZERO
+from .book import ZERO
 from .settlement import CENT, Settlement
 
 

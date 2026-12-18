@@ -4,11 +4,11 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from typing import cast
 
-from contracts.common import PositionKey, Problem, Rejected, Security, Subject, deadline_after
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workflows import (
@@ -37,7 +37,6 @@ from scheduler.collections import compare_value, not_evaluated_tree, rank
 from scheduler.commands import WorkflowCommands
 from scheduler.store import dump, identity
 
-BEIJING = timezone(timedelta(hours=8))
 _LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount"})
 _MEMBER_EVAL_ERROR_CODES = frozenset({"missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"})
 

@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Sequence
 from decimal import Decimal
 
-from contracts.common import Clock, Problem, Rejected, Security
+from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.execution import Plan, PlanResources
 from contracts.ledger import (
     AccountBaseline,
@@ -24,7 +24,7 @@ from contracts.workbench import Allocation, AllocationView, Unassigned
 from storage.account import AccountBaselineRecord, AccountStore
 from storage.account_state import resource_revision
 
-from .resources import BEIJING, ZERO, AccountLedger, project_resources
+from .resources import ZERO, AccountLedger, project_resources
 
 
 class AccountService:

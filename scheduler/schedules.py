@@ -2,13 +2,12 @@
 按北京时间整秒和本地交易日历解释入口调度，不扫描历史时刻。
 """
 
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta
 from itertools import pairwise
 
+from contracts.common import BEIJING
 from contracts.data import MarketData
 from contracts.workflows import DailySchedule, EntrySchedule, IntervalSchedule, ManualSchedule
-
-BEIJING = timezone(timedelta(hours=8))
 
 
 def slot_on_day(schedule: EntrySchedule, earliest: datetime) -> datetime | None:

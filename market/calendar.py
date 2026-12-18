@@ -23,8 +23,7 @@ from threading import Lock
 from typing import Literal
 from urllib.request import Request, urlopen
 
-from contracts.common import Problem, Rejected
-from market.values import BEIJING
+from contracts.common import BEIJING, Problem, Rejected
 
 SINA_URL = "https://finance.sina.com.cn/realstock/company/klc_td_sh.txt"
 CACHE_FILE = Path.home() / ".config" / "tradedag" / "xshg_sessions.txt"
@@ -235,7 +234,7 @@ class _SessionStore:
             self._last_attempt = now
             try:
                 fetched = self._fetch()
-            except (OSError, HTTPException, ValueError, UnicodeError):
+            except OSError, HTTPException, ValueError, UnicodeError:
                 return cached
             _write_cache(self._path, fetched)
             if fetched and fetched[-1] >= today:

@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Annotated
 
@@ -16,7 +16,7 @@ from api.dependencies import AdminDep
 from api.forms import OverviewCounts, OverviewFill, WorkbenchOverview
 from api.status import _capability_service_status
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
-from contracts.common import Clock, Problem, Rejected, Security
+from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.data import MarketData, Quote
 from contracts.ledger import Lot, TradingEnvironment
 from execution_rules.service import WorkbenchExecution
@@ -24,7 +24,6 @@ from portfolio.ledger import WorkbenchLedger
 from portfolio.valuation import live_account_overview, overview_unit
 from scheduler.service import WorkflowService
 
-_BEIJING = timezone(timedelta(hours=8))
 _ZERO = Decimal(0)
 _QUOTE_TIMEOUT = timedelta(seconds=2)
 
@@ -117,7 +116,7 @@ def workbench_overview(
     :return: 单一快照一致的总览视图。
     """
     now = clock.now()
-    today = now.astimezone(_BEIJING).date()
+    today = now.astimezone(BEIJING).date()
     execution.expire_due_plans(now)
 
     with execution.uow.read() as tx:
@@ -133,8 +132,8 @@ def workbench_overview(
         evidence_orders_total = len(execution.evidence_orders_in_tx(tx))
         all_failed_runs = workflows.runs_in_tx(tx, status="failed", limit=None)
         all_timed_out_runs = workflows.runs_in_tx(tx, status="timed_out", limit=None)
-        today_failed_total = sum(1 for r in all_failed_runs if r.started_at.astimezone(_BEIJING).date() == today)
-        today_timed_out_total = sum(1 for r in all_timed_out_runs if r.started_at.astimezone(_BEIJING).date() == today)
+        today_failed_total = sum(1 for r in all_failed_runs if r.started_at.astimezone(BEIJING).date() == today)
+        today_timed_out_total = sum(1 for r in all_timed_out_runs if r.started_at.astimezone(BEIJING).date() == today)
 
         all_units = ledger.units(tx, ())
         unit_name_map = {u.unit_id: u.config.name for u in all_units}

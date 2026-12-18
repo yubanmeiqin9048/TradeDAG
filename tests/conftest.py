@@ -11,11 +11,12 @@ from unittest.mock import Mock, create_autospec
 import pytest
 
 from contracts.common import Clock
-from contracts.data import MarketData, SourceResult, Sources, Strategy
+from contracts.data import MarketData
 from contracts.execution import Execution
 from contracts.formulas import Formulas
 from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
+from contracts.sources import SourceResult, Sources, Strategy
 from scheduler.service import WorkflowService
 from storage.database import WorkbenchDatabase
 from tests.market_fake import configure_batches

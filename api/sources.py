@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 
-from contracts.data import Sources, StrategyGroup
+from contracts.sources import Sources, StrategyGroup
 
 
 async def _sources(request: Request) -> Sources:

@@ -10,7 +10,7 @@ from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
-from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
+from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
 from contracts.ledger import Ledger, TradingEnvironment
@@ -18,7 +18,7 @@ from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import SubmissionPermissions, WorkflowGate
 from storage.execution import ExecutionStore, PlanningDecision
 
-from .rules import BEIJING, buy_quantity, phase_end, price_at, sell_quantity
+from .rules import buy_quantity, phase_end, price_at, sell_quantity
 
 # 超期失效的统一原因；列表筛选与界面展示复用，避免各处文案不一致。
 EXPIRED_REASON = "固定计划已过期"

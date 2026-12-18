@@ -384,11 +384,12 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
     from unittest.mock import create_autospec
 
     from contracts.common import Clock
-    from contracts.data import MarketData, SourceResult, Sources, Strategy
+    from contracts.data import MarketData
     from contracts.execution import Execution
     from contracts.formulas import Definition, FormulaUse, Output, Parameter
     from contracts.ledger import Ledger
     from contracts.runtime import UnitOfWork
+    from contracts.sources import SourceResult, Sources, Strategy
     from contracts.workbench import Preset
     from contracts.workflows import Edge, Graph, ManualSchedule, Node, SortNode, SortTerm, SourceNode, TriggerNode
     from scheduler.service import WorkflowService

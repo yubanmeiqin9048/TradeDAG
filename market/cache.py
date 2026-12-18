@@ -1,17 +1,13 @@
 """
-宿主行情数据边界：证券范围、采集依据、五秒新鲜度判断及按需淘汰缓存。
+行情与历史窗口使用的按需淘汰缓存及采集新鲜度判断。
 """
 
 from collections import OrderedDict
 from collections.abc import Callable
-from datetime import datetime
 from threading import Lock
-from uuid import uuid4
 
-from contracts.common import Clock, Problem, Rejected, Security, market_for
+from contracts.common import BEIJING, Clock
 from contracts.data import Stamp
-
-from .source_service import BEIJING
 
 
 class Cache[K, V]:
@@ -57,28 +53,6 @@ class Cache[K, V]:
             ):
                 _, removed = self._values.popitem(last=False)
                 self._total_weight -= self._weight(removed)
-
-
-def symbol(security: Security) -> str:
-    """
-    按合同验证沪深普通 A 股身份并生成规范代码标识。
-    """
-    if market_for(security.code) != security.market:
-        raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=security))
-    return f"{security.market.lower()}{security.code}"
-
-
-def stamp(clock: Clock, source_time: datetime | None = None, *, source: str = "") -> Stamp:
-    """
-    为独立成功响应记录采集身份，不解码含义未定的原始时刻。
-
-    :param clock: 注入时钟，用于记录成功接收时点与北京交易自然日。
-    :param source_time: 可选的来源原始时刻，缺失时保持 None。
-    :param source: 记录在 Stamp.source 中的数据来源或插件标识。
-    :return: 新生成的采集依据。
-    """
-    now = clock.now()
-    return Stamp(uuid4().hex, now, source_time, now.astimezone(BEIJING).date(), source)
 
 
 def fresh(clock: Clock, evidence: Stamp) -> bool:

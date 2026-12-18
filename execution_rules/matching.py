@@ -12,14 +12,14 @@ from decimal import Decimal
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from contracts.common import Security
+from contracts.common import BEIJING, Security
 from contracts.data import AuctionSession, MarketData, MarketDemand, MarketUpdate, auction_at, continuous_session_start
 from contracts.execution import BookedFill, Order, SimulatedMatch, SimulatedMatchLevel
 from contracts.ledger import Ledger
 from contracts.runtime import ReadTx, WriteTx
 from storage.execution import ExecutionStore, OrderOrigin, SimBookSide, SimulatedBaseline
 
-from .rules import BEIJING, is_continuous_trading
+from .rules import is_continuous_trading
 
 INITIAL_WAITING_REASON = "等待生效后的新有效行情"
 _ZERO = Decimal(0)

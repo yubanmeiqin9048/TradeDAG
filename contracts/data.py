@@ -1,59 +1,15 @@
 """
-P02 数据读取合同。deadline 为本次读取的绝对截止时点，排队或重试均不延长它。
+行情数据、采集依据与交易日历契约。deadline 为本次读取的绝对截止时点，排队或重试均不延长它。
 """
 
-from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 
 from pydantic import Field
 
-from .common import Problem, Security
-
-
-@dataclass(frozen=True)
-class Strategy:
-    """
-    单个选股来源插件提供的一个外部策略。
-    """
-
-    plugin_id: Annotated[str, Field(description="选股来源插件标识")]
-    strategy_id: Annotated[str, Field(description="外部策略标识")]
-    name: Annotated[str, Field(description="策略显示名称")]
-
-
-@dataclass(frozen=True)
-class StrategyGroup:
-    """
-    按选股来源插件分组的策略目录；不可用插件保留分组及脱敏原因供界面提示。
-    """
-
-    plugin_id: Annotated[str, Field(description="选股来源插件标识")]
-    plugin_name: Annotated[str, Field(description="选股来源插件显示名称")]
-    available: Annotated[bool, Field(description="该来源插件当前运行态是否可用")]
-    reason: Annotated[str | None, Field(description="插件不可用时的脱敏原因")] = None
-    strategies: Annotated[tuple[Strategy, ...], Field(description="该插件提供的策略列表")] = ()
-
-
-@dataclass(frozen=True)
-class SourceResult:
-    """
-    ready 才交付完整快照，零成员是成功空；pending 提供下一检查时刻及截止，不交付部分名单。
-    received_at 保留来源实际观测时点；可重试错误在 problem 中说明，终止失败抛 Rejected。
-    """
-
-    plugin_id: str
-    strategy_id: str
-    trading_date: date
-    status: Literal["ready", "pending"]
-    members: tuple[Security, ...]
-    received_at: datetime
-    deadline: datetime | None = None
-    next_check_at: datetime | None = None
-    snapshot_id: str | None = None
-    problem: Problem | None = None
-    names: dict[Security, str] = field(default_factory=dict)
+from .common import BEIJING, Problem, Security
 
 
 @dataclass(frozen=True)
@@ -108,7 +64,7 @@ def continuous_session_start(now: datetime) -> datetime | None:
     """
     返回当前北京时间连续竞价时段起点，午休及其他非连续竞价时段返回空值。
     """
-    local = now.astimezone(timezone(timedelta(hours=8)))
+    local = now.astimezone(BEIJING)
     for start, end in ((time(9, 30), time(11, 30)), (time(13), time(14, 57))):
         if start <= local.time() < end:
             return datetime.combine(local.date(), start, local.tzinfo)
@@ -119,7 +75,7 @@ def auction_at(day: date, session: AuctionSession) -> datetime:
     """
     返回指定场次的北京时间截止点，用于调度及逐笔委托资格判断。
     """
-    return datetime.combine(day, time(9, 25) if session == "open" else time(15), timezone(timedelta(hours=8)))
+    return datetime.combine(day, time(9, 25) if session == "open" else time(15), BEIJING)
 
 
 @dataclass(frozen=True)
@@ -305,19 +261,9 @@ class LimitEvents:
     requested_days: tuple[date, ...] = ()
 
 
-class Sources(Protocol):
-    """
-    P02 汇总多选股来源插件的目录、共享进度及完整快照；P04 按返回的期限和下次检查时刻推进本轮。
-    """
-
-    def strategies(self) -> tuple[Strategy, ...]: ...
-    def strategy_groups(self) -> tuple[StrategyGroup, ...]: ...
-    def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult: ...
-
-
 class MarketData(Protocol):
     """
-    P02 提供单选行情插件能力及固定本地 XSHG 日历。held_days 不含买入日，含判定日。
+    提供宿主管理的行情与 XSHG 交易日历。held_days 不含买入日，含判定日。
     """
 
     def quote(self, security: Security, deadline: datetime) -> Quote: ...

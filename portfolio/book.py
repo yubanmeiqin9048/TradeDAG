@@ -3,16 +3,15 @@
 """
 
 from collections import defaultdict
-from datetime import date, timedelta, timezone
+from datetime import date
 from decimal import Decimal
 
-from contracts.common import Clock, PositionKey, Security
+from contracts.common import BEIJING, Clock, PositionKey, Security
 from contracts.ledger import AccountSnapshot, Lot, Position, Reservation
 from contracts.runtime import ReadTx
 from storage.portfolio import PortfolioStore
 
 ZERO = Decimal(0)
-BEIJING = timezone(timedelta(hours=8))
 
 
 class Book:

@@ -10,8 +10,10 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
 from time import monotonic
+from uuid import uuid4
 
-from contracts.common import Clock, Problem, Rejected, Security
+from app.plugin_api.market import MarketCapability, StopSignal
+from contracts.common import BEIJING, Clock, Problem, Rejected, Security, market_for
 from contracts.data import (
     AuctionResult,
     AuctionSession,
@@ -25,11 +27,9 @@ from contracts.data import (
 )
 from contracts.diagnostics import logger
 
+from .cache import Cache, fresh
 from .calendar import XshgCalendar
 from .history import HistoryCache, cutoff_bucket
-from .reader import MarketReader, StopSignal
-from .source_service import BEIJING
-from .values import Cache, fresh, stamp, symbol
 
 type Prices = tuple[Decimal | None, Decimal | None]
 
@@ -58,19 +58,24 @@ class _CallStop:
         return self._service_stop.is_set() or self._call_stop.is_set()
 
 
+def _validate_security(security: Security) -> None:
+    if market_for(security.code) != security.market:
+        raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=security))
+
+
 def _retag_stamp(evidence: Stamp, source: str) -> Stamp:
     return evidence if evidence.source == source else replace(evidence, source=source)
 
 
 class MarketService(XshgCalendar):
     """
-    宿主受管行情服务，包装单一 MarketReader 提供缓存、新鲜度、总截止、在途排空及本地 XSHG 日历。
+    宿主受管行情服务，包装单一 MarketCapability 提供缓存、新鲜度、总截止、在途排空及本地 XSHG 日历。
     """
 
     def __init__(
         self,
         clock: Clock,
-        reader: MarketReader | None = None,
+        reader: MarketCapability | None = None,
         *,
         source: str = "",
         cache_bytes: int = 64 * 1024 * 1024,
@@ -95,6 +100,10 @@ class MarketService(XshgCalendar):
         self._obs_lock = Lock()
         self._observation: tuple[datetime, bool] | None = None
 
+    def _local_stamp(self) -> Stamp:
+        now = self.clock.now()
+        return Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), self._source)
+
     def _remaining(self, deadline: datetime) -> float:
         left = (deadline - self.clock.now()).total_seconds()
         if left <= 0:
@@ -102,7 +111,7 @@ class MarketService(XshgCalendar):
         return left
 
     @contextmanager
-    def _reading(self, key: tuple, deadline: datetime) -> Generator[None, None, None]:
+    def _reading(self, key: tuple, deadline: datetime) -> Generator[None]:
         """
         同一请求只允许一个读取者填充缓存。等待者按自己的期限复查缓存，不继承前次失败。
         """
@@ -187,7 +196,7 @@ class MarketService(XshgCalendar):
         """
         cutoff = min(self.clock.now(), as_of).astimezone(BEIJING)
 
-        def collect(reader: MarketReader, stop: StopSignal) -> tuple[DragonBoard, ...]:
+        def collect(reader: MarketCapability, stop: StopSignal) -> tuple[DragonBoard, ...]:
             boards = []
             for day in days:
                 if not self._board_lock.acquire(timeout=min(TIMEOUT_MAX, self._remaining(deadline))):
@@ -199,7 +208,7 @@ class MarketService(XshgCalendar):
                         day == cutoff.date()
                         and (cutoff.time() < time(15) or cutoff.date() < self.clock.now().astimezone(BEIJING).date())
                     ):
-                        board = DragonBoard(stamp(self.clock, source=self._source), day, None)
+                        board = DragonBoard(self._local_stamp(), day, None)
                     elif board is None or (day == cutoff.date() and board.stamp.received_at > as_of):
                         board = reader.dragon_board(day, as_of, deadline, stop=stop)
                         if board.trading_date != day:
@@ -218,7 +227,7 @@ class MarketService(XshgCalendar):
         with self._obs_lock:
             self._observation = (self.clock.now(), ok)
 
-    def _call[T](self, deadline: datetime, operation: Callable[[MarketReader, StopSignal], T]) -> T:
+    def _call[T](self, deadline: datetime, operation: Callable[[MarketCapability, StopSignal], T]) -> T:
         remaining = self._remaining(deadline)
         reader = self._reader
         if reader is None:
@@ -239,7 +248,7 @@ class MarketService(XshgCalendar):
                 logger.warning("market.rejected", plugin_id=self._source, error_code=exc.problem.code)
                 self._record_observation(False)
                 done.set_exception(exc)
-            except (Exception, SystemExit):  # noqa: BLE001  隔离读取实现异常与 SystemExit，避免泄漏细节或令等待方挂死。
+            except Exception, SystemExit:  # noqa: BLE001  隔离读取实现异常与 SystemExit，避免泄漏细节或令等待方挂死。
                 logger.exception("market.failed", plugin_id=self._source)
                 self._record_observation(False)
                 done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
@@ -345,9 +354,9 @@ class MarketService(XshgCalendar):
         """
         通过受管行情来源读取指定场次的最终竞价，核对证券、交易日、场次与采集时间。
         """
-        symbol(security)
+        _validate_security(security)
 
-        def read(reader: MarketReader, stop: StopSignal) -> AuctionResult:
+        def read(reader: MarketCapability, stop: StopSignal) -> AuctionResult:
             result = reader.auction(security, day, session, deadline, stop=stop)
             if result.security != security or result.session != session or result.stamp.trading_date != day:
                 raise Rejected(Problem("invalid", "竞价证券、交易日或场次不匹配。", subject=security))
@@ -373,7 +382,7 @@ class MarketService(XshgCalendar):
         """
         撮合主动刷新盘口；共用相同证券的在途读取及其缓存，等待者独立受总截止约束。
         """
-        symbol(security)
+        _validate_security(security)
         previous = self._quotes.get(security)
         with self._reading(("book", security), deadline):
             return self._read_quote(security, deadline, previous if refresh else None)
@@ -389,7 +398,7 @@ class MarketService(XshgCalendar):
         ):
             return cached
 
-        def read(reader: MarketReader, stop: StopSignal) -> Quote:
+        def read(reader: MarketCapability, stop: StopSignal) -> Quote:
             raw = reader.quote(security, deadline, stop=stop)
             normalized = self._normalize_quote(security, raw)
             if (
@@ -418,7 +427,7 @@ class MarketService(XshgCalendar):
         """
         securities = tuple(dict.fromkeys(securities))
         for security in securities:
-            symbol(security)
+            _validate_security(security)
         if not securities:
             return {}
         with self._reading(("quotes", frozenset(securities), frozenset(fields)), deadline):
@@ -434,7 +443,7 @@ class MarketService(XshgCalendar):
 
         fetch_fields = tuple(dict.fromkeys(fields))
 
-        def read(reader: MarketReader, stop: StopSignal) -> dict[Security, Quote | Problem]:
+        def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, Quote | Problem]:
             raw_map = reader.quote_many(tuple(needed), deadline, fields=fetch_fields, stop=stop)
             normalized: dict[Security, Quote | Problem] = {}
             for security in needed:
@@ -473,7 +482,7 @@ class MarketService(XshgCalendar):
         """
         读取单只证券辅助事实，按五秒复用实时状态、按当日复用股本财务事实。
         """
-        symbol(security)
+        _validate_security(security)
         self._remaining(deadline)
         day = self.clock.now().astimezone(BEIJING).date()
         cached = self._facts.get(security)
@@ -491,7 +500,7 @@ class MarketService(XshgCalendar):
         )
         fetch_financial = financial and not has_today_finance
 
-        def read(reader: MarketReader, stop: StopSignal) -> SecurityFacts:
+        def read(reader: MarketCapability, stop: StopSignal) -> SecurityFacts:
             raw = reader.facts(security, deadline, financial=fetch_financial, stop=stop)
             return self._normalize_facts(security, raw)
 
@@ -516,7 +525,7 @@ class MarketService(XshgCalendar):
         """
         securities = tuple(dict.fromkeys(securities))
         for security in securities:
-            symbol(security)
+            _validate_security(security)
         if not securities:
             return {}
         with self._reading(("facts", frozenset(securities), frozenset(fields)), deadline):
@@ -547,9 +556,7 @@ class MarketService(XshgCalendar):
                 else:
                     need_finance.append(security)
             else:
-                result[security] = SecurityFacts(
-                    security, stamp(self.clock, source=self._source), None, None, None, None
-                )
+                result[security] = SecurityFacts(security, self._local_stamp(), None, None, None, None)
             if need_name or need_industry:
                 named = self._named_facts.get(security)
                 if (
@@ -584,7 +591,7 @@ class MarketService(XshgCalendar):
         def fetch_batch(
             batch: tuple[Security, ...], batch_fields: tuple[str, ...]
         ) -> dict[Security, SecurityFacts | Problem]:
-            def read(reader: MarketReader, stop: StopSignal) -> dict[Security, SecurityFacts | Problem]:
+            def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, SecurityFacts | Problem]:
                 raw_map = reader.facts_many(batch, deadline, fields=batch_fields, stop=stop)
                 normalized: dict[Security, SecurityFacts | Problem] = {}
                 for security in batch:
@@ -674,7 +681,7 @@ class MarketService(XshgCalendar):
         """
         按宿主缓存与增量复用规则读取实际 K 线窗口；refresh 强制绕过缓存重读。
         """
-        symbol(security)
+        _validate_security(security)
         local = as_of.astimezone(BEIJING)
         key = ("history", security, spec, local.date(), cutoff_bucket(local, spec))
         with self._reading(key, deadline):
@@ -687,7 +694,7 @@ class MarketService(XshgCalendar):
             return cached
         plan = self._history.plan(security, spec, as_of, refresh=refresh)
 
-        def read(reader: MarketReader, stop: StopSignal) -> History:
+        def read(reader: MarketCapability, stop: StopSignal) -> History:
             raw = reader.history(security, plan.request_spec, as_of, deadline, stop=stop)
             if raw.security != security:
                 raise ValueError("证券身份不匹配。")

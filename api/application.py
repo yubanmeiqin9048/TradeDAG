@@ -34,8 +34,9 @@ from app.events import ChangeFeed
 from app.orchestration import WorkbenchOrchestrator
 from app.plugin_admin import PluginAdmin
 from contracts.common import Clock
-from contracts.data import MarketData, Sources
+from contracts.data import MarketData
 from contracts.ledger import AccountReconciliation
+from contracts.sources import Sources
 from contracts.workbench import ServiceStatus
 from execution_rules.service import WorkbenchExecution
 from factors.service import FormulaService

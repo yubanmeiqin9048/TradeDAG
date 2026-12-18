@@ -3,14 +3,13 @@
 """
 
 from collections.abc import Callable
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 
-from contracts.common import Problem, Rejected, Security, market_for
+from contracts.common import BEIJING, Problem, Rejected, Security, market_for
 from contracts.data import Quote, SecurityFacts, Stamp, continuous_session_start
 from contracts.workflows import TradeRule
 
-BEIJING = timezone(timedelta(hours=8))
 CENT = Decimal("0.01")
 
 

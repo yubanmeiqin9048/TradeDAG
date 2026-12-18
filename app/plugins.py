@@ -409,7 +409,7 @@ class PluginManager:
                     continue
                 try:
                     plugin_cls = load_plugin_class(path)
-                except (Exception, SystemExit):  # noqa: BLE001  导入、导出异常或 sys.exit 可能含凭据细节，仅返回脱敏原因。
+                except Exception, SystemExit:  # noqa: BLE001  导入、导出异常或 sys.exit 可能含凭据细节，仅返回脱敏原因。
                     logger.exception("plugin.load_failed", plugin_id=path.name)
                     self._records[path.name] = PluginRecord(
                         plugin_id=path.name,
@@ -462,7 +462,7 @@ class PluginManager:
             return
         try:
             fields = validate_config_fields(plugin_cls.config_fields())
-        except (Exception, SystemExit):  # noqa: BLE001  字段声明错误或 sys.exit 隔离到该插件，不回显原始异常。
+        except Exception, SystemExit:  # noqa: BLE001  字段声明错误或 sys.exit 隔离到该插件，不回显原始异常。
             self._records[identity] = PluginRecord(
                 plugin_id=identity,
                 name=plugin_cls.name,
@@ -639,7 +639,7 @@ class PluginManager:
         self._active_configs[plugin_id] = copy.deepcopy(saved)
         try:
             normalized = normalize_config(plugin_cls, saved)
-        except (Exception, SystemExit):  # noqa: BLE001  启动复核配置失败不得回显配置值或密钥。
+        except Exception, SystemExit:  # noqa: BLE001  启动复核配置失败不得回显配置值或密钥。
             logger.exception("plugin.config_failed")
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
@@ -660,7 +660,7 @@ class PluginManager:
 
         try:
             instance = plugin_cls(dict(normalized), PluginContext(clock=self.clock))
-        except (Exception, SystemExit):  # noqa: BLE001  插件构造异常隔离为启动失败且不泄露细节。
+        except Exception, SystemExit:  # noqa: BLE001  插件构造异常隔离为启动失败且不泄露细节。
             logger.exception("plugin.construct_failed")
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
@@ -679,7 +679,7 @@ class PluginManager:
 
         try:
             instance.start()
-        except (Exception, SystemExit):  # noqa: BLE001  start() 失败须清理已构造实例并隔离异常。
+        except Exception, SystemExit:  # noqa: BLE001  start() 失败须清理已构造实例并隔离异常。
             logger.exception("plugin.start_failed")
             closed_ok = self._close_instance(plugin_id, instance)
             cap_reason = "插件启动失败" if closed_ok else "插件启动失败且清理关闭失败"
@@ -709,7 +709,7 @@ class PluginManager:
             assert spec is not None
             try:
                 cap_obj = instance.capability(cap_id)
-            except (Exception, SystemExit):  # noqa: BLE001  获取能力对象失败须排空并关闭插件实例。
+            except Exception, SystemExit:  # noqa: BLE001  获取能力对象失败须排空并关闭插件实例。
                 logger.exception("plugin.capability_failed", operation=cap_id)
                 fatal = True
                 break
@@ -723,7 +723,7 @@ class PluginManager:
                 continue
             try:
                 wrapped = spec.wrap(plugin_id, cap_obj, self.clock)
-            except (Exception, SystemExit):  # noqa: BLE001  包装初始化失败按启动失败处理并清理实例。
+            except Exception, SystemExit:  # noqa: BLE001  包装初始化失败按启动失败处理并清理实例。
                 logger.exception("plugin.wrap_failed", operation=cap_id)
                 fatal = True
                 break
@@ -801,7 +801,7 @@ class PluginManager:
         self._closed_ids.add(plugin_id)
         try:
             instance.close()
-        except (Exception, SystemExit):  # noqa: BLE001  关闭失败的实例必须继续由管理器持有。
+        except Exception, SystemExit:  # noqa: BLE001  关闭失败的实例必须继续由管理器持有。
             logger.exception("plugin.close_failed", plugin_id=plugin_id)
             self._held_close_failed[plugin_id] = instance
             return False

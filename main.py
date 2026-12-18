@@ -68,7 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
     except PermissionError:
         print(f"无法写入工作台数据目录 {directory}，请检查目录和启动进程的写入权限。", file=sys.stderr)
-    except (OSError, SQLiteError, ValueError):
+    except OSError, SQLiteError, ValueError:
         print("工作台启动失败，请核对目录、配对配置及端口。", file=sys.stderr)
     return 1
 

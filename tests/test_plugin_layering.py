@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BUSINESS_PACKAGES = ("account", "factors", "execution_rules", "portfolio", "scheduler", "market")
+BUSINESS_PACKAGES = ("account", "factors", "execution_rules", "portfolio", "scheduler", "market", "sources")
 NON_ASSEMBLY_PACKAGES = (*BUSINESS_PACKAGES, "storage", "api", "contracts")
+HOST_AND_EXAMPLES = (*NON_ASSEMBLY_PACKAGES, "app", "examples")
 FORBIDDEN_BUSINESS_PREFIXES = ("plugins", "examples", "terminals", "app.plugins", "app.host")
 FORBIDDEN_PLUGIN_LOADER_NAMES = frozenset({"PluginManager", "load_plugin", "load_plugin_class", "PluginContext"})
 
@@ -79,20 +80,7 @@ def test_plugin_loading_and_instantiation_confined_to_host_assembly() -> None:
 
 def test_no_legacy_terminal_api_or_terminal_plugins_imports_remain() -> None:
     violations: list[str] = []
-    scan_dirs = (
-        "account",
-        "app",
-        "contracts",
-        "execution_rules",
-        "factors",
-        "api",
-        "market",
-        "portfolio",
-        "scheduler",
-        "storage",
-        "tests",
-        "examples",
-    )
+    scan_dirs = (*HOST_AND_EXAMPLES, "tests")
     for directory in scan_dirs:
         for path in _python_files(directory):
             modules, _ = _imports(path)
@@ -106,20 +94,7 @@ def test_no_legacy_terminal_api_or_terminal_plugins_imports_remain() -> None:
 
 def test_no_eltdx_imports_or_host_dependency_remain() -> None:
     violations: list[str] = []
-    scan_dirs = (
-        "account",
-        "app",
-        "contracts",
-        "execution_rules",
-        "factors",
-        "api",
-        "market",
-        "portfolio",
-        "scheduler",
-        "storage",
-        "tests",
-        "examples",
-    )
+    scan_dirs = (*HOST_AND_EXAMPLES, "tests")
     forbidden_modules = ("eltdx", "market.eltdx", "market.market", "market.requests")
     for directory in scan_dirs:
         for path in _python_files(directory):
@@ -148,20 +123,7 @@ def test_no_legacy_connection_or_terminal_config_symbols_remain() -> None:
         }
     )
     violations: list[str] = []
-    scan_dirs = (
-        "account",
-        "app",
-        "contracts",
-        "execution_rules",
-        "factors",
-        "api",
-        "market",
-        "portfolio",
-        "scheduler",
-        "storage",
-        "examples",
-    )
-    for directory in scan_dirs:
+    for directory in HOST_AND_EXAMPLES:
         for path in _python_files(directory):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):

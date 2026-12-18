@@ -21,7 +21,7 @@ from app.plugin_api.terminal import (
     QueryEvidence,
     ReconciliationEvidence,
 )
-from contracts.common import Clock, Problem, Rejected, Security
+from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.diagnostics import logger
 from contracts.execution import Order, OrderEvidence, Plan
 from contracts.ledger import (
@@ -42,7 +42,6 @@ from portfolio.ledger import WorkbenchLedger
 from storage.account import AccountStore
 from storage.account_state import resource_revision
 
-from .resources import BEIJING
 from .service import AccountService
 
 type ScopeKey = tuple[str, str, str]

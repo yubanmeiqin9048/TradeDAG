@@ -31,8 +31,8 @@ from contracts.workbench import ServiceStatus
 from execution_rules.terminal import WorkbenchTerminal
 from factors.builtin_formulas import LIMIT_STATUS
 from market.service import MarketService
-from market.source_service import MultiSourceService, SourcePluginEntry
 from market.updates import MarketUpdates
+from sources.service import MultiSourceService, SourcePluginEntry
 from storage.backups import Backups
 from storage.database import FormatError, WorkbenchDatabase
 from storage.execution import ExecutionStore

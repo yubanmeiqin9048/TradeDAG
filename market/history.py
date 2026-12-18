@@ -5,11 +5,10 @@
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
-from contracts.common import Clock, Security
+from contracts.common import BEIJING, Clock, Security
 from contracts.data import Bar, History, InputSpec
 
-from .source_service import BEIJING
-from .values import Cache, fresh
+from .cache import Cache, fresh
 
 
 def cutoff_bucket(at: datetime, spec: InputSpec) -> tuple[int, bool]:

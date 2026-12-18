@@ -369,13 +369,13 @@ def check_plugin(
             return False, _LOAD_DIAGNOSTICS.get(
                 str(exc), "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
             )
-        except (Exception, SystemExit):  # noqa: BLE001  离线检查不得暴露导入异常、sys.exit 或环境细节。
+        except Exception, SystemExit:  # noqa: BLE001  离线检查不得暴露导入异常、sys.exit 或环境细节。
             return False, "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
 
         expected_capabilities = KNOWN_CAPABILITY_VERSIONS if capability_versions is None else capability_versions
         try:
             declared = dict(plugin.capabilities)
-        except (Exception, SystemExit):  # noqa: BLE001  禁止暴露插件自定义映射异常或 sys.exit。
+        except Exception, SystemExit:  # noqa: BLE001  禁止暴露插件自定义映射异常或 sys.exit。
             return False, "检查失败：插件能力声明格式无效。"
         if any(cap_id not in expected_capabilities for cap_id in declared):
             return False, "检查失败：存在宿主未注册的能力声明。"
@@ -385,11 +385,11 @@ def check_plugin(
         if config_path is not None:
             try:
                 raw_text = config_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
+            except OSError, UnicodeDecodeError:
                 return False, "检查失败：无法读取配置文件。"
             try:
                 values = json.loads(raw_text)
-            except (json.JSONDecodeError, ValueError):
+            except json.JSONDecodeError, ValueError:
                 return False, "检查失败：配置文件不是有效的 JSON。"
             if not isinstance(values, dict):
                 return False, "检查失败：配置文件须为 JSON 对象。"
@@ -399,7 +399,7 @@ def check_plugin(
                 return False, _LOAD_DIAGNOSTICS.get(str(exc), "检查失败：插件配置字段声明无效。")
             except PluginConfigError as exc:
                 return False, _CONFIG_DIAGNOSTICS.get(str(exc), "检查失败：配置文件未通过插件配置校验。")
-            except (Exception, SystemExit):  # noqa: BLE001  配置校验失败禁止回显配置值或敏感凭据。
+            except Exception, SystemExit:  # noqa: BLE001  配置校验失败禁止回显配置值或敏感凭据。
                 return False, "检查失败：配置文件未通过插件配置校验。"
 
         caps_summary = ", ".join(f"{cap_id}:v{ver}" for cap_id, ver in sorted(declared.items()))

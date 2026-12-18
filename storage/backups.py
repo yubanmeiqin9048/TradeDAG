@@ -109,7 +109,7 @@ class Backups:
             manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
             if manifest.get("store_id") != store_id or manifest.get("format") != BACKUP_FORMAT:
                 raise ValueError
-        except (ValueError, OSError, AttributeError):
+        except ValueError, OSError, AttributeError:
             return BackupEntry(
                 backup_id=folder.name,
                 store_id=None,

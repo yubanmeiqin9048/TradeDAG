@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, timedelta, timezone
+from datetime import date
 from decimal import Decimal
 from typing import Protocol
 
@@ -23,7 +23,6 @@ from contracts.runtime import ReadTx, WriteTx
 from contracts.workbench import Allocation, AllocationView, Unassigned
 
 ZERO = Decimal(0)
-BEIJING = timezone(timedelta(hours=8))
 
 
 class AccountLedger(Protocol):

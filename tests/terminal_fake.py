@@ -169,7 +169,7 @@ class _OfflinePluginTerminal(TerminalCapability):
     将插件容器的终端方法暴露为独立的 TerminalCapability 对象。
     """
 
-    def __init__(self, owner: "OfflinePlugin") -> None:
+    def __init__(self, owner: OfflinePlugin) -> None:
         self._owner = owner
 
     @property

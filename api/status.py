@@ -8,8 +8,8 @@ from fastapi import APIRouter
 
 from api.dependencies import UNREGISTERED_CAPABILITY_REASON, AdminDep, AdminState
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
+from contracts.common import BEIJING
 from contracts.workbench import ServiceStatus
-from market.source_service import BEIJING
 
 router = APIRouter(prefix="/api/workbench", tags=["P08"])
 

@@ -2,14 +2,13 @@
 待处理首屏聚合查询路由；在单次只读事务内返回计划、原单、轮次、目录及完整范围统计的一致快照。
 """
 
-from datetime import timedelta, timezone
 from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 
 from api.forms import PendingCounts, PendingOverview
-from contracts.common import Clock
+from contracts.common import BEIJING, Clock
 from contracts.ledger import TradingEnvironment
 from contracts.workflows import Run
 from execution_rules.service import WorkbenchExecution
@@ -20,7 +19,6 @@ QUEUE_LIMIT = 200
 INVALID_LIMIT = 6
 FAILED_RUN_LIMIT = 50
 RECENT_RUN_LIMIT = 6
-_BEIJING = timezone(timedelta(hours=8))
 _ZERO = Decimal(0)
 
 
@@ -67,7 +65,7 @@ def pending_overview(
     :return: 单一快照一致的待处理总览视图及完整范围统计。
     """
     now = clock.now()
-    today = now.astimezone(_BEIJING).date()
+    today = now.astimezone(BEIJING).date()
     execution.expire_due_plans(now)
     with execution.uow.read() as tx:
         if environment is None:
@@ -113,8 +111,8 @@ def pending_overview(
                 :RECENT_RUN_LIMIT
             ]
 
-        today_failed_total = sum(1 for r in scoped_failed if r.started_at.astimezone(_BEIJING).date() == today)
-        today_timed_out_total = sum(1 for r in scoped_timed_out if r.started_at.astimezone(_BEIJING).date() == today)
+        today_failed_total = sum(1 for r in scoped_failed if r.started_at.astimezone(BEIJING).date() == today)
+        today_timed_out_total = sum(1 for r in scoped_timed_out if r.started_at.astimezone(BEIJING).date() == today)
 
         workflow_list = workflows.workflows_in_tx(tx, limit=QUEUE_LIMIT)
         active_workflows, running_workflows = workflows.workflow_activity_counts_in_tx(tx)
