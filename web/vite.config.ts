@@ -58,7 +58,7 @@ export default defineConfig({
   },
   test: {
     minWorkers: 1,
-    maxWorkers: Math.min(4, availableParallelism()),
+    maxWorkers: Math.max(1, Math.floor(availableParallelism() / 2)),
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test/setup.ts",
