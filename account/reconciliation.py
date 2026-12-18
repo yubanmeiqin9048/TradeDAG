@@ -14,13 +14,6 @@ from sqlite3 import DatabaseError
 from threading import Lock
 from typing import Literal, cast
 
-from app.plugin_api.terminal import (
-    ActivityEvidence,
-    ExternalOrderReference,
-    FillEvidence,
-    QueryEvidence,
-    ReconciliationEvidence,
-)
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.diagnostics import logger
 from contracts.execution import Order, OrderEvidence, Plan
@@ -31,12 +24,14 @@ from contracts.ledger import (
     AccountResourceIssue,
     AccountSnapshot,
     CashSync,
+    ExternalFill,
+    ExternalOrderRef,
     ReconciliationCheck,
     ReconciliationChecks,
 )
 from contracts.runtime import ReadTx, WriteTx
 from execution_rules.service import CollectionObservation, ResourceRejectionDemand, WorkbenchExecution
-from execution_rules.terminal import WorkbenchTerminal
+from execution_rules.terminal import ActivityCapture, WorkbenchTerminal
 from portfolio.external import external_identity
 from portfolio.ledger import WorkbenchLedger
 from storage.account import AccountStore
@@ -82,8 +77,8 @@ def _failed(reason: str) -> ReconciliationCheck:
     return ReconciliationCheck("failed", reason)
 
 
-def _activity_sort_key(item: FillEvidence) -> tuple[datetime, str]:
-    return cast(datetime, item.occurred_at), external_identity(item)
+def _activity_sort_key(item: ExternalFill) -> tuple[datetime, str]:
+    return item.occurred_at, external_identity(item)
 
 
 def _issue_key(issue: AccountResourceIssue) -> ScopeKey:
@@ -430,7 +425,7 @@ class AccountCollection:
         self._lock = Lock()
         self._finished: datetime | None = None
         self._tracking_delay = _TRACKING_INTERVAL
-        self._manual: tuple[FillEvidence, ...] = ()
+        self._manual: tuple[ExternalFill, ...] = ()
         self._observed: datetime | None = None
         with self.uow.write() as tx:
             self.store.mark_restart_pending(tx, "重启后等待连续补采和账户核对")
@@ -692,7 +687,7 @@ class AccountCollection:
             scopes: set[ScopeKey] = (
                 {
                     ("cash", "", ""),
-                    *(("security", f.security.exchange.value, f.security.code) for f in self._manual),
+                    *(("security", f.security.market, f.security.code) for f in self._manual),
                 }
                 if self._manual
                 else {("all", "", "")}
@@ -726,7 +721,7 @@ class AccountCollection:
                     self.store.upsert_blockers(tx, tuple(_make_issue(scope, reason) for scope in saved_blockers))
                 if full is not None:
                     full.needs_review = (
-                        self.terminal.session is None
+                        not self.terminal.available
                         or (isinstance(exc, AccountDifference) and not exc.retryable)
                         or (isinstance(exc, Rejected) and exc.problem.code in ("insufficient_evidence", "unsupported"))
                     )
@@ -804,17 +799,24 @@ class AccountCollection:
         if full is not None:
             with self.uow.read() as tx:
                 revision_before_capture = resource_revision(tx)
-            activity, account = self._measure(evidence, start, today, deadline, revision_before_capture)
+            capture, account = self._measure(evidence, start, today, deadline, revision_before_capture)
         else:
-            activity = self.terminal.activity(start, today, deadline)
-            self._validate_activity(evidence, activity, start, today)
+            capture = self.terminal.capture_activity(start, today, deadline)
+            self._apply_activity_capture(evidence, capture)
         activity_error = evidence.activity_error
         if activity_error is not None:
-            if activity.current is None or start == today:
+            if start == today:
                 raise activity_error
-            activity = self.terminal.activity_evidence(activity.current, today, today)
+            if capture.current_error is not None:
+                raise capture.current_error
+            if capture.current is None:
+                raise activity_error
+            activity = capture.current
+        else:
+            assert capture.activity is not None
+            activity = capture.activity
         self._observed = activity.observed_at
-        external_orders = {o.reference: o for o in activity.orders}
+        external_orders = {o.reference for o in activity.orders}
         with self.uow.read() as tx:
             known = self._known(tx, activity.account_id)
         results = []
@@ -826,12 +828,9 @@ class AccountCollection:
             if order.order_id not in tracked or not self.execution.activity_covers(order.order_id, started):
                 continue
             if order.reconciliation != "reconciled" or reference in external_orders:
-                order_evidence = QueryEvidence(
-                    external_orders.get(reference), tuple(f for f in activity.fills if f.reference == reference)
-                )
                 observation = self._observe_order_step(
                     order.order_id,
-                    self.terminal.order_evidence(order, order_evidence),
+                    self.terminal.order_evidence_from_activity(order, activity),
                     revision_before_capture,
                     generation=generation,
                     activity_started=started,
@@ -917,7 +916,7 @@ class AccountCollection:
                         occurred_at, _ = _activity_sort_key(item)
                         if occurred_at <= baseline:
                             raise AccountDifference(
-                                {("cash", "", ""), ("security", item.security.exchange.value, item.security.code)},
+                                {("cash", "", ""), ("security", item.security.market, item.security.code)},
                                 "出现基准覆盖中未记录的旧成交，须核对基准完整性",
                             )
                     if ordered_fresh:
@@ -1002,82 +1001,49 @@ class AccountCollection:
         end: date,
         deadline: datetime,
         revision: int,
-    ) -> tuple[ActivityEvidence, AccountSnapshot | None]:
+    ) -> tuple[ActivityCapture, AccountSnapshot | None]:
         try:
-            evidence = self.terminal.reconciliation(start, end, deadline)
+            measured = self.terminal.capture_reconciliation(start, end, deadline, revision)
         except Rejected as exc:
             if exc.problem.code == "blocked":
                 full.identity = _failed(exc.problem.message)
             else:
                 full.activity = _failed(exc.problem.message)
             raise
-        activity_failure = self._sanitize_error(evidence.activity_error, evidence)
-        self._validate_activity(full, evidence.activity, start, end, read_error=activity_failure)
+        self._apply_activity_capture(full, measured.activity)
         activity_error = full.activity_error
-        if evidence.account is None:
-            full.cash = full.holdings = full.freezes = _failed("未取得资产核对证据")
+        if measured.account is None:
+            account_error = measured.account_error
+            if account_error is not None and account_error.problem.code == "blocked":
+                full.identity = _failed(account_error.problem.message)
+                raise account_error
+            reason = account_error.problem.message if account_error is not None else "未取得资产核对证据"
+            full.cash = full.holdings = full.freezes = _failed(reason)
         else:
-            try:
-                full.snapshot = self.terminal.account_evidence(evidence.account, revision)
-            except Rejected as exc:
-                if exc.problem.code == "blocked":
-                    full.identity = _failed(exc.problem.message)
-                    raise
-                full.cash = full.holdings = full.freezes = _failed(exc.problem.message)
-            else:
-                full.identity = _VERIFIED
-                full.cash = _VERIFIED if evidence.account.available_cash is not None else _failed("现金证据不可用")
-                full.holdings = _VERIFIED if evidence.account.positions is not None else _failed("持仓证据不可用")
-                full.freezes = _VERIFIED if evidence.account.freezes is not None else _failed("冻结证据不可用")
-        if evidence.activity is None and activity_error is not None:
+            full.snapshot = measured.account.snapshot
+            full.identity = _VERIFIED
+            full.cash = _VERIFIED if measured.account.has_cash else _failed("现金证据不可用")
+            full.holdings = _VERIFIED if measured.account.has_holdings else _failed("持仓证据不可用")
+            full.freezes = _VERIFIED if measured.account.has_freezes else _failed("冻结证据不可用")
+        if (
+            measured.activity.activity is None
+            and measured.activity.current is None
+            and measured.activity.current_error is None
+            and activity_error is not None
+        ):
             raise activity_error
-        assert evidence.activity is not None
-        return evidence.activity, full.snapshot
+        return measured.activity, full.snapshot
 
-    def _sanitize_error(self, reason: str | None, evidence: ReconciliationEvidence) -> str | None:
-        if not reason:
-            return None
-        account_ids = {
-            *(
-                account.account_id
-                for account in (evidence.activity, evidence.account)
-                if account is not None and account.account_id
-            ),
-            *(
-                (self.terminal.session.account_id,)
-                if self.terminal.session is not None and self.terminal.session.account_id
-                else ()
-            ),
-        }
-        for account_id in account_ids:
-            reason = reason.replace(account_id, "***")
-        return reason
-
-    def _validate_activity(
-        self,
-        full: _FullRound,
-        activity: ActivityEvidence | None,
-        start: date,
-        end: date,
-        *,
-        read_error: str | None = None,
-    ) -> None:
-        try:
-            if activity is None:
-                raise Rejected(Problem("read_failed", read_error or "未取得完整委托和成交证据"))
-            if read_error is not None and not activity.complete:
-                session = self.terminal.session
-                if session is not None and activity.account_id != session.account_id:
-                    raise Rejected(Problem("blocked", "终端活动账户身份不一致"))
-                raise Rejected(Problem("read_failed", read_error))
-            self.terminal.activity_evidence(activity, start, end)
+    @staticmethod
+    def _apply_activity_capture(full: _FullRound, capture: ActivityCapture) -> None:
+        if capture.error is None:
             full.identity = full.activity = _VERIFIED
-        except Rejected as exc:
-            full.activity = _failed(exc.problem.message)
-            if exc.problem.code == "blocked":
-                full.identity = _failed(exc.problem.message)
-                raise
-            full.activity_error = exc
+            return
+        full.activity = _failed(capture.error.problem.message)
+        if capture.identity_blocked:
+            full.identity = _failed(capture.error.problem.message)
+            raise capture.error
+        full.activity_error = capture.error
 
     def _require_asset_reads(
         self, full: _FullRound, *, tx: ReadTx | None = None, account: AccountSnapshot | None = None
@@ -1090,9 +1056,9 @@ class AccountCollection:
             reason = "；".join(check.reason for check in checks.values() if check.reason)
             raise AccountDifference(missing, reason, retryable=True)
 
-    def _known(self, tx: ReadTx, account_id: str) -> dict[ExternalOrderReference, Order]:
+    def _known(self, tx: ReadTx, account_id: str) -> dict[ExternalOrderRef, Order]:
         return {
-            ExternalOrderReference(account_id, item.trading_date, item.order.external_order_id): item.order
+            ExternalOrderRef(account_id, item.trading_date, item.order.external_order_id): item.order
             for item in self.execution.order_origins_in_tx(tx, environment="live")
             if item.order.external_order_id
         }

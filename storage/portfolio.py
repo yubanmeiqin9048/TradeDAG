@@ -14,8 +14,6 @@ from typing import Literal, cast
 
 from pydantic import TypeAdapter
 
-from app.plugin_api.terminal import ExternalOrderReference, FillEvidence
-from app.plugin_api.terminal import Side as TerminalSide
 from contracts.common import PositionKey, Security, Side
 from contracts.execution import Fill, Plan
 from contracts.ledger import (
@@ -24,6 +22,8 @@ from contracts.ledger import (
     CashSync,
     DifferenceCode,
     ExternalAllocation,
+    ExternalFill,
+    ExternalOrderRef,
     ExternalTrade,
     FeeRule,
     Lot,
@@ -49,21 +49,13 @@ _FEE_RULE = TypeAdapter(FeeRule)
 _FILL = TypeAdapter(Fill)
 _PLAN = TypeAdapter(Plan)
 _CASH_SYNC = TypeAdapter(CashSync)
-_FILL_EVIDENCE = TypeAdapter(FillEvidence)
-_EXTERNAL_ORDER_REF = TypeAdapter(ExternalOrderReference)
+_EXTERNAL_FILL = TypeAdapter(ExternalFill)
+_EXTERNAL_ORDER_REF = TypeAdapter(ExternalOrderRef)
 _EXTERNAL_ALLOCATIONS = TypeAdapter(tuple[ExternalAllocation, ...])
 
 
-def _external_order_key(reference: ExternalOrderReference) -> str:
+def _external_order_key(reference: ExternalOrderRef) -> str:
     return _EXTERNAL_ORDER_REF.dump_json(reference).decode()
-
-
-def _fill_side(fill: FillEvidence) -> Side:
-    return cast(TerminalSide, fill.side).value
-
-
-def _fill_security(fill: FillEvidence) -> Security:
-    return Security(cast(Literal["SH", "SZ"], fill.security.exchange.value), fill.security.code)
 
 
 @dataclass(frozen=True)
@@ -967,9 +959,7 @@ class PortfolioStore:
             for lid, market, code, bought, shares in rows
         )
 
-    def get_external_order_fee_state(
-        self, tx: ReadTx, reference: ExternalOrderReference
-    ) -> ExternalOrderFeeState | None:
+    def get_external_order_fee_state(self, tx: ReadTx, reference: ExternalOrderRef) -> ExternalOrderFeeState | None:
         """
         读取外部人工委托已固定的累计成交金额与费用规则。
 
@@ -987,7 +977,7 @@ class PortfolioStore:
         return ExternalOrderFeeState(Decimal(row[0]), _FEE_RULE.validate_json(row[1]))
 
     def record_external_order_fees(
-        self, tx: WriteTx, entries: Sequence[tuple[ExternalOrderReference, Decimal, FeeRule]]
+        self, tx: WriteTx, entries: Sequence[tuple[ExternalOrderRef, Decimal, FeeRule]]
     ) -> None:
         """
         批量写入基准前外部委托的累计计费依据。
@@ -1016,7 +1006,7 @@ class PortfolioStore:
         for identity, evidence, allocation in _read_conn(tx).execute(
             "SELECT id,evidence,allocation FROM wb_external_fill ORDER BY rowid DESC"
         ):
-            fill = _FILL_EVIDENCE.validate_json(evidence)
+            fill = _EXTERNAL_FILL.validate_json(evidence)
             result.append(
                 ExternalTrade(
                     identity,
@@ -1024,9 +1014,9 @@ class PortfolioStore:
                     fill.reference.contract_number,
                     fill.fill_date,
                     fill.fill_id,
-                    _fill_security(fill),
-                    _fill_side(fill),
-                    cast(datetime, fill.occurred_at),
+                    fill.security,
+                    fill.side,
+                    fill.occurred_at,
                     _EXTERNAL_ALLOCATIONS.validate_json(allocation),
                 )
             )
@@ -1037,7 +1027,7 @@ class PortfolioStore:
         tx: WriteTx,
         *,
         identity: str,
-        fill: FillEvidence,
+        fill: ExternalFill,
         allocations: tuple[ExternalAllocation, ...],
         cumulative_order_amount: Decimal,
         fee_rule: FeeRule,
@@ -1099,7 +1089,7 @@ class PortfolioStore:
             "INSERT INTO wb_external_fill VALUES(?,?,?)",
             (
                 identity,
-                _FILL_EVIDENCE.dump_json(fill).decode(),
+                _EXTERNAL_FILL.dump_json(fill).decode(),
                 _EXTERNAL_ALLOCATIONS.dump_json(allocations).decode(),
             ),
         )

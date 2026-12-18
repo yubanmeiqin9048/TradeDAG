@@ -10,9 +10,9 @@ from sqlite3 import Connection
 
 from pydantic import TypeAdapter
 
-from app.plugin_api.sources import ObservedMember
 from contracts.common import Problem
 from contracts.runtime import ReadTx, WriteTx
+from contracts.sources import ObservedMember
 
 from .schema import SchemaComponent
 from .tx import _read_conn, _write_conn

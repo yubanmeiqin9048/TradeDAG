@@ -11,6 +11,7 @@ from threading import Condition, Event
 from typing import Literal
 
 from contracts.common import Problem, Rejected, Security
+from contracts.sources import ObservedMember
 
 from .plugin import StopSignal
 
@@ -26,17 +27,6 @@ class SourceStrategy:
 
     strategy_id: str
     name: str
-
-
-@dataclass(frozen=True)
-class ObservedMember:
-    """
-    来源累计的一只证券及其最初成功观测时刻；重复读取不改写首次时间。
-    """
-
-    security: Security
-    first_seen_at: datetime
-    name: str | None = None
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,9 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date, datetime
 from pathlib import Path
+from threading import Condition, Event
 from typing import Any, Literal, Protocol
 
 from app.plugin_api import (
@@ -18,10 +20,16 @@ from app.plugin_api import (
     Clock,
     ConfigField,
     ConfigValue,
+    History,
+    InputSpec,
     Plugin,
     PluginContext,
     Problem,
+    Quote,
     Rejected,
+    Security,
+    SecurityFacts,
+    StopSignal,
     load_plugin_class,
     logger,
     normalize_config,
@@ -31,6 +39,10 @@ from app.plugin_api import (
 from app.plugin_api.market import (
     MARKET_API_VERSION,
     MARKET_CAPABILITY_ID,
+    AuctionResult,
+    AuctionSession,
+    DragonBoard,
+    LimitEvents,
     MarketCapability,
 )
 from app.plugin_api.sources import (
@@ -45,7 +57,6 @@ from app.plugin_api.terminal import (
     ManagedSession,
     TerminalCapability,
 )
-from market.service import MarketService
 
 type PluginState = Literal[
     "discovered",
@@ -221,16 +232,155 @@ def sources_capability_spec() -> CapabilitySpec[ManagedSourceReader]:
     )
 
 
-def market_capability_spec() -> CapabilitySpec[MarketService]:
+class _CompositeStop:
+    def __init__(self, first: StopSignal, second: StopSignal) -> None:
+        self._first = first
+        self._second = second
+
+    def is_set(self) -> bool:
+        return self._first.is_set() or self._second.is_set()
+
+
+class ManagedMarketReader(MarketCapability):
     """
-    构造行情来源能力 v1 的标准注册定义；宿主行情服务排空仅等待在途调用，不关闭插件实例。
+    行情来源能力受管包装：登记在途外部读取并在关闭阶段协作通知并等待排空，不关闭插件容器。
+    """
+
+    def __init__(self, plugin_id: str, capability: MarketCapability) -> None:
+        self.plugin_id = plugin_id
+        self._capability = capability
+        self._cond = Condition()
+        self._in_flight = 0
+        self._closed = False
+        self._stop = Event()
+
+    def _run[T](self, stop: StopSignal | None, work: Callable[[StopSignal], T]) -> T:
+        with self._cond:
+            if self._closed:
+                raise Rejected(Problem("read_failed", "行情来源插件已关闭。"))
+            self._in_flight += 1
+        combined: StopSignal = _CompositeStop(self._stop, stop) if stop is not None else self._stop
+        try:
+            return work(combined)
+        finally:
+            with self._cond:
+                self._in_flight -= 1
+                if self._in_flight == 0:
+                    self._cond.notify_all()
+
+    def auction(
+        self,
+        security: Security,
+        day: date,
+        session: AuctionSession,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> AuctionResult:
+        return self._run(stop, lambda signal: self._capability.auction(security, day, session, deadline, stop=signal))
+
+    def dragon_board(
+        self, day: date, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
+    ) -> DragonBoard:
+        return self._run(stop, lambda signal: self._capability.dragon_board(day, as_of, deadline, stop=signal))
+
+    def limit_events(
+        self, days: tuple[date, ...], as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
+    ) -> LimitEvents:
+        return self._run(stop, lambda signal: self._capability.limit_events(days, as_of, deadline, stop=signal))
+
+    def closing_limits(
+        self,
+        security: Security,
+        days: tuple[date, ...],
+        sessions: tuple[date, ...],
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> LimitEvents | None:
+        return self._run(
+            stop,
+            lambda signal: self._capability.closing_limits(security, days, sessions, as_of, deadline, stop=signal),
+        )
+
+    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+        return self._run(stop, lambda signal: self._capability.quote(security, deadline, stop=signal))
+
+    def quote_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: StopSignal | None = None,
+    ) -> dict[Security, Quote | Problem]:
+        return self._run(
+            stop,
+            lambda signal: self._capability.quote_many(securities, deadline, fields=fields, stop=signal),
+        )
+
+    def facts(
+        self,
+        security: Security,
+        deadline: datetime,
+        *,
+        financial: bool = False,
+        stop: StopSignal | None = None,
+    ) -> SecurityFacts:
+        return self._run(
+            stop,
+            lambda signal: self._capability.facts(security, deadline, financial=financial, stop=signal),
+        )
+
+    def facts_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: StopSignal | None = None,
+    ) -> dict[Security, SecurityFacts | Problem]:
+        return self._run(
+            stop,
+            lambda signal: self._capability.facts_many(securities, deadline, fields=fields, stop=signal),
+        )
+
+    def history(
+        self,
+        security: Security,
+        spec: InputSpec,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> History:
+        return self._run(
+            stop,
+            lambda signal: self._capability.history(security, spec, as_of, deadline, stop=signal),
+        )
+
+    def drain(self) -> None:
+        """
+        阻止新读取、置位协作停止信号并等待全部在途读取结束；不调用插件容器的 `close()`。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
+            while self._in_flight > 0:
+                self._cond.wait()
+
+
+def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
+    """
+    构造行情来源能力 v3 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
 
     :return: 单选行情能力类型定义。
     """
 
-    def wrap(plugin_id: str, capability: MarketCapability, clock: Clock) -> ManagedCapability[MarketService]:
-        service = MarketService(clock, capability, source=plugin_id)
-        return ManagedCapability(value=service, drain=service.drain)
+    def wrap(plugin_id: str, capability: MarketCapability, _clock: Clock) -> ManagedCapability[ManagedMarketReader]:
+        reader = ManagedMarketReader(plugin_id, capability)
+        return ManagedCapability(value=reader, drain=reader.drain)
 
     return CapabilitySpec(
         capability_id=MARKET_CAPABILITY_ID,
@@ -244,7 +394,7 @@ def market_capability_spec() -> CapabilitySpec[MarketService]:
 
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v1、选股来源 v1 与行情来源 v1。
+    返回宿主默认能力注册表，注册终端接入 v1、选股来源 v1 与行情来源 v3。
     """
     return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
 

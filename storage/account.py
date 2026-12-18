@@ -16,7 +16,6 @@ from typing import Literal, cast
 
 from pydantic import TypeAdapter
 
-from app.plugin_api.terminal import FillEvidence
 from contracts.common import Security
 from contracts.ledger import (
     AccountBaseline,
@@ -24,6 +23,7 @@ from contracts.ledger import (
     AccountReconciliation,
     AccountResourceIssue,
     AccountSnapshot,
+    ExternalFill,
     Reservation,
 )
 from contracts.runtime import ReadTx, WriteTx
@@ -40,7 +40,7 @@ _ACCOUNT_RECONCILIATION = TypeAdapter(AccountReconciliation)
 _ACCOUNT_BASELINE = TypeAdapter(AccountBaseline)
 _ACCOUNT_HOLDINGS = TypeAdapter(tuple[AccountHolding, ...])
 _RESERVATIONS = TypeAdapter(tuple[Reservation, ...])
-_FILL_EVIDENCE = TypeAdapter(FillEvidence)
+_EXTERNAL_FILL = TypeAdapter(ExternalFill)
 
 
 def _issue_row(issue: AccountResourceIssue) -> tuple[str, str, str, str]:
@@ -442,27 +442,27 @@ class AccountStore:
         """
         return _read_conn(tx).execute("SELECT 1 FROM wb_activity_seen WHERE id=?", (identity,)).fetchone() is not None
 
-    def get_seen_activity(self, tx: ReadTx, identity: str) -> FillEvidence | None:
+    def get_seen_activity(self, tx: ReadTx, identity: str) -> ExternalFill | None:
         """
         按外部成交身份读取已记录的活动证据，用于校验历史成交是否出现矛盾事实。
 
         :param tx: 调用方提供的活动事务句柄。
         :param identity: 外部成交稳定去重身份。
-        :return: 已记录的 FillEvidence，不存在时返回 None。
+        :return: 已记录的 ExternalFill，不存在时返回 None。
         """
         row = _read_conn(tx).execute("SELECT evidence FROM wb_activity_seen WHERE id=?", (identity,)).fetchone()
-        return _FILL_EVIDENCE.validate_json(row[0]) if row is not None else None
+        return _EXTERNAL_FILL.validate_json(row[0]) if row is not None else None
 
-    def record_seen_activities(self, tx: WriteTx, items: Sequence[tuple[str, FillEvidence]]) -> None:
+    def record_seen_activities(self, tx: WriteTx, items: Sequence[tuple[str, ExternalFill]]) -> None:
         """
         批量幂等写入本轮活动覆盖已观测到的成交证据，已存在的相同身份保持不变。
 
         :param tx: 调用方提供的活动写事务句柄。
-        :param items: (外部成交身份, FillEvidence) 元组序列。
+        :param items: (外部成交身份, ExternalFill) 元组序列。
         """
         if not items:
             return
         _write_conn(tx).executemany(
             "INSERT OR IGNORE INTO wb_activity_seen VALUES(?,?)",
-            ((identity, _FILL_EVIDENCE.dump_json(fill).decode()) for identity, fill in items),
+            ((identity, _EXTERNAL_FILL.dump_json(fill).decode()) for identity, fill in items),
         )

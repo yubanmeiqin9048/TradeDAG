@@ -473,3 +473,55 @@ class Plugin(Plugin):
         encoding="utf-8",
     )
     assert cli_main(["check", str(bad_dir)]) == 1
+
+
+def test_host_internal_layers_do_not_depend_on_plugin_api_or_domain_services() -> None:
+    import ast
+
+    root = Path(__file__).resolve().parents[1]
+    allowed_plugin_api_adapters = {
+        Path("execution_rules/terminal.py"),
+        Path("market/service.py"),
+        Path("sources/publication.py"),
+    }
+    domain_packages = (
+        "account",
+        "contracts",
+        "execution_rules",
+        "factors",
+        "market",
+        "portfolio",
+        "scheduler",
+        "sources",
+        "storage",
+    )
+    for package in domain_packages:
+        for file in sorted((root / package).rglob("*.py")):
+            rel = file.relative_to(root)
+            if rel in allowed_plugin_api_adapters:
+                continue
+            tree = ast.parse(file.read_text(encoding="utf-8"), filename=str(rel))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        assert not alias.name.startswith("app.plugin_api"), f"{rel} 不应导入 {alias.name}"
+                elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                    assert not node.module.startswith("app.plugin_api"), f"{rel} 不应导入 {node.module}"
+
+    plugins_tree = ast.parse((root / "app" / "plugins.py").read_text(encoding="utf-8"), filename="app/plugins.py")
+    forbidden_prefixes = (
+        "account",
+        "execution_rules",
+        "factors",
+        "market",
+        "portfolio",
+        "scheduler",
+        "sources",
+        "storage",
+    )
+    for node in ast.walk(plugins_tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name.split(".", 1)[0] not in forbidden_prefixes, f"app/plugins.py 不应导入 {alias.name}"
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            assert node.module.split(".", 1)[0] not in forbidden_prefixes, f"app/plugins.py 不应导入 {node.module}"

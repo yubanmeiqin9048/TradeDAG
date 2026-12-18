@@ -1,5 +1,5 @@
 """
-最小离线插件示例（行情来源能力 v1）；不连接外部行情节点，可复制后替换为实际行情接入。
+最小离线插件示例（行情来源能力 v3）；不连接外部行情节点，可复制后替换为实际行情接入。
 """
 
 from datetime import datetime
@@ -24,7 +24,7 @@ from app.plugin_api.market import MarketCapability
 
 class _DemoMarket(MarketCapability):
     """
-    只演示行情来源能力 v1 契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
+    只演示行情来源能力 v3 契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
     """
 
     def __init__(self, server: str, timeout_seconds: int) -> None:

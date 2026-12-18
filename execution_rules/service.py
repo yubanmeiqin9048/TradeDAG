@@ -11,7 +11,6 @@ from threading import Lock
 from typing import Literal, Protocol
 from uuid import uuid4
 
-from app.plugin_api.terminal import BeforeSendError
 from contracts.common import BEIJING, Clock, Problem, Rejected
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.diagnostics import logger
@@ -1098,7 +1097,7 @@ class WorkbenchExecution(Planner):
                 current = self.store.get_plan(tx, plan.plan_id)
                 order = self.store.get_order(tx, order_id)
                 if current.status != "submitted" or order.reconciliation == "reconciled" or now >= plan.deadline:
-                    raise BeforeSendError("固定计划或原单已失效，未发送")
+                    raise Rejected(Problem("blocked", "固定计划或原单已失效，未发送"))
                 batch = self.store.get_batch(tx, plan.batch_id)
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment=plan.environment)
                 self.account_submission_check(tx, plan)
@@ -1106,8 +1105,8 @@ class WorkbenchExecution(Planner):
                 account = self.submission_resources(tx, exclude_order_id=order_id)
                 account = self.ledger.check_reserved_submission(tx, order_id, plan, account)
                 self._require_quantity(plan, account)
-        except (Rejected, DatabaseError) as exc:
-            raise BeforeSendError("发送许可已失效，未发送") from exc
+        except DatabaseError as exc:
+            raise Rejected(Problem("read_failed", "发送许可已失效，未发送")) from exc
 
     def observe_terminal(
         self, order_id: str, evidence: OrderEvidence, query_key: str | None = None

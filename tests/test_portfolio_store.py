@@ -14,13 +14,10 @@ from typing import cast
 import pytest
 
 from account import AccountService
-from app.plugin_api.terminal import Exchange, ExternalOrderReference, FillEvidence
-from app.plugin_api.terminal import Security as TerminalSecurity
-from app.plugin_api.terminal import Side as TerminalSide
-from contracts.common import Problem, Rejected, Security
+from contracts.common import Problem, Rejected, Security, Side
 from contracts.data import MarketData
 from contracts.execution import Fill
-from contracts.ledger import AccountHolding, FeeRule, UnitConfig
+from contracts.ledger import AccountHolding, ExternalFill, ExternalOrderRef, FeeRule, UnitConfig
 from contracts.runtime import TransactionError, WriteTx
 from contracts.workbench import AllocateLot, Allocation, AllocationView
 from portfolio import WorkbenchLedger
@@ -77,18 +74,18 @@ def _make_ledger(
 def _manual_fill(
     contract: str,
     fill_id: str,
-    side: TerminalSide,
+    side: Side,
     shares: int,
     amount: D,
     *,
     day: date | None = None,
-) -> FillEvidence:
+) -> ExternalFill:
     d = day or NOW.date()
-    return FillEvidence(
-        ExternalOrderReference("test", d, contract),
+    return ExternalFill(
+        ExternalOrderRef("test", d, contract),
         d,
         fill_id,
-        TerminalSecurity(Exchange.SH, STOCK.code),
+        STOCK,
         side,
         shares,
         amount,
@@ -261,7 +258,7 @@ def test_external_fill_duplicate_and_cash_shortfall_rollback_revert_cash_lots_re
             assert ext_cash_before == D(4000)
         published.clear()
 
-        manual_buy = _manual_fill("m-001", "ef-1", TerminalSide.BUY, 100, D(1000))
+        manual_buy = _manual_fill("m-001", "ef-1", "buy", 100, D(1000))
         # 模拟核对后段：先预同步未分配现金（4000 归零）并入账外部人工成交（单元扣至 4995），
         # 随后实测总现金 4500 仍低于已归属单元现金 4995 触发现金亏空，回滚整笔事务。
         shortfall_snapshot = replace(
@@ -305,7 +302,7 @@ def test_external_fill_duplicate_and_cash_shortfall_rollback_revert_cash_lots_re
             assert store.get_external_cash(tx) == D(2995)
 
         # SAVEPOINT 回滚同样完整撤销外部成交、现金变化、资源版本与通知，同时保留保存点外合法提交。
-        manual_sell = _manual_fill("m-002", "ef-2", TerminalSide.SELL, 100, D(1000))
+        manual_sell = _manual_fill("m-002", "ef-2", "sell", 100, D(1000))
         with uow.write() as tx:
             with pytest.raises(ValueError), tx.savepoint("revert_external_sell"):
                 ledger.apply_external_fill(tx, manual_sell)

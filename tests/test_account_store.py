@@ -12,16 +12,15 @@ from typing import cast
 
 import pytest
 
-from app.plugin_api.terminal import Exchange, ExternalOrderReference, FillEvidence
-from app.plugin_api.terminal import Security as TerminalSecurity
-from app.plugin_api.terminal import Side as TerminalSide
-from contracts.common import Security
+from contracts.common import Rejected, Security
 from contracts.ledger import (
     AccountBaseline,
     AccountHolding,
     AccountReconciliation,
     AccountResourceIssue,
     AccountSnapshot,
+    ExternalFill,
+    ExternalOrderRef,
     ReconciliationCheck,
     ReconciliationChecks,
 )
@@ -161,12 +160,12 @@ def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_top
             assert cov.reason is None
 
         # 已见活动证据独立记录且不触发 account/status 主题。
-        fill = FillEvidence(
-            ExternalOrderReference("acct-1", NOW.date(), "0001"),
+        fill = ExternalFill(
+            ExternalOrderRef("acct-1", NOW.date(), "0001"),
             NOW.date(),
             "f1",
-            TerminalSecurity(Exchange.SH, STOCK.code),
-            TerminalSide.BUY,
+            STOCK,
+            "buy",
             100,
             D("1000.00"),
             NOW,
@@ -499,7 +498,7 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
 def test_permit_send_excludes_own_reservation_through_account_service_and_rejects_blocker(tmp_path: Path) -> None:
     from account import AccountCollection, AccountReadiness, AccountService
     from app.orchestration import WorkbenchOrchestrator
-    from app.plugin_api.terminal import BeforeSendError, ManagedSession
+    from app.plugin_api.terminal import ExternalOrderReference, ManagedSession
     from contracts.execution import Batch
     from contracts.ledger import FeeRule, UnitConfig
     from contracts.workbench import AllocateLot, Allocation
@@ -594,7 +593,7 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     # 注入局部证券阻断后，对受影响原单复查 permit_send 必须严格拒绝，不受影响的买单复查仍通过。
     with scene.db.write() as tx:
         account.upsert_blocker(tx, AccountResourceIssue("security", Security("SH", "600001"), "持仓核对异常"))
-    with pytest.raises(BeforeSendError):
+    with pytest.raises(Rejected):
         execution.permit_send(sell_order.order_id, sell_plan)
     execution.permit_send(buy_order.order_id, buy_plan)
 

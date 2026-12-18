@@ -23,7 +23,7 @@ BACKUP_FORMAT = "trading.workbench.backup/1"
 DATABASE_NAME = "workbench.sqlite3"
 CONFIG_NAME = "workbench.json"
 APPLICATION_ID = 0x54574231
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 
 class FormatError(ValueError):

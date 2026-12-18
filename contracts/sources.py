@@ -12,6 +12,17 @@ from .common import Problem, Security
 
 
 @dataclass(frozen=True)
+class ObservedMember:
+    """
+    来源累计的一只证券及其最初成功观测时刻；重复读取不改写首次时间。
+    """
+
+    security: Security
+    first_seen_at: datetime
+    name: str | None = None
+
+
+@dataclass(frozen=True)
 class Strategy:
     """
     单个选股来源插件提供的一个外部策略。

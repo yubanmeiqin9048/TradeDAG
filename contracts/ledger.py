@@ -198,6 +198,33 @@ class AccountHolding:
 
 
 @dataclass(frozen=True)
+class ExternalOrderRef:
+    """
+    外部原单精确身份：绑定账户、原委托日与保留原文及前导零的合同号。
+    """
+
+    account_id: str
+    order_date: date
+    contract_number: str
+
+
+@dataclass(frozen=True)
+class ExternalFill:
+    """
+    经终端边界核验的外部逐笔成交事实；金额为元，数量为股，证券与买卖方向已归入宿主口径。
+    """
+
+    reference: ExternalOrderRef
+    fill_date: date
+    fill_id: str
+    security: Security
+    side: Side
+    quantity: int
+    amount: Decimal
+    occurred_at: datetime
+
+
+@dataclass(frozen=True)
 class ExternalAllocation:
     """
     人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。

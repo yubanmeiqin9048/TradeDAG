@@ -41,7 +41,7 @@ def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Pa
         submission_resources=scene.submission_resources,
         account_submission_check=lambda tx, plan: None,
     )
-    terminal.activity(scene.clock.at.date(), scene.clock.at.date(), scene.clock.at.replace(minute=1))
+    terminal.capture_activity(scene.clock.at.date(), scene.clock.at.date(), scene.clock.at.replace(minute=1))
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     assert control.commands == ["buy 600001 10.00 5900 -notip"]
@@ -100,7 +100,7 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
         submission_resources=scene.submission_resources,
         account_submission_check=lambda tx, plan: None,
     )
-    terminal.activity(scene.clock.at.date(), scene.clock.at.date(), scene.clock.at.replace(minute=1))
+    terminal.capture_activity(scene.clock.at.date(), scene.clock.at.date(), scene.clock.at.replace(minute=1))
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     control.orders += (

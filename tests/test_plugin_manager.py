@@ -629,7 +629,7 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
     )
     from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
     from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
-    from app.plugins import default_capability_registry
+    from app.plugins import ManagedMarketReader, default_capability_registry
     from contracts.common import BEIJING
     from market.service import MarketService
     from tests.terminal_fake import OfflineTerminal
@@ -768,8 +768,10 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
     assert manager.capability_restart_required(MARKET_CAPABILITY_ID) is True
     assert manager.set_capability_selection(MARKET_CAPABILITY_ID, "combo_mt") == "combo_mt"
 
-    service = manager.single_capability(MARKET_CAPABILITY_ID)
-    assert isinstance(service, MarketService)
+    reader = manager.single_capability(MARKET_CAPABILITY_ID)
+    assert isinstance(reader, ManagedMarketReader)
+    assert reader.plugin_id == "combo_mt"
+    service = MarketService(clock, reader, source=reader.plugin_id)
     assert manager.single_capability(TERMINAL_CAPABILITY_ID) is not None
     quote = service.quote(STOCK, END)
     assert quote.stamp.source == "combo_mt"

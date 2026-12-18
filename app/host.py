@@ -21,10 +21,10 @@ from app.diagnostics import workbench_logs
 from app.events import ChangeFeed
 from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
-from app.plugin_api.market import MARKET_CAPABILITY_ID
+from app.plugin_api.market import MARKET_CAPABILITY_ID, MarketCapability
 from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
-from app.plugins import CapabilityRegistry, PluginManager
+from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager
 from contracts.common import Clock, Rejected
 from contracts.diagnostics import logger
 from contracts.workbench import ServiceStatus
@@ -120,11 +120,15 @@ def open_workbench(
         stack.callback(plugin_manager.drain)
         stack.callback(sources.stop_accepting)
         attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
-        if isinstance(attached_market, MarketService):
-            market: MarketService = attached_market
+        if isinstance(attached_market, ManagedMarketReader):
+            market = MarketService(clock, attached_market, source=attached_market.plugin_id)
+        elif isinstance(attached_market, MarketCapability):
+            selected_market = plugin_manager.active_selection(MARKET_CAPABILITY_ID)
+            source_id = selected_market if isinstance(selected_market, str) else ""
+            market = MarketService(clock, attached_market, source=source_id)
         else:
             market = MarketService(clock, reader=None, source="")
-            stack.callback(market.drain)
+        stack.callback(market.drain)
         terminal = WorkbenchTerminal(
             db, clock, plugin_manager.single_capability(TERMINAL_CAPABILITY_ID), store=ExecutionStore()
         )

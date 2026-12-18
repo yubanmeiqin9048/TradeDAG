@@ -6,13 +6,17 @@ import json
 from collections import Counter
 from datetime import timedelta
 from decimal import Decimal
-from typing import Literal, cast
 from uuid import uuid4
 
-from app.plugin_api.terminal import ExternalOrderReference, FillEvidence
-from app.plugin_api.terminal import Side as TerminalSide
-from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Side
-from contracts.ledger import AccountSnapshot, ExternalAllocation, ExternalTrade, FeeRule
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
+from contracts.ledger import (
+    AccountSnapshot,
+    ExternalAllocation,
+    ExternalFill,
+    ExternalOrderRef,
+    ExternalTrade,
+    FeeRule,
+)
 from contracts.runtime import ReadTx, WriteTx
 from storage.account_state import bump_resource_revision
 from storage.portfolio import ExternalLotDeduction, ExternalLotRecord, LotConsumption
@@ -21,17 +25,7 @@ from .book import ZERO
 from .settlement import CENT, Settlement
 
 
-def _side(fill: FillEvidence) -> Side:
-    # 方向缺失的成交已在终端活动边界拒绝。
-    return cast(TerminalSide, fill.side).value
-
-
-def _security(fill: FillEvidence) -> Security:
-    # 北交所等不支持市场已在终端活动边界拒绝。
-    return Security(cast(Literal["SH", "SZ"], fill.security.exchange.value), fill.security.code)
-
-
-def external_identity(fill: FillEvidence) -> str:
+def external_identity(fill: ExternalFill) -> str:
     """
     成交身份包含账户、原委托日、合同号、成交日及原始成交编号。
     """
@@ -66,7 +60,7 @@ class ExternalSettlement(Settlement):
         """
         return self.store.list_external_trades(tx)
 
-    def establish_external_fees(self, tx: WriteTx, fills: tuple[FillEvidence, ...]) -> None:
+    def establish_external_fees(self, tx: WriteTx, fills: tuple[ExternalFill, ...]) -> None:
         """
         基准前成交只固定同委托累计计费依据，不重复调整现金或份额。
         """
@@ -75,7 +69,7 @@ class ExternalSettlement(Settlement):
         rule = self.store.get_fee_rule(tx)
         if rule is None:
             raise Rejected(Problem("missing_input", "基准成交需要账户费用规则"))
-        amounts: dict[ExternalOrderReference, Decimal] = {}
+        amounts: dict[ExternalOrderRef, Decimal] = {}
         for fill in fills:
             amounts[fill.reference] = amounts.get(fill.reference, ZERO) + fill.amount
         self.store.record_external_order_fees(tx, tuple((ref, amount, rule) for ref, amount in amounts.items()))
@@ -115,7 +109,7 @@ class ExternalSettlement(Settlement):
                     seeds.append(ExternalLotRecord(uuid4().hex, holding.security, bought, shares))
         self.store.save_external_baseline(tx, cash, tuple(seeds))
 
-    def manual_fills_cash_delta(self, tx: ReadTx, fills: tuple[FillEvidence, ...]) -> Decimal:
+    def manual_fills_cash_delta(self, tx: ReadTx, fills: tuple[ExternalFill, ...]) -> Decimal:
         """
         按现有原单累计与账户费用规则计算一批新人工成交的规则现金净变动，不写入数据库。
 
@@ -127,7 +121,7 @@ class ExternalSettlement(Settlement):
         if not fills:
             return ZERO
         default_rule: FeeRule | None = None
-        orders: dict[ExternalOrderReference, tuple[Decimal, FeeRule]] = {}
+        orders: dict[ExternalOrderRef, tuple[Decimal, FeeRule]] = {}
         delta = ZERO
         for fill in fills:
             state = orders.get(fill.reference)
@@ -143,14 +137,14 @@ class ExternalSettlement(Settlement):
                         default_rule = stored
                     state = ZERO, default_rule
             amount, rule = state
-            side = _side(fill)
+            side = fill.side
             fee = self.cumulative_fee(rule, side, amount + fill.amount) - self.cumulative_fee(rule, side, amount)
             orders[fill.reference] = (amount + fill.amount, rule)
             delta += fill.amount - fee if side == "sell" else -(fill.amount + fee)
         return delta
 
     def stage_external_cash_for_fills(
-        self, tx: WriteTx, fills: tuple[FillEvidence, ...], measured_total_cash: Decimal
+        self, tx: WriteTx, fills: tuple[ExternalFill, ...], measured_total_cash: Decimal
     ) -> tuple[Decimal, Decimal]:
         """
         在分摊本轮新人工成交前，将区间现金同步差额先作用于未分配现金（最低归零），不修改已归属单元。
@@ -173,7 +167,7 @@ class ExternalSettlement(Settlement):
             bump_resource_revision(tx)
         return unassigned_before, sync_delta
 
-    def apply_external_fill(self, tx: WriteTx, fill: FillEvidence) -> tuple[ExternalAllocation, ...]:
+    def apply_external_fill(self, tx: WriteTx, fill: ExternalFill) -> tuple[ExternalAllocation, ...]:
         """
         按未预占资源分摊一笔新人工成交；缺资源或日期证据抛错，由调用方回滚并阻断新委托。
         调用方须已在同一写事务内去重，成交已由终端适配层校验身份、方向、数量、金额和市场。
@@ -190,9 +184,9 @@ class ExternalSettlement(Settlement):
             if stored is None:
                 raise Rejected(Problem("missing_input", "人工成交归属需要账户费用规则"))
             amount, rule = ZERO, stored
-        side = _side(fill)
+        side = fill.side
         fee = self.cumulative_fee(rule, side, amount + fill.amount) - self.cumulative_fee(rule, side, amount)
-        security = _security(fill)
+        security = fill.security
         units = self.store.list_unit_cashes(tx)
         reservations = self.active_reservations(tx)
         new_external_lot: ExternalLotRecord | None = None

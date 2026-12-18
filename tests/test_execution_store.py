@@ -20,7 +20,6 @@ from app.plugin_api.terminal import (
     ExternalOrderReference,
     ManagedSession,
     OrderRequest,
-    QueryEvidence,
     SendEvidence,
     SendStatus,
 )
@@ -1289,14 +1288,14 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock() -> 
             (),
             resource_rejected=True,
         )
-        orig_order_ev = terminal.order_evidence
+        orig_order_ev = terminal.order_evidence_from_activity
 
-        def fake_order_evidence(order: Order, result: QueryEvidence, *, require_match: bool = False) -> OrderEvidence:
+        def fake_order_evidence(order: Order, activity) -> OrderEvidence:
             if order.order_id == ord_rej.order_id:
                 return rejected_ev
-            return orig_order_ev(order, result, require_match=require_match)
+            return orig_order_ev(order, activity)
 
-        terminal.order_evidence = fake_order_evidence  # type: ignore[method-assign]
+        terminal.order_evidence_from_activity = fake_order_evidence  # type: ignore[method-assign]
         clock.at += timedelta(seconds=5)
         collection.collect()
         assert lock_free_during_reconcile == [True]

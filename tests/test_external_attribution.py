@@ -8,9 +8,8 @@ from decimal import Decimal as D
 
 import pytest
 
-from app.plugin_api.terminal import Exchange, ExternalOrderReference, FillEvidence, Security, Side
-from contracts.common import Rejected
-from contracts.ledger import AccountHolding
+from contracts.common import Rejected, Security
+from contracts.ledger import AccountHolding, ExternalFill, ExternalOrderRef
 from storage.portfolio import PortfolioStore
 from tests.test_ledger import (
     CONFIG,
@@ -33,12 +32,12 @@ def test_manual_sale_splits_units(desk) -> None:
     allocate(account, a, lots=(lot(150, date(2026, 11, 20), 1500, 0),))
     allocate(account, b, lots=(lot(150, date(2026, 11, 20), 1500, 0),))
     ledger.set_fee_rule(RULE)
-    fill = FillEvidence(
-        ExternalOrderReference("test", NOW.date(), "manual"),
+    fill = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "manual"),
         NOW.date(),
         "f1",
-        Security(Exchange.SH, STOCK.code),
-        Side.SELL,
+        Security("SH", STOCK.code),
+        "sell",
         100,
         D(1000),
         NOW,
@@ -58,12 +57,12 @@ def test_manual_buy_spends_unassigned_then_unreserved_cash(desk) -> None:
     allocate(account, a, cash=6000)
     allocate(account, b, cash=3000)
     ledger.set_fee_rule(RULE)
-    fill = FillEvidence(
-        ExternalOrderReference("test", NOW.date(), "m"),
+    fill = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "m"),
         NOW.date(),
         "f",
-        Security(Exchange.SH, STOCK.code),
-        Side.BUY,
+        Security("SH", STOCK.code),
+        "buy",
         300,
         D(3000),
         NOW,
@@ -86,12 +85,12 @@ def test_historical_sale_cannot_use_lot_immature_on_fill_day(desk) -> None:
     uid = ledger.create_unit(CONFIG).unit_id
     allocate(account, uid, lots=(lot(300, date(2026, 11, 20), 3000, 0),))
     ledger.set_fee_rule(RULE)
-    fill = FillEvidence(
-        ExternalOrderReference("test", date(2026, 11, 20), "m"),
+    fill = ExternalFill(
+        ExternalOrderRef("test", date(2026, 11, 20), "m"),
         date(2026, 11, 20),
         "f",
-        Security(Exchange.SH, STOCK.code),
-        Side.SELL,
+        Security("SH", STOCK.code),
+        "sell",
         100,
         D(1000),
         NOW.replace(day=20),
@@ -108,12 +107,12 @@ def test_historical_sale_cannot_use_lot_immature_on_fill_day(desk) -> None:
 def test_order_crossing_baseline_does_not_charge_minimum_twice(desk) -> None:
     ledger, _account, db, facts = desk
     ledger.set_fee_rule(RULE)
-    before = FillEvidence(
-        ExternalOrderReference("test", NOW.date(), "same"),
+    before = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "same"),
         NOW.date(),
         "before",
-        Security(Exchange.SH, STOCK.code),
-        Side.BUY,
+        Security("SH", STOCK.code),
+        "buy",
         100,
         D(1000),
         NOW,
@@ -133,12 +132,12 @@ def test_frozen_unassigned_shares_remain_mature_at_baseline(desk) -> None:
     allocate(account, uid, lots=(lot(100, date(2026, 11, 20), 1000, 0),))
     ledger.set_fee_rule(RULE)
     snapshot = replace(facts.snapshot, holdings=(AccountHolding(STOCK, 200, 100, 100),))
-    fill = FillEvidence(
-        ExternalOrderReference("test", NOW.date(), "frozen"),
+    fill = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "frozen"),
         NOW.date(),
         "frozen-fill",
-        Security(Exchange.SH, STOCK.code),
-        Side.SELL,
+        Security("SH", STOCK.code),
+        "sell",
         100,
         D(1000),
         NOW,
@@ -155,23 +154,23 @@ def test_frozen_unassigned_shares_remain_mature_at_baseline(desk) -> None:
 def test_manual_fills_cash_delta_computes_cumulative_rule_fees_without_mutating_ledger(desk) -> None:
     ledger, _account, db, _facts = desk
     ledger.set_fee_rule(RULE)
-    buy_a = FillEvidence(
-        ExternalOrderReference("test", NOW.date(), "m-buy"),
+    buy_a = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "m-buy"),
         NOW.date(),
         "f1",
-        Security(Exchange.SH, STOCK.code),
-        Side.BUY,
+        Security("SH", STOCK.code),
+        "buy",
         100,
         D(1000),
         NOW,
     )
     buy_b = replace(buy_a, fill_id="f2", quantity=200, amount=D(2000))
-    sell = FillEvidence(
-        ExternalOrderReference("test", NOW.date(), "m-sell"),
+    sell = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "m-sell"),
         NOW.date(),
         "f3",
-        Security(Exchange.SH, STOCK.code),
-        Side.SELL,
+        Security("SH", STOCK.code),
+        "sell",
         100,
         D(1000),
         NOW,

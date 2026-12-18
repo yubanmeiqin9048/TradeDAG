@@ -5,10 +5,10 @@
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, cast
 from uuid import uuid4
 
 from app.plugin_api.terminal import (
@@ -29,15 +29,19 @@ from app.plugin_api.terminal import (
     TerminalCall,
 )
 from app.plugin_api.terminal import (
+    FillEvidence as TerminalFillEvidence,
+)
+from app.plugin_api.terminal import (
     OrderEvidence as TerminalOrderEvidence,
 )
 from app.plugin_api.terminal import (
     Security as TerminalSecurity,
 )
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
+from contracts.common import Side as HostSide
 from contracts.diagnostics import logger
 from contracts.execution import Fill, Order, OrderEvidence, Plan
-from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
+from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot, ExternalFill, ExternalOrderRef
 from contracts.runtime import UnitOfWork
 from storage.execution import ExecutionStore
 
@@ -47,6 +51,117 @@ from .rules import cancellable, phase_end
 CENT = Decimal("0.01")
 
 type Fact = Literal["not_sent", "terminal_received", "accepted", "rejected", "filled", "remainder_cancelled", "unknown"]
+
+_ORDER_STATUS_FACT: dict[OrderStatus, Fact] = {
+    OrderStatus.UNKNOWN: "unknown",
+    OrderStatus.ACCEPTED: "accepted",
+    OrderStatus.PARTIALLY_FILLED: "accepted",
+    OrderStatus.REJECTED: "rejected",
+    OrderStatus.FILLED: "filled",
+    OrderStatus.CANCELLED: "remainder_cancelled",
+}
+
+
+@dataclass(frozen=True)
+class CapturedOrder:
+    """
+    经终端边界转换为宿主表示的外部原单事实；保留原始市场文本用于与本地原计划精确核对。
+    """
+
+    reference: ExternalOrderRef
+    market: str
+    code: str
+    side: HostSide
+    quantity: int
+    limit_price: Decimal
+    filled_quantity: int
+    filled_amount: Decimal | None
+    fact: Fact
+    cancelled_quantity: int = 0
+    resource_rejected: bool = False
+
+
+@dataclass(frozen=True)
+class CapturedActivity:
+    """
+    经终端边界核验的连续活动切片；所有委托与成交均已转换为宿主领域模型。
+    """
+
+    account_id: str
+    observed_at: datetime
+    orders: tuple[CapturedOrder, ...]
+    fills: tuple[ExternalFill, ...]
+
+
+@dataclass(frozen=True)
+class ActivityCapture:
+    """
+    单次终端活动采集的宿主结果；完整覆盖时提供 activity，否则保留失败原因与可选的当日独立活动。
+    """
+
+    activity: CapturedActivity | None
+    error: Rejected | None = None
+    identity_blocked: bool = False
+    current: CapturedActivity | None = None
+    current_error: Rejected | None = None
+
+
+@dataclass(frozen=True)
+class CapturedAccount:
+    """
+    经终端边界核验的账户资产快照与分项可用状态。
+    """
+
+    snapshot: AccountSnapshot
+    has_cash: bool
+    has_holdings: bool
+    has_freezes: bool
+
+
+@dataclass(frozen=True)
+class ReconciliationCapture:
+    """
+    单次联合核对采集结果；活动与资产的脱敏、校验与模型转换均在终端边界完成。
+    """
+
+    activity: ActivityCapture
+    account: CapturedAccount | None = None
+    account_error: Rejected | None = None
+
+
+def _to_order_ref(reference: ExternalOrderReference) -> ExternalOrderRef:
+    return ExternalOrderRef(reference.account_id, reference.order_date, reference.contract_number)
+
+
+def _to_captured_order(order: TerminalOrderEvidence) -> CapturedOrder:
+    return CapturedOrder(
+        reference=_to_order_ref(order.reference),
+        market=order.security.exchange.value,
+        code=order.security.code,
+        side=order.side.value,
+        quantity=order.quantity,
+        limit_price=order.limit_price,
+        filled_quantity=order.filled_quantity,
+        filled_amount=order.filled_amount,
+        fact=_ORDER_STATUS_FACT[order.status],
+        cancelled_quantity=order.cancelled_quantity,
+        resource_rejected=order.resource_rejected,
+    )
+
+
+def _to_external_fill(fill: TerminalFillEvidence) -> ExternalFill:
+    assert fill.side is not None and fill.occurred_at is not None
+    market = cast(Literal["SH", "SZ"], fill.security.exchange.value)
+    return ExternalFill(
+        reference=_to_order_ref(fill.reference),
+        fill_date=fill.fill_date,
+        fill_id=fill.fill_id,
+        security=Security(market, fill.security.code),
+        side=fill.side.value,
+        quantity=fill.quantity,
+        amount=fill.amount,
+        occurred_at=fill.occurred_at,
+    )
 
 
 class CallStop:
@@ -85,6 +200,13 @@ class WorkbenchTerminal:
         self.account_identity_failed: Callable[[], None] | None = None
         # 会话随启动固定、不热替换，账户绑定核验通过一次后在进程内有效。
         self._bound = False
+
+    @property
+    def available(self) -> bool:
+        """
+        返回当前启动是否已挂载可用终端会话。
+        """
+        return self.session is not None
 
     def _session(self) -> ManagedSession:
         if self.session is None:
@@ -135,6 +257,63 @@ class WorkbenchTerminal:
                 (item.trading_date, item.external_order_id): (item.order_id, item.plan)
                 for item in self.store.list_bound_origins(tx)
             }
+
+    def _sanitize_error(self, reason: str | None, evidence: ReconciliationEvidence) -> str | None:
+        if not reason:
+            return None
+        account_ids = {
+            *(
+                part.account_id
+                for part in (evidence.activity, evidence.account)
+                if part is not None and part.account_id
+            ),
+            *((self.session.account_id,) if self.session is not None and self.session.account_id else ()),
+        }
+        for account_id in account_ids:
+            reason = reason.replace(account_id, "***")
+        return reason
+
+    def capture_reconciliation(
+        self, start: date, end: date, deadline: datetime, revision: int
+    ) -> ReconciliationCapture:
+        """
+        以一个终端调用完成联合核对采集，并在终端边界完成脱敏、校验及宿主模型转换。
+        """
+        raw = self.reconciliation(start, end, deadline)
+        activity_failure = self._sanitize_error(raw.activity_error, raw)
+        activity_capture = self._validate_raw_activity(raw.activity, start, end, read_error=activity_failure)
+        if activity_capture.identity_blocked:
+            return ReconciliationCapture(activity=activity_capture)
+        captured_account: CapturedAccount | None = None
+        account_error: Rejected | None = None
+        if raw.account is None:
+            account_error = Rejected(Problem("read_failed", "未取得资产核对证据"))
+        else:
+            try:
+                snapshot = self.account_evidence(raw.account, revision)
+            except Rejected as exc:
+                account_error = exc
+            else:
+                captured_account = CapturedAccount(
+                    snapshot=snapshot,
+                    has_cash=raw.account.available_cash is not None,
+                    has_holdings=raw.account.positions is not None,
+                    has_freezes=raw.account.freezes is not None,
+                )
+        if account_error is not None and account_error.problem.code == "blocked":
+            return ReconciliationCapture(activity=activity_capture, account_error=account_error)
+        if (
+            activity_capture.error is not None
+            and raw.activity is not None
+            and raw.activity.current is not None
+            and start < end
+        ):
+            activity_capture = self._attach_current_activity(activity_capture, raw.activity.current, end)
+        return ReconciliationCapture(
+            activity=activity_capture,
+            account=captured_account,
+            account_error=account_error,
+        )
 
     def reconciliation(self, start: date, end: date, deadline: datetime) -> ReconciliationEvidence:
         """
@@ -299,7 +478,10 @@ class WorkbenchTerminal:
 
             def permit() -> None:
                 if self.submission_permit is not None:
-                    self.submission_permit(order_id, plan)
+                    try:
+                        self.submission_permit(order_id, plan)
+                    except Rejected as exc:
+                        raise BeforeSendError(exc.problem.message) from exc
 
             proof = self._session().send(self._request(plan, day), self._call(end, order_id, permit_send=permit))
             return self._send_evidence(order_id, day, proof)
@@ -320,21 +502,58 @@ class WorkbenchTerminal:
             raise Rejected(Problem("read_failed", "本次未能核实原单委托与成交")) from exc
         return self.order_evidence(order, result, require_match=True)
 
-    def activity(self, start: date, end: date, deadline: datetime) -> ActivityEvidence:
+    def capture_activity(self, start: date, end: date, deadline: datetime) -> ActivityCapture:
         """
-        读取原始活动。采集方分别核验连续覆盖及可用于当日原单的独立证据。
+        读取并校验账户活动，全部输出转换为宿主领域模型；存在历史缺口时保留原因及可选的当日独立活动。
         """
         session = self._session()
         try:
-            result = session.activity(start, end, self._call(deadline, read_only=True))
+            raw = session.activity(start, end, self._call(deadline, read_only=True))
         except AccountIdentityError as exc:
             raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
-        # 连续活动可建立账户绑定；历史缺口交由采集方保留部分证据和阻断原因。
-        return self.activity_evidence(result, start, end) if result.complete else result
+        capture = self._validate_raw_activity(raw, start, end)
+        if capture.error is not None and not capture.identity_blocked and raw.current is not None and start < end:
+            capture = self._attach_current_activity(capture, raw.current, end)
+        return capture
 
-    def activity_evidence(self, result: ActivityEvidence, start: date, end: date) -> ActivityEvidence:
+    def _validate_raw_activity(
+        self,
+        raw: ActivityEvidence | None,
+        start: date,
+        end: date,
+        *,
+        read_error: str | None = None,
+    ) -> ActivityCapture:
+        if raw is None:
+            return ActivityCapture(
+                None, error=Rejected(Problem("read_failed", read_error or "未取得完整委托和成交证据"))
+            )
+        if read_error is not None and not raw.complete:
+            if self.session is not None and raw.account_id != self.session.account_id:
+                return ActivityCapture(
+                    None,
+                    error=Rejected(Problem("blocked", "终端活动账户身份不一致")),
+                    identity_blocked=True,
+                )
+            return ActivityCapture(None, error=Rejected(Problem("read_failed", read_error)))
+        try:
+            validated = self._validate_activity_evidence(raw, start, end)
+        except Rejected as exc:
+            return ActivityCapture(None, error=exc, identity_blocked=exc.problem.code == "blocked")
+        return ActivityCapture(activity=validated)
+
+    def _attach_current_activity(
+        self, capture: ActivityCapture, current: ActivityEvidence, day: date
+    ) -> ActivityCapture:
+        try:
+            validated = self._validate_activity_evidence(current, day, day)
+        except Rejected as exc:
+            return replace(capture, current_error=exc)
+        return replace(capture, current=validated)
+
+    def _validate_activity_evidence(self, result: ActivityEvidence, start: date, end: date) -> CapturedActivity:
         """
-        核验联合或独立采集的同账户活动证据，完整覆盖才允许推进水位。
+        核验联合或独立采集的同账户活动证据，并转换为宿主领域的 CapturedActivity。
         """
         session = self._session()
         if result.account_id != session.account_id or any(
@@ -370,7 +589,68 @@ class WorkbenchTerminal:
         ):
             raise Rejected(Problem("insufficient_evidence", result.reason or "账户活动覆盖不完整或身份不一致"))
         self._binding(establish=True)
-        return result
+        return CapturedActivity(
+            account_id=result.account_id,
+            observed_at=result.observed_at,
+            orders=tuple(_to_captured_order(o) for o in result.orders),
+            fills=tuple(_to_external_fill(f) for f in result.fills),
+        )
+
+    def order_evidence_from_activity(self, order: Order, activity: CapturedActivity) -> OrderEvidence:
+        """
+        从已核验的宿主活动切片中提取精确原单证据，不再次读取终端。
+        """
+        plan, day = self._origin(order)
+        ext = order.external_order_id
+        ref = ExternalOrderRef(self._session().account_id, day, ext) if ext else None
+        original = next((o for o in activity.orders if o.reference == ref), None) if ref is not None else None
+        if original is None or (
+            original.market,
+            original.code,
+            original.side,
+            original.quantity,
+            original.limit_price,
+        ) != (plan.position.security.market, plan.position.security.code, plan.side, plan.shares, plan.limit_price):
+            return self._e(order.order_id, day, ext, "unknown", "未取得与原单完全一致的终端证据")
+        try:
+            details: list[Fill] = []
+            for fill in activity.fills:
+                if fill.reference != ref:
+                    continue
+                if (
+                    fill.security.market != original.market
+                    or fill.security.code != original.code
+                    or fill.side != original.side
+                ):
+                    raise ValueError("成交与原单身份不一致")
+                details.append(
+                    Fill(
+                        fill.fill_id,
+                        order.order_id,
+                        original.reference.contract_number,
+                        fill.fill_date,
+                        fill.quantity,
+                        fill.amount,
+                    )
+                )
+            proof = OrderEvidence(
+                uuid4().hex,
+                order.order_id,
+                ext,
+                self.clock.now(),
+                day,
+                "终端委托及逐笔成交",
+                original.fact,
+                original.filled_quantity,
+                original.cancelled_quantity,
+                tuple(details),
+                original.filled_amount,
+                original.fact == "rejected" and original.resource_rejected,
+            )
+            validate_amounts(plan, proof)
+            return proof
+        except Rejected, ValueError:
+            return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
 
     def order_evidence(self, order: Order, result: QueryEvidence, *, require_match: bool = False) -> OrderEvidence:
         """
