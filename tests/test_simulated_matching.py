@@ -116,6 +116,7 @@ class MatchingScene(Scene):
         target = self.clock.now()
         self.wake_scheduler()
         end = monotonic() + 5.0
+        latest = None
         while monotonic() < end:
             status = next(item for item in self.call("GET", "status") if item["service"] == "scheduler")
             assert status["state"] != "failed", status
@@ -124,10 +125,17 @@ class MatchingScene(Scene):
                 if not expect_update:
                     return latest
                 if latest and datetime.fromisoformat(latest["observed_at"]) == target:
-                    return latest
+                    # 旧采集可能跨过模拟钟推进才提交，等待本次盘口及其撮合事务一起可见。
+                    stamp = latest["stamp"]
+                    if self.quote_override is not None or (
+                        stamp is not None
+                        and datetime.fromisoformat(stamp["received_at"]) == target
+                        and stamp["sequence"] == self.sequence.get(security)
+                    ):
+                        return latest
             self.wake_scheduler()
             sleep(0.01)
-        raise AssertionError(f"等待行情调度完成超时: {target.isoformat()}")
+        raise AssertionError(f"等待行情调度完成超时: {target.isoformat()}，最后更新为 {latest}")
 
 
 def _create_sim_unit(
