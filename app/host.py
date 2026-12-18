@@ -17,7 +17,6 @@ from api.application import create_app
 from api.web import mount_web
 from app.assembly import assemble
 from app.data_directory import DataDirectory
-from app.diagnostics import workbench_logs
 from app.events import ChangeFeed
 from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
@@ -26,8 +25,9 @@ from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager
 from contracts.common import Clock, Rejected
-from contracts.diagnostics import logger
 from contracts.workbench import ServiceStatus
+from diagnostics import logger
+from diagnostics.writer import workbench_logs
 from execution_rules.terminal import WorkbenchTerminal
 from factors.builtin_formulas import LIMIT_STATUS
 from market.service import MarketService

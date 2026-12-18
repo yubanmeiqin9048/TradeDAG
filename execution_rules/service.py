@@ -13,7 +13,6 @@ from uuid import uuid4
 
 from contracts.common import BEIJING, Clock, Problem, Rejected
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
-from contracts.diagnostics import logger
 from contracts.execution import (
     Batch,
     BookedFill,
@@ -30,6 +29,7 @@ from contracts.execution import (
 from contracts.ledger import AccountRefreshNeeded, AccountResources, Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import WorkflowGate
+from diagnostics import logger
 from storage.account_state import resource_revision
 from storage.execution import (
     ExecutionStore,

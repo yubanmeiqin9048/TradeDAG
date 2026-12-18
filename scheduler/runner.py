@@ -12,7 +12,6 @@ from typing import Literal, cast
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
-from contracts.diagnostics import logger
 from contracts.execution import Batch, Intent
 from contracts.formulas import Dependencies, FormulaSnapshot
 from contracts.sources import SourceResult
@@ -34,6 +33,7 @@ from contracts.workflows import (
     StrategyHitsNode,
     TakeNode,
 )
+from diagnostics import logger
 from market.calendar import closed_session_cutoff
 from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
 from scheduler.collections import combine, count_strategy_hits, order_key

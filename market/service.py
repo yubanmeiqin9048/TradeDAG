@@ -25,7 +25,7 @@ from contracts.data import (
     SecurityFacts,
     Stamp,
 )
-from contracts.diagnostics import logger
+from diagnostics import logger
 
 from .cache import Cache, fresh
 from .calendar import XshgCalendar

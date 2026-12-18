@@ -12,8 +12,8 @@ from contextlib import contextmanager, nullcontext
 from threading import local
 from time import monotonic_ns
 
-from contracts.diagnostics import logger
 from contracts.runtime import ReadTx, TransactionError, WriteTx
+from diagnostics import logger
 
 from .change_tracking import ChangeTopic, track_changes
 

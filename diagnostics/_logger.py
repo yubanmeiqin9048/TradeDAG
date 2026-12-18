@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import re
 import sys
+from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -66,7 +67,7 @@ def _fields(values: Record) -> Record:
 def _exception(exc: BaseException) -> Record:
     # 入队前脱离异常对象、帧及局部变量，避免队列持有整轮数据或插件凭据。
     frames = []
-    for frame, line in walk_tb(exc.__traceback__):
+    for frame, line in deque(walk_tb(exc.__traceback__), maxlen=32):
         code = frame.f_code
         filename = PurePath(code.co_filename).name
         frames.append(
@@ -77,7 +78,7 @@ def _exception(exc: BaseException) -> Record:
             )
         )
     name = type(exc).__name__
-    result: Record = {"error_type": name if _NAME.fullmatch(name) else "Exception", "stack": frames[-32:]}
+    result: Record = {"error_type": name if _NAME.fullmatch(name) else "Exception", "stack": frames}
     sqlite_code = getattr(exc, "sqlite_errorcode", None)
     if type(sqlite_code) is int and 0 <= sqlite_code < 2**63:
         result["sqlite_code"] = sqlite_code

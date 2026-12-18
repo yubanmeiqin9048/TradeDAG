@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUSINESS_PACKAGES = ("account", "factors", "execution_rules", "portfolio", "scheduler", "market", "sources")
-NON_ASSEMBLY_PACKAGES = (*BUSINESS_PACKAGES, "storage", "api", "contracts")
+NON_ASSEMBLY_PACKAGES = (*BUSINESS_PACKAGES, "storage", "api", "contracts", "diagnostics")
 HOST_AND_EXAMPLES = (*NON_ASSEMBLY_PACKAGES, "app", "examples")
 FORBIDDEN_BUSINESS_PREFIXES = ("plugins", "examples", "terminals", "app.plugins", "app.host")
 FORBIDDEN_PLUGIN_LOADER_NAMES = frozenset({"PluginManager", "load_plugin", "load_plugin_class", "PluginContext"})
@@ -34,19 +34,43 @@ def _imports(path: Path) -> tuple[list[str], list[str]]:
     return modules, imported_names
 
 
-def test_plugin_api_depends_only_on_stdlib_and_contracts() -> None:
+def test_plugin_api_depends_only_on_stdlib_contracts_and_logger() -> None:
     allowed_roots = set(sys.stdlib_module_names) | {"contracts"}
     violations: list[str] = []
     for path in _python_files("app/plugin_api"):
-        modules, _ = _imports(path)
-        violations.extend(
-            f"{path.relative_to(ROOT)} -> {mod}"
-            for mod in modules
-            if mod != "app.plugin_api"
-            and not mod.startswith("app.plugin_api.")
-            and mod.split(".")[0] not in allowed_roots
-        )
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                if node.module == "diagnostics" and path == ROOT / "app/plugin_api/__init__.py":
+                    assert [alias.name for alias in node.names] == ["logger"]
+                    continue
+                modules = [node.module]
+            elif isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            else:
+                continue
+            violations.extend(
+                f"{path.relative_to(ROOT)} -> {mod}"
+                for mod in modules
+                if mod != "app.plugin_api"
+                and not mod.startswith("app.plugin_api.")
+                and mod.split(".")[0] not in allowed_roots
+            )
     assert violations == []
+
+
+def test_diagnostics_entry_point_only_imports_stdlib_and_private_logger() -> None:
+    for filename in ("__init__.py", "_logger.py"):
+        path = ROOT / "diagnostics" / filename
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                if node.level:
+                    assert node.level == 1 and node.module == "_logger"
+                else:
+                    assert node.module and node.module.split(".")[0] in sys.stdlib_module_names
+            elif isinstance(node, ast.Import):
+                assert all(alias.name.split(".")[0] in sys.stdlib_module_names for alias in node.names)
 
 
 def test_business_modules_do_not_import_plugin_implementations_or_assembly() -> None:

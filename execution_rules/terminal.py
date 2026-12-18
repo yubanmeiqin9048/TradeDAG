@@ -30,10 +30,10 @@ from app.plugin_api.terminal import (
 )
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.common import Side as HostSide
-from contracts.diagnostics import logger
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot, ExternalFill, ExternalOrderRef
 from contracts.runtime import UnitOfWork
+from diagnostics import logger
 from storage.execution import ExecutionStore
 
 from .evidence import validate_amounts

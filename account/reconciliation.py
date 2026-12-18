@@ -15,7 +15,6 @@ from threading import Lock
 from typing import Literal, cast
 
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
-from contracts.diagnostics import logger
 from contracts.execution import Order, OrderEvidence, Plan
 from contracts.ledger import (
     AccountBaseline,
@@ -30,6 +29,7 @@ from contracts.ledger import (
     ReconciliationChecks,
 )
 from contracts.runtime import ReadTx, WriteTx
+from diagnostics import logger
 from execution_rules.service import CollectionObservation, ResourceRejectionDemand, WorkbenchExecution
 from execution_rules.terminal import ActivityCapture, WorkbenchTerminal
 from portfolio.external import external_identity

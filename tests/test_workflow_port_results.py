@@ -18,7 +18,6 @@ import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Quote, Stamp
-from contracts.diagnostics import capture_logs
 from contracts.formulas import Dependencies
 from contracts.sources import SourceResult
 from contracts.workflows import (
@@ -44,6 +43,7 @@ from contracts.workflows import (
     TriggerNode,
     Workflow,
 )
+from diagnostics._logger import capture_logs
 from scheduler.calculation import Evidence
 from scheduler.graph import InputBinding, PortState, Step
 from scheduler.runner import NodeExecution, PortDelivery, Round

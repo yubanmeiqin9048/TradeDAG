@@ -56,6 +56,7 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
 | `main.py` / `start-tradedag.cmd` | Windows 正式启动入口与脚本 |
 | `app/` | 宿主生命周期装配、通用插件加载框架与 `app.plugin_api` 公开契约 |
 | `contracts/` | 宿主跨模块共享的业务接口、领域模型、数值与错误定义 |
+| `diagnostics/` | 结构化日志入口、上下文传递、脱敏、异步写入与轮转 |
 | `factors/` | 通达信公式解析、试算引擎与内置公式定义 |
 | `scheduler/` | DAG 工作流编译、触发入口调度与轮次执行 |
 | `execution_rules/` | 交易意图、批次、固定计划、原单状态机与冲突裁决 |
@@ -104,7 +105,11 @@ py -3.14 -m venv .venv
 - `error.log` 同步收录 ERROR 事件，单文件 10 MiB。两类文件各保留 10 份轮转备份。
 - 在 PowerShell 中设置 `$env:TRADEDAG_LOG_LEVEL = 'DEBUG'` 后启动工作台，可额外查看缓存复用等调试事件。
 
-排查轮次时，在主日志及其轮转文件中按 `run_id` 查找事件，结合 `node_id` 查看输入数量、各出口交付数量和失败阶段。异常栈只包含文件名、函数名和行号。正常关闭会排空队列。队列满时优先保留错误并汇总丢弃数量到 `logs.dropped`。写盘失败会提示到标准错误，强制终止可能丢失尚在队列中的事件。
+排查轮次时，在主日志及其轮转文件中按 `run_id` 查找事件，结合 `node_id` 查看输入数量、各出口交付数量和失败阶段。异常栈只保留最内层 32 帧的文件名、函数名和行号。
+
+后台线程每批最多写入 128 条。普通日志不足一批时最多等待 10 毫秒聚合，收到 WARNING、ERROR 或关闭请求时结束等待。控制台将同一批内相同的警告或错误摘要合并显示，保留首次时间并用 `count` 标出总次数。文件仍逐条记录。
+
+正常关闭会排空队列。队列满时优先保留错误并汇总丢弃数量到 `logs.dropped`。写盘失败会提示到标准错误，强制终止可能丢失尚在队列中的事件。
 
 ## 插件机制
 
@@ -144,7 +149,7 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 ```powershell
 # 后端依赖、静态检查与测试
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
-$targets = 'account app contracts execution_rules factors api market portfolio scheduler sources storage web/__init__.py main.py tests'.Split(' ')
+$targets = 'account app contracts diagnostics execution_rules factors api market portfolio scheduler sources storage web/__init__.py main.py tests'.Split(' ')
 .\.venv\Scripts\ruff.exe check @targets
 .\.venv\Scripts\ruff.exe format --check @targets
 .\.venv\Scripts\ty.exe check --python .\.venv\Scripts\python.exe @targets

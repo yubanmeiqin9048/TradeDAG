@@ -12,9 +12,9 @@ from uuid import uuid4
 
 from app.plugin_api.sources import ObservedMember, SourceObservation, SourceStrategy
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security, market_for
-from contracts.diagnostics import logger
 from contracts.runtime import UnitOfWork
 from contracts.sources import SourceResult, Strategy, StrategyGroup
+from diagnostics import logger
 from storage.sources import Publication, PublicationKey, SourceStore
 
 _BUSY_RETRY_SECONDS = 0.1

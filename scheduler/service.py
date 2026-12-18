@@ -12,7 +12,6 @@ from typing import Literal
 
 from contracts.common import BEIJING, Clock, Problem, Rejected, deadline_after
 from contracts.data import MarketData
-from contracts.diagnostics import logger
 from contracts.execution import Execution
 from contracts.formulas import Formulas, FormulaSnapshot
 from contracts.ledger import Ledger
@@ -28,6 +27,7 @@ from contracts.workflows import (
     ScheduleSkip,
     Workflow,
 )
+from diagnostics import logger
 from scheduler.commands import WorkflowCommands, _expected
 from scheduler.graph import analyze, entry_scopes, uses
 from scheduler.runner import Round

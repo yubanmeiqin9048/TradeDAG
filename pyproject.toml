@@ -27,6 +27,7 @@ where = ["."]
 include = [
   "account", "account.*",
   "contracts", "contracts.*",
+  "diagnostics", "diagnostics.*",
   "factors", "factors.*", "market", "market.*",
   "portfolio", "portfolio.*", "execution_rules", "execution_rules.*",
   "sources", "sources.*", "storage", "storage.*",

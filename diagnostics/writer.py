@@ -16,9 +16,12 @@ from time import time_ns
 from typing import BinaryIO
 
 from contracts.common import BEIJING
-from contracts.diagnostics import Record, capture_logs, logger
+
+from ._logger import Record, capture_logs, logger
 
 _BACKUPS = 10
+_BATCH_SIZE = 128
+_BATCH_WAIT_SECONDS = 0.01
 
 
 def _console(message: str) -> None:
@@ -73,6 +76,7 @@ class _Writer:
         self._regular_limit = capacity - max(1, capacity // 16)
         self._condition = Condition()
         self._pending: list[Record] = []
+        self._urgent = False
         self._dropped = self._lost_errors = 0
         self._closing = False
         self._thread = Thread(target=self._run, name="workbench-logs", daemon=True)
@@ -87,7 +91,10 @@ class _Writer:
                 self._lost_errors += int(error)
                 return
             self._pending.append(record)
-            if len(self._pending) == 1:
+            if not self._urgent and record["level"] in ("WARNING", "ERROR"):
+                self._urgent = True
+                self._condition.notify()
+            elif len(self._pending) in (1, _BATCH_SIZE):
                 self._condition.notify()
 
     def start(self) -> None:
@@ -106,7 +113,12 @@ class _Writer:
                     self._condition.wait_for(lambda: self._pending or self._closing)
                     if not self._pending:
                         return
+                    self._condition.wait_for(
+                        lambda: self._closing or self._urgent or len(self._pending) >= _BATCH_SIZE,
+                        timeout=_BATCH_WAIT_SECONDS,
+                    )
                     batch, self._pending = self._pending, []
+                    self._urgent = False
                     dropped, lost_errors = self._dropped, self._lost_errors
                     self._dropped = self._lost_errors = 0
                 if dropped:
@@ -120,29 +132,39 @@ class _Writer:
                             "lost_errors": lost_errors,
                         }
                     )
-                for offset in range(0, len(batch), 128):
-                    self._write(batch[offset : offset + 128])
+                for offset in range(0, len(batch), _BATCH_SIZE):
+                    self._write(batch[offset : offset + _BATCH_SIZE])
         finally:
             self.main.close()
             self.errors.close()
 
     def _write(self, batch: list[Record]) -> None:
         lines, errors = [], []
+        summaries: dict[str, tuple[str, int]] = {}
         for record in batch:
             millis = record.pop("time_ms")
             assert isinstance(millis, int)
-            record["timestamp"] = datetime.fromtimestamp(millis / 1000, BEIJING).isoformat(timespec="milliseconds")
-            line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-            lines.append(line)
-            if record["level"] == "ERROR":
-                errors.append(line)
+            timestamp = datetime.fromtimestamp(millis / 1000, BEIJING).isoformat(timespec="milliseconds")
             if record["level"] in ("WARNING", "ERROR"):
                 summary = " ".join(
                     f"{key}={value}" for key, value in record.items() if key not in ("stack", "cause", "ports")
                 )
-                _console(summary)
+                first, count = summaries.get(summary, (timestamp, 0))
+                summaries[summary] = first, count + 1
+            record["timestamp"] = timestamp
+            line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+            lines.append(line)
+            if record["level"] == "ERROR":
+                errors.append(line)
         self.main.write("".join(lines).encode("utf-8", "backslashreplace"))
         self.errors.write("".join(errors).encode("utf-8", "backslashreplace"))
+        if summaries:
+            _console(
+                "\n".join(
+                    f"{summary} timestamp={first}" + (f" count={count}" if count > 1 else "")
+                    for summary, (first, count) in summaries.items()
+                )
+            )
 
 
 @contextmanager

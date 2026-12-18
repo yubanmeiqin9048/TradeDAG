@@ -10,10 +10,11 @@ from typing import Any
 
 import pytest
 
-from app.diagnostics import _Writer, workbench_logs
 from app.host import open_workbench
 from app.plugin_api import logger as plugin_logger
-from contracts.diagnostics import capture_logs, logger
+from diagnostics import logger
+from diagnostics._logger import capture_logs
+from diagnostics.writer import _Writer, workbench_logs
 
 
 def _read(directory: Path, name: str = "tradedag.log") -> list[dict[str, Any]]:
@@ -77,6 +78,83 @@ def test_concurrent_workflow_context_and_thread_handoff(tmp_path: Path) -> None:
     ]
     assert len(records) == 1603
     assert all(r["run_id"][4:] == r["node_id"][5:] for r in records[1:-2])
+
+
+@pytest.mark.parametrize("level", ["warning", "error"])
+def test_alert_wakes_writer_waiting_for_more_info(tmp_path: Path, monkeypatch, level: str) -> None:
+    monkeypatch.setattr("diagnostics.writer._BATCH_WAIT_SECONDS", 60.0)
+    writer = _Writer(tmp_path / "logs")
+    waiting, written = Event(), Event()
+    wait = writer._condition.wait
+    write = writer.main.write
+
+    def signal_wait(timeout: float | None = None) -> bool:
+        if timeout is not None:
+            waiting.set()
+        return wait(timeout)
+
+    def signal_write(data: bytes) -> None:
+        write(data)
+        written.set()
+
+    monkeypatch.setattr(writer._condition, "wait", signal_wait)
+    monkeypatch.setattr(writer.main, "write", signal_write)
+    writer.start()
+    try:
+        with capture_logs(writer.submit, debug=False):
+            logger.info("test.first")
+            assert waiting.wait(3)
+            getattr(logger, level)("test.alert")
+            assert written.wait(3)
+            assert [entry["event"] for entry in _read(tmp_path)] == ["test.first", "test.alert"]
+    finally:
+        writer.close()
+
+
+def test_console_groups_repeated_summaries_without_losing_file_records(tmp_path: Path, monkeypatch) -> None:
+    messages: list[str] = []
+    monkeypatch.setattr("diagnostics.writer._console", messages.append)
+    writer = _Writer(tmp_path / "logs")
+    with capture_logs(writer.submit, debug=False):
+        for index in range(130):
+            logger.error("test.failed", order_id="first", token="private-content")
+            if index == 0:
+                logger.warning("test.failed", order_id="first")
+                logger.error("test.failed", order_id="second")
+    writer.start()
+    writer.close()
+    records = _read(tmp_path)
+    assert len(records) == 132
+    assert _read(tmp_path, "error.log") == [record for record in records if record["level"] == "ERROR"]
+    assert len(messages) == 2
+    assert len(messages[0].splitlines()) == 3
+    assert "count=126" in messages[0] and "count=4" in messages[1]
+    assert "order_id=second" in messages[0] and "level=WARNING" in messages[0]
+    assert "private-content" not in str(messages) + str(records)
+
+
+def test_deep_exception_keeps_innermost_frames_and_redacts_cause(tmp_path: Path) -> None:
+    def descend(depth: int) -> None:
+        if depth:
+            descend(depth - 1)
+        else:
+            raise ValueError("private-cause")
+
+    with workbench_logs(tmp_path):
+        try:
+            try:
+                descend(80)
+            except ValueError as cause:
+                raise RuntimeError("private-message") from cause
+        except RuntimeError:
+            logger.exception("test.deep")
+    (record,) = _read(tmp_path, "error.log")
+    assert record["error_type"] == "RuntimeError" and record["cause"]["error_type"] == "ValueError"
+    frames = record["cause"]["stack"]
+    assert len(frames) == 32
+    assert all(frame[:2] == ["test_diagnostics.py", "descend"] for frame in frames)
+    assert frames[-1][2] != frames[-2][2]
+    assert "private-" not in str(record)
 
 
 def test_saturated_queue_reserves_errors_and_drains_without_sentinel(tmp_path: Path) -> None:

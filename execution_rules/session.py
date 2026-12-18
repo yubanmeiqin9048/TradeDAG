@@ -22,7 +22,7 @@ from app.plugin_api.terminal import (
     TerminalCapability,
 )
 from contracts.common import Clock, Problem, Rejected
-from contracts.diagnostics import logger
+from diagnostics import logger
 
 
 class _PermitDenied(RuntimeError):

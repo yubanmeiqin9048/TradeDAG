@@ -15,8 +15,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from contracts.common import Problem, Rejected
-from contracts.diagnostics import logger
 from contracts.errors import StorageUnavailable
+from diagnostics import logger
 
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, pattern=r"\S")]
 
