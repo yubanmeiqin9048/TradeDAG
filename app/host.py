@@ -17,6 +17,7 @@ from api.application import create_app
 from api.web import mount_web
 from app.assembly import assemble
 from app.data_directory import DataDirectory
+from app.diagnostics import workbench_logs
 from app.events import ChangeFeed
 from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
@@ -25,6 +26,7 @@ from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, PluginManager
 from contracts.common import Clock, Rejected
+from contracts.diagnostics import logger
 from contracts.workbench import ServiceStatus
 from execution_rules.terminal import WorkbenchTerminal
 from factors.builtin_formulas import LIMIT_STATUS
@@ -103,6 +105,7 @@ def open_workbench(
             raise FormatError("备份不是运行现场，请先隔离恢复")
         db = WorkbenchDatabase.open(directory) if any(directory.iterdir()) else WorkbenchDatabase.initialize(directory)
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
+        stack.enter_context(workbench_logs(directory))
         settings = Settings(db)
         plugin_manager = PluginManager(
             settings,
@@ -199,14 +202,20 @@ def open_workbench(
                     checked_at = outcome if isinstance(outcome, datetime) else None
                     if outcome == "idle":
                         state, reason = "idle", "暂无核对任务"
-                except Rejected:
+                except Rejected as exc:
+                    if workers[name].state != "limited":
+                        logger.warning("worker.rejected", worker=name, error_code=exc.problem.code)
                     state, reason = "limited", "本次动作被拒绝，下周期重新核对"
                 except OperationalError as exc:
                     if (getattr(exc, "sqlite_errorcode", 0) & 255) in (SQLITE_BUSY, SQLITE_LOCKED):
+                        if workers[name].state != "limited":
+                            logger.warning("worker.busy", worker=name)
                         state, reason = "limited", "数据库暂时被锁，下周期读取最新状态"
                     else:
+                        logger.exception("worker.failed", worker=name)
                         state, reason = "failed", "数据库异常，后台任务已停止，请检查现场"
                 except Exception:  # noqa: BLE001  后台边界公开故障并停止，不重试不明异常或回显账户信息。
+                    logger.exception("worker.failed", worker=name)
                     state, reason = "failed", "后台任务异常停止，请检查现场"
                 next_status = ServiceStatus(
                     service=name,
@@ -286,4 +295,5 @@ def open_workbench(
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         app.state.market_updates = market_updates
+        logger.info("workbench.ready")
         yield app

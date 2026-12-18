@@ -14,6 +14,7 @@ from contracts.data import (
     SecurityFacts,
     Stamp,
 )
+from contracts.diagnostics import logger
 
 from .loading import (
     KNOWN_CAPABILITY_VERSIONS,
@@ -68,6 +69,7 @@ __all__ = [
     "check_plugin",
     "load_plugin",
     "load_plugin_class",
+    "logger",
     "market_for",
     "normalize_config",
     "validate_config_fields",

@@ -22,6 +22,7 @@ from app.plugin_api.terminal import (
     ReconciliationEvidence,
 )
 from contracts.common import Clock, Problem, Rejected, Security
+from contracts.diagnostics import logger
 from contracts.execution import Order, OrderEvidence, Plan
 from contracts.ledger import (
     AccountBaseline,
@@ -532,6 +533,7 @@ class AccountCollection:
             try:
                 _, result, _, _ = self._run(full=full, deadline=deadline, generation=generation)
             except Exception as exc:
+                logger.exception("reconciliation.failed")
                 self.readiness.fail_reconciliation(pending, exc)
                 raise
             assert result is not None
@@ -546,6 +548,7 @@ class AccountCollection:
                 needs_review=full.needs_review,
                 retry_at=self.clock.now() + _RETRY_DELAY,
             )
+            logger.info("reconciliation.finished", status="complete" if result.complete else "incomplete")
             return result
         finally:
             self._lock.release()

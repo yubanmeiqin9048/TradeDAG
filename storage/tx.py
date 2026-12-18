@@ -10,7 +10,9 @@ from asyncio import Task, current_task
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
 from threading import local
+from time import monotonic_ns
 
+from contracts.diagnostics import logger
 from contracts.runtime import ReadTx, TransactionError, WriteTx
 
 from .change_tracking import ChangeTopic, track_changes
@@ -215,14 +217,18 @@ def run_write_tx(
     topics: list[ChangeTopic] = []
     committed = False
     with _claim_transaction():
+        started = monotonic_ns()
+        phase = "begin"
         conn = open_conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
+            phase = "write"
             tx = _WriteTx(conn)
             try:
                 tracker = track_changes(conn) if on_change is not None else nullcontext(topics)
                 with tracker as topics, _guarded_tx(conn, tx) as guarded:
                     yield guarded
+                phase = "commit"
                 conn.execute("COMMIT")
                 committed = True
             except BaseException:
@@ -231,7 +237,13 @@ def run_write_tx(
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
                 raise
+        except sqlite3.DatabaseError:
+            logger.exception("transaction.failed", phase=phase, duration_ms=(monotonic_ns() - started) // 1_000_000)
+            raise
         finally:
             close_conn(conn)
+        elapsed = (monotonic_ns() - started) // 1_000_000
+        if elapsed >= 500:
+            logger.warning("transaction.slow", duration_ms=elapsed)
     if committed and on_change is not None and topics:
         on_change(tuple(topics))

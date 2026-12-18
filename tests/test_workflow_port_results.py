@@ -18,6 +18,7 @@ import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Quote, SourceResult, Stamp
+from contracts.diagnostics import capture_logs
 from contracts.formulas import Dependencies
 from contracts.workflows import (
     Comparison,
@@ -383,6 +384,25 @@ def test_multi_port_public_failure_after_partial_calculation_publishes_zero_cons
         assert svc.port_members(run.run_id, downstream_id, "out").items == ()
 
 
+def test_failed_route_diagnostics_identify_run_phase_and_input(workflow_setup) -> None:
+    def route(members: tuple[Member, ...], evidence: Evidence) -> NodeExecution:
+        raise ValueError("模拟外部异常详情")
+
+    svc, _, _, _, run, runner = _setup_multi_port_round(workflow_setup, members=(SEC, SEC_B), router_fn=route)
+    records: list[dict[str, object]] = []
+    with capture_logs(records.append, debug=False):
+        svc._drive(runner)
+    error = next(r for r in records if r["event"] == "node.failed")
+    assert (error["run_id"], error["workflow_id"], error["revision_id"]) == (
+        run.run_id,
+        run.workflow_id,
+        run.revision_id,
+    )
+    assert (error["node_id"], error["input_total"], error["phase"]) == ("router", 2, "节点计算")
+    assert error["error_type"] == "ValueError" and "route" in str(error["stack"])
+    assert "模拟外部异常详情" not in str(records)
+
+
 def test_unexpected_calculation_failure_keeps_input_and_hides_exception_text(workflow_setup, caplog) -> None:
     def route(members: tuple[Member, ...], evidence: Evidence) -> NodeExecution:
         raise ValueError("模拟外部异常详情")
@@ -479,7 +499,8 @@ def test_busy_publish_reuses_calculation_and_records_persistent_lock(workflow_se
 
     if conflict == "after_commit":
         db.on_change = fail_notification
-    with patch.object(svc.store, "publish_node_result", side_effect=busy):
+    records: list[dict[str, object]] = []
+    with capture_logs(records.append, debug=False), patch.object(svc.store, "publish_node_result", side_effect=busy):
         if conflict == "persistent":
             with pytest.raises(OperationalError):
                 runner.drive()
@@ -488,10 +509,14 @@ def test_busy_publish_reuses_calculation_and_records_persistent_lock(workflow_se
 
     assert calls == 1
     assert attempts == (1 if conflict == "after_commit" else 2)
+    assert [r["node_id"] for r in records if r["event"] == "node.publish_retry"] == ["router"]
+    assert "模拟锁冲突" not in str(records)
     result = next(item for item in svc.results(run.run_id).items if item.node_id == "router")
     assert result.input_total == 2
     delivered = svc.port_members(run.run_id, "router", "high").items
     if conflict == "persistent":
+        failure = next(r for r in records if r["event"] == "node.failed")
+        assert (failure["phase"], failure["sqlite_code"], failure["input_total"]) == ("节点结果写入", SQLITE_BUSY, 2)
         assert result.status == "failed" and not delivered
         assert result.problem is not None and result.problem.code == "busy"
         assert "数据库" in result.problem.message and "模拟锁冲突" not in result.problem.message

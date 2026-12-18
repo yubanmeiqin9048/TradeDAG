@@ -4,14 +4,15 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import replace
 from datetime import datetime
 from threading import Event, RLock, Thread
+from time import monotonic_ns
 from typing import Literal
 
 from contracts.common import Clock, Problem, Rejected, deadline_after
 from contracts.data import MarketData, Sources
+from contracts.diagnostics import logger
 from contracts.execution import Execution
 from contracts.formulas import Formulas, FormulaSnapshot
 from contracts.ledger import Ledger
@@ -162,13 +163,19 @@ class WorkflowService(WorkflowCommands):
         return Round(self, r, steps, snapshots, states, Event())
 
     def _drive(self, runner: Round) -> None:
+        run = runner.run
+        started = monotonic_ns()
         try:
-            runner.drive()
-        # 线程边界不回显外部异常文本；轮次已由推进器落盘。
-        except Exception as exc:  # noqa: BLE001
-            logging.getLogger(__name__).error(
-                "工作流轮次异常终止：%s，异常类型：%s", runner.run.run_id, type(exc).__name__
-            )
+            with logger.bind(
+                workflow_id=run.workflow_id, run_id=run.run_id, revision_id=run.revision_id, entry_id=run.entry_id
+            ):
+                logger.info("run.started")
+                try:
+                    runner.drive()
+                except Exception:  # noqa: BLE001  线程边界隔离推进和终态写入异常。
+                    logger.exception("run.aborted", duration_ms=(monotonic_ns() - started) // 1_000_000)
+                else:
+                    logger.info("run.stopped", duration_ms=(monotonic_ns() - started) // 1_000_000)
         finally:
             with self._lock:
                 self._workers.pop(runner.run.run_id, None)
@@ -269,10 +276,18 @@ class WorkflowService(WorkflowCommands):
                     )
                     self.store.record_schedule_admission(tx, wid, eid, scheduled_iso, runner.run.run_id)
             except Rejected as exc:
-                logging.getLogger(__name__).warning("自动轮次接纳失败：%s %s %s", wid, eid, exc.problem.code)
+                logger.warning("run.rejected", workflow_id=wid, entry_id=eid, error_code=exc.problem.code)
                 return None
             return runner
         self.store.record_schedule_skip(tx, wid, eid, scheduled_iso, skip)
+        logger.info(
+            "run.skipped",
+            workflow_id=wid,
+            entry_id=eid,
+            revision_id=w.revision_id,
+            run_id=skip.current_run_id,
+            error_code=skip.reason,
+        )
         return None
 
     def recover(self) -> None:

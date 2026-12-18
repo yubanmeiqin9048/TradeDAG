@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from contracts.common import Clock, Problem, Rejected, Security, market_for
 from contracts.data import SourceResult, Strategy, StrategyGroup
+from contracts.diagnostics import logger
 from contracts.runtime import UnitOfWork
 from storage.sources import Publication, PublicationKey, SourceStore
 
@@ -99,6 +100,7 @@ class SourcePublicationService:
                 strategies.append(Strategy(self.plugin_id, strategy_id, name))
             return tuple(strategies)
         except (Exception, SystemExit):  # noqa: BLE001  读取插件目录的边界隔离任意插件异常及退出信号并隐藏原始错误。
+            logger.exception("source.catalog_failed", plugin_id=self.plugin_id)
             raise Rejected(Problem("read_failed", "读取插件策略目录失败")) from None
 
     def strategy_groups(self) -> tuple[StrategyGroup, ...]:
@@ -152,6 +154,9 @@ class SourcePublicationService:
             if now >= cutoff:
                 raise Rejected(Problem("timeout", "来源获取已截止。"))
             if state and state.snapshot_id:
+                logger.debug(
+                    "source.reused", plugin_id=self.plugin_id, strategy_id=strategy_id, snapshot_id=state.snapshot_id
+                )
                 return self._result(strategy_id, trading_date, cutoff, state)
             if self._active is not None:
                 active_key, future = self._active
@@ -174,7 +179,7 @@ class SourcePublicationService:
                 read_deadline = window_cutoff if window_cutoff is not None else day_end
                 prior_members = state.members if state is not None else ()
                 Thread(
-                    target=self._fetch,
+                    target=logger.wrap(self._fetch),
                     args=(key, trading_date, strategy_id, read_deadline, day_end, prior_members, future),
                     daemon=True,
                 ).start()
@@ -239,6 +244,9 @@ class SourcePublicationService:
             try:
                 observation = self._reader.read(strategy_id, trading_date, read_deadline, observed=prior_members)
             except Rejected as exc:
+                logger.warning(
+                    "source.rejected", plugin_id=self.plugin_id, strategy_id=strategy_id, error_code=exc.problem.code
+                )
                 with self._lock:
                     self._observation = (self.clock.now(), False)
                     self._active = None
@@ -253,12 +261,22 @@ class SourcePublicationService:
                 prior = self._store.get_publication(tx, key) or Publication((), None, now, plugin_id=self.plugin_id)
                 state, health = self._apply(prior, observation, now, next_read_at, late)
                 self._store.save_publication(tx, key, state)
+            logger.info(
+                "source.observed",
+                plugin_id=self.plugin_id,
+                strategy_id=strategy_id,
+                status=observation.status,
+                snapshot_id=state.snapshot_id,
+                output_total=len(state.members),
+                error_code=state.problem.code if state.problem else None,
+            )
             with self._lock:
                 if health is not None:
                     self._observation = (now, health)
                 self._active = None
                 future.set_result((state, source_end))
         except (Exception, SystemExit):  # noqa: BLE001  后台边界隔离存储、读取异常与 SystemExit，脱敏唤醒全部等待方。
+            logger.exception("source.failed", plugin_id=self.plugin_id, strategy_id=strategy_id)
             with self._lock:
                 self._observation = (self.clock.now(), False)
                 self._active = None

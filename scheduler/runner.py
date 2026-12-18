@@ -7,10 +7,12 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError
 from threading import Event
+from time import monotonic_ns
 from typing import Literal, cast
 
 from contracts.common import PositionKey, Problem, Rejected, Security
 from contracts.data import SourceResult, Stamp
+from contracts.diagnostics import logger
 from contracts.execution import Batch, Intent
 from contracts.formulas import Dependencies, FormulaSnapshot
 from contracts.workflows import (
@@ -262,6 +264,7 @@ class Round:
                     )
                     state = self.states[nid]
                     active_node = nid
+                    started = monotonic_ns()
                     phase = "节点状态写入"
                     member_batches: list[PortMemberBatch] = []
                     deliveries_by_port: dict[str, PortDelivery] | None = None
@@ -308,7 +311,8 @@ class Round:
                             if shared is not None:
                                 outcome = shared.replay(step, evidence)
                             else:
-                                outcome = self._execute_node(step, rows, cache, evidence)
+                                with logger.bind(node_id=nid):
+                                    outcome = self._execute_node(step, rows, cache, evidence)
                             if isinstance(outcome, SourceResult):
                                 # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
                                 wait_until = self.source_deadlines[nid]
@@ -394,6 +398,18 @@ class Round:
                     state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
                     phase = "节点结果写入"
                     self._publish(state, tuple(member_batches))
+                    report = logger.warning if state.problem else logger.info
+                    report(
+                        "node.finished",
+                        node_id=nid,
+                        status=state.status,
+                        input_total=state.input_total,
+                        output_total=state.total,
+                        skipped_total=state.skipped_total,
+                        ports={port.port_id: port.total for port in state.ports},
+                        error_code=state.problem.code if state.problem else None,
+                        duration_ms=(monotonic_ns() - started) // 1_000_000,
+                    )
                     active_node = None
                     if state.status in ("succeeded", "partial") and deliveries_by_port is not None:
                         if plan_key is not None and isinstance(outcome, NodeExecution):
@@ -455,8 +471,16 @@ class Round:
             failure = None
             if active_node is not None:
                 current = self.states[active_node]
-                message = f"{phase}失败"
                 busy = _database_busy(exc)
+                logger.exception(
+                    "node.failed",
+                    node_id=active_node,
+                    phase=phase,
+                    input_total=state.input_total,
+                    error_code="busy" if busy else None,
+                    duration_ms=(monotonic_ns() - started) // 1_000_000,
+                )
+                message = f"{phase}失败"
                 if busy:
                     message += "，数据库被锁定"
                 if current.input_total:
@@ -551,6 +575,9 @@ class Round:
         with self.service.uow.write() as tx:
             if self.service._require_run(tx, self.run.run_id).status == "running":
                 self.service._end(tx, self.run, status, failure)
+            else:
+                return
+        logger.info("run.finished", status=status, error_code=failure.code if failure else None)
 
     def _publish(
         self,
@@ -569,13 +596,17 @@ class Round:
                         raise previous_error
                 self.service.store.publish_node_result(tx, state, member_batches)
 
-        try:
-            publish()
-        except OperationalError as exc:
-            if not _database_busy(exc) or self.service.clock.now() >= state.deadline:
-                raise
-            publish(exc)
+        with logger.bind(node_id=state.node_id):
+            try:
+                publish()
+            except OperationalError as exc:
+                if not _database_busy(exc) or self.service.clock.now() >= state.deadline:
+                    raise
+                logger.warning("node.publish_retry", status=state.status, error_code="busy")
+                publish(exc)
         self.states[state.node_id] = state
+        if state.status in ("running", "waiting"):
+            logger.info("node.published", node_id=state.node_id, status=state.status, input_total=state.input_total)
 
     def _check(self, e: Evidence) -> None:
         if self.stop.is_set():
@@ -711,6 +742,13 @@ class Round:
                 self.source_deadlines[s.node.node_id] = e.deadline
                 return data
             assert data.snapshot_id is not None
+            logger.info(
+                "source.ready",
+                plugin_id=data.plugin_id,
+                strategy_id=c.strategy_id,
+                snapshot_id=data.snapshot_id,
+                output_total=len(data.members),
+            )
             # 完整发布已及时取得；来源等待时间只约束获取，下游沿用本轮结果期限。
             e.deadline = result_deadline
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, data.plugin_id))

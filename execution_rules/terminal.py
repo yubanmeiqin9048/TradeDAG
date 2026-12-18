@@ -35,6 +35,7 @@ from app.plugin_api.terminal import (
     Security as TerminalSecurity,
 )
 from contracts.common import Clock, Problem, Rejected, Security
+from contracts.diagnostics import logger
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
 from contracts.runtime import UnitOfWork
@@ -303,6 +304,7 @@ class WorkbenchTerminal:
             proof = self._session().send(self._request(plan, day), self._call(end, order_id, permit_send=permit))
             return self._send_evidence(order_id, day, proof)
         except Exception:  # noqa: BLE001  插件异常不能证明未发送。
+            logger.exception("terminal.send_unknown", order_id=order_id, plan_id=plan.plan_id)
             return self._e(order_id, day, None, "unknown", "未确认终端发送结果")
 
     def query(self, order: Order, deadline: datetime) -> OrderEvidence:

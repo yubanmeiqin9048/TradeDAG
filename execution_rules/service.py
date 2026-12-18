@@ -14,6 +14,7 @@ from uuid import uuid4
 from app.plugin_api.terminal import BeforeSendError
 from contracts.common import Clock, Problem, Rejected
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
+from contracts.diagnostics import logger
 from contracts.execution import (
     Batch,
     BookedFill,
@@ -151,6 +152,14 @@ class WorkbenchExecution(Planner):
         """
         with self._planning:
             plans = self._plan(batch)
+        logger.info(
+            "batch.planned",
+            workflow_id=batch.workflow_id,
+            run_id=batch.run_id,
+            batch_id=batch.batch_id,
+            input_total=len(batch.intents),
+            output_total=len(plans),
+        )
         if self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
             self.notify_authorized_plans()
         return plans
@@ -790,10 +799,16 @@ class WorkbenchExecution(Planner):
             return attempt.order
         apply_result = reconcile or self.reconcile_order
         try:
-            evidence = self._send_staged_order(attempt.order.order_id, attempt.plan)
-            if evidence is None:
-                return self.get_order(attempt.order.order_id)
-            return apply_result(attempt.order.order_id, evidence)
+            with logger.bind(
+                order_id=attempt.order.order_id, plan_id=attempt.plan.plan_id, batch_id=attempt.plan.batch_id
+            ):
+                logger.info("order.staged")
+                evidence = self._send_staged_order(attempt.order.order_id, attempt.plan)
+                if evidence is None:
+                    return self.get_order(attempt.order.order_id)
+                order = apply_result(attempt.order.order_id, evidence)
+                logger.info("order.updated", status=order.send_state)
+                return order
         finally:
             self._finish_order_action(attempt.order.order_id)
 
@@ -1025,6 +1040,7 @@ class WorkbenchExecution(Planner):
             return self.terminal.send(order_id, plan, plan.deadline)
         # 第三方发送可能抛任意异常，原单已持久化，只查不重发。
         except Exception:  # noqa: BLE001
+            logger.exception("order.send_unknown")
             return None
 
     def _stage(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan, bool]:

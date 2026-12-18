@@ -23,6 +23,7 @@ from contracts.data import (
     SecurityFacts,
     Stamp,
 )
+from contracts.diagnostics import logger
 
 from .calendar import XshgCalendar
 from .history import HistoryCache, cutoff_bucket
@@ -235,9 +236,11 @@ class MarketService(XshgCalendar):
             try:
                 value = operation(reader, stop)
             except Rejected as exc:
+                logger.warning("market.rejected", plugin_id=self._source, error_code=exc.problem.code)
                 self._record_observation(False)
                 done.set_exception(exc)
             except (Exception, SystemExit):  # noqa: BLE001  隔离读取实现异常与 SystemExit，避免泄漏细节或令等待方挂死。
+                logger.exception("market.failed", plugin_id=self._source)
                 self._record_observation(False)
                 done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
             else:
@@ -253,7 +256,7 @@ class MarketService(XshgCalendar):
                         self._condition.notify_all()
 
         try:
-            Thread(target=runner, name="market-call", daemon=True).start()
+            Thread(target=logger.wrap(runner), name="market-call", daemon=True).start()
         except Exception:
             with self._condition:
                 self._in_flight -= 1
@@ -264,6 +267,7 @@ class MarketService(XshgCalendar):
         try:
             value = done.result(timeout=min(remaining, TIMEOUT_MAX))
         except TimeoutError:
+            logger.warning("market.timeout", plugin_id=self._source)
             call_stop.set()
             raise Rejected(Problem("timeout", "数据读取已截止。")) from None
         if self.clock.now() >= deadline or end_mono - self.clock.monotonic() <= 0:

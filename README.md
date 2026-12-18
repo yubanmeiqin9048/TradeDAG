@@ -95,6 +95,16 @@ py -3 -m venv .venv
 - 退出请使用 `Ctrl+C` 并等待进程正常结束，切勿手动删除目录同级的 `.workbench.lock` 锁文件。
 - 完整的盘前配置、工作流编排、提交核对与并行人工交易说明见 **[使用指南](docs/user-guide.md)**。
 
+### 运行日志
+
+工作台将业务记录保存在 SQLite，另在数据目录的 `logs/` 下异步写入 UTF-8 JSON Lines 诊断日志。默认目录为 `%USERPROFILE%\.config\tradedag\logs`，跟随 `--data-dir`。时间为北京时间，精确到毫秒。
+
+- `tradedag.log` 记录 INFO 及以上事件，单文件 20 MiB。
+- `error.log` 同步收录 ERROR 事件，单文件 10 MiB。两类文件各保留 10 份轮转备份。
+- 在 PowerShell 中设置 `$env:TRADEDAG_LOG_LEVEL = 'DEBUG'` 后启动工作台，可额外查看缓存复用等调试事件。
+
+排查轮次时，在主日志及其轮转文件中按 `run_id` 查找事件，结合 `node_id` 查看输入数量、各出口交付数量和失败阶段。异常栈只包含文件名、函数名和行号。正常关闭会排空队列。队列满时优先保留错误并汇总丢弃数量到 `logs.dropped`。写盘失败会提示到标准错误，强制终止可能丢失尚在队列中的事件。
+
 ## 插件机制
 
 TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` 目录下的外部插件。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可正常启动，对应能力如实显示为"未选择／不可用"。

@@ -5,6 +5,7 @@
 from collections.abc import Awaitable, Callable, Sequence
 from decimal import Decimal
 from sqlite3 import DatabaseError
+from time import monotonic_ns
 from typing import Annotated
 
 from fastapi import APIRouter, FastAPI, Header, Request, Response
@@ -14,6 +15,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from contracts.common import Problem, Rejected
+from contracts.diagnostics import logger
 from contracts.errors import StorageUnavailable
 
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, pattern=r"\S")]
@@ -80,6 +82,7 @@ def create_http_shell(port: int, *, include_error_responses: bool = False) -> Fa
 
     @app.exception_handler(DatabaseError)
     async def database_error(request: Request, exc: DatabaseError) -> JSONResponse:
+        logger.exception("http.database_failed", operation=getattr(request.scope.get("route"), "name", None))
         problem = (
             Problem("commit_unknown", "数据库写入未确认，请按原身份重新核对")
             if request.headers.get("Idempotency-Key")
@@ -89,6 +92,7 @@ def create_http_shell(port: int, *, include_error_responses: bool = False) -> Fa
 
     @app.exception_handler(OSError)
     async def filesystem_error(request: Request, exc: OSError) -> JSONResponse:
+        logger.exception("http.filesystem_failed", operation=getattr(request.scope.get("route"), "name", None))
         return _problem(Problem("read_failed", "本机文件操作未完成，请检查现场"), 503)
 
     @app.exception_handler(RequestValidationError)
@@ -142,7 +146,20 @@ def local_only(port: int) -> Callable[[Request, Callable[[Request], Awaitable[Re
             )
         ):
             return JSONResponse({"code": "unauthorized", "message": "仅支持本机同源访问"}, status_code=403)
-        response = await next_request(request)
+        started = monotonic_ns()
+        try:
+            response = await next_request(request)
+        except Exception:
+            logger.exception("http.failed", operation=getattr(request.scope.get("route"), "name", None))
+            raise
+        elapsed = (monotonic_ns() - started) // 1_000_000
+        if elapsed >= 1000:
+            logger.warning(
+                "http.slow",
+                operation=getattr(request.scope.get("route"), "name", None),
+                http_status=response.status_code,
+                duration_ms=elapsed,
+            )
         response.headers.update(
             {
                 "X-Content-Type-Options": "nosniff",

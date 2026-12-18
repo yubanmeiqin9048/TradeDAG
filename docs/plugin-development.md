@@ -78,6 +78,14 @@
    - 若第 2 步 `start()` 或第 3 步取能力对象中途失败，宿主仍会调用 `close()` 释放失败前已申请的资源；
    - 同进程插件只能协作停止，关闭失败的实例仍由插件管理器持有并标为 `close_failed`，不会被误当成已释放。
 
+### 结构化日志
+
+框架 v1 新增可选导出 `from app.plugin_api import logger`。所有插件共用宿主管理的同一实例。兼容早期 v1 宿主时可在导入时处理 `ImportError`，跳过诊断调用。日志线程、轮转和排空由宿主管理。
+
+使用 `logger.debug/info/warning/error` 记录固定事件名，在异常处理块中调用 `logger.exception("reader.failed", plugin_id="demo", strategy_id=strategy_id)` 记录异常类型和脱敏栈。使用 `with logger.bind(plugin_id="demo"):` 设置局部上下文，向自有线程池提交任务时传入 `logger.wrap(action)` 以继承当次调用的诊断字段。
+
+事件名和身份字段仅允许 1 至 128 个字母、数字、下划线、点或短横线。插件可使用 `plugin_id`、`strategy_id`、`operation`、`status`、`error_code` 以及非负整数 `input_total`、`output_total`、`duration_ms`、`http_status`、`attempt`。白名单外的字段会被忽略。禁止在事件名或诊断字段中拼接凭据、账户、配置值、外部请求响应或原始异常文本。
+
 ## 能力接口契约
 
 ### 终端接入能力（`terminal` v1）

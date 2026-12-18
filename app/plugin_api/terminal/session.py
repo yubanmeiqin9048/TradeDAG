@@ -7,6 +7,8 @@ from concurrent.futures import Future
 from datetime import date
 from threading import Lock, Thread
 
+from contracts.diagnostics import logger
+
 from ..plugin import Clock
 from .capability import TerminalCapability
 from .context import AccountIdentityError, BeforeSendError, CommandContext
@@ -51,23 +53,34 @@ class ManagedSession:
                 ctx.check()
                 result.set_result(work(ctx))
             except BeforeSendError as exc:
+                logger.warning(
+                    "terminal.stopped",
+                    request_id=call.request_id,
+                    status="possibly_sent" if ctx.dispatched else "not_sent",
+                )
                 try:
                     if isinstance(exc, AccountIdentityError) and call.identity_failed is not None:
                         call.identity_failed()
                 except (Exception, SystemExit) as failure:  # noqa: BLE001  将核验失败的保存错误交回宿主。
+                    logger.exception("terminal.identity_record_failed", request_id=call.request_id)
                     result.set_exception(
                         RuntimeError("终端核验失败记录异常退出") if isinstance(failure, SystemExit) else failure
                     )
                 else:
                     result.set_exception(TimeoutError("跨过发送点后不能证明未发") if ctx.dispatched else exc)
             except (Exception, SystemExit) as exc:  # noqa: BLE001  驱动异常或 SystemExit 须交回调用者，不能丢失发送点认知或令等待方挂死。
+                logger.exception(
+                    "terminal.failed",
+                    request_id=call.request_id,
+                    phase="after_dispatch" if ctx.dispatched else "before_dispatch",
+                )
                 result.set_exception(RuntimeError("终端驱动异常退出") if isinstance(exc, SystemExit) else exc)
             finally:
                 if not result.done():
                     result.set_exception(RuntimeError("终端驱动未返回结果"))
                 self._slot.release()
 
-        Thread(target=run, name="terminal-call", daemon=True).start()
+        Thread(target=logger.wrap(run), name="terminal-call", daemon=True).start()
         try:
             return result.result(timeout=ctx.remaining())
         except TimeoutError:
@@ -78,7 +91,13 @@ class ManagedSession:
                         late(done.result())
 
                 result.add_done_callback(collect)
-            if not ctx.expire():
+            dispatched = ctx.expire()
+            logger.warning(
+                "terminal.timeout",
+                request_id=call.request_id,
+                phase="after_dispatch" if dispatched else "before_dispatch",
+            )
+            if not dispatched:
                 raise BeforeSendError("已收回发送许可，确定未跨发送点") from None
             raise
 
