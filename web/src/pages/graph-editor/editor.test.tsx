@@ -736,7 +736,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   expect(container.querySelector("[data-canvas-node='n-take-20']")).toBeTruthy();
 
   // 7. 隐藏未连接的「其他」出口后保存并重开，状态与连线完整恢复
-  fireEvent.click(within(inspector).getByRole("checkbox", { name: /在画布显示「其他」出口/ }));
+  fireEvent.click(within(inspector).getByRole("switch", { name: "在画布显示「其他」出口" }));
   expect(container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
 
   // 先删除孤立的 n-take-20 使整图合法可保存（因 n-take-20 已保留且此时无输入）

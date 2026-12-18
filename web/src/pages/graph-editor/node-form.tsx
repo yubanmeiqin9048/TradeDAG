@@ -451,13 +451,13 @@ function Item({
   );
 }
 
-function AddButtonRow({ children, nested = false }: { children: ReactNode; nested?: boolean }) {
-  // 整行共用检查器底部的渐变背景；嵌套组随内容滚动，避免多行吸附重叠。
+function AddButtonRow({ children, sticky = true }: { children: ReactNode; sticky?: boolean }) {
+  // 处于检查器最底部时吸底并共用底部渐变；后面仍有其他区块或嵌套组内时随内容流排布，避免负边距遮挡下方卡片上框线。
   return (
     <div
       className={cn(
         "grid auto-cols-fr grid-flow-col gap-2",
-        !nested && "sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5",
+        sticky && "sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5",
       )}
     >
       {children}
@@ -1079,6 +1079,7 @@ function ConditionGroupEditor({
   scored = true,
   depth = 0,
   pathLabel = "",
+  stickyActions = true,
   onRemove,
 }: {
   group: GroupCfg;
@@ -1088,6 +1089,7 @@ function ConditionGroupEditor({
   scored?: boolean;
   depth?: number;
   pathLabel?: string;
+  stickyActions?: boolean;
   onRemove?: () => void;
 }) {
   const [open, setOpen] = useState<number | null>(null);
@@ -1345,7 +1347,7 @@ function ConditionGroupEditor({
           );
         })}
       </div>
-      <AddButtonRow nested={depth > 0}>
+      <AddButtonRow sticky={stickyActions && depth === 0}>
         <AddButton onClick={addCondition}>添加条件</AddButton>
         <AddButton onClick={addSubGroup}>添加条件组</AddButton>
       </AddButtonRow>
@@ -1759,6 +1761,7 @@ function RouteForm({
         formulas={formulas}
         ranked={routeContext?.ranked ?? true}
         scored={routeContext?.scored ?? true}
+        stickyActions={false}
       />
       <div
         ref={specialOtherRef}
@@ -1775,17 +1778,25 @@ function RouteForm({
           <p className="text-2xs text-muted-foreground">
             只有全部普通规则明确不满足的成员才进入「其他」。没有命中且有规则不可计算时，归属仍未知。
           </p>
-          <Check
-            label="在画布显示「其他」出口"
-            checked={c.show_other !== false}
-            disabled={otherCount > 0}
-            onChange={(checked) => onChange({ ...c, show_other: checked })}
-          />
-          <p className="text-2xs text-faint">
-            {otherCount > 0
-              ? "该出口已连接下游节点，不可隐藏"
-              : "隐藏仅简化画布展示，不改变分流归属"}
-          </p>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/60 px-2.5 py-2">
+            <div className="min-w-0">
+              <span className="block text-xs font-medium text-foreground">在画布显示「其他」出口</span>
+              <span className="block text-2xs text-muted-foreground">
+                {otherCount > 0
+                  ? "已连接下游，断开连线后才可隐藏。"
+                  : "隐藏仅简化画布展示，不改变分流归属。"}
+              </span>
+            </div>
+            <Switch
+              aria-label="在画布显示「其他」出口"
+              checked={c.show_other !== false || otherCount > 0}
+              disabled={otherCount > 0}
+              onCheckedChange={(checked) => {
+                if (!checked && otherCount > 0) return;
+                onChange({ ...c, show_other: checked });
+              }}
+            />
+          </div>
         </Section>
       </div>
       <div

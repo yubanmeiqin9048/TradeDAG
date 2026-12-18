@@ -607,13 +607,18 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("30");
 
   // 兜底出口未连接时可隐藏，已连接时开关禁用
-  const toggleOther = screen.getByRole("checkbox", { name: /在画布显示「其他」出口/ });
+  const toggleOther = screen.getByRole("switch", { name: "在画布显示「其他」出口" });
   expect(toggleOther).toBeEnabled();
   fireEvent.click(toggleOther);
   expect(saved!.kind === "route" && saved!.show_other).toBe(false);
 
   rerender(<Editor otherConnected />);
-  expect(screen.getByRole("checkbox", { name: /在画布显示「其他」出口/ })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("switch", { name: "在画布显示「其他」出口" })).toHaveAttribute("aria-disabled", "true");
+
+  // 添加条件操作行在条件分流面板中后面仍有出口卡片，不应带吸底负边距以免遮挡下方卡片上框线
+  const addCondRow = screen.getByRole("button", { name: "添加条件" }).parentElement;
+  expect(addCondRow?.className).not.toContain("-mb-3.5");
+  expect(addCondRow?.className).not.toContain("sticky");
 });
 
 it("统一数值操作数面板支持两侧独立选同公式不同参数、套用参数预设，保存重开不丢参数并按能力门控名次/得分", async () => {
