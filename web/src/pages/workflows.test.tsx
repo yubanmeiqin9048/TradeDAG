@@ -182,6 +182,7 @@ function historyPage() {
   vi.spyOn(api, "workflows").mockResolvedValue(page([{
     workflow_id: old.workflow_id, name: "两轮历史", revision_id: current.revision_id,
     paused: true, live_authorized: false, simulated_authorized: false, archived: false,
+    entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0,
   }]));
   const revision = vi.spyOn(api, "revision").mockImplementation(async (_, id) => id === old.revision_id ? original : current);
   vi.spyOn(api, "workflowRuns").mockResolvedValue(page([recent, old]));
@@ -242,6 +243,7 @@ it("按环境批量允许需确认，两种批量操作都会立即同步入口�
   const workflow = {
     workflow_id: "wf-1", name: "两轮历史", revision_id: "rev-2", paused: false, archived: false,
     live_authorized: false, simulated_authorized: false,
+    entry_count: 2, live_authorized_entries: 1, simulated_authorized_entries: 0,
   };
   vi.mocked(api.workflows).mockImplementation(async () => ({ items: [workflow], total: 1, refreshed_at: NOW }));
   vi.mocked(api.entries).mockImplementation(async () => ({ items, total: items.length, refreshed_at: NOW }));
@@ -301,7 +303,10 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
   historyPage();
   let revision = "r1";
   vi.mocked(api.workflows).mockImplementation(async () => ({
-    items: [{workflow_id: "wf-1", name: "买卖", paused: false, live_authorized: false, simulated_authorized: false, archived: false, revision_id: revision}],
+    items: [{
+      workflow_id: "wf-1", name: "买卖", paused: false, live_authorized: false, simulated_authorized: false,
+      archived: false, revision_id: revision, entry_count: 2, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    }],
     total: 1, refreshed_at: NOW,
   }));
   vi.mocked(api.entries).mockResolvedValue({items: [entryControl("甲"), entryControl("乙")], total: 2, refreshed_at: NOW});
@@ -806,7 +811,10 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
 });
 
 it("从画布连接一个新入口，保存后手动运行并查看归属", async () => {
-  const wf = {workflow_id:"graph", name:"同图检查", revision_id:"r1", paused:false, live_authorized:false, simulated_authorized:false, archived:false};
+  const wf = {
+    workflow_id: "graph", name: "同图检查", revision_id: "r1", paused: false, live_authorized: false,
+    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0,
+  };
   const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",plugin_id:"niulai",strategy_id:"auction_long"}};
   const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
   let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
@@ -940,7 +948,10 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
 });
 
 it("复制入口并删除原入口时，在同一次保存前说明两者的运行影响", async () => {
-  const wf = { workflow_id: "w", name: "盘中", revision_id: "r", paused: false, live_authorized: true, simulated_authorized: false, archived: false };
+  const wf = {
+    workflow_id: "w", name: "盘中", revision_id: "r", paused: false, live_authorized: true,
+    simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 1, simulated_authorized_entries: 0,
+  };
   const source: GraphNode = { node_id: "src", x: 240, y: 0, enabled: true,
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } };
   const entry: GraphNode = { node_id: "original", x: 0, y: 0, enabled: true,
@@ -1369,7 +1380,10 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 });
 
 it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {
-  const wf = { workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, live_authorized: false, simulated_authorized: false, archived: false };
+  const wf = {
+    workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, live_authorized: false,
+    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0,
+  };
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "units").mockResolvedValue(empty);
@@ -1411,6 +1425,9 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
     live_authorized: false,
     simulated_authorized: false,
     archived: false,
+    entry_count: 3,
+    live_authorized_entries: 0,
+    simulated_authorized_entries: 0,
   };
   const makeEntry = (idx: number): EntryOverview => ({
     entry_id: `e-${idx}`,
@@ -1470,6 +1487,9 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     live_authorized: false,
     simulated_authorized: false,
     archived: false,
+    entry_count: 6,
+    live_authorized_entries: 1,
+    simulated_authorized_entries: 0,
   };
   const entriesList: EntryOverview[] = Array.from({ length: 6 }, (_, idx) => ({
     entry_id: `e-${idx + 1}`,
@@ -2684,7 +2704,10 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
 
   const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
   vi.spyOn(api, "workflows").mockResolvedValue(
-    page([{ workflow_id: "wf-1", name: "历史复盘", revision_id: "rev-new", paused: false, live_authorized: false, simulated_authorized: false, archived: false }]),
+    page([{
+      workflow_id: "wf-1", name: "历史复盘", revision_id: "rev-new", paused: false, live_authorized: false,
+      simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    }]),
   );
   vi.spyOn(api, "entries").mockResolvedValue(page([]));
   vi.spyOn(api, "workflowRuns").mockResolvedValue(page([oldRun]));

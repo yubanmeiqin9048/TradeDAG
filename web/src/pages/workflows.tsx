@@ -285,6 +285,7 @@ export function WorkflowsPage(props?: {
       poll={workflows}
       onSelect={handleSelectWorkflow}
       onCreate={() => setCreateOpen(true)}
+      onChanged={workflows.refresh}
     />
   );
 
@@ -3164,7 +3165,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
         />
         {dock}
         {tracedMember && (
-          <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-border-soft bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
+          <div className="pointer-events-auto absolute top-12 left-3 z-20 flex items-center gap-2 rounded-lg border border-border-soft bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
             <StatusDot tone="live" />
             <span className="font-medium text-foreground">
               实际路径高亮：{pathHighlight?.label ?? subjectCodeText(tracedMember.subject)}

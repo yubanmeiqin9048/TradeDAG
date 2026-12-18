@@ -57,7 +57,10 @@ _WORKFLOW_SUMMARY_DATA = (
     "'$.simulated_authorized', json(CASE WHEN "
     "EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id) AND NOT EXISTS "
     "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.simulated_authorized=0) "
-    "THEN 'true' ELSE 'false' END))"
+    "THEN 'true' ELSE 'false' END), "
+    "'$.entry_count', (SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id), "
+    "'$.live_authorized_entries', (SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id AND e.live_authorized=1), "
+    "'$.simulated_authorized_entries', (SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id AND e.simulated_authorized=1))"
 )
 
 

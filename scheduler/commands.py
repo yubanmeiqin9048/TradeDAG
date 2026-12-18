@@ -179,7 +179,7 @@ class WorkflowCommands:
         self.store.insert_workflow(tx, w)
         self.store.insert_revision(tx, Revision(w.workflow_id, w.revision_id, graph))
         self._sync_entries(tx, w.workflow_id, graph)
-        return w
+        return self._require_workflow_summary(tx, w.workflow_id)
 
     def _sync_entries(self, tx: WriteTx, wid: str, graph: Graph) -> None:
         current = self.store.list_entry_ids(tx, wid)

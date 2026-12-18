@@ -771,3 +771,49 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         assert s.call("GET", f"snapshots/{good_snap_id}")["definition"]["text"] == "值:2;"
         # 历史轮次仍保持原公式快照。
         assert s.call("GET", f"snapshots/{snap_id}")["definition"]["text"] == "值:1;"
+
+
+def test_workflow_summary_reports_partial_and_full_entry_authorization_counts(workflow_setup) -> None:
+    svc, _, _, _, _, _, _, _ = workflow_setup
+    w = svc.create("入口汇总计数图")
+    wid = w.workflow_id
+    assert (w.entry_count, w.live_authorized_entries, w.simulated_authorized_entries) == (0, 0, 0)
+
+    e1 = Node("e1", 0, 0, True, TriggerNode("trigger", "买入口", ManualSchedule("manual")))
+    e2 = Node("e2", 0, 10, True, TriggerNode("trigger", "卖入口", ManualSchedule("manual")))
+    src = Node("src", 10, 0, True, SourceNode("source", "niulai", "a"))
+    svc.save(
+        wid,
+        w.revision_id,
+        Graph(
+            (e1, e2, src),
+            (
+                Edge("s1", "e1", "start", "src", "start", "start"),
+                Edge("s2", "e2", "start", "src", "start", "start"),
+            ),
+        ),
+    )
+
+    partial_before = svc.get_workflow(wid)
+    assert (
+        partial_before.entry_count,
+        partial_before.live_authorized_entries,
+        partial_before.simulated_authorized_entries,
+    ) == (
+        2,
+        0,
+        0,
+    )
+    assert partial_before.live_authorized is False
+    assert partial_before.simulated_authorized is False
+
+    svc.authorize_entry(wid, "e1", "live", True)
+    svc.authorize(wid, "simulated", True)
+    (listed,) = svc.list_workflows().items
+    assert listed.workflow_id == wid
+    assert (listed.entry_count, listed.live_authorized_entries, listed.simulated_authorized_entries) == (2, 1, 2)
+    assert listed.live_authorized is False
+    assert listed.simulated_authorized is True
+
+    copied = svc.copy(wid, "复制计数图")
+    assert (copied.entry_count, copied.live_authorized_entries, copied.simulated_authorized_entries) == (2, 0, 0)

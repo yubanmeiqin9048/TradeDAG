@@ -9,6 +9,8 @@ import {
   ArrowUpRight,
   Clock,
   Layers,
+  Pause,
+  Play,
   Receipt,
   RefreshCw,
   Send,
@@ -17,7 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { api, type OverviewFill, type OverviewUnit } from "@/api/resources";
+import { api, type OverviewFill, type OverviewUnit, type TradingEnvironment, type Workflow } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
@@ -32,14 +34,34 @@ import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
 import { useRoute } from "@/hooks/use-route";
+import { useWorkflowQuickControl } from "@/hooks/use-workflow-quick-control";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
 import { beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { SIDE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+import { rankWorkflows, useWorkflowPrefs } from "@/lib/workflow-prefs";
+import { workflowScheduleState, workflowSubmissionSummary, type SubmissionSummary } from "@/lib/workflow-summary";
 
 const OVERVIEW_CHANGES = {
   topics: ["account", "plans", "orders", "workflows", "runs", "status"],
 } as const;
+
+async function loadActiveWorkflows(signal: AbortSignal) {
+  const first = await api.workflows({ limit: 200 }, signal);
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const next = await api.workflows({ limit: 200, offset: items.length }, signal);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
+function permButtonClass(summary: SubmissionSummary): string {
+  if (summary.level === "all") return "border-ok/25 bg-ok/10 text-ok-fg hover:bg-ok/16";
+  if (summary.level === "partial") return "border-warn/30 bg-warn/10 text-warn-fg hover:bg-warn/16";
+  return "border-border-soft bg-inset/80 text-faint hover:border-border hover:text-muted-foreground";
+}
 
 function pnlToneClass(value: string): string {
   if (!isNonZeroDecimal(value)) return "text-muted-foreground";
@@ -49,11 +71,17 @@ function pnlToneClass(value: string): string {
 export function OverviewPage() {
   const route = useRoute();
   const { filter, environment, setFilter } = useEnvironmentFilter(route.filterEnv);
+  const { pinnedIds, recentIds } = useWorkflowPrefs();
   const overview = usePoll(
     (signal) => api.overview(environment ? { environment } : undefined, signal),
     [environment],
     OVERVIEW_CHANGES,
   );
+  const workflows = usePoll((signal) => loadActiveWorkflows(signal), [], { topics: ["workflows"] });
+  const workflowControl = useWorkflowQuickControl(() => {
+    workflows.refresh();
+    overview.refresh();
+  });
 
   const data = overview.data;
   const live = data?.live_account;
@@ -61,6 +89,12 @@ export function OverviewPage() {
   const units = data?.units ?? [];
   const recentFills = data?.recent_fills ?? [];
   const initialLoading = overview.loading && !data;
+  const activeWorkflows = rankWorkflows(
+    (workflows.data?.items ?? []).filter((w) => !w.archived),
+    pinnedIds,
+    recentIds,
+  );
+  const workflowsLoading = workflows.loading && !workflows.data;
 
   const liveMetrics = live
     ? [
@@ -328,7 +362,89 @@ export function OverviewPage() {
         })}
       </section>
 
-      {/* 3. 可筛选活跃交易单元表（与单元管理页相同范围数据一致） */}
+      {/* 3. 活跃工作流调度与提交许可快览（免点进即可查看与就地快控） */}
+      <section aria-label="工作流调度与提交许可">
+        <Card className="overflow-hidden">
+          <CardHeader
+            title={
+              <>
+                <WorkflowIcon aria-hidden className="size-4 text-muted-foreground" />
+                <span>工作流调度与提交许可</span>
+                {workflows.data && <CountBadge value={activeWorkflows.length} />}
+              </>
+            }
+            hint="一屏核对各活跃工作流的调度与实盘/模拟提交许可；点名称直达画布，点许可徽标可就地切换（允许提交须确认）"
+            aside={
+              <ButtonLink href="#/workflows" size="sm" variant="ghost" className="gap-1">
+                策略编排
+                <ArrowUpRight className="size-3" />
+              </ButtonLink>
+            }
+          />
+
+          <div className="overflow-x-auto">
+            {workflowsLoading ? (
+              <div className="flex flex-col gap-2.5 p-4">
+                <Skeleton className="h-9 w-full" />
+                <Skeleton className="h-9 w-5/6" />
+              </div>
+            ) : workflows.error && !workflows.data ? (
+              <div className="p-4">
+                <Banner
+                  tone="warn"
+                  variant="inline"
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => void workflows.reload()}>
+                      <RefreshCw />
+                      重试读取
+                    </Button>
+                  }
+                >
+                  工作流列表读取失败（{workflows.error.problem.message}）
+                </Banner>
+              </div>
+            ) : activeWorkflows.length > 0 ? (
+              <table className="w-full border-collapse text-xs">
+                <thead className="border-b border-border-soft bg-inset/60">
+                  <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:px-3.5 [&>th]:font-medium [&>th:first-child]:pl-5 [&>th:last-child]:pr-5">
+                    <th>工作流</th>
+                    <th>调度状态</th>
+                    <th>实盘许可</th>
+                    <th>模拟许可</th>
+                    <th className="text-right">快捷操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-soft">
+                  {activeWorkflows.map((wf) => (
+                    <WorkflowOverviewRow
+                      key={wf.workflow_id}
+                      workflow={wf}
+                      busy={workflowControl.busyId === wf.workflow_id}
+                      onToggleSchedule={() => void workflowControl.toggleSchedule(wf)}
+                      onRequestAuthorize={(env, next) => workflowControl.requestAuthorize(wf, env, next)}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <EmptyState
+                compact
+                icon={WorkflowIcon}
+                title="暂无活跃工作流"
+                description="前往策略编排新建工作流后，可在这里一屏核对调度状态与实盘/模拟提交许可"
+                action={
+                  <ButtonLink href="#/workflows" size="sm" variant="primary" className="gap-1">
+                    前往策略编排
+                    <ArrowUpRight className="size-3" />
+                  </ButtonLink>
+                }
+              />
+            )}
+          </div>
+        </Card>
+      </section>
+
+      {/* 4. 可筛选活跃交易单元表（与单元管理页相同范围数据一致） */}
       <section aria-label="交易单元表现">
         <Card className="overflow-hidden">
           <CardHeader
@@ -475,7 +591,119 @@ export function OverviewPage() {
           </div>
         </Card>
       </section>
+      {workflowControl.confirmDialog}
     </div>
+  );
+}
+
+function WorkflowOverviewRow({
+  workflow,
+  busy,
+  onToggleSchedule,
+  onRequestAuthorize,
+}: {
+  workflow: Workflow;
+  busy: boolean;
+  onToggleSchedule: () => void;
+  onRequestAuthorize: (environment: TradingEnvironment, next: boolean) => void;
+}) {
+  const [sched, schedTone] = workflowScheduleState(workflow);
+  const live = workflowSubmissionSummary(workflow, "live");
+  const sim = workflowSubmissionSummary(workflow, "simulated");
+  const hasEntries = (workflow.entry_count ?? 0) > 0;
+  const liveAllowNext = live.level !== "all";
+  const simAllowNext = sim.level !== "all";
+
+  return (
+    <tr className="transition-colors hover:bg-overlay/[.02] [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5">
+      <td>
+        <div className="flex min-w-0 items-center gap-2">
+          <a
+            href={`#/workflows/${encodeURIComponent(workflow.workflow_id)}`}
+            className="truncate font-medium text-foreground transition-colors hover:underline"
+          >
+            {workflow.name}
+          </a>
+          <span className="flex-none font-mono text-2xs text-faint tabular-nums">
+            {workflow.entry_count ?? 0} 入口
+          </span>
+        </div>
+      </td>
+      <td className="whitespace-nowrap">
+        <Badge tone={schedTone} dot={schedTone !== "mute"}>
+          {sched}
+        </Badge>
+      </td>
+      <td className="whitespace-nowrap">
+        <Tip
+          content={
+            hasEntries
+              ? liveAllowNext
+                ? "点击允许全部入口实盘提交（需确认）"
+                : "点击立即禁止全部入口实盘提交"
+              : "当前无触发入口，请在编辑图添加入口"
+          }
+        >
+          <button
+            type="button"
+            disabled={!hasEntries || busy}
+            aria-label={`${workflow.name} 实盘许可：${live.label}`}
+            onClick={() => onRequestAuthorize("live", liveAllowNext)}
+            className={cn(
+              "inline-flex h-6 cursor-pointer items-center rounded-md border px-2 font-mono text-2xs leading-none transition-colors tabular-nums disabled:cursor-default disabled:opacity-60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              permButtonClass(live),
+            )}
+          >
+            {live.label}
+          </button>
+        </Tip>
+      </td>
+      <td className="whitespace-nowrap">
+        <Tip
+          content={
+            hasEntries
+              ? simAllowNext
+                ? "点击允许全部入口模拟提交（需确认）"
+                : "点击立即禁止全部入口模拟提交"
+              : "当前无触发入口，请在编辑图添加入口"
+          }
+        >
+          <button
+            type="button"
+            disabled={!hasEntries || busy}
+            aria-label={`${workflow.name} 模拟许可：${sim.label}`}
+            onClick={() => onRequestAuthorize("simulated", simAllowNext)}
+            className={cn(
+              "inline-flex h-6 cursor-pointer items-center rounded-md border px-2 font-mono text-2xs leading-none transition-colors tabular-nums disabled:cursor-default disabled:opacity-60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              permButtonClass(sim),
+            )}
+          >
+            {sim.label}
+          </button>
+        </Tip>
+      </td>
+      <td className="text-right whitespace-nowrap">
+        <div className="inline-flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            className="h-6 px-2 text-2xs"
+            onClick={onToggleSchedule}
+          >
+            {workflow.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
+            {workflow.paused ? "恢复调度" : "暂停调度"}
+          </Button>
+          <a
+            href={`#/workflows/${encodeURIComponent(workflow.workflow_id)}`}
+            className="inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-overlay/[.045] hover:text-foreground"
+          >
+            画布
+            <ArrowUpRight className="size-3" />
+          </a>
+        </div>
+      </td>
+    </tr>
   );
 }
 

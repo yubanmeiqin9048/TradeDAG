@@ -547,7 +547,7 @@ class GraphWarning:
 @dataclass(frozen=True)
 class Workflow:
     """
-    当前保存身份及控制状态；整图实盘与模拟提交授权只是入口状态汇总。
+    当前保存身份及控制状态；整图实盘与模拟提交授权及入口计数均为入口状态汇总。
     """
 
     workflow_id: str
@@ -557,6 +557,9 @@ class Workflow:
     live_authorized: Annotated[bool, Field(description="是否至少有一个入口且所有入口均允许实盘提交；仅用于汇总")]
     simulated_authorized: Annotated[bool, Field(description="是否至少有一个入口且所有入口均允许模拟提交；仅用于汇总")]
     archived: bool
+    entry_count: Annotated[int, Field(description="当前修订的触发入口总数；仅用于汇总")] = 0
+    live_authorized_entries: Annotated[int, Field(description="允许实盘提交的触发入口数；仅用于汇总")] = 0
+    simulated_authorized_entries: Annotated[int, Field(description="允许模拟提交的触发入口数；仅用于汇总")] = 0
 
 
 @dataclass(frozen=True)

@@ -24,6 +24,9 @@ const WF: Workflow = {
   archived: false,
   live_authorized: false,
   simulated_authorized: false,
+  entry_count: 1,
+  live_authorized_entries: 0,
+  simulated_authorized_entries: 0,
 };
 
 const REV: Revision = {

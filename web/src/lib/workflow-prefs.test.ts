@@ -13,6 +13,9 @@ function wf(id: string, name: string, opts?: Partial<Workflow>): Workflow {
     live_authorized: false,
     simulated_authorized: false,
     archived: false,
+    entry_count: 1,
+    live_authorized_entries: 0,
+    simulated_authorized_entries: 0,
     ...opts,
   };
 }

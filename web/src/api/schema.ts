@@ -6789,7 +6789,7 @@ export interface components {
         };
         /**
          * Workflow
-         * @description 当前保存身份及控制状态；整图实盘与模拟提交授权只是入口状态汇总。
+         * @description 当前保存身份及控制状态；整图实盘与模拟提交授权及入口计数均为入口状态汇总。
          */
         Workflow: {
             /** Workflow Id */
@@ -6812,6 +6812,24 @@ export interface components {
             simulated_authorized: boolean;
             /** Archived */
             archived: boolean;
+            /**
+             * Entry Count
+             * @description 当前修订的触发入口总数；仅用于汇总
+             * @default 0
+             */
+            entry_count: number;
+            /**
+             * Live Authorized Entries
+             * @description 允许实盘提交的触发入口数；仅用于汇总
+             * @default 0
+             */
+            live_authorized_entries: number;
+            /**
+             * Simulated Authorized Entries
+             * @description 允许模拟提交的触发入口数；仅用于汇总
+             * @default 0
+             */
+            simulated_authorized_entries: number;
         };
     };
     responses: never;

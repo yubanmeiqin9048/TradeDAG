@@ -2,7 +2,7 @@
  * 全站快速切换面板（Ctrl+K / Cmd+K）：
  * - 在任意工作区一步搜索并直达指定工作流或常用工作台页面；
  * - 仅在面板打开时按需拉取工作流目录，避免为非策略页增加后台轮询开销；
- * - 与画布左下浮空快切条共用置顶与最近访问排序，支持全键盘上下选择与回车跳转。
+ * - 与画布左上浮空快切条共用置顶与最近访问排序，并同步透出调度与实盘/模拟提交许可状态。
  */
 import {
   ArrowRight,
@@ -24,12 +24,12 @@ import { api, type Workflow } from "@/api/resources";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tip } from "@/components/ui/tooltip";
-import { workflowScheduleState } from "@/components/workflow-dock";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { shortId } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { rankWorkflows, useWorkflowPrefs } from "@/lib/workflow-prefs";
+import { workflowScheduleState, workflowSubmissionSummary } from "@/lib/workflow-summary";
 
 interface PageTarget {
   id: string;
@@ -248,6 +248,8 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
                   const current = route.route === "workflows" && route.workflowId === w.workflow_id;
                   const pinned = isPinned(w.workflow_id);
                   const [sched, schedTone] = workflowScheduleState(w);
+                  const live = workflowSubmissionSummary(w, "live");
+                  const sim = workflowSubmissionSummary(w, "simulated");
                   return (
                     <li key={w.workflow_id} className="group/item relative flex items-center px-1.5">
                       <button
@@ -255,22 +257,54 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
                         onMouseEnter={() => setActiveIndex(idx)}
                         onClick={() => activate({ kind: "workflow", workflow: w })}
                         className={cn(
-                          "flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-2 pr-14 pl-2.5 text-left transition-colors",
+                          "flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-2 pr-11 pl-2.5 text-left transition-colors",
                           active ? "bg-accent text-foreground" : "text-body hover:bg-overlay/[.04]",
                           w.archived && "opacity-60",
                         )}
                       >
                         <StatusDot tone={schedTone} />
                         <WorkflowIcon aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                          {w.name}
-                        </span>
-                        <span className="flex-none text-2xs text-faint">{sched}</span>
-                        {current && (
-                          <span className="flex-none rounded bg-card px-1.5 py-0.5 text-[10px] text-muted-foreground ring-1 ring-border-soft">
-                            当前
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-medium text-foreground">{w.name}</span>
+                            {current && (
+                              <span className="flex-none rounded bg-card px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground ring-1 ring-border-soft">
+                                当前
+                              </span>
+                            )}
                           </span>
-                        )}
+                          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-faint">
+                            <span>{sched}</span>
+                            {!w.archived && (
+                              <>
+                                <span
+                                  className={cn(
+                                    "font-mono tabular-nums",
+                                    live.level === "all"
+                                      ? "text-ok-fg"
+                                      : live.level === "partial"
+                                        ? "text-warn-fg"
+                                        : "text-faint",
+                                  )}
+                                >
+                                  实盘：{live.label}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "font-mono tabular-nums",
+                                    sim.level === "all"
+                                      ? "text-info-fg"
+                                      : sim.level === "partial"
+                                        ? "text-warn-fg"
+                                        : "text-faint",
+                                  )}
+                                >
+                                  模拟：{sim.label}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                        </span>
                       </button>
                       {!w.archived && (
                         <Tip content={pinned ? "取消置顶" : "置顶到常用快切"}>

@@ -466,6 +466,9 @@ it("点击总览统计卡与查看全部可直达对应业务页并自动选中�
       archived: false,
       live_authorized: false,
       simulated_authorized: true,
+      entry_count: 2,
+      live_authorized_entries: 1,
+      simulated_authorized_entries: 2,
     },
     {
       workflow_id: "wf-pause",
@@ -475,6 +478,9 @@ it("点击总览统计卡与查看全部可直达对应业务页并自动选中�
       archived: false,
       live_authorized: false,
       simulated_authorized: false,
+      entry_count: 1,
+      live_authorized_entries: 0,
+      simulated_authorized_entries: 0,
     },
   ];
   vi.spyOn(api, "workflows").mockResolvedValue({ items: workflows, total: 2, refreshed_at: NOW });
@@ -518,4 +524,58 @@ it("点击总览统计卡与查看全部可直达对应业务页并自动选中�
   fireEvent.click(screen.getByRole("link", { name: "总览" }));
   fireEvent.click(await screen.findByRole("link", { name: /查看全部/ }));
   expect(await screen.findByRole("heading", { name: /成交记录/ })).toBeInTheDocument();
+});
+
+it("总览首页展示工作流调度与实盘/模拟提交许可快览，支持就地暂停和一键禁止提交", async () => {
+  window.location.hash = "";
+  vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "overview").mockResolvedValue(MIXED_OVERVIEW);
+  const workflows: Workflow[] = [
+    {
+      workflow_id: "wf-run",
+      name: "运行策略A",
+      revision_id: "rev-1",
+      paused: false,
+      archived: false,
+      live_authorized: false,
+      simulated_authorized: true,
+      entry_count: 2,
+      live_authorized_entries: 1,
+      simulated_authorized_entries: 2,
+    },
+    {
+      workflow_id: "wf-pause",
+      name: "已暂停策略B",
+      revision_id: "rev-2",
+      paused: true,
+      archived: false,
+      live_authorized: false,
+      simulated_authorized: false,
+      entry_count: 1,
+      live_authorized_entries: 0,
+      simulated_authorized_entries: 0,
+    },
+  ];
+  vi.spyOn(api, "workflows").mockResolvedValue({ items: workflows, total: 2, refreshed_at: NOW });
+  const actionSpy = vi.spyOn(api, "workflowAction").mockResolvedValue({ ...workflows[0], paused: true });
+  const authSpy = vi.spyOn(api, "authorizeWorkflow").mockResolvedValue({
+    ...workflows[0],
+    simulated_authorized: false,
+    simulated_authorized_entries: 0,
+  });
+
+  render(<App />);
+  const wfSection = await screen.findByRole("region", { name: "工作流调度与提交许可" });
+  expect(await within(wfSection).findByRole("link", { name: "运行策略A" })).toHaveAttribute("href", "#/workflows/wf-run");
+  expect(within(wfSection).getByRole("button", { name: "运行策略A 实盘许可：部分(1/2)" })).toBeInTheDocument();
+  expect(within(wfSection).getByRole("button", { name: "运行策略A 模拟许可：全允许" })).toBeInTheDocument();
+
+  // 全允许状态下点击模拟许可，直接禁止无需二次确认。
+  fireEvent.click(within(wfSection).getByRole("button", { name: "运行策略A 模拟许可：全允许" }));
+  await waitFor(() => expect(authSpy).toHaveBeenCalledWith("wf-run", "simulated", false));
+
+  // 点击暂停调度直接生效。
+  fireEvent.click(within(wfSection).getAllByRole("button", { name: "暂停调度" })[0]);
+  await waitFor(() => expect(actionSpy).toHaveBeenCalledWith("wf-run", "pause"));
 });
