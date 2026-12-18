@@ -48,13 +48,22 @@ from app.plugin_api.market import (
 from app.plugin_api.sources import (
     SOURCES_API_VERSION,
     SOURCES_CAPABILITY_ID,
-    ManagedSourceReader,
+    ObservedMember,
+    SourceObservation,
     SourcesCapability,
+    SourceStrategy,
 )
 from app.plugin_api.terminal import (
     TERMINAL_API_VERSION,
     TERMINAL_CAPABILITY_ID,
-    ManagedSession,
+    AccountEvidence,
+    ActivityEvidence,
+    ExternalOrderRef,
+    OrderRequest,
+    QueryEvidence,
+    ReconciliationEvidence,
+    SendEvidence,
+    SendGate,
     TerminalCapability,
 )
 
@@ -190,16 +199,232 @@ class CapabilityRegistry:
         return tuple(self._specs.values())
 
 
-def terminal_capability_spec() -> CapabilitySpec[ManagedSession]:
+class _CompositeStop:
+    def __init__(self, first: StopSignal, second: StopSignal) -> None:
+        self._first = first
+        self._second = second
+
+    def is_set(self) -> bool:
+        return self._first.is_set() or self._second.is_set()
+
+
+class _CompositeGate:
+    def __init__(self, gate: SendGate, stop: StopSignal) -> None:
+        self._gate = gate
+        self._stop = stop
+
+    @property
+    def dispatched(self) -> bool:
+        return self._gate.dispatched
+
+    def remaining(self) -> float:
+        return self._gate.remaining()
+
+    def _check_stop(self) -> None:
+        if self._stop.is_set():
+            raise Rejected(Problem("timeout", "终端插件已关闭，尚未发送。"))
+
+    def check(self) -> None:
+        self._check_stop()
+        self._gate.check()
+
+    def dispatch[T](self, action: Callable[[], T], *, verify_identity: Callable[[], None] | None = None) -> T:
+        self._check_stop()
+
+        def verify() -> None:
+            self._check_stop()
+            if verify_identity is not None:
+                verify_identity()
+            self._check_stop()
+
+        return self._gate.dispatch(action, verify_identity=verify)
+
+
+class ManagedTerminalReader(TerminalCapability):
     """
-    构造终端接入能力 v1 的标准注册定义。
+    终端接入能力受管包装：登记在途外部调用并在关闭阶段协作通知并等待排空，不关闭插件容器。
+    """
+
+    def __init__(self, capability: TerminalCapability) -> None:
+        self._capability = capability
+        self._cond = Condition()
+        self._in_flight = 0
+        self._closed = False
+        self._stop = Event()
+
+    @property
+    def account_id(self) -> str:
+        return self._capability.account_id
+
+    def _run_read[T](self, stop: StopSignal | None, work: Callable[[StopSignal], T]) -> T:
+        with self._cond:
+            if self._closed:
+                raise Rejected(Problem("read_failed", "终端插件已关闭。"))
+            self._in_flight += 1
+        combined: StopSignal = _CompositeStop(self._stop, stop) if stop is not None else self._stop
+        try:
+            return work(combined)
+        finally:
+            with self._cond:
+                self._in_flight -= 1
+                if self._in_flight == 0:
+                    self._cond.notify_all()
+
+    def _run_write[T](self, gate: SendGate, work: Callable[[SendGate], T]) -> T:
+        with self._cond:
+            if self._closed:
+                raise Rejected(Problem("timeout", "终端插件已关闭，尚未发送。"))
+            self._in_flight += 1
+        try:
+            return work(_CompositeGate(gate, self._stop))
+        finally:
+            with self._cond:
+                self._in_flight -= 1
+                if self._in_flight == 0:
+                    self._cond.notify_all()
+
+    def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
+        return self._run_read(stop, lambda signal: self._capability.account(deadline, stop=signal))
+
+    def activity(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ActivityEvidence:
+        return self._run_read(
+            stop,
+            lambda signal: self._capability.activity(start_date, end_date, deadline, stop=signal),
+        )
+
+    def reconciliation(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ReconciliationEvidence:
+        return self._run_read(
+            stop,
+            lambda signal: self._capability.reconciliation(start_date, end_date, deadline, stop=signal),
+        )
+
+    def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+        return self._run_write(gate, lambda wrapped: self._capability.send(request, wrapped))
+
+    def query(
+        self,
+        reference: ExternalOrderRef,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> QueryEvidence:
+        return self._run_read(stop, lambda signal: self._capability.query(reference, deadline, stop=signal))
+
+    def cancel(self, request: OrderRequest, reference: ExternalOrderRef, gate: SendGate) -> SendEvidence:
+        return self._run_write(gate, lambda wrapped: self._capability.cancel(request, reference, wrapped))
+
+    def drain(self) -> None:
+        """
+        阻止新调用、置位协作停止信号并等待全部在途终端调用结束；不调用插件容器的 `close()`。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
+            while self._in_flight > 0:
+                self._cond.wait()
+
+
+class ManagedSourceReader:
+    """
+    选股来源能力受管包装：登记在途外部读取并在关闭阶段协作通知并等待排空，不关闭插件容器。
+    """
+
+    def __init__(self, capability: SourcesCapability) -> None:
+        self._capability = capability
+        self._cond = Condition()
+        self._in_flight = 0
+        self._closed = False
+        self._stop = Event()
+
+    def strategies(self) -> tuple[SourceStrategy, ...]:
+        """
+        返回受管来源能力声明的策略目录。
+
+        :return: 策略条目元组。
+        """
+        return self._capability.strategies()
+
+    def read(
+        self,
+        strategy_id: str,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        observed: tuple[ObservedMember, ...] = (),
+    ) -> SourceObservation:
+        """
+        在受管计数保护下转发一次原始观测读取；已排空关闭时立即拒绝。
+
+        :param strategy_id: 策略标识。
+        :param trading_date: 本次交易日（北京时间自然日）。
+        :param deadline: 宿主允许本次读取的最晚截止时刻。
+        :param observed: 先前累计观测成员。
+        :return: 单次原始观测结果。
+        :raises Rejected: 受管包装已关闭时抛出。
+        """
+        with self._cond:
+            if self._closed:
+                raise Rejected(Problem("read_failed", "选股来源插件已关闭。"))
+            self._in_flight += 1
+        try:
+            return self._capability.read(
+                strategy_id,
+                trading_date,
+                deadline,
+                observed=observed,
+                stop=self._stop,
+            )
+        finally:
+            with self._cond:
+                self._in_flight -= 1
+                if self._in_flight == 0:
+                    self._cond.notify_all()
+
+    def request_stop(self) -> None:
+        """
+        阻止新读取并置位协作停止信号，不阻塞等待在途调用结束。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
+
+    def drain(self) -> None:
+        """
+        阻止新读取、置位协作停止信号并等待全部在途读取结束；不调用插件容器的 `close()`。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
+            while self._in_flight > 0:
+                self._cond.wait()
+
+
+def terminal_capability_spec() -> CapabilitySpec[ManagedTerminalReader]:
+    """
+    构造终端接入能力 v2 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
 
     :return: 单选终端能力类型定义。
     """
 
-    def wrap(_plugin_id: str, capability: TerminalCapability, clock: Clock) -> ManagedCapability[ManagedSession]:
-        session = ManagedSession(capability, clock)
-        return ManagedCapability(value=session, drain=session.close)
+    def wrap(
+        _plugin_id: str, capability: TerminalCapability, _clock: Clock
+    ) -> ManagedCapability[ManagedTerminalReader]:
+        reader = ManagedTerminalReader(capability)
+        return ManagedCapability(value=reader, drain=reader.drain)
 
     return CapabilitySpec(
         capability_id=TERMINAL_CAPABILITY_ID,
@@ -230,15 +455,6 @@ def sources_capability_spec() -> CapabilitySpec[ManagedSourceReader]:
         interface=SourcesCapability,
         wrap=wrap,
     )
-
-
-class _CompositeStop:
-    def __init__(self, first: StopSignal, second: StopSignal) -> None:
-        self._first = first
-        self._second = second
-
-    def is_set(self) -> bool:
-        return self._first.is_set() or self._second.is_set()
 
 
 class ManagedMarketReader(MarketCapability):
@@ -394,7 +610,7 @@ def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
 
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v1、选股来源 v1 与行情来源 v3。
+    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v1 与行情来源 v3。
     """
     return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
 

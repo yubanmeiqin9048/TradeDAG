@@ -13,29 +13,20 @@ from uuid import uuid4
 
 from app.plugin_api.terminal import (
     AccountEvidence,
-    AccountIdentityError,
     ActivityEvidence,
-    BeforeSendError,
-    Exchange,
-    ExternalOrderReference,
-    ManagedSession,
     OrderRequest,
     OrderStatus,
-    QueryEvidence,
     ReconciliationEvidence,
     SendEvidence,
     SendStatus,
-    Side,
-    TerminalCall,
+    TerminalCapability,
+    TerminalSecurity,
 )
 from app.plugin_api.terminal import (
     FillEvidence as TerminalFillEvidence,
 )
 from app.plugin_api.terminal import (
     OrderEvidence as TerminalOrderEvidence,
-)
-from app.plugin_api.terminal import (
-    Security as TerminalSecurity,
 )
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.common import Side as HostSide
@@ -47,18 +38,27 @@ from storage.execution import ExecutionStore
 
 from .evidence import validate_amounts
 from .rules import cancellable, phase_end
+from .session import TerminalCall, TerminalQueryResult, TerminalSession
 
 CENT = Decimal("0.01")
 
 type Fact = Literal["not_sent", "terminal_received", "accepted", "rejected", "filled", "remainder_cancelled", "unknown"]
 
 _ORDER_STATUS_FACT: dict[OrderStatus, Fact] = {
-    OrderStatus.UNKNOWN: "unknown",
-    OrderStatus.ACCEPTED: "accepted",
-    OrderStatus.PARTIALLY_FILLED: "accepted",
-    OrderStatus.REJECTED: "rejected",
-    OrderStatus.FILLED: "filled",
-    OrderStatus.CANCELLED: "remainder_cancelled",
+    "unknown": "unknown",
+    "accepted": "accepted",
+    "partially_filled": "accepted",
+    "rejected": "rejected",
+    "filled": "filled",
+    "cancelled": "remainder_cancelled",
+}
+
+_SEND_STATUS_FACT: dict[SendStatus, Fact] = {
+    "not_sent": "not_sent",
+    "unknown": "unknown",
+    "echo": "terminal_received",
+    "accepted": "accepted",
+    "rejected": "rejected",
 }
 
 
@@ -129,16 +129,12 @@ class ReconciliationCapture:
     account_error: Rejected | None = None
 
 
-def _to_order_ref(reference: ExternalOrderReference) -> ExternalOrderRef:
-    return ExternalOrderRef(reference.account_id, reference.order_date, reference.contract_number)
-
-
 def _to_captured_order(order: TerminalOrderEvidence) -> CapturedOrder:
     return CapturedOrder(
-        reference=_to_order_ref(order.reference),
-        market=order.security.exchange.value,
+        reference=order.reference,
+        market=order.security.market,
         code=order.security.code,
-        side=order.side.value,
+        side=order.side,
         quantity=order.quantity,
         limit_price=order.limit_price,
         filled_quantity=order.filled_quantity,
@@ -151,13 +147,13 @@ def _to_captured_order(order: TerminalOrderEvidence) -> CapturedOrder:
 
 def _to_external_fill(fill: TerminalFillEvidence) -> ExternalFill:
     assert fill.side is not None and fill.occurred_at is not None
-    market = cast(Literal["SH", "SZ"], fill.security.exchange.value)
+    market = cast(Literal["SH", "SZ"], fill.security.market)
     return ExternalFill(
-        reference=_to_order_ref(fill.reference),
+        reference=fill.reference,
         fill_date=fill.fill_date,
         fill_id=fill.fill_id,
         security=Security(market, fill.security.code),
-        side=fill.side.value,
+        side=fill.side,
         quantity=fill.quantity,
         amount=fill.amount,
         occurred_at=fill.occurred_at,
@@ -181,18 +177,21 @@ class CallStop:
 
 class WorkbenchTerminal:
     """
-    同一数据库的终端适配；会话随启动固定，原生调用串行及等待期限由宿主公共会话负责。
+    同一数据库的终端适配；会话随启动固定，调用期限、发送闸门与排空由宿主 TerminalSession 负责。
     """
 
     def __init__(
         self,
         uow: UnitOfWork,
         clock: Clock,
-        session: ManagedSession | None,
+        session: TerminalSession | TerminalCapability | None,
         *,
         store: ExecutionStore | None = None,
     ) -> None:
-        self.uow, self.clock, self.session = uow, clock, session
+        self.uow, self.clock = uow, clock
+        self.session: TerminalSession | None = (
+            session if isinstance(session, TerminalSession) or session is None else TerminalSession(session, clock)
+        )
         self.store = store or ExecutionStore()
         self.observation: tuple[datetime, bool] | None = None
         self.submission_permit: Callable[[str, Plan], None] | None = None
@@ -208,7 +207,14 @@ class WorkbenchTerminal:
         """
         return self.session is not None
 
-    def _session(self) -> ManagedSession:
+    def close(self) -> None:
+        """
+        撤销新调用许可并等待在途终端调用退出；不关闭插件容器。
+        """
+        if self.session is not None:
+            self.session.close()
+
+    def _session(self) -> TerminalSession:
         if self.session is None:
             raise Rejected(Problem("read_failed", "终端插件不可用，请检查插件设置并连接"))
         return self.session
@@ -226,7 +232,8 @@ class WorkbenchTerminal:
         budget = min(120.0 if read_only else 5.0, (deadline - self.clock.now()).total_seconds())
         on_dispatch = self.on_dispatch
         return TerminalCall(
-            deadline=self.clock.monotonic() + budget,
+            deadline=deadline,
+            budget_seconds=budget,
             stop=CallStop(lambda: self.clock.now() < deadline and (allowed is None or allowed())),
             request_id=request_id,
             permit_send=permit_send,
@@ -322,16 +329,20 @@ class WorkbenchTerminal:
         try:
             session, call = self._session(), self._call(deadline, read_only=True)
             return session.reconciliation(start, end, call)
-        except AccountIdentityError as exc:
-            self.observation = (self.clock.now(), False)
-            raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
-        except Rejected:
+        except Rejected as exc:
+            if exc.problem.code == "blocked":
+                self.observation = (self.clock.now(), False)
+                raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
+            if exc.problem.code == "timeout":
+                raise Rejected(Problem("timeout", "账户核对在本次读取期限内未完成")) from exc
+            if exc.problem.code == "read_failed":
+                self.observation = (self.clock.now(), False)
             raise
-        except (BeforeSendError, TimeoutError) as exc:
+        except TimeoutError as exc:
             raise Rejected(Problem("timeout", "账户核对在本次读取期限内未完成")) from exc
         except Exception as exc:
             self.observation = (self.clock.now(), False)
-            raise Rejected(Problem("read_failed", "终端账户核对未取得证据，请检查登录和配置")) from exc
+            raise Rejected(Problem("read_failed", "终端账户核对未取得证据，请检查终端状态和配置")) from exc
 
     def account_evidence(self, evidence: AccountEvidence, revision: int) -> AccountSnapshot:
         """
@@ -355,7 +366,7 @@ class WorkbenchTerminal:
             raise invalid
         holdings: dict[Security, AccountHolding] = {}
         for position in evidence.positions or ():
-            market = position.security.exchange.value
+            market = position.security.market
             if market not in ("SH", "SZ"):
                 raise invalid
             security = Security(market, position.security.code)
@@ -372,7 +383,7 @@ class WorkbenchTerminal:
                 sum(
                     f.quantity
                     for f in evidence_freezes
-                    if f.order.security == position.security and f.order.side == Side.SELL
+                    if f.order.security == position.security and f.order.side == "sell"
                 ),
             )
         origins = self._origins()
@@ -422,9 +433,9 @@ class WorkbenchTerminal:
     @staticmethod
     def _matches(order: TerminalOrderEvidence, plan: Plan) -> bool:
         return (
-            order.security.exchange.value,
+            order.security.market,
             order.security.code,
-            order.side.value,
+            order.side,
             order.quantity,
             order.limit_price,
         ) == (plan.position.security.market, plan.position.security.code, plan.side, plan.shares, plan.limit_price)
@@ -439,8 +450,8 @@ class WorkbenchTerminal:
         return OrderRequest(
             self._session().account_id,
             day,
-            TerminalSecurity(Exchange(plan.position.security.market), plan.position.security.code),
-            Side(plan.side),
+            TerminalSecurity(plan.position.security.market, plan.position.security.code),
+            plan.side,
             plan.limit_price,
             plan.shares,
         )
@@ -452,13 +463,7 @@ class WorkbenchTerminal:
         ref = proof.reference
         if ref is not None and (ref.account_id != self._session().account_id or ref.order_date != day):
             return self._e(oid, day, None, "unknown", "插件回报账户或原委托日不一致")
-        fact: Fact = {
-            SendStatus.NOT_SENT: "not_sent",
-            SendStatus.UNKNOWN: "unknown",
-            SendStatus.ECHO: "terminal_received",
-            SendStatus.ACCEPTED: "accepted",
-            SendStatus.REJECTED: "rejected",
-        }[proof.status]
+        fact = _SEND_STATUS_FACT[proof.status]
         if fact == "rejected" and ref is None:
             return self._e(oid, day, None, "unknown", "拒单回报缺少可核对的原单身份")
         evidence = self._e(oid, day, ref.contract_number if ref else None, fact, proof.reason)
@@ -478,10 +483,7 @@ class WorkbenchTerminal:
 
             def permit() -> None:
                 if self.submission_permit is not None:
-                    try:
-                        self.submission_permit(order_id, plan)
-                    except Rejected as exc:
-                        raise BeforeSendError(exc.problem.message) from exc
+                    self.submission_permit(order_id, plan)
 
             proof = self._session().send(self._request(plan, day), self._call(end, order_id, permit_send=permit))
             return self._send_evidence(order_id, day, proof)
@@ -495,7 +497,7 @@ class WorkbenchTerminal:
         """
         _plan, day = self._origin(order)
         ext = order.external_order_id
-        ref = ExternalOrderReference(self._session().account_id, day, ext) if ext else None
+        ref = ExternalOrderRef(self._session().account_id, day, ext) if ext else None
         try:
             result = self._session().query(ref, self._call(deadline, order.order_id))
         except Exception as exc:
@@ -509,8 +511,10 @@ class WorkbenchTerminal:
         session = self._session()
         try:
             raw = session.activity(start, end, self._call(deadline, read_only=True))
-        except AccountIdentityError as exc:
-            raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
+        except Rejected as exc:
+            if exc.problem.code == "blocked":
+                raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
+            raise
         capture = self._validate_raw_activity(raw, start, end)
         if capture.error is not None and not capture.identity_blocked and raw.current is not None and start < end:
             capture = self._attach_current_activity(capture, raw.current, end)
@@ -581,7 +585,7 @@ class WorkbenchTerminal:
                 or not f.amount.is_finite()
                 or f.amount <= 0
                 or f.amount % CENT
-                or f.security.exchange == Exchange.BJ
+                or f.security.market == "BJ"
                 for f in result.fills
             )
             or len({o.reference for o in result.orders}) != len(result.orders)
@@ -652,25 +656,28 @@ class WorkbenchTerminal:
         except Rejected, ValueError:
             return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
 
-    def order_evidence(self, order: Order, result: QueryEvidence, *, require_match: bool = False) -> OrderEvidence:
+    def order_evidence(
+        self, order: Order, result: TerminalQueryResult, *, require_match: bool = False
+    ) -> OrderEvidence:
         """
         将精确匹配的事实转换为原单证据，不再次读取终端；直接查询时报告未匹配或无法核实的原因。
         """
         plan, day = self._origin(order)
         ext = order.external_order_id
-        ref = ExternalOrderReference(self._session().account_id, day, ext) if ext else None
+        ref = ExternalOrderRef(self._session().account_id, day, ext) if ext else None
         try:
             if result.late_send is not None:
                 evidence = self._send_evidence(order.order_id, day, result.late_send)
                 if require_match and evidence.fact == "unknown" and evidence.external_order_id is None:
                     raise Rejected(Problem("insufficient_evidence", "迟到的发送回报仍不足以核实原单"))
                 return evidence
-            original = result.order
+            query_ev = result.query
+            original = query_ev.order
             if original is None or original.reference != ref or not self._matches(original, plan):
                 if require_match:
                     if ref is None:
                         message = "原单缺少券商编号，且未取得可核实的迟到发送回报"
-                    elif original is None and result.not_found and not result.fills:
+                    elif original is None and query_ev.not_found and not query_ev.fills:
                         message = "原委托日的历史表未找到匹配委托"
                     elif original is not None:
                         message = "终端返回的委托与原单身份或原计划不一致"
@@ -679,7 +686,7 @@ class WorkbenchTerminal:
                     raise Rejected(Problem("insufficient_evidence", message))
                 return self._e(order.order_id, day, ext, "unknown", "未取得与原单完全一致的终端证据")
             details = []
-            for fill in result.fills:
+            for fill in query_ev.fills:
                 if fill.reference != ref or fill.security != original.security or fill.side != original.side:
                     raise ValueError("成交与原单身份不一致")
                 details.append(
@@ -692,14 +699,7 @@ class WorkbenchTerminal:
                         fill.amount,
                     )
                 )
-            fact: Fact = {
-                OrderStatus.UNKNOWN: "unknown",
-                OrderStatus.ACCEPTED: "accepted",
-                OrderStatus.PARTIALLY_FILLED: "accepted",
-                OrderStatus.REJECTED: "rejected",
-                OrderStatus.FILLED: "filled",
-                OrderStatus.CANCELLED: "remainder_cancelled",
-            }[original.status]
+            fact = _ORDER_STATUS_FACT[original.status]
             proof = OrderEvidence(
                 uuid4().hex,
                 order.order_id,
@@ -732,16 +732,16 @@ class WorkbenchTerminal:
         ext = order.external_order_id
         if not ext or not cancellable(self.clock.now()):
             raise Rejected(Problem("unsupported", "缺合同号或不在允许撤单时段"))
-        ref = ExternalOrderReference(self._session().account_id, day, ext)
+        ref = ExternalOrderRef(self._session().account_id, day, ext)
         proof = self._session().cancel(
             self._request(plan, day),
             ref,
             self._call(deadline, order.order_id, allowed=lambda: cancellable(self.clock.now())),
         )
-        if proof.status == SendStatus.NOT_SENT:
+        if proof.status == "not_sent":
             raise Rejected(Problem("unsupported", "撤单在发送点之前停止"))
-        if proof.status == SendStatus.REJECTED:
+        if proof.status == "rejected":
             raise Rejected(Problem("blocked", "终端明确拒绝本次撤单"))
-        if proof.reference != ref or proof.status not in (SendStatus.ACCEPTED, SendStatus.ECHO):
+        if proof.reference != ref or proof.status not in ("accepted", "echo"):
             raise TimeoutError("未确认终端撤单结果")
         return self._e(order.order_id, day, ext, "accepted", "撤单请求回报不代表已撤余量")

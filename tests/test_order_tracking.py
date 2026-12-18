@@ -16,14 +16,14 @@ from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
-    CommandContext,
-    ExternalOrderReference,
+    ExternalOrderRef,
     FillEvidence,
     OrderFreeze,
     OrderRequest,
-    OrderStatus,
     QueryEvidence,
     SendEvidence,
+    SendGate,
+    StopSignal,
 )
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_trading_journeys import Scene, source, trade
@@ -45,13 +45,20 @@ class TrackingScene(Scene):
             def __init__(plugin, config: dict[str, ConfigValue], context: PluginContext) -> None:
                 super().__init__(config, context, control=self.window)
 
-            def activity(plugin, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+            def activity(
+                plugin,
+                start_date: date,
+                end_date: date,
+                deadline: datetime,
+                *,
+                stop: StopSignal | None = None,
+            ) -> ActivityEvidence:
                 self.activity_reads.append(plugin.clock.now())
                 self.activity_ranges.append((start_date, end_date))
                 pause = self.activity_pause
                 if pause is not None:
                     assert pause.wait(3)
-                evidence = super().activity(start_date, end_date, context)
+                evidence = super().activity(start_date, end_date, deadline, stop=stop)
                 if self.history_missing:
                     current = None
                     if self.independent_current and start_date < end_date:
@@ -64,12 +71,12 @@ class TrackingScene(Scene):
                     return replace(evidence, complete=False, reason="历史委托缺页", current=current)
                 return evidence
 
-            def account(plugin, context: CommandContext) -> AccountEvidence:
+            def account(plugin, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
                 self.asset_reads.append(plugin.clock.now())
                 if self.assets_missing:
                     raise TimeoutError
                 return replace(
-                    super().account(context),
+                    super().account(deadline, stop=stop),
                     frozen_cash=sum((freeze.cash for freeze in self.freezes), Decimal(0)),
                     freezes=self.freezes,
                 )
@@ -122,17 +129,23 @@ class TrackingScene(Scene):
 def test_manual_history_query_does_not_refresh_account_or_save_failed_observations(tmp_path: Path, monkeypatch) -> None:
     scene = TrackingScene(tmp_path / "live")
     scene.auction_codes = ["000001"]
-    references: list[ExternalOrderReference] = []
+    references: list[ExternalOrderRef] = []
     outcome = "match"
     original_query = scene.plugin.query
 
-    def query(plugin: OfflinePlugin, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
+    def query(
+        plugin: OfflinePlugin,
+        reference: ExternalOrderRef,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> QueryEvidence:
         references.append(reference)
         if outcome == "missing":
             return QueryEvidence(not_found=True)
         if outcome == "timeout":
             raise TimeoutError("不应回显的原生错误")
-        result = original_query(plugin, reference, context)
+        result = original_query(plugin, reference, deadline, stop=stop)
         if outcome == "wrong_price" and result.order is not None:
             return replace(result, order=replace(result.order, limit_price=Decimal(9)))
         return result
@@ -164,7 +177,7 @@ def test_manual_history_query_does_not_refresh_account_or_save_failed_observatio
                         filled_quantity=plan["shares"],
                         filled_amount=None,
                         cancelled_quantity=0,
-                        status=OrderStatus.FILLED,
+                        status="filled",
                     ),
                 )
             response = s.http.post(path + "/query", headers=headers)
@@ -176,7 +189,7 @@ def test_manual_history_query_does_not_refresh_account_or_save_failed_observatio
         s.show_orders(submitted, "已撤")
         assert s.http.post(path + "/query", headers=headers).json() == reconciled
         assert s.http.post(path + "/query", headers=headers).json() == reconciled
-        assert references == [ExternalOrderReference("test", date(2026, 11, 20), order["external_order_id"])] * 6
+        assert references == [ExternalOrderRef("test", date(2026, 11, 20), order["external_order_id"])] * 6
         assert s.activity_reads == s.asset_reads == []
         assert len(s.window.commands) == 1
 
@@ -323,8 +336,8 @@ def test_first_tracking_interval_uses_native_dispatch_when_echo_is_slow(tmp_path
     waiting, release = Event(), Event()
 
     class SlowEchoPlugin(cast(Any, scene.plugin)):
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
-            result = super().send(request, context)
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+            result = super().send(request, gate)
             waiting.set()
             assert release.wait(3)
             return result
@@ -352,9 +365,9 @@ def test_history_gap_still_reconciles_precisely_matched_current_order(tmp_path: 
     scene.auction_codes = ["000001"]
 
     class DailyContractPlugin(cast(Any, scene.plugin)):
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
-            proof = super().send(request, context)
-            return replace(proof, reference=ExternalOrderReference(self.account_id, request.order_date, "0001"))
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+            proof = super().send(request, gate)
+            return replace(proof, reference=ExternalOrderRef(self.account_id, request.order_date, "0001"))
 
     scene.plugin = DailyContractPlugin
     with scene.open() as s:

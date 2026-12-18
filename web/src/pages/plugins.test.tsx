@@ -267,7 +267,7 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
     plugin_state: "available",
     service_state: "unknown",
     checked_at: null,
-    reason: "请人工启动并登录终端，再点击连接",
+    reason: "请确认终端已就绪，再点击连接",
   };
   let sourcesCap: CapabilitySummaryView = {
     capability_id: "sources",
@@ -949,7 +949,7 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
     plugin_state: "available",
     service_state: "unknown",
     checked_at: null,
-    reason: "请人工启动并登录终端，再点击连接",
+    reason: "请确认终端已就绪，再点击连接",
   };
   let sourcesCap: CapabilitySummaryView = {
     capability_id: "sources",

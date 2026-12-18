@@ -60,9 +60,9 @@ BASE = "http://127.0.0.1:9001"
 
 
 class Window(Control):
-    def send(self, request, context):
+    def send(self, request, gate):
         self.contract = f"{len(self.commands) + 1:04d}"
-        return super().send(request, context)
+        return super().send(request, gate)
 
 
 class OfflineMarketCapability(MarketCapability):

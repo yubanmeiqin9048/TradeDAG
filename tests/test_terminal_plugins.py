@@ -87,14 +87,14 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
     with _services(scene, control) as (terminal, ledger, _account, _, collection):
         assert isinstance(scene.db, WorkbenchDatabase)
         assert terminal.session is not None
-        control.identity = lambda ctx: (_ for _ in ()).throw(RuntimeError("尚未登录"))
+        control.identity = lambda: (_ for _ in ()).throw(RuntimeError("尚未登录"))
         assert collection.reconnect().checks.identity.state == "unverified"
-        control.identity = lambda ctx: "test"
+        control.identity = lambda: "test"
         assert collection.reconnect().complete
         assert terminal.observation is not None and terminal.observation[1] is True
         with scene.db.read() as tx:
             assert ledger.get_unit(tx, unit.unit_id) == before
-        control.identity = lambda ctx: "other"
+        control.identity = lambda: "other"
         assert not collection.reconnect().complete
         assert control.commands == []
 

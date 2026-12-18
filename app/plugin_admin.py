@@ -36,8 +36,8 @@ _CAPABILITY_COPY: dict[str, _CapabilityCopy] = {
     TERMINAL_CAPABILITY_ID: _CapabilityCopy(
         unselected="未选择终端插件，请在插件页面选择兼容终端插件并重启",
         restart="终端配置已保存，请重启工作台后连接",
-        unknown="请人工启动并登录终端，再点击连接",
-        failed="终端读取或原账户核验失败，请检查人工登录状态",
+        unknown="请确认终端已就绪，再点击连接",
+        failed="终端读取或原账户核验失败，请检查终端状态",
     ),
 }
 

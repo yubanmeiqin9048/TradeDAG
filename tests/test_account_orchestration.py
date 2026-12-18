@@ -18,20 +18,13 @@ from account import AccountCollection, AccountDifference, AccountReadiness, Acco
 from app.assembly import assemble
 from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api.terminal import (
-    CommandContext,
-    Exchange,
-    ExternalOrderReference,
+    ExternalOrderRef,
     FillEvidence,
-    ManagedSession,
-    OrderStatus,
     QueryEvidence,
     ReconciliationEvidence,
     SendEvidence,
-    SendStatus,
-    Side,
-)
-from app.plugin_api.terminal import (
-    Security as TerminalSecurity,
+    StopSignal,
+    TerminalSecurity,
 )
 from contracts.common import PositionKey, Rejected, Security
 from contracts.execution import Batch, Intent
@@ -53,6 +46,7 @@ from contracts.workflows import (
     Workflow,
 )
 from execution_rules.service import ResourceCheckDemand
+from execution_rules.session import TerminalSession
 from execution_rules.terminal import WorkbenchTerminal
 from storage.database import WorkbenchDatabase
 from storage.workflows import WorkflowStore
@@ -112,7 +106,7 @@ def test_account_module_replaces_execution_collection_without_callback_attribute
     terminal = WorkbenchTerminal(
         scene.db,
         scene.clock,
-        ManagedSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
+        TerminalSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     wb = assemble(scene.db, scene.clock, sources=cast(Sources, object()), market=scene.market, terminal=terminal)
 
@@ -170,7 +164,7 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
     terminal = WorkbenchTerminal(
         scene.db,
         scene.clock,
-        ManagedSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
+        TerminalSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     wb = assemble(scene.db, scene.clock, sources=cast(Sources, object()), market=scene.market, terminal=terminal)
     wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
@@ -221,21 +215,21 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
     )
     control.fills = (
         FillEvidence(
-            ExternalOrderReference("test", day, order.external_order_id),
+            ExternalOrderRef("test", day, order.external_order_id),
             day,
             "local-f1",
-            TerminalSecurity(Exchange.SH, "600001"),
-            Side.BUY,
+            TerminalSecurity("SH", "600001"),
+            "buy",
             plan.shares,
             plan.limit_price * plan.shares,
             scene.clock.now(),
         ),
         FillEvidence(
-            ExternalOrderReference("test", day, "manual-99"),
+            ExternalOrderRef("test", day, "manual-99"),
             day,
             "manual-f1",
-            TerminalSecurity(Exchange.SH, "600002"),
-            Side.BUY,
+            TerminalSecurity("SH", "600002"),
+            "buy",
             100,
             D("1000.00"),
             scene.clock.now(),
@@ -285,8 +279,15 @@ def test_external_capture_wait_allows_concurrent_local_writes_and_rejects_stale_
     release_capture = Event()
 
     class BlockingTerminal(OfflineTerminal):
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            evidence = super().reconciliation(start_date, end_date, context)
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
+            evidence = super().reconciliation(start_date, end_date, deadline, stop=stop)
             if block_capture.is_set():
                 capture_entered.set()
                 assert release_capture.wait(5)
@@ -295,7 +296,7 @@ def test_external_capture_wait_allows_concurrent_local_writes_and_rejects_stale_
     terminal = WorkbenchTerminal(
         scene.db,
         scene.clock,
-        ManagedSession(BlockingTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
+        TerminalSession(BlockingTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     wb = assemble(scene.db, scene.clock, sources=cast(Sources, object()), market=scene.market, terminal=terminal)
     unit = wb.ledger.create_unit(UnitConfig("并发写单元", 2, "equal_batch"))
@@ -355,12 +356,12 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
         reject_next_send = False
         orig_send = control.send
 
-        def custom_send(request, context):
-            result = orig_send(request, context)
+        def custom_send(request, gate):
+            result = orig_send(request, gate)
             if reject_next_send:
                 return SendEvidence(
-                    SendStatus.REJECTED,
-                    ExternalOrderReference("test", request.order_date, "rej-01"),
+                    "rejected",
+                    ExternalOrderRef("test", request.order_date, "rej-01"),
                     "可用资金不足拒单",
                     resource_rejected=True,
                 )
@@ -370,7 +371,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
         terminal = WorkbenchTerminal(
             uow,
             fake_clock,
-            ManagedSession(OfflineTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
+            TerminalSession(OfflineTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
         wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
@@ -478,21 +479,34 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
     uow = cast(UnitOfWork, driver)
 
     class CountingTerminal(OfflineTerminal):
-        def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
+        def query(
+            self,
+            reference: ExternalOrderRef,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> QueryEvidence:
             nonlocal queries
             queries += 1
             driver.mode = fault
-            return super().query(reference, context)
+            return super().query(reference, deadline, stop=stop)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             nonlocal reconciliations
             reconciliations += 1
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     terminal = WorkbenchTerminal(
         uow,
         fake_clock,
-        ManagedSession(CountingTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
+        TerminalSession(CountingTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
     )
     wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
     wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
@@ -537,7 +551,7 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
                 cancelled=0,
                 amount=0,
             ),
-            status=OrderStatus.REJECTED,
+            status="rejected",
             resource_rejected=True,
         ),
     )
@@ -591,19 +605,24 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
 
         class FlakyTerminal(OfflineTerminal):
             def reconciliation(
-                self, start_date: date, end_date: date, context: CommandContext
+                self,
+                start_date: date,
+                end_date: date,
+                deadline: datetime,
+                *,
+                stop: StopSignal | None = None,
             ) -> ReconciliationEvidence:
                 nonlocal reconcile_calls, fail_next_reconcile
                 reconcile_calls += 1
                 if fail_next_reconcile:
                     fail_next_reconcile = False
                     raise TimeoutError("5秒资源拒单补查超时")
-                return super().reconciliation(start_date, end_date, context)
+                return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
         terminal = WorkbenchTerminal(
             uow,
             fake_clock,
-            ManagedSession(FlakyTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
+            TerminalSession(FlakyTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
         wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
@@ -651,18 +670,18 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
                     cancelled=0,
                     amount=0,
                 ),
-                status=OrderStatus.REJECTED,
+                status="rejected",
                 resource_rejected=True,
             ),
         )
         if manual_fill:
             control.fills = (
                 FillEvidence(
-                    ExternalOrderReference("test", day, "manual-88"),
+                    ExternalOrderRef("test", day, "manual-88"),
                     day,
                     "manual-fill-88",
-                    TerminalSecurity(Exchange.SH, "600002"),
-                    Side.BUY,
+                    TerminalSecurity("SH", "600002"),
+                    "buy",
                     100,
                     D("1000.00"),
                     fake_clock.now(),
@@ -694,14 +713,21 @@ def test_full_refresh_reports_only_committed_cash_sync(tmp_path: Path, fault: st
     fail_next_commit = False
 
     class CashTerminal(OfflineTerminal):
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            evidence = super().reconciliation(start_date, end_date, context)
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
+            evidence = super().reconciliation(start_date, end_date, deadline, stop=stop)
             if fail_next_commit:
                 driver.mode = fault
             return evidence
 
     terminal = WorkbenchTerminal(
-        uow, clock, ManagedSession(CashTerminal({"account_id": "test"}, clock, control=control), clock)
+        uow, clock, TerminalSession(CashTerminal({"account_id": "test"}, clock, control=control), clock)
     )
     wb = assemble(uow, clock, sources=cast(Sources, object()), market=Market(clock), terminal=terminal)
     first = wb.orchestrator.refresh_account()
@@ -739,7 +765,7 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt() ->
         terminal = WorkbenchTerminal(
             uow,
             fake_clock,
-            ManagedSession(OfflineTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
+            TerminalSession(OfflineTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
         wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))

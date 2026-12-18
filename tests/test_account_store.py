@@ -498,11 +498,11 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
 def test_permit_send_excludes_own_reservation_through_account_service_and_rejects_blocker(tmp_path: Path) -> None:
     from account import AccountCollection, AccountReadiness, AccountService
     from app.orchestration import WorkbenchOrchestrator
-    from app.plugin_api.terminal import ExternalOrderReference, ManagedSession
     from contracts.execution import Batch
     from contracts.ledger import FeeRule, UnitConfig
     from contracts.workbench import AllocateLot, Allocation
     from execution_rules import WorkbenchExecution
+    from execution_rules.session import TerminalSession
     from execution_rules.terminal import WorkbenchTerminal
     from portfolio import WorkbenchLedger
     from tests.terminal_fake import Control, OfflineTerminal, position_fact
@@ -515,18 +515,18 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     orig_send = control.send
     seq = 0
 
-    def send_with_unique_contract(request, context):
+    def send_with_unique_contract(request, gate):
         nonlocal seq
         seq += 1
-        result = orig_send(request, context)
-        ref = ExternalOrderReference("test", request.order_date, f"{seq:04d}")
+        result = orig_send(request, gate)
+        ref = ExternalOrderRef("test", request.order_date, f"{seq:04d}")
         return replace(result, reference=ref)
 
     control.send = send_with_unique_contract  # type: ignore[method-assign]
     terminal = WorkbenchTerminal(
         scene.db,
         scene.clock,
-        ManagedSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
+        TerminalSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     account = AccountService(scene.db, ledger, scene.clock)
@@ -600,7 +600,7 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
 
 def test_account_http_endpoints_saved_reads_blockers_plan_resources_and_reopen_baseline(tmp_path: Path) -> None:
     from app.plugin_api import ConfigValue, PluginContext
-    from app.plugin_api.terminal import AccountEvidence, CommandContext
+    from app.plugin_api.terminal import AccountEvidence, StopSignal
     from tests.terminal_fake import OfflinePlugin, position_fact
     from tests.test_trading_journeys import Scene as HttpScene
     from tests.test_trading_journeys import source, trade
@@ -614,9 +614,9 @@ def test_account_http_endpoints_saved_reads_blockers_plan_resources_and_reopen_b
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             terminal_reads.append(self.clock.now())
-            return super().account(context)
+            return super().account(deadline, stop=stop)
 
     scene.plugin = CountingPlugin
     with scene.open():

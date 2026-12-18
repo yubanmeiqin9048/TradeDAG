@@ -12,17 +12,17 @@ from threading import Event
 import pytest
 
 from account import reconciliation
-from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api import ConfigValue, PluginContext, Problem, Rejected
 from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
-    CommandContext,
-    ExternalOrderReference,
+    ExternalOrderRef,
     OrderFreeze,
     OrderRequest,
     ReconciliationEvidence,
     SendEvidence,
-    SendStatus,
+    SendGate,
+    StopSignal,
 )
 from contracts.ledger import AccountReconciliation
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
@@ -38,9 +38,9 @@ def test_refresh_persists_resource_basis_and_plain_reads_use_it(tmp_path: Path) 
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             terminal_reads.append(self.clock.now())
-            return super().account(context)
+            return super().account(deadline, stop=stop)
 
     scene.plugin = CountingPlugin
     with scene.open():
@@ -76,9 +76,11 @@ def test_projected_cash_merges_measured_freeze_and_applies_late_fill_and_release
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             return replace(
-                super().account(context), frozen_cash=sum((item.cash for item in frozen), Decimal(0)), freezes=frozen
+                super().account(deadline, stop=stop),
+                frozen_cash=sum((item.cash for item in frozen), Decimal(0)),
+                freezes=frozen,
             )
 
     scene.plugin = FrozenPlugin
@@ -179,8 +181,8 @@ def test_projection_limits_cash_and_security_failures_to_their_evidence(tmp_path
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
-            evidence = super().account(context)
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
+            evidence = super().account(deadline, stop=stop)
             return evidence if cash_known else replace(evidence, available_cash=None, frozen_cash=None)
 
     scene.plugin = PartialPlugin
@@ -218,8 +220,15 @@ def test_full_refresh_crossing_a_committed_fill_preserves_projection_then_rebase
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            evidence = super().reconciliation(start_date, end_date, context)
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
+            evidence = super().reconciliation(start_date, end_date, deadline, stop=stop)
             if blocked:
                 captured.set()
                 assert release.wait(5)
@@ -296,9 +305,9 @@ def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
-            self.control.send(request, context)
-            return SendEvidence(SendStatus.UNKNOWN, None, "结果未知")
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+            self.control.send(request, gate)
+            return SendEvidence("unknown", None, "结果未知")
 
     scene.plugin = UnknownSendPlugin
     with scene.open():
@@ -393,10 +402,17 @@ def test_incomplete_activity_keeps_previous_coverage_and_reports_partial_refresh
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        def activity(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ActivityEvidence:
             ranges.append((start_date, end_date))
             return replace(
-                super().activity(start_date, end_date, context),
+                super().activity(start_date, end_date, deadline, stop=stop),
                 complete=self.complete,
                 reason=None if self.complete else "历史委托缺页",
             )
@@ -613,14 +629,21 @@ def test_rejection_full_reconciliation_syncs_non_deficit_and_blocks_deficit(
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
-            super().send(request, context)
-            reference = ExternalOrderReference(self.account_id, request.order_date, "0007")
-            return SendEvidence(SendStatus.REJECTED, reference, "券商证实可用资金不足", resource_rejected=True)
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+            super().send(request, gate)
+            reference = ExternalOrderRef(self.account_id, request.order_date, "0007")
+            return SendEvidence("rejected", reference, "券商证实可用资金不足", resource_rejected=True)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             reads.append("完整核对")
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = RecordingPlugin
     with scene.open():
@@ -656,11 +679,19 @@ def test_default_collection_budget_covers_history_months(tmp_path: Path, months:
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            budgets.append(context.remaining())
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
+            budgets.append((deadline - self.clock.now()).total_seconds())
             scene.clock.at += timedelta(seconds=elapsed)
-            context.check()
-            return super().reconciliation(start_date, end_date, context)
+            if stop is not None and stop.is_set():
+                raise Rejected(Problem("timeout", "读取超时"))
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = BudgetPlugin
     with scene.open():
@@ -684,12 +715,20 @@ def test_demand_reconciliation_keeps_fixed_plan_deadline(tmp_path: Path) -> None
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             if delay:
-                budgets.append(context.remaining())
+                budgets.append((deadline - self.clock.now()).total_seconds())
                 scene.clock.at += timedelta(seconds=4)
-                context.check()
-            return super().reconciliation(start_date, end_date, context)
+                if stop is not None and stop.is_set():
+                    raise Rejected(Problem("timeout", "读取超时"))
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = BudgetPlugin
     with scene.open():
@@ -729,12 +768,19 @@ def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             requests.append((start_date, end_date))
             if hold_refresh.is_set():
                 captured.set()
                 assert release.wait(10)
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = CountingPlugin
     with scene.open(), ThreadPoolExecutor(max_workers=2) as pool:

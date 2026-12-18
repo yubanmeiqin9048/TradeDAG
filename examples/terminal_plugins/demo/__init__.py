@@ -1,28 +1,28 @@
 """
-最小离线插件示例（终端能力 v1）；不连接真实账户，不发送交易，可复制后替换为实际终端操作。
+最小离线插件示例（终端能力 v2）；不连接真实账户，不发送交易，可复制后替换为实际终端操作。
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import ClassVar
 
-from app.plugin_api import ConfigField, ConfigValue, PluginContext
+from app.plugin_api import ConfigField, ConfigValue, PluginContext, Problem, Rejected
 from app.plugin_api import Plugin as BasePlugin
 from app.plugin_api.terminal import (
+    AccountEvidence,
     ActivityEvidence,
-    CommandContext,
-    ExternalOrderReference,
+    ExternalOrderRef,
     OrderRequest,
     QueryEvidence,
-    ReconciliationEvidence,
     SendEvidence,
-    SendStatus,
+    SendGate,
+    StopSignal,
     TerminalCapability,
 )
 
 
 class _DemoTerminal(TerminalCapability):
     """
-    只演示终端能力 v1 契约；账户核对明确失败，避免把未实现的读取当成空账户。
+    只演示终端能力 v2 契约；未实现的读取明确拒绝，避免把未实现能力误当成空账户。
     """
 
     def __init__(self, account_id: str) -> None:
@@ -35,35 +35,53 @@ class _DemoTerminal(TerminalCapability):
         """
         return self._account_id
 
-    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+    def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
+        """
+        未实现的账户资产读取必须报错，不能返回零余额或空持仓。
+        """
+        del deadline, stop
+        raise Rejected(Problem("unsupported", "示例尚未实现账户资产读取"))
+
+    def activity(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ActivityEvidence:
         """
         未实现的区间读取必须报错，不能返回完整空集。
         """
-        raise NotImplementedError("示例尚未实现完整账户活动采集")
+        del start_date, end_date, deadline, stop
+        raise Rejected(Problem("unsupported", "示例尚未实现完整账户活动采集"))
 
-    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+    def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
         """
-        开发示例没有完整核对能力，新实现须共享委托表并分别表达资产证据的缺失。
+        示例永不发送；真实驱动须在 `gate.dispatch()` 内同步提交原生命令。
         """
-        raise NotImplementedError("示例尚未实现完整账户核对")
+        del request, gate
+        return SendEvidence("not_sent", None, "开发示例不会发送任何真实委托")
 
-    def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+    def query(
+        self,
+        reference: ExternalOrderRef,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> QueryEvidence:
         """
-        此示例仅用于离线验证。真实驱动必须通过 `context.before_send(dispatch, verify_identity=verify)` 同步提交原生命令，在发送窗口身份核验与宿主二次许可复查通过后再执行发送，禁止内部重试。
+        离线示例没有在途原单证据。
         """
-        return SendEvidence(SendStatus.NOT_SENT, None, "开发示例不发送委托")
-
-    def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
-        """
-        示例没有原单证据；真实实现应核对原账户、日期、合同号与逐笔成交。
-        """
+        del reference, deadline, stop
         return QueryEvidence()
 
-    def cancel(self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext) -> SendEvidence:
+    def cancel(self, request: OrderRequest, reference: ExternalOrderRef, gate: SendGate) -> SendEvidence:
         """
-        示例不撤单；真实驱动同样必须通过 `context.before_send(dispatch, verify_identity=verify)` 完成发送窗口身份核验与宿主二次许可复查后再提交原生撤单。
+        示例永不撤单；真实驱动须在 `gate.dispatch()` 内同步提交原生撤单。
         """
-        return SendEvidence(SendStatus.NOT_SENT, reference, "开发示例不发送撤单")
+        del request, gate
+        return SendEvidence("not_sent", reference, "开发示例不会发送任何真实撤单")
 
 
 class Plugin(BasePlugin):
@@ -72,10 +90,10 @@ class Plugin(BasePlugin):
     """
 
     plugin_id = "demo"
-    name = "开发示例（不可交易）"
-    version = "1.0.0"
+    name = "终端开发示例（离线）"
+    version = "2.0.0"
     framework_version = 1
-    capabilities: ClassVar[dict[str, int]] = {"terminal": 1}
+    capabilities: ClassVar[dict[str, int]] = {"terminal": 2}
 
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         super().__init__(config, context)
@@ -84,29 +102,38 @@ class Plugin(BasePlugin):
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         """
-        声明最小核验账号字段。
+        声明最小核验账号配置字段。
+
+        :return: 有序的配置字段定义元组。
         """
-        return (ConfigField("account_id", "核验账号", "text", "用于核验终端身份的完整账号"),)
+        return (ConfigField("account_id", "资金账号", "text", "用于示例核验的资金账号"),)
 
     @classmethod
     def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
         """
-        去除账号首尾空白后返回归一化配置。
+        校验资金账号非空；异常消息不得回显配置值。
+
+        :param config: 已通过基础类型检查的配置字典。
+        :return: 归一化后的配置字典。
+        :raises ValueError: 资金账号为空时抛出。
         """
         account_id = str(config["account_id"]).strip()
         if not account_id:
-            raise ValueError("核验账号不能为空")
+            raise ValueError("资金账号不能为空")
         return {"account_id": account_id}
 
     def start(self) -> None:
         """
-        准备终端能力对象；真实插件可在此按需导入重型第三方依赖。
+        准备终端能力对象；真实插件可在此按需导入重型依赖或建立连接。
         """
         self._terminal = _DemoTerminal(str(self.config["account_id"]))
 
     def capability(self, capability_id: str) -> object | None:
         """
         返回终端能力对象。
+
+        :param capability_id: 宿主请求的能力标识。
+        :return: 终端能力对象或 None。
         """
         if capability_id == "terminal":
             return self._terminal
@@ -114,6 +141,6 @@ class Plugin(BasePlugin):
 
     def close(self) -> None:
         """
-        释放插件资源，不退出用户的终端程序。
+        释放插件资源。
         """
         self._terminal = None

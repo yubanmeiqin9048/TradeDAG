@@ -23,7 +23,7 @@ from api.pending import INVALID_LIMIT
 from app.events import ChangeFeed
 from app.host import open_workbench
 from app.plugin_api import ConfigValue, PluginContext
-from app.plugin_api.terminal import AccountEvidence, CommandContext
+from app.plugin_api.terminal import AccountEvidence, StopSignal
 from contracts.execution import Fill, OrderEvidence
 from contracts.runtime import ReadTx
 from storage.execution import ExecutionStore
@@ -69,9 +69,9 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             terminal_account_reads.append(self.clock.now())
-            return super().account(context)
+            return super().account(deadline, stop=stop)
 
     scene.plugin = CountingPlugin
     feed = ChangeFeed()
@@ -289,9 +289,9 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             terminal_account_reads.append(self.clock.now())
-            return super().account(context)
+            return super().account(deadline, stop=stop)
 
     scene.plugin = CountingPlugin
     with scene.open() as s:
@@ -636,11 +636,11 @@ def test_pending_overview_exposes_authorized_plans_unknown_and_evidence_orders(t
     fail_send = False
     orig_send = scene.window.send
 
-    def controlled_send(request, context):
+    def controlled_send(request, gate):
         if fail_send:
-            orig_send(request, context)
+            orig_send(request, gate)
             raise TimeoutError("回报超时")
-        return orig_send(request, context)
+        return orig_send(request, gate)
 
     scene.window.send = controlled_send  # type: ignore[method-assign]
     with _open_quiet_scene(scene) as s:

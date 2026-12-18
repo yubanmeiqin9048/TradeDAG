@@ -112,7 +112,7 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 
 | 能力 ID | 能力名称 | 接口主版本 | 选择策略 | 契约子包 |
 | --- | --- | --- | --- | --- |
-| `terminal` | 终端接入 | `1` | 单选 | `app.plugin_api.terminal` |
+| `terminal` | 终端接入 | `2` | 单选 | `app.plugin_api.terminal` |
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
 | `market` | 行情来源 | `3` | 单选 | `app.plugin_api.market` |
 

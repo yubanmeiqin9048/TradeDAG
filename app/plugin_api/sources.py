@@ -7,10 +7,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from threading import Condition, Event
 from typing import Literal
 
-from contracts.common import Problem, Rejected, Security
+from contracts.common import Problem, Security
 from contracts.sources import ObservedMember
 
 from .plugin import StopSignal
@@ -92,85 +91,9 @@ class SourcesCapability(ABC):
         ...
 
 
-class ManagedSourceReader:
-    """
-    选股来源能力受管包装：登记在途外部读取并在关闭阶段协作通知并等待排空，不关闭插件容器。
-    """
-
-    def __init__(self, capability: SourcesCapability) -> None:
-        self._capability = capability
-        self._cond = Condition()
-        self._in_flight = 0
-        self._closed = False
-        self._stop = Event()
-
-    def strategies(self) -> tuple[SourceStrategy, ...]:
-        """
-        返回受管来源能力声明的策略目录。
-
-        :return: 策略条目元组。
-        """
-        return self._capability.strategies()
-
-    def read(
-        self,
-        strategy_id: str,
-        trading_date: date,
-        deadline: datetime,
-        *,
-        observed: tuple[ObservedMember, ...] = (),
-    ) -> SourceObservation:
-        """
-        在受管计数保护下转发一次原始观测读取；已排空关闭时立即拒绝。
-
-        :param strategy_id: 策略标识。
-        :param trading_date: 本次交易日（北京时间自然日）。
-        :param deadline: 宿主允许本次读取的最晚截止时刻。
-        :param observed: 先前累计观测成员。
-        :return: 单次原始观测结果。
-        :raises Rejected: 受管包装已关闭时抛出。
-        """
-        with self._cond:
-            if self._closed:
-                raise Rejected(Problem("read_failed", "选股来源插件已关闭。"))
-            self._in_flight += 1
-        try:
-            return self._capability.read(
-                strategy_id,
-                trading_date,
-                deadline,
-                observed=observed,
-                stop=self._stop,
-            )
-        finally:
-            with self._cond:
-                self._in_flight -= 1
-                if self._in_flight == 0:
-                    self._cond.notify_all()
-
-    def request_stop(self) -> None:
-        """
-        阻止新读取并置位协作停止信号，不阻塞等待在途调用结束。
-        """
-        with self._cond:
-            self._closed = True
-            self._stop.set()
-
-    def drain(self) -> None:
-        """
-        阻止新读取、置位协作停止信号并等待全部在途读取结束；不调用插件容器的 `close()`。
-        """
-        with self._cond:
-            self._closed = True
-            self._stop.set()
-            while self._in_flight > 0:
-                self._cond.wait()
-
-
 __all__ = [
     "SOURCES_API_VERSION",
     "SOURCES_CAPABILITY_ID",
-    "ManagedSourceReader",
     "ObservedMember",
     "SourceObservation",
     "SourceStrategy",

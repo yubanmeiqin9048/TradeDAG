@@ -14,13 +14,11 @@ from typing import Any
 from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import (
     ActivityEvidence,
-    CommandContext,
-    Exchange,
-    ExternalOrderReference,
+    ExternalOrderRef,
     FillEvidence,
     ReconciliationEvidence,
-    Security,
-    Side,
+    StopSignal,
+    TerminalSecurity,
 )
 from tests.terminal_fake import OfflinePlugin, order_fact, position_fact
 from tests.test_trading_journeys import Scene, source, trade
@@ -47,9 +45,16 @@ def test_idle_startup_completes_account_reconciliation_after_nine(tmp_path: Path
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             started.set()
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = RecordingPlugin
     with scene.open() as s:
@@ -68,9 +73,16 @@ def test_each_reconnect_reconciles_and_daily_uses_beijing_calendar(tmp_path: Pat
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             rounds.append((start_date.isoformat(), end_date.isoformat()))
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = RecordingPlugin
     with scene.open() as s:
@@ -100,8 +112,15 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            result = super().reconciliation(start_date, end_date, context)
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
+            result = super().reconciliation(start_date, end_date, deadline, stop=stop)
             return result if available else replace(result, account=None)
 
     scene.plugin = IntermittentPlugin
@@ -169,7 +188,14 @@ def test_reconnect_after_capture_started_requires_new_round_and_blocks_admission
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             if block_refresh.is_set():
                 block_refresh.clear()
                 found_old.set()
@@ -177,7 +203,7 @@ def test_reconnect_after_capture_started_requires_new_round_and_blocks_admission
             elif found_old.is_set() and not found_new.is_set():
                 found_new.set()
                 assert release_new.wait(3)
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = PausedPlugin
     with scene.open() as s, ThreadPoolExecutor(max_workers=2) as pool:
@@ -233,8 +259,15 @@ def test_reconnect_rejects_fill_from_obsolete_full_capture_before_booking(tmp_pa
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            evidence = super().reconciliation(start_date, end_date, context)
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
+            evidence = super().reconciliation(start_date, end_date, deadline, stop=stop)
             if pause.is_set() and not old_captured.is_set():
                 old_captured.set()
                 assert release_old.wait(5)
@@ -275,11 +308,11 @@ def test_reconnect_rejects_fill_from_obsolete_full_capture_before_booking(tmp_pa
         )
         scene.window.fills = (
             FillEvidence(
-                ExternalOrderReference("test", now.date(), order["external_order_id"]),
+                ExternalOrderRef("test", now.date(), order["external_order_id"]),
                 now.date(),
                 "reconnect-fill",
-                Security(Exchange.SZ, "000001"),
-                Side.BUY,
+                TerminalSecurity("SZ", "000001"),
+                "buy",
                 shares,
                 amount,
                 now,
@@ -325,9 +358,16 @@ def test_incomplete_history_waits_for_evidence_and_keeps_successful_coverage(tmp
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        def activity(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ActivityEvidence:
             ranges.append((start_date.isoformat(), end_date.isoformat()))
-            evidence = super().activity(start_date, end_date, context)
+            evidence = super().activity(start_date, end_date, deadline, stop=stop)
             return replace(evidence, complete=False, reason="历史委托缺页，须补充证据") if missing else evidence
 
     scene.plugin = HistoryPlugin
@@ -363,8 +403,15 @@ def test_startup_reconciles_existing_order_even_when_assets_fail(tmp_path: Path)
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            result = super().reconciliation(start_date, end_date, context)
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
+            result = super().reconciliation(start_date, end_date, deadline, stop=stop)
             return result if assets_available else replace(result, account=None)
 
     scene.plugin = TrackingPlugin

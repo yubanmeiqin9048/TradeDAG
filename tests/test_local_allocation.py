@@ -4,7 +4,7 @@
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
@@ -12,7 +12,7 @@ from threading import Event
 import pytest
 
 from app.plugin_api import ConfigValue, PluginContext
-from app.plugin_api.terminal import AccountEvidence, ActivityEvidence, CommandContext, ReconciliationEvidence
+from app.plugin_api.terminal import AccountEvidence, ActivityEvidence, ReconciliationEvidence, StopSignal
 from tests.terminal_fake import OfflinePlugin, fill_fact, position_fact
 from tests.test_trading_journeys import Scene, source, trade
 
@@ -25,20 +25,34 @@ def _scene(path: Path, *, pause: tuple[Event, Event, Event] | None = None) -> tu
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             reads.append("account")
-            return super().account(context)
+            return super().account(deadline, stop=stop)
 
-        def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        def activity(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ActivityEvidence:
             reads.append("activity")
-            return super().activity(start_date, end_date, context)
+            return super().activity(start_date, end_date, deadline, stop=stop)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             reads.append("reconciliation")
             if pause is not None and pause[0].is_set():
                 pause[1].set()
                 assert pause[2].wait(4)
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = CountingPlugin
     return scene, reads

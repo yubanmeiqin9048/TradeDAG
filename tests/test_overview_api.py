@@ -11,7 +11,6 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from app.plugin_api.terminal import CommandContext
 from contracts.common import Security
 from contracts.data import BookLevel, Quote, Stamp
 from tests.terminal_fake import position_fact
@@ -514,10 +513,10 @@ def test_overview_before_connect_makes_zero_terminal_calls_and_counts_anomalies(
     release = Event()
     identity = scene.window.identity
 
-    def wait_for_overview(context: CommandContext) -> str:
+    def wait_for_overview() -> str:
         checking.set()
         assert release.wait(timeout=10)
-        return identity(context)
+        return identity()
 
     with (
         patch.object(scene.window, "identity", side_effect=wait_for_overview) as checks,

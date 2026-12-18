@@ -16,12 +16,10 @@ import pytest
 from account import AccountCollection, AccountService
 from app.plugin_api.terminal import (
     AccountEvidence,
-    CommandContext,
-    ExternalOrderReference,
-    ManagedSession,
+    ExternalOrderRef,
     OrderRequest,
     SendEvidence,
-    SendStatus,
+    SendGate,
 )
 from contracts.common import PositionKey, Rejected, Security
 from contracts.data import MarketData
@@ -52,6 +50,7 @@ from contracts.workflows import (
     Workflow,
 )
 from execution_rules.service import CollectionObservation, ResourceRejectionDemand, WorkbenchExecution
+from execution_rules.session import TerminalSession
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
 from scheduler.store import SubmissionGate
@@ -481,7 +480,7 @@ def _build_offline_stack(
     ctrl = control if control is not None else Control(clock)
     ctrl.account_id = account_id
     offline = OfflineTerminal({"account_id": account_id}, clock, control=ctrl)
-    session = ManagedSession(offline, clock)
+    session = TerminalSession(offline, clock)
     terminal = WorkbenchTerminal(uow, clock, session, store=exec_store)
     ledger = WorkbenchLedger(uow, cast(MarketData, market), clock)
     account = AccountService(uow, ledger, clock)
@@ -601,20 +600,20 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
 
         orig_send = ctrl.send
 
-        def checking_send(request: OrderRequest, context: CommandContext) -> SendEvidence:
+        def checking_send(request: OrderRequest, gate: SendGate) -> SendEvidence:
             def dispatch() -> None:
                 # 若 permit_send 的只读事务尚未退出，此处开启短事务会触发同调用链嵌套 TransactionError。
                 with uow.read() as inner_tx:
                     assert inner_tx.read_only is True
                 tx_closed_during_dispatch.append(True)
                 ctrl.commands.append(
-                    f"{request.side.value} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
+                    f"{request.side} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
                 )
 
-            context.before_send(dispatch, verify_identity=lambda: None)
+            gate.dispatch(dispatch, verify_identity=lambda: None)
             return SendEvidence(
-                SendStatus.ECHO,
-                ExternalOrderReference(ctrl.account_id, request.order_date, ctrl.contract),
+                "echo",
+                ExternalOrderRef(ctrl.account_id, request.order_date, ctrl.contract),
                 "回显",
             )
 
@@ -633,10 +632,10 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
         )
         (plan2,) = execution.plan_batch(Batch("batch-2", "wf-2", "run-2", (intent2,)))
 
-        def revoke_before_permit(request: OrderRequest, context: CommandContext) -> SendEvidence:
+        def revoke_before_permit(request: OrderRequest, gate: SendGate) -> SendEvidence:
             with uow.write() as tx:
                 wf_store.revoke_workflow_runs(tx, "wf-2")
-            return orig_send(request, context)
+            return orig_send(request, gate)
 
         ctrl.send = revoke_before_permit  # type: ignore[method-assign]
         order2 = execution.confirm_plan(plan2.plan_id)
@@ -665,8 +664,8 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
         (plan1,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent1,)))
         orig_send = ctrl.send
 
-        def timeout_after_dispatch(request: OrderRequest, context: CommandContext) -> SendEvidence:
-            orig_send(request, context)
+        def timeout_after_dispatch(request: OrderRequest, gate: SendGate) -> SendEvidence:
+            orig_send(request, gate)
             raise TimeoutError("回报超时")
 
         ctrl.send = timeout_after_dispatch  # type: ignore[method-assign]
@@ -764,7 +763,7 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
     other_terminal = WorkbenchTerminal(
         reopened,
         clock,
-        ManagedSession(OfflineTerminal({"account_id": "acct-B"}, clock, control=other_ctrl), clock),
+        TerminalSession(OfflineTerminal({"account_id": "acct-B"}, clock, control=other_ctrl), clock),
         store=exec_store,
     )
     with pytest.raises(Rejected, match="不属于本库已核验的账户"):
@@ -1207,9 +1206,9 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
         )
         orig_send = ctrl.send
 
-        def unknown_send(request: OrderRequest, context: CommandContext) -> SendEvidence:
-            del request, context
-            return SendEvidence(SendStatus.UNKNOWN, None, "未知")
+        def unknown_send(request: OrderRequest, gate: SendGate) -> SendEvidence:
+            del request, gate
+            return SendEvidence("unknown", None, "未知")
 
         ctrl.send = unknown_send  # type: ignore[method-assign]
         ord_needs = execution.confirm_plan(p_ord.plan_id)

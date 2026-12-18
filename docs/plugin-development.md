@@ -4,7 +4,7 @@
 
 | 能力 ID | 中文名称 | 接口主版本 | 选择策略 | 对应子包 |
 | --- | --- | --- | --- | --- |
-| `terminal` | 终端接入 | `1` | 单选 | `app.plugin_api.terminal` |
+| `terminal` | 终端接入 | `2` | 单选 | `app.plugin_api.terminal` |
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
 | `market` | 行情来源 | `3` | 单选 | `app.plugin_api.market` |
 
@@ -60,7 +60,7 @@
 - `name: ClassVar[str]`：界面展示名称；
 - `version: ClassVar[str]`：插件自身版本（仅展示，不参与来源发布进度摘要）；
 - `framework_version: ClassVar[int]`：显式声明已验证兼容的框架主版本（当前为 `1`），不盲目引用变动常量跳过适配；
-- `capabilities: ClassVar[dict[str, int]]`：声明提供的能力及各自接口主版本，例如 `{"terminal": 1}` 或同时声明多种能力；
+- `capabilities: ClassVar[dict[str, int]]`：声明提供的能力及各自接口主版本，例如 `{"terminal": 2}` 或同时声明多种能力；
 - `dependencies: ClassVar[tuple[str, ...]] = ()`：可选，用于向用户提示需自行安装的第三方依赖包；
 - `config_fields(cls) -> tuple[ConfigField, ...]`：声明本插件的全部配置字段。支持 `text`、`path`、`integer`、`boolean`、`choice`、`secret` 六种控件类型；其中 `secret` 字段不得设置非空 `default`；
 - `validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]`：在宿主完成类型、必填、默认值与未知字段校验后，执行插件专属校验并返回归一化后的配置字典。不得连接外部服务，也不得在异常消息中回显配置值或凭据。
@@ -88,27 +88,28 @@
 
 ## 能力接口契约
 
-### 终端接入能力（`terminal` v1）
+### 终端接入能力（`terminal` v2）
 
-- 能力标识：`TERMINAL_CAPABILITY_ID = "terminal"`，接口主版本：`1`（单选）。
-- 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例。插件管理器创建并排空受管会话，宿主在构造 `WorkbenchTerminal` 时传入该会话。插件资源由 `Plugin.close()` 释放，用户的交易终端程序继续运行。
+- 能力标识：`TERMINAL_CAPABILITY_ID = "terminal"`，接口主版本：`2`（单选）。
+- 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例。插件管理器提供受管排空包装，宿主在构造 `WorkbenchTerminal` 时由 `TerminalSession` 管理总期限、发送点闸门与迟到回报缓存。插件资源由 `Plugin.close()` 释放，用户的交易终端程序继续运行。
 - 插件与终端页面及状态栏使用同一份终端能力汇总。终端运行区同时显示本次启动生效的插件和会话就绪状态，连接前检查是否有待重启生效的选择或配置。
 - 交易职责与数据保留遵循 [ADR-0001](adr/0001-extract-terminal-access.md)，按需采集策略遵循 [ADR-0010](adr/0010-demand-driven-account-collection.md)。
 
 #### 发送许可时序与事务边界
 
-工作台承担插件发现、声明式配置表单、单槽串行调用、调用期限、迟到回报及关闭排空。插件在 `send` 和 `cancel` 中必须通过 `context.before_send(dispatch, verify_identity=verify)` 同步提交原生下单或撤单命令，且禁止内部重试发送：
+工作台承担插件发现、声明式配置表单、调用期限、迟到回报及关闭排空；需要串行访问底层窗口或连接的插件须在内部自行维护串行锁。插件在 `send` 和 `cancel` 中必须通过 `gate.dispatch(action, verify_identity=verify)` 同步提交原生下单或撤单命令，且禁止内部重试发送：
 
 1. **前置提交**：下单的原单记录与资金/持仓预占在调用插件前已在数据库事务中提交；准备输入在申请许可前完成。
-2. **只读复核与退事务**：进入 `context.before_send` 后，宿主先在只读数据库事务中复核暂停状态、提交授权及账户阻断，随后 **退出数据库事务**，避免终端窗口卡顿阻塞数据库写入。
-3. **窗口身份核验与二次复核**：退出事务后，宿主调用 `verify_identity` 核验实际持有命令控件的交易窗口身份，再次复核许可后同步执行 `dispatch` 将原生命令送入终端队列。
+2. **只读复核与退事务**：进入 `gate.dispatch` 后，宿主先在只读数据库事务中复核暂停状态、提交授权及账户阻断，随后 **退出数据库事务**，避免终端卡顿阻塞数据库写入。
+3. **身份核验与二次复核**：退出事务后，宿主调用 `verify_identity` 核验实际发送目标的账户身份（不符时抛出 `Rejected(Problem("blocked", ...))`），再次复核许可后同步执行 `action` 将原生命令送入终端队列。
 4. **并发交错语义**：接受最终发送许可复核通过后至原生发送落入终端队列期间与并发暂停、撤销授权或重连的交错；这些并发操作成功不表示原单未发送或已撤销，已获准发送的原单继续按既有预占与原单身份核对。
-5. **回显、超时与关闭排空**：等待回显在许可返回后进行；发送结果未知时返回 `SendStatus.UNKNOWN`，只核对原单不补发。单次调用逻辑超时后，尚未结束的原生调用继续占用执行槽，迟到回报由宿主按 `request_id` 登记，关闭阶段必须排空并等待在途调用结束。宿主串行、期限与迟到回报规则见[会话测试](../tests/test_terminal_session.py)。
+5. **回显、超时与关闭排空**：等待回显在许可返回后进行；发送结果未知时返回 `status="unknown"`，只核对原单不补发。单次调用逻辑超时后，迟到回报由宿主按 `request_id` 登记，关闭阶段必须排空并等待在途调用结束。宿主期限、发送闸门与迟到回报规则见[会话测试](../tests/test_terminal_session.py)。
 
 #### 事实精度与核对要求
 
-- 原单身份必须包含账户、原委托日与保留前导零的合同号；未知事实使用 `None`，合法空表或零值表示已核实；资金转入只有日期时不补造午夜。
-- 当前宿主按 [ADR-0010](adr/0010-demand-driven-account-collection.md) 统一通过完整 `reconciliation` 执行首次基准、重连、定时、主动刷新、按需资源复核与异常恢复；同一轮核对复用当日委托表，窗口查询与原单冻结使用同一份数据，现金、持仓或冻结部分失败时保留其他已核验事实。账户身份失配时抛出 `AccountIdentityError`。
+- 只读方法（`account`、`activity`、`query` 与可选 `reconciliation`）统一接收 `(..., deadline: datetime, *, stop: StopSignal | None = None)`，错误语义统一使用 `Rejected(Problem(...))`（账户身份失配为 `blocked`、超时为 `timeout`、短时故障为 `read_failed`、能力不支持为 `unsupported`）。
+- 原单身份使用 `ExternalOrderRef`（账户、原委托日与保留前导零的合同号）；未知事实使用 `None`，合法空表或零值表示已核实；资金转入只有日期时不补造午夜。
+- 当前宿主按 [ADR-0010](adr/0010-demand-driven-account-collection.md) 统一通过 `reconciliation` 执行首次基准、重连、定时、主动刷新、按需资源复核与异常恢复；基类提供默认实现依次调用 `activity()` 与 `account()`，需要复用同一表格读取的终端插件可覆盖 `reconciliation()`，现金、持仓或冻结部分失败时保留其他已核验事实。
 - 原单跟踪通过 `activity` 读取委托和成交；仅当证据完整覆盖请求日期区间时才声明完整。连续历史无法证实时，可在 `ActivityEvidence.current` 返回独立核验的当日活动，宿主仅将其用于精确匹配的当日原单；发现外部成交或证据矛盾时宿主直接发起一次完整 `reconciliation`。
 
 ### 选股来源能力（`sources` v1）

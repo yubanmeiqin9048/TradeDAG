@@ -10,11 +10,11 @@ import pytest
 
 from account import AccountCollection, AccountReadiness, AccountService
 from app.orchestration import WorkbenchOrchestrator
-from app.plugin_api.terminal import ManagedSession
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from contracts.workbench import Allocation
 from execution_rules import WorkbenchExecution
+from execution_rules.session import TerminalSession
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio import WorkbenchLedger
 from storage.execution import ExecutionStore
@@ -29,7 +29,7 @@ def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Pa
     terminal = WorkbenchTerminal(
         scene.db,
         scene.clock,
-        ManagedSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
+        TerminalSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     ex = WorkbenchExecution(
         scene.db,
@@ -88,7 +88,7 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
     terminal = WorkbenchTerminal(
         scene.db,
         scene.clock,
-        ManagedSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
+        TerminalSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     ex = WorkbenchExecution(
         scene.db,
@@ -118,11 +118,11 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
             amount="0",
         ),
     )
-    monkeypatch.setattr(control, "identity", lambda ctx: "another")
+    monkeypatch.setattr(control, "identity", lambda: "another")
     rebound = WorkbenchTerminal(
         scene.db,
         scene.clock,
-        ManagedSession(OfflineTerminal({"account_id": "another"}, scene.clock, control=control), scene.clock),
+        TerminalSession(OfflineTerminal({"account_id": "another"}, scene.clock, control=control), scene.clock),
     )
     reopened = WorkbenchExecution(
         scene.db,
@@ -145,7 +145,7 @@ def original(tmp_path):
     terminal = WorkbenchTerminal(
         scene.db,
         scene.clock,
-        ManagedSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
+        TerminalSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     account = AccountService(scene.db, ledger, scene.clock)
@@ -325,7 +325,9 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
         monkeypatch.setattr(
             OfflineTerminal,
             "account",
-            lambda self, context: replace(account(self, context), freezes=(OrderFreeze(frozen, D(0), 100),)),
+            lambda self, deadline, *, stop=None: replace(
+                account(self, deadline, stop=stop), freezes=(OrderFreeze(frozen, D(0), 100),)
+            ),
         )
     result = fixture_orchestrator(account_svc).refresh_account()
     assert result.checks.holdings.reason == "账户证据时间、现金、持仓或冻结不一致"

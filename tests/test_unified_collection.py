@@ -14,21 +14,18 @@ from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
-    CommandContext,
-    Exchange,
-    ExternalOrderReference,
+    ExternalOrderRef,
     FillEvidence,
-    ManagedSession,
     ReconciliationEvidence,
-    Security,
     SendEvidence,
-    SendStatus,
-    Side,
+    StopSignal,
+    TerminalSecurity,
 )
 from contracts.common import Rejected
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
+from execution_rules.session import TerminalSession
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
 from storage.account import AccountStore
@@ -49,20 +46,34 @@ class ActivityPlugin(OfflineTerminal):
         super().__init__(config, clock)
         self.ranges: list[tuple[date, date]] = []
 
-    def account(self, context: CommandContext) -> AccountEvidence:
+    def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
         return replace(
-            super().account(context),
+            super().account(deadline, stop=stop),
             available_cash=self.cash if self.cash_available else None,
             frozen_cash=D(0) if self.cash_available else None,
             freezes=None if self.omit_freezes else (),
         )
 
-    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+    def activity(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ActivityEvidence:
         self.ranges.append((start_date, end_date))
-        return replace(super().activity(start_date, end_date, context), complete=self.complete)
+        return replace(super().activity(start_date, end_date, deadline, stop=stop), complete=self.complete)
 
-    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-        evidence = super().reconciliation(start_date, end_date, context)
+    def reconciliation(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ReconciliationEvidence:
+        evidence = super().reconciliation(start_date, end_date, deadline, stop=stop)
         if self.omit_activity:
             return replace(evidence, activity=None, activity_error=self.activity_error)
         if self.activity_error is not None:
@@ -73,7 +84,7 @@ class ActivityPlugin(OfflineTerminal):
 def setup_collection(tmp_path: Path):
     scene = Scene(tmp_path / "db")
     plugin = ActivityPlugin({"account_id": "test"}, scene.clock)
-    terminal = WorkbenchTerminal(scene.db, scene.clock, ManagedSession(plugin, scene.clock))
+    terminal = WorkbenchTerminal(scene.db, scene.clock, TerminalSession(plugin, scene.clock))
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     account = AccountService(scene.db, ledger, scene.clock)
     readiness = AccountReadiness(account, scene.clock)
@@ -125,15 +136,15 @@ def test_failed_activity_backs_off_and_unchanged_success_resets_cadence(tmp_path
     activity_fails = True
     original_activity, original_account = plugin.activity, plugin.account
 
-    def activity(start: date, end: date, context: CommandContext) -> ActivityEvidence:
+    def activity(start: date, end: date, deadline: datetime, *, stop: StopSignal | None = None) -> ActivityEvidence:
         activity_reads.append(scene.clock.now())
         if activity_fails:
             raise TimeoutError
-        return original_activity(start, end, context)
+        return original_activity(start, end, deadline, stop=stop)
 
-    def account(context: CommandContext) -> AccountEvidence:
+    def account(deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
         asset_reads.append(scene.clock.now())
-        return original_account(context)
+        return original_account(deadline, stop=stop)
 
     monkeypatch.setattr(plugin, "activity", activity)
     monkeypatch.setattr(plugin, "account", account)
@@ -171,11 +182,11 @@ def test_cross_day_backfill_preserves_identity_and_never_reallocates(tmp_path: P
     baseline_day = scene.clock.now().date()
     scene.clock.at += timedelta(days=3)
     fill = FillEvidence(
-        ExternalOrderReference("test", baseline_day, "007"),
+        ExternalOrderRef("test", baseline_day, "007"),
         baseline_day,
         "f1",
-        Security(Exchange.SH, "600001"),
-        Side.BUY,
+        TerminalSecurity("SH", "600001"),
+        "buy",
         200,
         D(12000),
         scene.clock.now() - timedelta(days=3) + timedelta(seconds=1),
@@ -224,16 +235,16 @@ def test_unknown_submission_cannot_be_reclassified_as_manual(tmp_path: Path) -> 
     intent = scene.intent("600001", "n", 0)
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
-    plugin.control.send = lambda request, context: SendEvidence(SendStatus.UNKNOWN, None, "未确认发送结果")
+    plugin.control.send = lambda request, gate: SendEvidence("unknown", None, "未确认发送结果")
     order = execution.confirm_plan(plan.plan_id)
     scene.clock.at += timedelta(seconds=6)
     plugin.control.fills = (
         FillEvidence(
-            ExternalOrderReference("test", scene.clock.now().date(), "007"),
+            ExternalOrderRef("test", scene.clock.now().date(), "007"),
             scene.clock.now().date(),
             "f",
-            Security(Exchange.SH, "600001"),
-            Side.BUY,
+            TerminalSecurity("SH", "600001"),
+            "buy",
             100,
             D(1000),
             scene.clock.now(),
@@ -286,11 +297,11 @@ def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path
     plugin.control.orders = (original("已报", 100, 0, 1000),)
     plugin.control.fills = (
         FillEvidence(
-            ExternalOrderReference("test", day, order.external_order_id),
+            ExternalOrderRef("test", day, order.external_order_id),
             day,
             "late",
-            Security(Exchange.SH, "600001"),
-            Side.BUY,
+            TerminalSecurity("SH", "600001"),
+            "buy",
             100,
             D(1000),
             scene.clock.now(),
@@ -337,11 +348,11 @@ def test_asset_mismatch_keeps_rolled_back_trade_scopes(tmp_path: Path) -> None:
     scene.clock.at += timedelta(seconds=6)
     plugin.control.fills = (
         FillEvidence(
-            ExternalOrderReference("test", scene.clock.now().date(), "manual"),
+            ExternalOrderRef("test", scene.clock.now().date(), "manual"),
             scene.clock.now().date(),
             "f",
-            Security(Exchange.SH, "600001"),
-            Side.BUY,
+            TerminalSecurity("SH", "600001"),
+            "buy",
             100,
             D(1000),
             scene.clock.now(),
@@ -445,9 +456,9 @@ def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path:
     )
 
     def reconciliation_with_history_read_error(
-        start_date: date, end_date: date, context: CommandContext
+        start_date: date, end_date: date, deadline: datetime, *, stop: StopSignal | None = None
     ) -> ReconciliationEvidence:
-        account = plugin.account(context)
+        account = plugin.account(deadline, stop=stop)
         incomplete = ActivityEvidence(
             "test",
             start_date,

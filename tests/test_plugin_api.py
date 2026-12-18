@@ -2,7 +2,7 @@
 通用插件公开契约 `app.plugin_api` 与终端能力 v1 接口测试。
 """
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import ClassVar
@@ -39,21 +39,17 @@ from app.plugin_api import (
 from app.plugin_api.terminal import (
     TERMINAL_API_VERSION,
     TERMINAL_CAPABILITY_ID,
+    AccountEvidence,
     ActivityEvidence,
-    CommandContext,
-    Exchange,
-    ExternalOrderReference,
-    ManagedSession,
+    ExternalOrderRef,
     OrderRequest,
     QueryEvidence,
-    ReconciliationEvidence,
     SendEvidence,
-    SendStatus,
-    Side,
-    TerminalCall,
+    SendGate,
     TerminalCapability,
+    TerminalSecurity,
 )
-from app.plugin_api.terminal import Security as TerminalSecurity
+from execution_rules.session import TerminalCall, TerminalSession
 
 
 class _SamplePlugin(Plugin):
@@ -96,7 +92,7 @@ class _SamplePlugin(Plugin):
 def test_plugin_api_exports_contracts_and_versions() -> None:
     assert FRAMEWORK_VERSION == 1
     assert TERMINAL_CAPABILITY_ID == "terminal"
-    assert TERMINAL_API_VERSION == 1
+    assert TERMINAL_API_VERSION == 2
     clock: Clock = SystemClock()
     context = PluginContext(clock=clock)
     assert context.clock.now().tzinfo is not None
@@ -160,7 +156,7 @@ class Plugin(Plugin):
     name = "Alpha"
     version = "2.0.0"
     framework_version = FRAMEWORK_VERSION
-    capabilities = {{"terminal": 1}}
+    capabilities = {{"terminal": 2}}
 
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -209,7 +205,7 @@ class Plugin(Plugin):
     name = "Old"
     version = "1.0.0"
     framework_version = 99
-    capabilities = {"terminal": 1}
+    capabilities = {"terminal": 2}
 
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -245,53 +241,65 @@ def test_managed_session_close_drains_without_closing_terminal_capability() -> N
         def account_id(self) -> str:
             return "acc-01"
 
-        def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             raise NotImplementedError
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def activity(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ActivityEvidence:
             raise NotImplementedError
 
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
-            context.before_send(lambda: None)
-            return SendEvidence(SendStatus.ECHO, ExternalOrderReference("acc-01", request.order_date, "0007"), "回显")
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+            gate.dispatch(lambda: None)
+            return SendEvidence("echo", ExternalOrderRef("acc-01", request.order_date, "0007"), "回显")
 
-        def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
+        def query(
+            self,
+            reference: ExternalOrderRef,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> QueryEvidence:
+            del reference, deadline, stop
             return QueryEvidence()
 
-        def cancel(
-            self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext
-        ) -> SendEvidence:
-            return SendEvidence(SendStatus.NOT_SENT, reference, "未发")
+        def cancel(self, request: OrderRequest, reference: ExternalOrderRef, gate: SendGate) -> SendEvidence:
+            del request, gate
+            return SendEvidence("not_sent", reference, "未发")
 
         def close(self) -> None:
             self.closed_called = True
 
     clock = SystemClock()
     cap = DummyTerminal()
-    session = ManagedSession(cap, clock)
-    req = OrderRequest("acc-01", date(2026, 5, 6), TerminalSecurity(Exchange.SH, "600001"), Side.BUY, Decimal(10), 100)
-    proof = session.send(req, TerminalCall(clock.monotonic() + 1.0))
-    assert proof.status == SendStatus.ECHO
+    session = TerminalSession(cap, clock)
+    req = OrderRequest("acc-01", date(2026, 5, 6), TerminalSecurity("SH", "600001"), "buy", Decimal(10), 100)
+    proof = session.send(req, TerminalCall(clock.now() + timedelta(seconds=1), 1.0))
+    assert proof.status == "echo"
     assert proof.reference is not None and proof.reference.contract_number == "0007"
     session.close()
     assert cap.closed_called is False
 
 
 def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None:
-    from datetime import UTC, datetime
+    from datetime import UTC
     from threading import Event, Thread
 
     from app.plugin_api.__main__ import main as cli_main
     from app.plugin_api.sources import (
         SOURCES_API_VERSION,
         SOURCES_CAPABILITY_ID,
-        ManagedSourceReader,
         ObservedMember,
         SourceObservation,
         SourcesCapability,
         SourceStrategy,
     )
-    from app.plugins import default_capability_registry
+    from app.plugins import ManagedSourceReader, default_capability_registry
 
     assert SOURCES_CAPABILITY_ID == "sources"
     assert SOURCES_API_VERSION == 1
@@ -480,6 +488,7 @@ def test_host_internal_layers_do_not_depend_on_plugin_api_or_domain_services() -
 
     root = Path(__file__).resolve().parents[1]
     allowed_plugin_api_adapters = {
+        Path("execution_rules/session.py"),
         Path("execution_rules/terminal.py"),
         Path("market/service.py"),
         Path("sources/publication.py"),

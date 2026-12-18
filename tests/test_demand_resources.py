@@ -15,12 +15,12 @@ from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
-    CommandContext,
-    ExternalOrderReference,
+    ExternalOrderRef,
     OrderRequest,
     ReconciliationEvidence,
     SendEvidence,
-    SendStatus,
+    SendGate,
+    StopSignal,
 )
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_trading_journeys import Scene, source, trade
@@ -46,13 +46,20 @@ def test_old_same_day_basis_supports_consecutive_fixed_plans_without_account_rea
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             reads.append("账户资产")
-            return super().account(context)
+            return super().account(deadline, stop=stop)
 
-        def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        def activity(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ActivityEvidence:
             reads.append("账户活动")
-            return super().activity(start_date, end_date, context)
+            return super().activity(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = RecordingPlugin
     with scene.open() as s:
@@ -78,9 +85,16 @@ def test_concurrent_fixed_plans_cannot_double_spend_and_reconcile_on_shortfall(t
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             reconciliations.append((start_date, end_date))
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = RecordingPlugin
     with scene.open() as s, ThreadPoolExecutor(2) as pool:
@@ -112,10 +126,10 @@ def test_workflow_pause_before_native_send_revokes_permission(tmp_path: Path) ->
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
             preparing.set()
             assert resume.wait(3)
-            return super().send(request, context)
+            return super().send(request, gate)
 
     scene.plugin = PausedSendPlugin
     with scene.open() as s, ThreadPoolExecutor(1) as pool:
@@ -145,9 +159,9 @@ def test_live_account_mismatch_blocks_all_new_orders_without_asset_queries(tmp_p
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
             reads.append("账户资产")
-            return super().account(context)
+            return super().account(deadline, stop=stop)
 
     scene.plugin = RecordingPlugin
     with scene.open() as s:
@@ -172,14 +186,21 @@ def test_terminal_resource_rejection_is_saved_and_checked_without_resending(tmp_
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
-            super().send(request, context)
-            reference = ExternalOrderReference(self.account_id, request.order_date, "0001")
-            return SendEvidence(SendStatus.REJECTED, reference, "券商证实可用资金不足", resource_rejected=True)
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+            super().send(request, gate)
+            reference = ExternalOrderRef(self.account_id, request.order_date, "0001")
+            return SendEvidence("rejected", reference, "券商证实可用资金不足", resource_rejected=True)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             reconciliations.append((start_date, end_date))
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = RejectingPlugin
     with scene.open() as s:
@@ -206,8 +227,15 @@ def test_full_reconciliation_cash_failure_backs_off_and_preserves_original_deadl
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            result = super().reconciliation(start_date, end_date, context)
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
+            result = super().reconciliation(start_date, end_date, deadline, stop=stop)
             assert result.account is not None
             attempts.append(self.clock.now())
             if cash_fails:
@@ -256,8 +284,8 @@ def test_reconnect_cash_failure_waits_for_full_reconciliation_while_same_day_bas
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
-            result = super().account(context)
+        def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
+            result = super().account(deadline, stop=stop)
             return replace(result, available_cash=None, frozen_cash=None) if cash_fails else result
 
     scene.plugin = MissingCashPlugin
@@ -327,9 +355,16 @@ def test_full_reconciliation_on_shortfall_discovers_external_change_and_keeps_fi
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        def reconciliation(
+            self,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> ReconciliationEvidence:
             reads.append("完整核对")
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     scene.plugin = RecordingPlugin
     with scene.open() as s:
@@ -386,7 +421,7 @@ def test_pause_during_identity_check_commits_without_blocking_and_aborts_send(tm
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
             def verify() -> None:
                 at_verify.set()
                 assert allow_verify.wait(3)
@@ -394,10 +429,8 @@ def test_pause_during_identity_check_commits_without_blocking_and_aborts_send(tm
             def dispatch() -> None:
                 scene.window.commands.append("已原生发送")
 
-            context.before_send(dispatch, verify_identity=verify)
-            return SendEvidence(
-                SendStatus.ECHO, ExternalOrderReference(self.account_id, request.order_date, "1"), "回显"
-            )
+            gate.dispatch(dispatch, verify_identity=verify)
+            return SendEvidence("echo", ExternalOrderRef(self.account_id, request.order_date, "1"), "回显")
 
     scene.plugin = SlowIdentityPlugin
     with scene.open() as s, ThreadPoolExecutor(2) as pool:
@@ -428,18 +461,16 @@ def test_slow_native_dispatch_does_not_block_sqlite_writes(tmp_path: Path) -> No
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=scene.window)
 
-        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+        def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
             def dispatch() -> None:
                 at_native.set()
                 assert allow_native.wait(3)
                 scene.window.commands.append("已原生发送")
 
-            context.before_send(dispatch)
+            gate.dispatch(dispatch)
             waiting_echo.set()
             assert allow_echo.wait(3)
-            return SendEvidence(
-                SendStatus.ECHO, ExternalOrderReference(self.account_id, request.order_date, "1"), "回显"
-            )
+            return SendEvidence("echo", ExternalOrderRef(self.account_id, request.order_date, "1"), "回显")
 
     scene.plugin = SlowDispatchPlugin
     with scene.open() as s, ThreadPoolExecutor(2) as pool:

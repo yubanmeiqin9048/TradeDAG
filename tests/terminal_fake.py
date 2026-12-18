@@ -4,7 +4,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import ClassVar
+from typing import ClassVar, cast
 
 from app.plugin_api import (
     FRAMEWORK_VERSION,
@@ -13,29 +13,28 @@ from app.plugin_api import (
     ConfigValue,
     Plugin,
     PluginContext,
+    Problem,
+    Rejected,
 )
 from app.plugin_api.terminal import (
     TERMINAL_API_VERSION,
     TERMINAL_CAPABILITY_ID,
     AccountEvidence,
-    AccountIdentityError,
     AccountPosition,
     ActivityEvidence,
-    BeforeSendError,
-    CommandContext,
-    Exchange,
-    ExternalOrderReference,
+    ExternalOrderRef,
     FillEvidence,
     OrderEvidence,
     OrderRequest,
     OrderStatus,
     QueryEvidence,
     ReconciliationEvidence,
-    Security,
     SendEvidence,
-    SendStatus,
-    Side,
+    SendGate,
+    StopSignal,
     TerminalCapability,
+    TerminalMarket,
+    TerminalSecurity,
 )
 
 
@@ -54,35 +53,33 @@ class Control:
         self.holdings: tuple[AccountPosition, ...] = ()
         self.contract = "0007"
 
-    def identity(self, context: CommandContext) -> str:
+    def identity(self) -> str:
         """
         返回替身当前呈现的账户身份。
         """
         return self.account_id
 
-    def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+    def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
         """
         申请发送许可后返回替身的回显事实。
         """
 
         def verify_identity() -> None:
-            if self.identity(context) != request.account_id:
-                raise AccountIdentityError("发送点账户不一致")
+            if self.identity() != request.account_id:
+                raise Rejected(Problem("blocked", "发送点账户不一致"))
 
         def dispatch() -> None:
             self.commands.append(
-                f"{request.side.value} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
+                f"{request.side} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
             )
 
-        context.before_send(dispatch, verify_identity=verify_identity)
-        return SendEvidence(
-            SendStatus.ECHO, ExternalOrderReference(self.account_id, request.order_date, self.contract), "回显"
-        )
+        gate.dispatch(dispatch, verify_identity=verify_identity)
+        return SendEvidence("echo", ExternalOrderRef(self.account_id, request.order_date, self.contract), "回显")
 
 
 class OfflineTerminal(TerminalCapability):
     """
-    仅用于离线测试的终端能力替身，供 ManagedSession 与 OfflinePlugin 复用。
+    仅用于离线测试的终端能力替身，供 TerminalSession 与 OfflinePlugin 复用。
     """
 
     def __init__(self, config: dict[str, ConfigValue], clock: Clock, *, control: Control | None = None) -> None:
@@ -97,71 +94,99 @@ class OfflineTerminal(TerminalCapability):
         """
         return str(self.config["account_id"])
 
-    def account(self, context: CommandContext) -> AccountEvidence:
+    def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
         """
         核验替身身份并返回安排的账户事实。
         """
-        if self.control.identity(context) != self.account_id:
-            raise AccountIdentityError("账户不一致")
+        del deadline, stop
+        if self.control.identity() != self.account_id:
+            raise Rejected(Problem("blocked", "账户不一致"))
         return AccountEvidence(
             self.account_id, self.clock.now(), self.control.available_cash, Decimal(0), self.control.holdings, ()
         )
 
-    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+    def activity(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ActivityEvidence:
         """
         离线替身显式提供完整区间；真实窗口能力由独立终端协议测试验证。
         """
-        if self.control.identity(context) != self.account_id:
-            raise AccountIdentityError("账户不一致")
+        del deadline, stop
+        if self.control.identity() != self.account_id:
+            raise Rejected(Problem("blocked", "账户不一致"))
         return ActivityEvidence(
             self.account_id, start_date, end_date, self.clock.now(), self.control.orders, self.control.fills, True
         )
 
-    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+    def reconciliation(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ReconciliationEvidence:
         """
-        通过同一离线上下文读取活动与资产事实，保留可独立核验的结果。
+        读取活动与资产事实，保留可独立核验的结果。
         """
         try:
-            activity = self.activity(start_date, end_date, context)
-        except BeforeSendError:
-            raise
+            activity = self.activity(start_date, end_date, deadline, stop=stop)
+        except Rejected as exc:
+            if exc.problem.code in ("blocked", "timeout"):
+                raise
+            activity = None
         except Exception:  # noqa: BLE001  活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
             activity = None
         try:
-            account = self.account(context)
-        except BeforeSendError:
-            raise
+            account = self.account(deadline, stop=stop)
+        except Rejected as exc:
+            if exc.problem.code in ("blocked", "timeout"):
+                raise
+            account = None
         except Exception:  # noqa: BLE001  资产失败时保留有效活动证据，不记录原生异常中的账户数据。
             account = None
         return ReconciliationEvidence(activity, account)
 
-    def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+    def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
         """
         申请发送许可后返回替身的回显事实。
         """
-        if self.control.identity(context) != self.account_id:
-            raise AccountIdentityError("账户不一致")
-        return self.control.send(request, context)
+        if self.control.identity() != self.account_id:
+            raise Rejected(Problem("blocked", "账户不一致"))
+        return self.control.send(request, gate)
 
-    def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
+    def query(
+        self,
+        reference: ExternalOrderRef,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> QueryEvidence:
         """
         只返回与指定原单身份一致的替身证据。
         """
-        if self.control.identity(context) != self.account_id:
-            raise AccountIdentityError("账户不一致")
+        del deadline, stop
+        if self.control.identity() != self.account_id:
+            raise Rejected(Problem("blocked", "账户不一致"))
         return QueryEvidence(
             next((o for o in self.control.orders if o.reference == reference), None),
             tuple(f for f in self.control.fills if f.reference == reference),
         )
 
-    def cancel(self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext) -> SendEvidence:
+    def cancel(self, request: OrderRequest, reference: ExternalOrderRef, gate: SendGate) -> SendEvidence:
         """
         申请一次撤单许可并返回原单回显。
         """
-        if self.control.identity(context) != self.account_id:
-            raise AccountIdentityError("账户不一致")
-        context.before_send(lambda: self.control.commands.append(f"cancel -h {reference.contract_number}"))
-        return SendEvidence(SendStatus.ECHO, reference, "撤单回显")
+        del request
+        if self.control.identity() != self.account_id:
+            raise Rejected(Problem("blocked", "账户不一致"))
+        gate.dispatch(lambda: self.control.commands.append(f"cancel -h {reference.contract_number}"))
+        return SendEvidence("echo", reference, "撤单回显")
 
 
 class _OfflinePluginTerminal(TerminalCapability):
@@ -176,30 +201,53 @@ class _OfflinePluginTerminal(TerminalCapability):
     def account_id(self) -> str:
         return self._owner.account_id
 
-    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
-        return self._owner.activity(start_date, end_date, context)
+    def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
+        return self._owner.account(deadline, stop=stop)
 
-    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-        return self._owner.reconciliation(start_date, end_date, context)
+    def activity(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ActivityEvidence:
+        return self._owner.activity(start_date, end_date, deadline, stop=stop)
 
-    def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
-        return self._owner.send(request, context)
+    def reconciliation(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ReconciliationEvidence:
+        return self._owner.reconciliation(start_date, end_date, deadline, stop=stop)
 
-    def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
-        return self._owner.query(reference, context)
+    def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+        return self._owner.send(request, gate)
 
-    def cancel(self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext) -> SendEvidence:
-        return self._owner.cancel(request, reference, context)
+    def query(
+        self,
+        reference: ExternalOrderRef,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> QueryEvidence:
+        return self._owner.query(reference, deadline, stop=stop)
+
+    def cancel(self, request: OrderRequest, reference: ExternalOrderRef, gate: SendGate) -> SendEvidence:
+        return self._owner.cancel(request, reference, gate)
 
 
 class OfflinePlugin(Plugin):
     """
-    仅用于离线测试的通用插件容器（提供终端能力 v1），不加载窗口驱动。
+    仅用于离线测试的通用插件容器（提供终端能力 v2），不加载窗口驱动。
     """
 
     plugin_id = "xiadan"
     name = "离线终端替身"
-    version = "1.0.0"
+    version = "2.0.0"
     framework_version = FRAMEWORK_VERSION
     capabilities: ClassVar[dict[str, int]] = {TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION}
     fields: ClassVar[tuple[ConfigField, ...]] = (
@@ -251,35 +299,59 @@ class OfflinePlugin(Plugin):
         """
         return self._delegate.account_id
 
-    def account(self, context: CommandContext) -> AccountEvidence:
-        return self._delegate.account(context)
+    def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
+        return self._delegate.account(deadline, stop=stop)
 
-    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
-        return self._delegate.activity(start_date, end_date, context)
+    def activity(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ActivityEvidence:
+        return self._delegate.activity(start_date, end_date, deadline, stop=stop)
 
-    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+    def reconciliation(
+        self,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> ReconciliationEvidence:
         try:
-            activity = self.activity(start_date, end_date, context)
-        except BeforeSendError:
-            raise
+            activity = self.activity(start_date, end_date, deadline, stop=stop)
+        except Rejected as exc:
+            if exc.problem.code in ("blocked", "timeout"):
+                raise
+            activity = None
         except Exception:  # noqa: BLE001  活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
             activity = None
         try:
-            account = self.account(context)
-        except BeforeSendError:
-            raise
+            account = self.account(deadline, stop=stop)
+        except Rejected as exc:
+            if exc.problem.code in ("blocked", "timeout"):
+                raise
+            account = None
         except Exception:  # noqa: BLE001  资产失败时保留有效活动证据，不记录原生异常中的账户数据。
             account = None
         return ReconciliationEvidence(activity, account)
 
-    def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
-        return self._delegate.send(request, context)
+    def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
+        return self._delegate.send(request, gate)
 
-    def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
-        return self._delegate.query(reference, context)
+    def query(
+        self,
+        reference: ExternalOrderRef,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> QueryEvidence:
+        return self._delegate.query(reference, deadline, stop=stop)
 
-    def cancel(self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext) -> SendEvidence:
-        return self._delegate.cancel(request, reference, context)
+    def cancel(self, request: OrderRequest, reference: ExternalOrderRef, gate: SendGate) -> SendEvidence:
+        return self._delegate.cancel(request, reference, gate)
 
     def close(self) -> None:
         """
@@ -305,15 +377,16 @@ def order_fact(
     """
     把场景夹具写成原单事实，数量为股、价格与金额为元。
     """
+    status_map: dict[str, OrderStatus] = {"已报": "accepted", "已撤": "cancelled", "已成": "filled"}
     return OrderEvidence(
-        ExternalOrderReference("test", datetime.strptime(day, "%Y%m%d").date(), contract),
-        Security(Exchange(exchange), code),
-        Side.BUY if side == "买入" else Side.SELL,
+        ExternalOrderRef("test", datetime.strptime(day, "%Y%m%d").date(), contract),
+        TerminalSecurity(cast(TerminalMarket, exchange), code),
+        "buy" if side == "买入" else "sell",
         int(quantity),
         Decimal(price),
         int(filled),
         Decimal(amount),
-        {"已报": OrderStatus.ACCEPTED, "已撤": OrderStatus.CANCELLED, "已成": OrderStatus.FILLED}[status],
+        status_map[status],
         int(cancelled),
     )
 
@@ -334,11 +407,11 @@ def fill_fact(
     构造带独立成交身份的固定测试事实，金额不由价格乘数量推算。
     """
     return FillEvidence(
-        ExternalOrderReference("test", datetime.strptime(day, "%Y%m%d").date(), contract),
+        ExternalOrderRef("test", datetime.strptime(day, "%Y%m%d").date(), contract),
         datetime.strptime(filled_day, "%Y%m%d").date(),
         identity,
-        Security(Exchange(exchange), code),
-        Side.BUY if side == "买入" else Side.SELL,
+        TerminalSecurity(cast(TerminalMarket, exchange), code),
+        "buy" if side == "买入" else "sell",
         int(quantity),
         Decimal(amount),
     )
@@ -348,4 +421,4 @@ def position_fact(code: str, exchange: str, quantity: str | int, sellable: str |
     """
     构造总数量与可卖数量均以股计的测试持仓。
     """
-    return AccountPosition(Security(Exchange(exchange), code), int(quantity), int(sellable))
+    return AccountPosition(TerminalSecurity(cast(TerminalMarket, exchange), code), int(quantity), int(sellable))

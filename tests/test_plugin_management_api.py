@@ -214,7 +214,7 @@ class Plugin(BasePlugin):
         assert combo_caps["sources"]["declared_version"] == 1
         assert combo_caps["sources"]["state"] == "unselected"
         assert combo_caps["market"]["declared_version"] == 3
-        assert combo_caps["terminal"]["declared_version"] == 1
+        assert combo_caps["terminal"]["declared_version"] == 2
 
         broken = by_id["broken_dep"]
         assert broken["state"] == "load_failed"
@@ -655,12 +655,12 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
     read_started, allow_read = Event(), Event()
 
     class ToggleTerminal(OfflineTerminal):
-        def reconciliation(self, start_date, end_date, context):
+        def reconciliation(self, start_date, end_date, deadline, *, stop=None):
             read_started.set()
             assert allow_read.wait(5), "测试未释放终端读取"
             if fail_terminal_read:
                 raise RuntimeError("terminal disconnected")
-            return super().reconciliation(start_date, end_date, context)
+            return super().reconciliation(start_date, end_date, deadline, stop=stop)
 
     class TermPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:

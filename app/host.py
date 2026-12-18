@@ -132,6 +132,7 @@ def open_workbench(
         terminal = WorkbenchTerminal(
             db, clock, plugin_manager.single_capability(TERMINAL_CAPABILITY_ID), store=ExecutionStore()
         )
+        stack.callback(terminal.close)
 
         def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
             if capability_id == SOURCES_CAPABILITY_ID:
