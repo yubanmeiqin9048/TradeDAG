@@ -32,7 +32,8 @@ describe("return-link", () => {
 
   it("labels the origin by workspace and item", () => {
     expect(fromLabel("#/pending")).toBe("盘中执行");
+    expect(fromLabel("#/overview")).toBe("总览");
     expect(fromLabel("#/pending/plans/abcdef123456")).toMatch(/^盘中执行 · P-/);
-    expect(fromLabel("#/execution/orders/abcdef123456")).toMatch(/^账户账本 · O-/);
+    expect(fromLabel("#/execution/orders/abcdef123456")).toMatch(/^委托与成交 · O-/);
   });
 });

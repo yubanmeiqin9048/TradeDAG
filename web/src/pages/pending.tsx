@@ -232,6 +232,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
     const query = new URLSearchParams();
     if (routedEnv) query.set("env", routedEnv);
     if (filter !== "all") query.set("filter", filter);
+    if (route.from) query.set("from", route.from);
     const qs = query.toString();
     const path = selection && segment ? `#/pending/${segment}/${encodeURIComponent(selection.id)}` : "#/pending";
     navigateHash(qs ? `${path}?${qs}` : path, undefined, { replace: true });
@@ -767,7 +768,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
                     <ChevronRight className="size-3" />
                   </ButtonLink>
                   <ButtonLink href="#/workflows" size="sm" variant="secondary">
-                    前往策略编排
+                    前往工作流
                   </ButtonLink>
                 </div>
               }
@@ -782,7 +783,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <ButtonLink href="#/workflows" size="sm" variant="secondary">
-                    前往策略编排
+                    前往工作流
                     <ChevronRight className="size-3" />
                   </ButtonLink>
                   <ButtonLink href="#/execution" size="sm" variant="ghost">

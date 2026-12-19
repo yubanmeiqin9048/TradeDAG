@@ -244,8 +244,8 @@ export function UnitsPage({
               }
             />
 
-            <div className="mx-3 mb-2">
-              <EnvironmentFilterControl value={filter} onChange={setFilter} />
+            <div className="flex-none border-b border-border-soft bg-inset/45 px-3 py-2">
+              <EnvironmentFilterControl value={filter} onChange={setFilter} size="compact" fullWidth />
             </div>
             {(visible.length > 4 || search !== "") && (
               <div className="flex-none border-b border-border-soft bg-inset/50 px-3 py-2">

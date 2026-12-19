@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from decimal import Decimal
 
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.execution import Plan, PlanResources
@@ -95,23 +94,6 @@ class AccountService:
         :return: 当前 AccountBaselineRecord，未建立基准时返回 None。
         """
         return self.store.get_baseline(tx)
-
-    def projected_total_cash_in_tx(self, tx: ReadTx) -> Decimal | None:
-        """
-        在调用方事务内基于当前滚动核对基准与真实账户账本变动推算账户总现金（可用加冻结，单位元）；
-        受全局或现金阻断、缺少当日核对基准或快照缺少现金证据时返回 None。
-
-        :param tx: 调用方提供的活动事务句柄。
-        :return: 推算账户总现金（元），未知时返回 None。
-        """
-        resources = self.account_resources(tx)
-        if resources.baseline is None or resources.available_cash is None:
-            return None
-        record = self.store.get_baseline(tx)
-        if record is None or record.snapshot.available_cash is None or record.snapshot.frozen_cash is None:
-            return None
-        account_book_cash, _ = self.ledger.account_book(tx, resources.baseline.covered_through)
-        return record.snapshot.available_cash + record.snapshot.frozen_cash + (account_book_cash - record.cash_at_read)
 
     def account_resources(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> AccountResources:
         """

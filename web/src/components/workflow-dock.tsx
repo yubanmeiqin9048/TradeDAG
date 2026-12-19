@@ -33,14 +33,10 @@ import {
 
 export { workflowScheduleState };
 
-function permPillClass(summary: SubmissionSummary): string {
-  if (summary.level === "all") {
-    return "border-ok/25 bg-ok/10 text-ok-fg hover:bg-ok/16";
-  }
-  if (summary.level === "partial") {
-    return "border-warn/30 bg-warn/10 text-warn-fg hover:bg-warn/16";
-  }
-  return "border-border-soft bg-inset/80 text-faint hover:border-border hover:text-muted-foreground";
+function permDotTone(summary: SubmissionSummary): "ok" | "warn" | "mute" {
+  if (summary.level === "all") return "ok";
+  if (summary.level === "partial") return "warn";
+  return "mute";
 }
 
 function DockPermissionTag({ w }: { w: Workflow }) {
@@ -51,24 +47,16 @@ function DockPermissionTag({ w }: { w: Workflow }) {
   const showSim = sim.level === "all" || sim.level === "partial";
   if (!showLive && !showSim) return null;
   return (
-    <span className="flex flex-none items-center gap-0.5">
+    <span className="flex flex-none items-center gap-1">
       {showLive && (
-        <span
-          className={cn(
-            "rounded px-1 py-px font-mono text-[9.5px] leading-none font-medium tabular-nums",
-            live.level === "all" ? "bg-ok/12 text-ok-fg" : "bg-warn/14 text-warn-fg",
-          )}
-        >
+        <span className="inline-flex h-4 items-center gap-1 rounded-md border border-border-soft bg-card px-1 font-mono text-[10px] leading-none font-medium text-muted-foreground tabular-nums">
+          <i aria-hidden className={cn("size-1 rounded-full", live.level === "all" ? "bg-ok" : "bg-warn")} />
           {live.level === "partial" ? `实${live.shortLabel}` : "实"}
         </span>
       )}
       {showSim && (
-        <span
-          className={cn(
-            "rounded px-1 py-px font-mono text-[9.5px] leading-none font-medium tabular-nums",
-            sim.level === "all" ? "bg-info/12 text-info-fg" : "bg-warn/14 text-warn-fg",
-          )}
-        >
+        <span className="inline-flex h-4 items-center gap-1 rounded-md border border-border-soft bg-card px-1 font-mono text-[10px] leading-none font-medium text-muted-foreground tabular-nums">
+          <i aria-hidden className={cn("size-1 rounded-full", sim.level === "all" ? "bg-ok" : "bg-warn")} />
           {sim.level === "partial" ? `模${sim.shortLabel}` : "模"}
         </span>
       )}
@@ -143,25 +131,25 @@ export function WorkflowPickerPanel({
   };
 
   return (
-    <div onKeyDown={handleKeyDown}>
-      <div className="flex h-10 items-center gap-2 border-b px-3">
-        <span className="text-xs font-semibold">工作流</span>
+    <div onKeyDown={handleKeyDown} className="overflow-hidden">
+      <div className="flex h-10 items-center gap-2 border-b border-border-soft bg-inset/45 px-3.5">
+        <span className="text-xs font-semibold text-foreground">工作流</span>
         <CountBadge value={list.length} />
         <Button
           size="sm"
-          variant="ghost"
-          className="ml-auto h-6 px-2"
+          variant="secondary"
+          className="ml-auto h-6 gap-1 px-2 text-2xs"
           onClick={() => {
             onClose();
             onCreate();
           }}
         >
-          <Plus />
+          <Plus className="size-3" />
           新建
         </Button>
       </div>
       {showSearch && (
-        <div className="relative border-b p-2">
+        <div className="relative border-b border-border-soft bg-background/60 p-2">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-faint" />
           <Input
             aria-label="搜索工作流"
@@ -171,11 +159,11 @@ export function WorkflowPickerPanel({
               setQuery(e.target.value);
               setActiveIndex(0);
             }}
-            className="h-7 pl-7 text-2xs"
+            className="h-7 bg-card pl-7 text-2xs"
           />
         </div>
       )}
-      <ul className="max-h-80 divide-y divide-border-soft/70 overflow-y-auto py-0.5">
+      <ul className="max-h-80 space-y-1 overflow-y-auto p-1.5">
         {filtered.map((w, idx) => {
           const on = current?.workflow_id === w.workflow_id;
           const highlighted = idx === clampedIndex && showSearch;
@@ -193,8 +181,12 @@ export function WorkflowPickerPanel({
               key={w.workflow_id}
               onMouseEnter={() => setActiveIndex(idx)}
               className={cn(
-                "group/item flex flex-col gap-1.5 px-3 py-2 transition-colors hover:bg-overlay/[.04]",
-                (on || highlighted) && "bg-muted/70",
+                "group/item flex flex-col gap-2 rounded-lg border px-2.5 py-2 transition-colors",
+                on
+                  ? "border-border-soft bg-inset/90"
+                  : highlighted
+                    ? "border-transparent bg-muted/70"
+                    : "border-transparent hover:bg-overlay/[.04]",
                 w.archived && "opacity-60",
               )}
             >
@@ -206,29 +198,14 @@ export function WorkflowPickerPanel({
                     onClose();
                     onSelect(w);
                   }}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <StatusDot tone={schedTone} />
                   <span className="truncate text-xs font-medium text-foreground">{w.name}</span>
-                  <span className="flex-none text-2xs text-faint">{sched}</span>
+                  <span className="flex-none text-2xs text-muted-foreground">{sched}</span>
+                  {on && <Check aria-hidden className="size-3.5 flex-none text-foreground" />}
                 </button>
-                <div className="flex flex-none items-center gap-1">
-                  {!w.archived && onToggleSchedule && (
-                    <Tip content={w.paused ? "恢复调度" : "暂停调度"}>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        aria-label={w.paused ? `恢复调度 ${w.name}` : `暂停调度 ${w.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleSchedule(w);
-                        }}
-                        className="grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-overlay/[.08] hover:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                      >
-                        {w.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
-                      </button>
-                    </Tip>
-                  )}
+                <div className="flex flex-none items-center gap-0.5">
                   {!w.archived && (
                     <Tip content={pinned ? "取消置顶" : "置顶到常用快切"}>
                       <button
@@ -250,7 +227,22 @@ export function WorkflowPickerPanel({
                       </button>
                     </Tip>
                   )}
-                  {on && <Check aria-hidden className="size-3.5 flex-none text-foreground" />}
+                  {!w.archived && onToggleSchedule && (
+                    <Tip content={w.paused ? "恢复调度" : "暂停调度"}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={w.paused ? `恢复调度 ${w.name}` : `暂停调度 ${w.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSchedule(w);
+                        }}
+                        className="grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-overlay/[.08] hover:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        {w.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
+                      </button>
+                    </Tip>
+                  )}
                 </div>
               </div>
 
@@ -273,11 +265,9 @@ export function WorkflowPickerPanel({
                         e.stopPropagation();
                         onRequestAuthorize?.(w, "live", liveAllowNext);
                       }}
-                      className={cn(
-                        "inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 font-mono text-[10.5px] leading-none transition-colors tabular-nums disabled:cursor-default disabled:opacity-60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                        permPillClass(live),
-                      )}
+                      className="inline-flex h-5 cursor-pointer items-center gap-1.5 rounded-md border border-border-soft bg-card px-1.5 text-2xs font-medium text-body transition-colors hover:border-border hover:bg-accent disabled:cursor-default disabled:opacity-55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
+                      <StatusDot tone={permDotTone(live)} />
                       <span>实盘：{live.label}</span>
                     </button>
                   </Tip>
@@ -298,14 +288,13 @@ export function WorkflowPickerPanel({
                         e.stopPropagation();
                         onRequestAuthorize?.(w, "simulated", simAllowNext);
                       }}
-                      className={cn(
-                        "inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 font-mono text-[10.5px] leading-none transition-colors tabular-nums disabled:cursor-default disabled:opacity-60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                        permPillClass(sim),
-                      )}
+                      className="inline-flex h-5 cursor-pointer items-center gap-1.5 rounded-md border border-border-soft bg-card px-1.5 text-2xs font-medium text-body transition-colors hover:border-border hover:bg-accent disabled:cursor-default disabled:opacity-55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
+                      <StatusDot tone={permDotTone(sim)} />
                       <span>模拟：{sim.label}</span>
                     </button>
                   </Tip>
+                  <span className="ml-auto text-2xs text-faint">{sched}</span>
                 </div>
               )}
             </li>
@@ -330,9 +319,9 @@ export function WorkflowPickerPanel({
           </div>
         )
       )}
-      <div className="flex items-center justify-between gap-2 border-t px-3 py-2 text-2xs text-faint">
+      <div className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/45 px-3.5 py-2 text-2xs text-faint">
         {archivedCount > 0 ? (
-          <Label className="flex cursor-pointer items-center gap-2 text-2xs font-normal text-faint hover:text-muted-foreground">
+          <Label className="flex cursor-pointer items-center gap-2 text-2xs font-normal text-muted-foreground hover:text-foreground">
             <Checkbox
               className="size-3.5"
               checked={showArchived}
@@ -343,9 +332,7 @@ export function WorkflowPickerPanel({
         ) : (
           <span>点击许可徽标可就地切换</span>
         )}
-        <kbd className="rounded border border-border-soft bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-          Ctrl K
-        </kbd>
+        <span className="font-mono text-[10px] text-faint">Ctrl K 全站快切</span>
       </div>
     </div>
   );
@@ -361,9 +348,11 @@ export interface WorkflowDockProps {
   onSelect: (w: Workflow) => void;
   onCreate: () => void;
   onChanged?: () => void;
+  /** header 嵌于工作室单行顶栏左侧（默认推荐，不遮挡画布）；floating 保留浮空形态供兼容复用。 */
+  variant?: "header" | "floating";
 }
 
-/** 画布左上角浮空工作流快切条：固定单行槽位 + 末尾向下态势/快控弹层。 */
+/** 工作流快切条：单行槽位 + 末尾向下态势/快控弹层，默认可内嵌于工作室顶栏左侧。 */
 export function WorkflowDock({
   list,
   current,
@@ -374,13 +363,15 @@ export function WorkflowDock({
   onSelect,
   onCreate,
   onChanged,
+  variant = "floating",
 }: WorkflowDockProps) {
   const [open, setOpen] = useState(false);
   const { pinnedIds, recentIds, isPinned } = useWorkflowPrefs();
   const control = useWorkflowQuickControl(onChanged);
   const isWide = useMediaQuery("(min-width: 1280px)");
   const isMedium = useMediaQuery("(min-width: 768px)");
-  const maxSlots = isWide ? 4 : isMedium ? 3 : 2;
+  const maxSlots =
+    variant === "header" ? (isWide ? 3 : isMedium ? 2 : 1) : isWide ? 4 : isMedium ? 3 : 2;
 
   const { visible, overflow } = useMemo(
     () => selectDockWorkflows(list, current?.workflow_id, pinnedIds, recentIds, maxSlots),
@@ -388,6 +379,75 @@ export function WorkflowDock({
   );
 
   if (!list.length) return null;
+
+  const isHeader = variant === "header";
+
+  if (isHeader) {
+    const activeWf = current ?? list[0];
+    const [activeSched, activeSchedTone] = workflowScheduleState(activeWf);
+    return (
+      <>
+        <nav aria-label="切换工作流" className="flex min-w-0 shrink items-center">
+          <Popover
+            open={open}
+            onOpenChange={(next) => {
+              if (!next && control.confirmOpen) return;
+              setOpen(next);
+            }}
+          >
+            <Tip side="bottom" content={`${activeWf.name} · ${activeSched} · 点击切换或新建工作流`}>
+              <PopoverTrigger
+                aria-label={`切换工作流：${activeWf.name}`}
+                className={cn(
+                  "flex h-7 max-w-[220px] min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border-soft bg-inset/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-border hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  open && "border-border bg-accent",
+                  activeWf.archived && "opacity-70",
+                )}
+              >
+                <StatusDot tone={activeSchedTone} />
+                <span className="truncate">{activeWf.name}</span>
+                {list.length > 1 && (
+                  <span className="flex-none font-mono text-[10px] text-faint tabular-nums">
+                    {list.length}
+                  </span>
+                )}
+                <ChevronDown
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 flex-none text-faint transition-transform duration-150",
+                    open && "rotate-180 text-foreground",
+                  )}
+                />
+              </PopoverTrigger>
+            </Tip>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              sideOffset={8}
+              className="w-[380px] max-w-[calc(100vw-24px)] p-0"
+            >
+              <WorkflowPickerPanel
+                list={list}
+                current={current}
+                archivedCount={archivedCount}
+                showArchived={showArchived}
+                onShowArchived={onShowArchived}
+                poll={poll}
+                busyId={control.busyId}
+                onSelect={onSelect}
+                onCreate={onCreate}
+                alwaysShowSearch={list.length > 3}
+                onToggleSchedule={(w) => void control.toggleSchedule(w)}
+                onRequestAuthorize={control.requestAuthorize}
+                onClose={() => setOpen(false)}
+              />
+            </PopoverContent>
+          </Popover>
+        </nav>
+        {control.confirmDialog}
+      </>
+    );
+  }
 
   return (
     <>
@@ -413,7 +473,7 @@ export function WorkflowDock({
                   className={cn(
                     "flex h-6 max-w-[168px] min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                     on
-                      ? "bg-accent font-medium text-foreground"
+                      ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
                       : "text-muted-foreground hover:bg-overlay/[.045] hover:text-foreground",
                     w.archived && "opacity-60",
                   )}

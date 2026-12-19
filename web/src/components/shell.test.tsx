@@ -63,7 +63,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("导航包含总览默认入口与 3 个任务工作区及底部设置，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断", async () => {
+it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断", async () => {
   mockShellApis({ status: DEGRADED_STATUS, pendingTotal: 3 });
 
   render(
@@ -76,9 +76,13 @@ it("导航包含总览默认入口与 3 个任务工作区及底部设置，顶�
     </TooltipProvider>,
   );
 
-  expect(NAV).toHaveLength(4);
+  expect(NAV).toHaveLength(6);
   expect(NAV[0]).toMatchObject({ id: "overview", route: "overview", href: "#/", label: "总览" });
   expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("href", "#/");
+  expect(screen.getByRole("link", { name: "委托与成交" })).toHaveAttribute("href", "#/execution");
+  expect(screen.getByRole("link", { name: "工作流" })).toHaveAttribute("href", "#/workflows");
+  expect(screen.getByRole("link", { name: "公式库" })).toHaveAttribute("href", "#/formulas");
+  expect(screen.getByRole("link", { name: "账户账本" })).toHaveAttribute("href", "#/units");
   expect(screen.getByRole("link", { name: "设置" })).toHaveAttribute("href", "#/plugins");
   const pulseBtn = await screen.findByRole("button", { name: "系统运行状态：3 项运行异常" });
   fireEvent.click(pulseBtn);

@@ -1,10 +1,11 @@
 /**
- * 待处理详情面板：固定计划确认/取消、结果未知原单查询、需补证据原单引导与失败轮次跳转。
+ * 待处理详情面板：固定计划确认/取消、结果未知原单查询、需补证据原单原地补录与撤单、失败轮次跳转。
  */
-import { ArrowUpRight, Check, ChevronRight, Lock, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronRight, Lock, ShieldAlert, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { api, type Order, type Plan, type Unit } from "@/api/resources";
+import { PeekLink, type PeekTarget } from "@/components/quick-peek";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +21,7 @@ import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, sh
 import { ENVIRONMENT_LABEL, ENVIRONMENT_TRADE_LABEL, RUN_STATUS, SEND_STATE, SIDE, pricingText, sessionsText } from "@/lib/labels";
 import { linkFrom } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
+import { EvidenceSheet } from "@/pages/execution/evidence-sheet";
 
 import {
   countdown,
@@ -173,7 +175,22 @@ export function PlanDetail({
           <SectionTitle>交易规则</SectionTitle>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
             <Kv k="交易类型" v={envTradeLabel} />
-            <Kv k="交易单元" v={unit?.config.name ?? UNKNOWN} />
+            <Kv
+              k="交易单元"
+              v={
+                unit ? (
+                  <PeekLink
+                    target={{ kind: "unit", id: plan.position.unit_id }}
+                    fallbackHref={`#/units/${encodeURIComponent(plan.position.unit_id)}`}
+                    className="text-foreground hover:underline"
+                  >
+                    {unit.config.name}
+                  </PeekLink>
+                ) : (
+                  UNKNOWN
+                )
+              }
+            />
             <Kv k="定价" v={pricingText(plan.rule.pricing)} />
             <Kv k="确认方式" v={manual ? "人工" : "自动"} />
             <Kv k="允许时段" v={sessionsText(plan.rule)} />
@@ -281,6 +298,7 @@ export function PlanDetail({
                 k="周期"
                 v={shortId(plan.cycle_id, "C-")}
                 href={linkFrom(`#/units/${encodeURIComponent(plan.position.unit_id)}`)}
+                peek={{ kind: "unit", id: plan.position.unit_id }}
                 tip={plan.cycle_id}
                 mono
               />
@@ -297,6 +315,7 @@ export function PlanDetail({
                     : "原单未生成"
               }
               extraHref={order ? linkFrom(`#/execution/orders/${encodeURIComponent(order.order_id)}`) : undefined}
+              extraPeek={order ? { kind: "order", id: order.order_id } : undefined}
               mono
               current
             />
@@ -312,13 +331,14 @@ export function PlanDetail({
                 原单 <b className="font-mono font-semibold">{shortId(order.order_id, "O-")}</b> ·{" "}
                 {SEND_STATE[order.send_state]}
               </span>
-              <a
-                href={linkFrom(`#/execution/orders/${encodeURIComponent(order.order_id)}`)}
+              <PeekLink
+                target={{ kind: "order", id: order.order_id }}
+                fallbackHref={`#/execution/orders/${encodeURIComponent(order.order_id)}`}
                 className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
               >
                 查看原单
                 <ArrowUpRight className="size-3" />
-              </a>
+              </PeekLink>
             </div>
           </Banner>
         ) : actionable ? (
@@ -443,7 +463,15 @@ export function OtherDetail({
   onDone: () => void;
 }) {
   const query = useCommand(api.queryOrder);
+  const cancel = useCommand(api.cancelOrder);
   const [queried, setQueried] = useState<Order>();
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const orderPlanId = item.kind === "run" ? undefined : (queried ?? item.order).plan_id;
+  const orderPlan = usePoll(
+    (signal) => (orderPlanId ? api.plan(orderPlanId, signal) : Promise.resolve(undefined)),
+    [orderPlanId],
+  );
 
   if (item.kind === "run") {
     const r = item.run;
@@ -487,6 +515,11 @@ export function OtherDetail({
 
   const o = queried ?? item.order;
   const isUnknown = item.kind === "unknown";
+  const canEvidence = !isUnknown || o.reconciliation === "needs_evidence";
+  const canCancel =
+    o.environment === "live" &&
+    o.send_state !== "not_sent" &&
+    (o.reconciliation === "tracking" || o.reconciliation === "needs_evidence");
 
   const runQuery = async () => {
     const result = await query.run(o.order_id);
@@ -497,13 +530,29 @@ export function OtherDetail({
     }
   };
 
+  const runCancel = async () => {
+    const result = await cancel.run(o.order_id);
+    if (result) {
+      setQueried(result);
+      setCancelOpen(false);
+      toast.info("已提交原单撤单指令", `原单 ${shortId(result.order_id, "O-")}`);
+      onDone();
+    }
+  };
+
   return (
     <>
       <div className="flex-none border-b border-border-soft px-5 pt-4 pb-3.5">
         <div className="flex items-center gap-2">
           <EnvironmentPill environment={o.environment} full />
           <Badge tone={isUnknown ? "warn" : "live"}>{isUnknown ? "结果未知" : "需补证据"}</Badge>
-          <CopyableId value={o.plan_id} label="计划编号" display={`计划 ${shortId(o.plan_id, "P-")}`} />
+          <PeekLink
+            target={{ kind: "plan", id: o.plan_id }}
+            fallbackHref={`#/pending/plans/${encodeURIComponent(o.plan_id)}`}
+            className="font-mono text-2xs text-muted-foreground hover:text-foreground hover:underline"
+          >
+            计划 {shortId(o.plan_id, "P-")}
+          </PeekLink>
           {onClose && (
             <Button
               size="icon"
@@ -517,15 +566,26 @@ export function OtherDetail({
           )}
         </div>
         <div className="mt-2 flex items-center gap-2">
-          <h2 className="text-lg leading-snug font-semibold">
-            原单 <span className="font-mono">{shortId(o.order_id, "O-")}</span>
+          <h2 className="flex items-center gap-2 text-lg leading-snug font-semibold">
+            {orderPlan.data ? (
+              <>
+                <span className={orderPlan.data.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>
+                  {SIDE[orderPlan.data.side]}
+                </span>
+                <SecurityLabel security={orderPlan.data.position.security} />
+              </>
+            ) : (
+              <>
+                原单 <span className="font-mono">{shortId(o.order_id, "O-")}</span>
+              </>
+            )}
           </h2>
-          <CopyableId value={o.order_id} label="原单编号" display="复制编号" />
+          <CopyableId value={o.order_id} prefix="O-" label="原单编号" />
         </div>
         <p className="mt-0.5 text-2xs text-faint">
           {isUnknown
             ? "原单可能已发送。系统只按原单身份查询终端回执，不会重发"
-            : "已有成交但缺少成交明细，需在执行与核对页补录证据后入账"}
+            : "已有成交但缺少成交明细，可在此直接滑出抽屉补录券商证据并入账"}
         </p>
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-5 py-3.5">
@@ -536,10 +596,24 @@ export function OtherDetail({
           <Kv k="已成交" v={`${shares(o.filled_shares)} 股`} mono />
           <Kv k="成交金额" v={`${yuan(o.filled_amount)} 元`} mono />
           <Kv k="计算费用" v={`${yuan(o.calculated_fee)} 元`} mono />
+          {orderPlan.data && (
+            <Kv
+              k="交易单元"
+              v={
+                <PeekLink
+                  target={{ kind: "unit", id: orderPlan.data.position.unit_id }}
+                  fallbackHref={`#/units/${encodeURIComponent(orderPlan.data.position.unit_id)}`}
+                  className="font-mono text-foreground hover:underline"
+                >
+                  {shortId(orderPlan.data.position.unit_id, "U-")}
+                </PeekLink>
+              }
+            />
+          )}
         </dl>
       </div>
       <div className="flex flex-none flex-col gap-2 border-t border-border-soft bg-inset/70 px-5 pt-3.5 pb-4">
-        <ErrorBanner error={query.error} />
+        <ErrorBanner error={query.error ?? cancel.error} />
         {queried && (
           <Banner tone={queried.send_state === "possibly_sent" ? "warn" : "ok"} variant="inline">
             最新查询结果：{SEND_STATE[queried.send_state]}
@@ -557,10 +631,58 @@ export function OtherDetail({
             {query.uncertain ? "按原身份重试查询" : "按原身份查询"}
           </Button>
         )}
-        <DetailLink href={linkFrom(`#/execution/orders/${encodeURIComponent(o.order_id)}`)}>
-          {isUnknown ? "在执行与核对中查看原单" : "到执行与核对补录证据"}
-        </DetailLink>
+        {canEvidence && (
+          <Button
+            variant={isUnknown ? "secondary" : "primary"}
+            size="lg"
+            onClick={() => setEvidenceOpen(true)}
+            className="gap-1.5"
+          >
+            <ShieldAlert className="size-3.5" />
+            补录券商证据
+          </Button>
+        )}
+        <div className="flex items-center gap-2">
+          {canCancel && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={cancel.pending}
+              onClick={() => setCancelOpen(true)}
+              className="flex-none"
+            >
+              撤单
+            </Button>
+          )}
+          <DetailLink href={linkFrom(`#/execution/orders/${encodeURIComponent(o.order_id)}`)}>
+            在委托与成交中查看完整原单
+          </DetailLink>
+        </div>
       </div>
+
+      {evidenceOpen && (
+        <EvidenceSheet
+          open={evidenceOpen}
+          onOpenChange={setEvidenceOpen}
+          order={o}
+          plan={orderPlan.data}
+          onDone={() => {
+            setEvidenceOpen(false);
+            onDone();
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        open={cancelOpen}
+        onOpenChange={(open) => !cancel.pending && setCancelOpen(open)}
+        title={`确认撤回原单 ${shortId(o.order_id, "O-")}？`}
+        description="将向券商终端按原单身份发送撤单指令；已成交部分不受影响。"
+        confirmLabel="确认撤单"
+        tone="danger"
+        pending={cancel.pending}
+        onConfirm={() => void runCancel()}
+      />
     </>
   );
 }
@@ -627,7 +749,7 @@ function Stat({
   );
 }
 
-function Kv({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
+function Kv({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
     <div className="flex min-w-0 items-baseline justify-between gap-2">
       <dt className="text-2xs whitespace-nowrap text-faint">{k}</dt>
@@ -641,7 +763,9 @@ function Chain({
   v,
   extra,
   href,
+  peek,
   extraHref,
+  extraPeek,
   tip,
   mono,
   current,
@@ -650,18 +774,25 @@ function Chain({
   v: string;
   extra?: string;
   href?: string;
+  peek?: PeekTarget;
   extraHref?: string;
+  extraPeek?: PeekTarget;
   tip?: string;
   mono?: boolean;
   current?: boolean;
 }) {
-  const valueNode = href ? (
-    <a href={href} className={cn("text-foreground hover:underline", mono && "font-mono")}>
-      {v}
-    </a>
-  ) : (
-    <span className={cn(mono && "font-mono")}>{v}</span>
-  );
+  const valueNode =
+    peek && href ? (
+      <PeekLink target={peek} fallbackHref={href} className={cn("text-foreground hover:underline", mono && "font-mono")}>
+        {v}
+      </PeekLink>
+    ) : href ? (
+      <a href={href} className={cn("text-foreground hover:underline", mono && "font-mono")}>
+        {v}
+      </a>
+    ) : (
+      <span className={cn(mono && "font-mono")}>{v}</span>
+    );
 
   return (
     <li className="relative flex min-h-6 items-baseline gap-2 pl-3.5 after:absolute after:top-3.5 after:-bottom-px after:left-[4.5px] after:w-px after:bg-border-soft last:after:hidden">
@@ -682,7 +813,15 @@ function Chain({
           valueNode
         )}
         {extra &&
-          (extraHref ? (
+          (extraPeek && extraHref ? (
+            <PeekLink
+              target={extraPeek}
+              fallbackHref={extraHref}
+              className="ml-1.5 font-normal text-foreground hover:underline"
+            >
+              {extra}
+            </PeekLink>
+          ) : extraHref ? (
             <a href={extraHref} className="ml-1.5 font-normal text-foreground hover:underline">
               {extra}
             </a>

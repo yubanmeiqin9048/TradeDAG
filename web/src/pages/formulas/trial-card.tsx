@@ -1,7 +1,7 @@
 /**
  * 交互式试算工坊：对命名输出或仅筛选条件试算，可套用预设或用 Ctrl+Enter 触发。
  */
-import { FlaskConical, Play } from "lucide-react";
+import { Check, FlaskConical, Play } from "lucide-react";
 import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
 
 import { api, type Definition, type InputSpec, type Preset, type TrialValue } from "@/api/resources";
@@ -265,18 +265,20 @@ export function TrialCard({
                     setSelectedOutputs(allOutputNames.filter((n) => next.includes(n)));
                   }
                 }}
-                className="flex flex-wrap items-center gap-1.5 rounded-none bg-transparent p-0"
+                className="flex flex-wrap items-center gap-1.5 rounded-none border-0 bg-transparent p-0"
               >
                 {def.outputs.map((o) => {
                   if (!o.name.trim()) return null;
+                  const selected = activeOutputs.includes(o.name);
                   return (
                     <ToggleGroupItem
                       key={o.name}
                       value={o.name}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-pressed:border-border-soft data-pressed:bg-inset data-pressed:font-medium data-pressed:text-foreground data-pressed:ring-0"
+                      className="group inline-flex h-7 items-center gap-1.5 rounded-md border border-dashed border-border-soft/85 bg-transparent px-2.5 text-2xs text-faint transition-[color,background-color,border-color,box-shadow] hover:border-solid hover:border-border hover:bg-overlay/[.04] hover:text-foreground data-pressed:border-solid data-pressed:border-foreground/30 data-pressed:bg-inset data-pressed:font-medium data-pressed:text-foreground data-pressed:shadow-control data-pressed:ring-0 dark:data-pressed:border-foreground/30 dark:data-pressed:bg-accent dark:data-pressed:ring-0"
                     >
+                      {selected && <Check aria-hidden className="size-3 text-foreground" />}
                       <span className="font-mono">{o.name}</span>
-                      <span className="text-2xs text-faint">
+                      <span className="text-2xs text-faint/80 group-data-pressed:text-muted-foreground">
                         {o.kind === "signal" ? "信号" : "数值"}
                       </span>
                     </ToggleGroupItem>

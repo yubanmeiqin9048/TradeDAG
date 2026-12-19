@@ -16,16 +16,18 @@ export function EnvironmentFilterControl({
   onChange,
   className,
   size = "default",
+  fullWidth = false,
 }: {
   value: EnvironmentFilter;
   onChange: (next: EnvironmentFilter) => void;
   className?: string;
   size?: "default" | "compact";
+  fullWidth?: boolean;
 }) {
   return (
     <ToggleGroup
       aria-label="交易类型筛选"
-      className={cn("shrink-0", className)}
+      className={cn(fullWidth ? "grid w-full grid-cols-3" : "shrink-0", className)}
       value={[value]}
       onValueChange={([next]) => {
         if (next === "all" || next === "live" || next === "simulated") {
@@ -37,7 +39,10 @@ export function EnvironmentFilterControl({
         <ToggleGroupItem
           key={opt.value}
           value={opt.value}
-          className={cn(size === "compact" ? "h-7 px-2 text-xs whitespace-nowrap" : "whitespace-nowrap")}
+          className={cn(
+            fullWidth && "w-full justify-center",
+            size === "compact" ? "h-7 px-2 text-xs whitespace-nowrap" : "whitespace-nowrap",
+          )}
         >
           {opt.label}
         </ToggleGroupItem>

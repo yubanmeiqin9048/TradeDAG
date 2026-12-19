@@ -89,7 +89,7 @@ export function Table({ head, rows, maxHeight }: { head: string[]; rows: ReactNo
     <div className={cn("overflow-auto", maxHeight)}>
       <table className="w-full border-collapse text-xs">
         <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur-[2px]">
-          <tr className="text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.018] [&>th]:px-4 [&>th]:text-right [&>th]:font-medium [&>th:first-child]:text-left">
+          <tr className="text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.018] [&>th]:px-4 [&>th]:text-right [&>th]:font-medium [&>th]:whitespace-nowrap [&>th:first-child]:text-left">
             {head.map((h) => (
               <th key={h}>{h}</th>
             ))}
@@ -99,7 +99,7 @@ export function Table({ head, rows, maxHeight }: { head: string[]; rows: ReactNo
           {rows.map((r, i) => (
             <tr
               key={i}
-              className="border-b border-border-soft transition-colors last:border-b-0 hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td:first-child]:text-left"
+              className="border-b border-border-soft transition-colors last:border-b-0 hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
             >
               {r.map((c, j) => (
                 <td key={j}>{c}</td>

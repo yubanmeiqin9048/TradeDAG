@@ -20,57 +20,150 @@ class Form(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class OverviewLiveAccount(Form):
-    """
-    真实证券账户四项资产概览；严格排除虚拟交易单元，未连接或证据/行情缺失时字段为空并附中文原因，绝不以零替代未知。
-    """
-
-    connected: bool = Field(description="实盘终端当前是否已连接且最近核验可用")
-    terminal_state: Literal["available", "limited", "failed", "unknown"] = Field(description="实盘终端能力状态")
-    status_reason: str | None = Field(default=None, description="终端未连接、受限或无核对基准时的中文说明")
-    total_asset: Decimal | None = Field(
-        default=None, description="实盘总资产（总现金加实盘持仓市值，单位元）；未知时为空"
-    )
-    total_asset_reason: str | None = Field(default=None, description="实盘总资产未知时的中文原因")
-    available_cash: Decimal | None = Field(default=None, description="实盘账户推算可用资金（单位元）；未知时为空")
-    available_cash_reason: str | None = Field(default=None, description="实盘可用资金未知时的中文原因")
-    market_value: Decimal | None = Field(
-        default=None, description="实盘持仓总市值（单位元）；零持仓为 0，持仓或行情未知时为空"
-    )
-    market_value_reason: str | None = Field(default=None, description="实盘持仓市值未知时的中文原因")
-    daily_pnl: Decimal | None = Field(
-        default=None, description="实盘当日盈亏（含老仓涨跌与当日实盘买卖及费用，单位元）；未知时为空"
-    )
-    daily_pnl_reason: str | None = Field(default=None, description="实盘当日盈亏未知时的中文原因")
-    snapshot_received_at: datetime | None = Field(default=None, description="最近账户核对基准快照的采集时间")
-    covered_through: date | None = Field(default=None, description="账户核对连续覆盖的北京时间交易日")
+OverviewRange = Literal["7d", "30d", "90d", "all"]
 
 
-class OverviewUnit(Form):
+class OverviewPerformanceSummary(Form):
     """
-    总览交易单元表行视图；口径与单元管理页相同范围（活跃单元、可用现金、持仓数及交易盈亏）保持一致。
+    总览交易数据分析核心绩效汇总；涵盖收益、胜率、盈亏比、每笔均收益、最大回撤、交易笔数与当前持仓浮盈亏。
+    """
+
+    realized_pnl: Decimal = Field(description="选定范围内已实现净收益（元，已扣买卖费用，排除资金调整）")
+    unrealized_pnl: Decimal | None = Field(
+        default=None, description="当前活跃持仓浮动盈亏（元）；无持仓为 0，缺行情时为空"
+    )
+    unrealized_pnl_pct: Decimal | None = Field(
+        default=None, description="当前活跃持仓浮动盈亏百分比（%）；零成本或缺行情时为空"
+    )
+    total_pnl: Decimal | None = Field(default=None, description="综合总收益（已实现加当前浮盈亏，元）；缺行情时为空")
+    total_fees: Decimal = Field(description="选定范围内累计交易费用（元）")
+    buy_count: int = Field(description="选定范围内历史买入笔数")
+    sell_count: int = Field(description="选定范围内卖出平仓笔数")
+    trade_count: int = Field(description="选定范围内交易总笔数（买入加卖出）")
+    win_count: int = Field(description="盈利平仓笔数（净收益大于零）")
+    loss_count: int = Field(description="亏损平仓笔数（净收益小于零）")
+    flat_count: int = Field(description="持平平仓笔数（净收益等于零）")
+    win_rate_pct: Decimal | None = Field(default=None, description="平仓胜率（%）；无平仓时为空")
+    avg_trade_pnl: Decimal | None = Field(default=None, description="每笔平均平仓净收益（元）；无平仓时为空")
+    avg_trade_return_pct: Decimal | None = Field(
+        default=None, description="每笔平均平仓收益率（%）；无可计算平仓时为空"
+    )
+    profit_factor: Decimal | None = Field(
+        default=None, description="盈亏比/利润因子（总盈利除以总亏损绝对值）；无亏损平仓时为空"
+    )
+    avg_win: Decimal | None = Field(default=None, description="单笔盈利平仓平均收益（元）；无盈利平仓时为空")
+    avg_loss: Decimal | None = Field(default=None, description="单笔亏损平仓平均亏损（元，负数）；无亏损平仓时为空")
+    best_trade_pnl: Decimal | None = Field(default=None, description="单笔最大平仓收益（元）；无平仓时为空")
+    worst_trade_pnl: Decimal | None = Field(default=None, description="单笔最小平仓收益（元）；无平仓时为空")
+    max_drawdown: Decimal = Field(description="选定范围内累计已实现收益曲线最大回撤金额（元，非负）")
+    avg_holding_days: Decimal | None = Field(default=None, description="已平仓平均持有自然日天数；无可用记录时为空")
+    open_holding_count: int = Field(description="当前活跃持仓只数（按单元与证券去重）")
+    open_cost: Decimal = Field(description="当前活跃持仓含费总成本（元）")
+    open_market_value: Decimal | None = Field(
+        default=None, description="当前活跃持仓总市值（元）；无持仓为 0，缺行情时为空"
+    )
+    valuation_reason: str | None = Field(
+        default=None, description="部分持仓缺少有效现价导致浮盈亏或总收益未知时的中文原因"
+    )
+
+
+class OverviewDailyPnl(Form):
+    """
+    按交易日聚合的已实现盈亏、累计收益曲线与回撤节点。
+    """
+
+    trading_date: date = Field(description="北京时间交易日")
+    realized_pnl: Decimal = Field(description="当日已实现净收益（元）")
+    cumulative_pnl: Decimal = Field(description="截至当日的累计已实现净收益（元）")
+    drawdown: Decimal = Field(description="截至当日距历史峰值的回撤金额（元，非负）")
+    buy_count: int = Field(description="当日买入笔数")
+    sell_count: int = Field(description="当日平仓卖出笔数")
+    fees: Decimal = Field(description="当日累计交易费用（元）")
+
+
+class OverviewClosedTrade(Form):
+    """
+    单笔卖出平仓收益明细；按 FIFO 成本精确核算净收益、收益率与持有天数。
+    """
+
+    fill_id: str = Field(description="本地成交稳定身份")
+    order_id: str = Field(description="所属本地原单身份")
+    plan_id: str = Field(description="关联固定计划身份")
+    unit_id: str = Field(description="所属交易单元身份")
+    unit_name: str = Field(description="所属交易单元名称")
+    environment: TradingEnvironment = Field(description="交易环境：live（实盘）或 simulated（模拟）")
+    security: Security = Field(description="成交证券")
+    trading_date: date = Field(description="卖出成交交易日（北京时间）")
+    buy_date: date | None = Field(default=None, description="对应 FIFO 买入交易日；源自外部调拨仓位时为空")
+    holding_days: int | None = Field(default=None, description="持有自然日天数；无买入日时为空")
+    shares: int = Field(description="卖出股数")
+    cost: Decimal = Field(description="已售份额含费买入成本（元）")
+    proceeds: Decimal = Field(description="扣除卖出费用后的卖出净额（元）")
+    fee: Decimal = Field(description="本次卖出交易费用（元）")
+    realized_pnl: Decimal = Field(description="本笔平仓净收益（元）")
+    return_pct: Decimal | None = Field(default=None, description="本笔平仓收益率（%）；零成本时为空")
+
+
+class OverviewBuyPerformance(Form):
+    """
+    历史买入批次的完整归因收益视图；追踪每笔买入的已卖出落袋收益、剩余持仓浮盈亏、总收益与持有天数。
+    """
+
+    fill_id: str = Field(description="买入成交稳定身份")
+    order_id: str = Field(description="买入原单身份")
+    plan_id: str = Field(description="买入计划身份")
+    unit_id: str = Field(description="所属交易单元身份")
+    unit_name: str = Field(description="所属交易单元名称")
+    environment: TradingEnvironment = Field(description="交易环境：live（实盘）或 simulated（模拟）")
+    security: Security = Field(description="买入证券")
+    bought_date: date = Field(description="买入成交交易日（北京时间）")
+    bought_shares: int = Field(description="原始买入股数")
+    avg_buy_price: Decimal = Field(description="含费买入均价（元/股，三位小数）")
+    bought_cost: Decimal = Field(description="原始含费买入总成本（元）")
+    status: Literal["open", "partial", "closed"] = Field(description="该笔买入当前状态：持仓中、部分卖出或已清仓")
+    sold_shares: int = Field(description="截至目前已卖出股数")
+    remaining_shares: int = Field(description="当前仍持有股数")
+    last_price: Decimal | None = Field(default=None, description="当前现价（元）；已清仓或缺行情时为空")
+    holding_days: int = Field(description="持有自然日天数（已清仓计至最后卖出日，未清仓计至今日）")
+    realized_pnl: Decimal = Field(description="已卖出部分落袋净收益（元）")
+    unrealized_pnl: Decimal | None = Field(default=None, description="剩余持仓浮动盈亏（元）；已清仓为 0，缺行情时为空")
+    total_pnl: Decimal | None = Field(default=None, description="该笔买入总收益（已实现加浮盈亏，元）；缺行情时为空")
+    return_pct: Decimal | None = Field(default=None, description="该笔买入综合收益率（%）；缺行情或零成本时为空")
+    valuation_reason: str | None = Field(default=None, description="剩余持仓缺现价时的中文原因")
+
+
+class OverviewUnitPerformance(Form):
+    """
+    按交易单元汇总的收益归因与交易统计。
     """
 
     unit_id: str = Field(description="交易单元稳定身份")
     name: str = Field(description="交易单元名称")
     environment: TradingEnvironment = Field(description="交易环境：live（实盘）或 simulated（模拟）")
-    archived: bool = Field(description="是否已归档")
-    cash: Decimal = Field(description="单元现金余额（元）")
-    reserved_cash: Decimal = Field(description="在途买入预占现金（元）")
-    available_cash: Decimal = Field(description="单元可用资金（现金扣减在途预占，不低于零，单位元）")
-    position_count: int = Field(description="当前仍有剩余份额的不同持仓证券只数")
-    market_value: Decimal | None = Field(default=None, description="持仓市值（元）；无持仓为 0，缺行情时为空")
-    total_asset: Decimal | None = Field(default=None, description="单元总资产（现金加持仓市值，元）；缺行情时为空")
-    realized_pnl: Decimal = Field(description="已实现盈亏（卖出净收入扣已售含费成本，排除资金调整，单位元）")
-    unrealized_pnl: Decimal | None = Field(default=None, description="当前持仓浮动盈亏（元）；无持仓为 0，缺行情时为空")
-    pnl: Decimal | None = Field(
-        default=None, description="单元盈亏合计（已实现加浮动盈亏，排除资金调整，单位元）；缺行情时为空"
-    )
-    valuation_reason: str | None = Field(default=None, description="总资产或盈亏因缺少有效行情而未知时的中文说明")
-    occupied_holding_quota: int = Field(description="已占用的持股名额数（持仓与在途买单去重）")
-    max_holdings: int = Field(description="最大持股名额上限")
-    has_blockers: bool = Field(description="是否存在待核对的账户差异阻断")
-    submission_paused: bool = Field(description="虚拟单元重置后是否暂停接受新委托")
+    buy_count: int = Field(description="选定范围内买入笔数")
+    sell_count: int = Field(description="选定范围内平仓卖出笔数")
+    win_rate_pct: Decimal | None = Field(default=None, description="平仓胜率（%）；无平仓时为空")
+    realized_pnl: Decimal = Field(description="已实现净收益（元）")
+    unrealized_pnl: Decimal | None = Field(default=None, description="当前持仓浮动盈亏（元）；缺行情时为空")
+    total_pnl: Decimal | None = Field(default=None, description="综合收益（元）；缺行情时为空")
+    total_fees: Decimal = Field(description="选定范围内累计费用（元）")
+    open_positions: int = Field(description="当前活跃持仓只数")
+    valuation_reason: str | None = Field(default=None, description="因缺行情导致浮盈亏未知时的中文原因")
+
+
+class OverviewSecurityPerformance(Form):
+    """
+    按证券标的汇总的收益排行与交易统计。
+    """
+
+    security: Security = Field(description="证券标的")
+    buy_count: int = Field(description="选定范围内买入笔数")
+    sell_count: int = Field(description="选定范围内平仓卖出笔数")
+    win_rate_pct: Decimal | None = Field(default=None, description="平仓胜率（%）；无平仓时为空")
+    realized_pnl: Decimal = Field(description="已实现净收益（元）")
+    unrealized_pnl: Decimal | None = Field(default=None, description="当前持仓浮动盈亏（元）；缺行情时为空")
+    total_pnl: Decimal | None = Field(default=None, description="综合收益（元）；缺行情时为空")
+    valuation_reason: str | None = Field(default=None, description="因缺行情导致浮盈亏未知时的中文原因")
 
 
 class Preset(Form):

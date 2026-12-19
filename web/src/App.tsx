@@ -1,3 +1,4 @@
+import { QuickPeekProvider } from "@/components/quick-peek";
 import { Shell, type WorkspaceTab } from "@/components/shell";
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -18,48 +19,43 @@ function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
   switch (parsed.workspace) {
     case "overview":
     case "desk":
+    case "workflows":
+    case "formulas":
       return undefined;
-    case "strategy":
+    case "orders":
       return [
-        { id: "workflows", label: "工作流", href: "#/workflows", active: parsed.route === "workflows" },
-        { id: "formulas", label: "公式库", href: "#/formulas", active: parsed.route === "formulas" },
-      ];
-    case "ledger":
-      return [
-        {
-          id: "units",
-          group: "account",
-          label: "交易单元",
-          href: "#/units",
-          active: parsed.route === "units" && parsed.unitsTab === "units",
-        },
-        {
-          id: "unassigned",
-          group: "account",
-          label: "未分配资产",
-          href: "#/units/unassigned",
-          active: parsed.route === "units" && parsed.unitsTab === "unassigned",
-        },
-        {
-          id: "fee-rule",
-          group: "account",
-          label: "交易费率",
-          href: "#/units/fee-rule",
-          active: parsed.route === "units" && parsed.unitsTab === "fee-rule",
-        },
         {
           id: "execution",
-          group: "trace",
           label: "原单与核对",
           href: "#/execution",
           active: parsed.route === "execution",
         },
         {
           id: "fills",
-          group: "trace",
           label: "成交记录",
           href: "#/fills",
           active: parsed.route === "fills",
+        },
+      ];
+    case "ledger":
+      return [
+        {
+          id: "units",
+          label: "交易单元",
+          href: "#/units",
+          active: parsed.route === "units" && parsed.unitsTab === "units",
+        },
+        {
+          id: "unassigned",
+          label: "未分配资产",
+          href: "#/units/unassigned",
+          active: parsed.route === "units" && parsed.unitsTab === "unassigned",
+        },
+        {
+          id: "fee-rule",
+          label: "交易费率",
+          href: "#/units/fee-rule",
+          active: parsed.route === "units" && parsed.unitsTab === "fee-rule",
         },
       ];
     case "settings":
@@ -107,35 +103,37 @@ export function App() {
       <LiveProvider>
         <StatusProvider>
           <UnsavedGuardProvider>
-            <Shell route={route} tabs={workspaceTabs(parsed)} from={parsed.from}>
-              {route === "overview" ? (
-                <OverviewPage />
-              ) : route === "pending" ? (
-                <PendingPage planId={planId} initialFilter={pendingFilter} />
-              ) : route === "plugins" ? (
-                <PluginsPage tab={pluginsTab} pluginId={pluginId} embedded />
-              ) : route === "units" ? (
-                <UnitsPage tab={unitsTab} unitId={unitId} embedded />
-              ) : route === "execution" ? (
-                <ExecutionPage
-                  orderId={orderId}
-                  unitId={filterUnitId}
-                  cycleId={filterCycleId}
-                  initialFilter={executionFilter}
-                />
-              ) : route === "fills" ? (
-                <FillsPage unitId={filterUnitId} cycleId={filterCycleId} orderId={filterOrderId} />
-              ) : route === "workflows" ? (
-                <WorkflowsPage
-                  workflowId={workflowId}
-                  runId={runId}
-                  editing={workflowEdit}
-                  statusFilter={workflowStatus}
-                />
-              ) : (
-                <FormulasPage formulaId={formulaId} />
-              )}
-            </Shell>
+            <QuickPeekProvider>
+              <Shell route={route} tabs={workspaceTabs(parsed)} from={parsed.from}>
+                {route === "overview" ? (
+                  <OverviewPage />
+                ) : route === "pending" ? (
+                  <PendingPage planId={planId} initialFilter={pendingFilter} />
+                ) : route === "plugins" ? (
+                  <PluginsPage tab={pluginsTab} pluginId={pluginId} embedded />
+                ) : route === "units" ? (
+                  <UnitsPage tab={unitsTab} unitId={unitId} embedded />
+                ) : route === "execution" ? (
+                  <ExecutionPage
+                    orderId={orderId}
+                    unitId={filterUnitId}
+                    cycleId={filterCycleId}
+                    initialFilter={executionFilter}
+                  />
+                ) : route === "fills" ? (
+                  <FillsPage unitId={filterUnitId} cycleId={filterCycleId} orderId={filterOrderId} />
+                ) : route === "workflows" ? (
+                  <WorkflowsPage
+                    workflowId={workflowId}
+                    runId={runId}
+                    editing={workflowEdit}
+                    statusFilter={workflowStatus}
+                  />
+                ) : (
+                  <FormulasPage formulaId={formulaId} />
+                )}
+              </Shell>
+            </QuickPeekProvider>
           </UnsavedGuardProvider>
         </StatusProvider>
         <Toaster />

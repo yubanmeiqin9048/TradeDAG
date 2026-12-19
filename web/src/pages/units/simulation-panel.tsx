@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { api, type Unit } from "@/api/resources";
+import { PeekLink } from "@/components/quick-peek";
 import { SecurityLabel } from "@/components/security-label";
 import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { CENT_DEC, compareDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
 import { beijingDateTime, yuan } from "@/lib/format";
+import { linkFrom } from "@/lib/return-link";
 
 import { FeeCard } from "./account-panels";
 import { ACCOUNT_CHANGES, Field } from "./shared";
@@ -79,13 +81,13 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
             </summary>
             <div className="mt-1 mb-1.5 flex flex-wrap items-center gap-3 text-2xs">
               <a
-                href={`#/execution?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`}
+                href={linkFrom(`#/execution?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`)}
                 className="font-medium text-foreground hover:underline"
               >
                 查看本周期委托
               </a>
               <a
-                href={`#/fills?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`}
+                href={linkFrom(`#/fills?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`)}
                 className="font-medium text-foreground hover:underline"
               >
                 查看本周期成交
@@ -100,12 +102,13 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
                   <span>
                     {trade.trading_date} · <SecurityLabel security={trade.security} /> · {trade.side === "buy" ? "买入" : "卖出"} {trade.shares} 股 · 成交 {yuan(trade.amount)} 元 · 费用 {yuan(trade.fee)} 元
                   </span>
-                  <a
-                    href={`#/execution/orders/${encodeURIComponent(trade.order_id)}`}
+                  <PeekLink
+                    target={{ kind: "order", id: trade.order_id }}
+                    fallbackHref={`#/execution/orders/${encodeURIComponent(trade.order_id)}`}
                     className="font-mono text-2xs text-foreground hover:underline"
                   >
                     原单详情
-                  </a>
+                  </PeekLink>
                 </li>
               ))}
             </ul>

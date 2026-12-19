@@ -28,13 +28,13 @@ describe("parseRoute", () => {
     });
     expect(parseRoute("#/execution?env=all&open=true")).toMatchObject({
       route: "execution",
-      workspace: "ledger",
+      workspace: "orders",
       filterEnv: "all",
       executionFilter: "open",
     });
     expect(parseRoute("#/workflows?status=running")).toMatchObject({
       route: "workflows",
-      workspace: "strategy",
+      workspace: "workflows",
       workflowStatus: "running",
     });
   });
@@ -47,7 +47,7 @@ describe("parseRoute", () => {
     });
     expect(parseRoute("#/execution/orders/ord-9")).toMatchObject({
       route: "execution",
-      workspace: "ledger",
+      workspace: "orders",
       orderId: "ord-9",
     });
   });
@@ -55,21 +55,21 @@ describe("parseRoute", () => {
   it("resolves strategy workspace workflow and formula sub-routes", () => {
     expect(parseRoute("#/workflows/wf-1/edit")).toMatchObject({
       route: "workflows",
-      workspace: "strategy",
+      workspace: "workflows",
       workflowId: "wf-1",
       workflowEdit: true,
       runId: undefined,
     });
     expect(parseRoute("#/workflows/wf-1/runs/run-42")).toMatchObject({
       route: "workflows",
-      workspace: "strategy",
+      workspace: "workflows",
       workflowId: "wf-1",
       workflowEdit: false,
       runId: "run-42",
     });
     expect(parseRoute("#/formulas/f-macd")).toMatchObject({
       route: "formulas",
-      workspace: "strategy",
+      workspace: "formulas",
       formulaId: "f-macd",
     });
   });

@@ -1,0 +1,634 @@
+/**
+ * 全站通用右侧速览抽屉（Quick-Peek Drawer）：
+ * - 默认承接「计划 / 原单 / 交易单元」的轻查与高频原地处置，不中断当前底页上下文；
+ * - 抽屉右上角统一提供「在完整页面打开」深链（自动附带 `from=` 来源返回参数）；
+ * - 若未挂载 Provider（如独立单测），`useQuickPeek()` 安全降级为空操作，由 `PeekButton` 退回普通链接。
+ */
+import { ArrowUpRight, Layers, Receipt, RefreshCw, Search, ShieldAlert, Wallet } from "lucide-react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+
+import { api, type Order, type Plan, type Position, type Unit } from "@/api/resources";
+import { EnvironmentPill } from "@/components/environment-pill";
+import { SecurityLabel } from "@/components/security-label";
+import { Badge } from "@/components/ui/badge";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
+import { Button, ButtonLink } from "@/components/ui/button";
+import { CopyableId } from "@/components/ui/copy-button";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { useCommand } from "@/hooks/use-command";
+import { usePoll } from "@/hooks/use-poll";
+import { subtractDecimal } from "@/lib/decimal";
+import { UNKNOWN, beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
+import { ACCEPTANCE, RUN_STATUS, SEND_STATE, SIDE, pricingText } from "@/lib/labels";
+import { linkFrom } from "@/lib/return-link";
+import { cn } from "@/lib/utils";
+import { EvidenceSheet } from "@/pages/execution/evidence-sheet";
+import { RECON } from "@/pages/execution/helpers";
+
+export type PeekTarget =
+  | { kind: "plan"; id: string }
+  | { kind: "order"; id: string }
+  | { kind: "unit"; id: string };
+
+interface QuickPeekContextValue {
+  target: PeekTarget | null;
+  openPeek: (target: PeekTarget) => void;
+  closePeek: () => void;
+  available: boolean;
+}
+
+const QuickPeekContext = createContext<QuickPeekContextValue>({
+  target: null,
+  openPeek: () => {},
+  closePeek: () => {},
+  available: false,
+});
+
+export function useQuickPeek() {
+  return useContext(QuickPeekContext);
+}
+
+/** 通用速览触发器：在 Provider 内打开右侧速览抽屉，否则降级为带来源返回的链接。 */
+export function PeekLink({
+  target,
+  fallbackHref,
+  className,
+  children,
+}: {
+  target: PeekTarget;
+  fallbackHref: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const peek = useQuickPeek();
+  if (!peek.available) {
+    return (
+      <a href={linkFrom(fallbackHref)} className={className}>
+        {children}
+      </a>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => peek.openPeek(target)}
+      className={cn("cursor-pointer text-left", className)}
+    >
+      {children}
+    </button>
+  );
+}
+
+function fullPageHref(target: PeekTarget): string {
+  switch (target.kind) {
+    case "plan":
+      return `#/pending/plans/${encodeURIComponent(target.id)}`;
+    case "order":
+      return `#/execution/orders/${encodeURIComponent(target.id)}`;
+    case "unit":
+      return `#/units/${encodeURIComponent(target.id)}`;
+  }
+}
+
+export function QuickPeekProvider({ children }: { children: ReactNode }) {
+  const [target, setTarget] = useState<PeekTarget | null>(null);
+
+  const openPeek = useCallback((next: PeekTarget) => {
+    setTarget(next);
+  }, []);
+
+  const closePeek = useCallback(() => {
+    setTarget(null);
+  }, []);
+
+  const value = useMemo<QuickPeekContextValue>(
+    () => ({ target, openPeek, closePeek, available: true }),
+    [target, openPeek, closePeek],
+  );
+
+  return (
+    <QuickPeekContext.Provider value={value}>
+      {children}
+      <Sheet open={target !== null} onOpenChange={(open) => !open && setTarget(null)}>
+        <SheetContent className="w-[min(480px,92vw)]">
+          {target && (
+            <QuickPeekBody
+              key={`${target.kind}:${target.id}`}
+              target={target}
+              onSelect={setTarget}
+              onClose={closePeek}
+            />
+          )}
+        </SheetContent>
+      </Sheet>
+    </QuickPeekContext.Provider>
+  );
+}
+
+function QuickPeekBody({
+  target,
+  onSelect,
+  onClose,
+}: {
+  target: PeekTarget;
+  onSelect: (next: PeekTarget) => void;
+  onClose: () => void;
+}) {
+  if (target.kind === "plan") {
+    return <PlanPeekContent planId={target.id} onSelect={onSelect} onClose={onClose} />;
+  }
+  if (target.kind === "order") {
+    return <OrderPeekContent orderId={target.id} onSelect={onSelect} onClose={onClose} />;
+  }
+  return <UnitPeekContent unitId={target.id} onClose={onClose} />;
+}
+
+function PeekSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="space-y-2">
+      <h3 className="text-2xs font-medium text-faint">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+function PeekKv({ label, value, mono }: { label: string; value: ReactNode; mono?: boolean }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className="text-2xs text-faint">{label}</dt>
+      <dd className={cn("text-xs text-foreground", mono && "font-mono tabular-nums")}>{value}</dd>
+    </div>
+  );
+}
+
+function PlanPeekContent({
+  planId,
+  onSelect,
+  onClose,
+}: {
+  planId: string;
+  onSelect: (next: PeekTarget) => void;
+  onClose: () => void;
+}) {
+  const planPoll = usePoll((signal) => api.plan(planId, signal), [planId], { topics: ["plans"] });
+  const plan: Plan | undefined = planPoll.data;
+  const batchPoll = usePoll(
+    (signal) => (plan ? api.batch(plan.batch_id, signal) : Promise.resolve(undefined)),
+    [plan?.batch_id],
+  );
+  const linkedOrderPoll = usePoll(
+    (signal) =>
+      plan && plan.status === "submitted"
+        ? api.orders({ plan_id: plan.plan_id, limit: 1 }, signal).then((p) => p.items[0])
+        : Promise.resolve(undefined),
+    [plan?.plan_id, plan?.status],
+  );
+  const fullHref = linkFrom(fullPageHref({ kind: "plan", id: planId }));
+
+  const statusTone =
+    plan?.status === "pending"
+      ? "warn"
+      : plan?.status === "submitted"
+        ? "ok"
+        : plan?.status === "invalid"
+          ? "mute"
+          : "live";
+  const statusText =
+    plan?.status === "pending"
+      ? "待确认"
+      : plan?.status === "submitted"
+        ? "已提交"
+        : plan?.status === "authorized"
+          ? "已许可"
+          : plan?.status === "invalid"
+            ? "已失效"
+            : plan?.status === "preview"
+              ? "预览"
+              : "计划";
+
+  return (
+    <>
+      <SheetHeader>
+        <div className="flex items-center justify-between gap-2 pr-7">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Badge tone={statusTone}>{statusText}</Badge>
+            {plan && <EnvironmentPill environment={plan.environment} full />}
+            <CopyableId value={planId} prefix="P-" label="计划编号" />
+          </div>
+          <ButtonLink href={fullHref} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
+            完整页面
+            <ArrowUpRight className="size-3" />
+          </ButtonLink>
+        </div>
+        <SheetTitle className="mt-1.5 flex items-center gap-2 text-base">
+          {plan ? (
+            <>
+              <span className={plan.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>{SIDE[plan.side]}</span>
+              <SecurityLabel security={plan.position.security} />
+            </>
+          ) : (
+            <span>固定计划速览</span>
+          )}
+        </SheetTitle>
+        <SheetDescription>快速核对计划要素与来源链路；提交确认请在盘中执行主单据完成</SheetDescription>
+      </SheetHeader>
+
+      <SheetBody className="flex flex-col gap-5 p-5">
+        {planPoll.error && <ErrorBanner error={planPoll.error} />}
+        {planPoll.loading && !plan ? (
+          <div className="space-y-3">
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        ) : plan ? (
+          <>
+            <PeekSection title="委托参数">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg border border-border-soft bg-inset/50 p-3.5">
+                <PeekKv label="限价" value={`${decimal(plan.limit_price, 2)} 元/股`} mono />
+                <PeekKv label="委托股数" value={`${shares(plan.shares)} 股`} mono />
+                <PeekKv label="定价规则" value={pricingText(plan.rule.pricing)} />
+                <PeekKv label="预估费用" value={`${yuan(plan.estimated_fee)} 元`} mono />
+                <PeekKv label="截止时间" value={beijingDateTime(plan.deadline)} mono />
+                <PeekKv
+                  label="所属单元"
+                  value={
+                    <button
+                      type="button"
+                      onClick={() => onSelect({ kind: "unit", id: plan.position.unit_id })}
+                      className="cursor-pointer font-mono text-xs text-foreground underline-offset-2 hover:underline"
+                    >
+                      {shortId(plan.position.unit_id, "U-")}
+                    </button>
+                  }
+                />
+              </dl>
+            </PeekSection>
+
+            <PeekSection title="追溯链路">
+              <div className="space-y-2 rounded-lg border border-border-soft bg-card p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-faint">批次编号</span>
+                  <CopyableId value={plan.batch_id} prefix="B-" label="批次编号" />
+                </div>
+                {batchPoll.data && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-faint">来源轮次</span>
+                    <a
+                      href={linkFrom(
+                        `#/workflows/${encodeURIComponent(batchPoll.data.workflow_id)}/runs/${encodeURIComponent(batchPoll.data.run_id)}`,
+                      )}
+                      onClick={onClose}
+                      className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
+                    >
+                      {shortId(batchPoll.data.run_id, "R-")}
+                      <ArrowUpRight className="size-3 text-faint" />
+                    </a>
+                  </div>
+                )}
+                {linkedOrderPoll.data && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-faint">已生成原单</span>
+                    <button
+                      type="button"
+                      onClick={() => onSelect({ kind: "order", id: linkedOrderPoll.data!.order_id })}
+                      className="inline-flex cursor-pointer items-center gap-1 font-mono text-foreground hover:underline"
+                    >
+                      {shortId(linkedOrderPoll.data.order_id, "O-")}
+                      <Receipt className="size-3 text-faint" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </PeekSection>
+
+            <div className="mt-auto flex items-center gap-2 border-t border-border-soft pt-3">
+              <ButtonLink href={fullHref} onClick={onClose} variant="primary" size="sm" className="flex-1 gap-1">
+                前往盘中执行处理
+                <ArrowUpRight className="size-3.5" />
+              </ButtonLink>
+            </div>
+          </>
+        ) : null}
+      </SheetBody>
+    </>
+  );
+}
+
+function OrderPeekContent({
+  orderId,
+  onSelect,
+  onClose,
+}: {
+  orderId: string;
+  onSelect: (next: PeekTarget) => void;
+  onClose: () => void;
+}) {
+  const orderPoll = usePoll((signal) => api.order(orderId, signal), [orderId], { topics: ["orders"] });
+  const order: Order | undefined = orderPoll.data;
+  const planPoll = usePoll(
+    (signal) => (order ? api.plan(order.plan_id, signal) : Promise.resolve(undefined)),
+    [order?.plan_id],
+  );
+  const fillsPoll = usePoll(
+    (signal) => api.fills(orderId, { limit: 10 }, signal),
+    [orderId],
+    { topics: ["orders"] },
+  );
+  const queryOrder = useCommand(api.queryOrder);
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+
+  const fullHref = linkFrom(fullPageHref({ kind: "order", id: orderId }));
+  const recon = order ? RECON[order.reconciliation] : undefined;
+  const isUnknown = order?.send_state === "possibly_sent" && order.acceptance === "unknown";
+  const needsEvidence = order?.reconciliation === "needs_evidence";
+
+  const handleQuery = async () => {
+    if (!order) return;
+    const res = await queryOrder.run(order.order_id);
+    if (res) {
+      toast.success("已完成原单核对查询", `${shortId(res.order_id, "O-")} · ${SEND_STATE[res.send_state]}`);
+      orderPoll.refresh();
+      fillsPoll.refresh();
+    }
+  };
+
+  return (
+    <>
+      <SheetHeader>
+        <div className="flex items-center justify-between gap-2 pr-7">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {order && <EnvironmentPill environment={order.environment} full />}
+            {recon && <Badge tone={recon[1]}>{recon[0]}</Badge>}
+            <CopyableId value={orderId} prefix="O-" label="原单编号" />
+          </div>
+          <ButtonLink href={fullHref} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
+            完整页面
+            <ArrowUpRight className="size-3" />
+          </ButtonLink>
+        </div>
+        <SheetTitle className="mt-1.5 flex items-center gap-2 text-base">
+          {planPoll.data ? (
+            <>
+              <span className={planPoll.data.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>
+                {SIDE[planPoll.data.side]}
+              </span>
+              <SecurityLabel security={planPoll.data.position.security} />
+            </>
+          ) : (
+            <span>原单速览 · {shortId(orderId, "O-")}</span>
+          )}
+        </SheetTitle>
+        <SheetDescription>核对发送态、成交进度与证据链路，支持原地查态与补录券商证据</SheetDescription>
+      </SheetHeader>
+
+      <SheetBody className="flex flex-col gap-5 p-5">
+        {orderPoll.error && <ErrorBanner error={orderPoll.error} />}
+        {queryOrder.error && <ErrorBanner error={queryOrder.error} />}
+        {orderPoll.loading && !order ? (
+          <div className="space-y-3">
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        ) : order ? (
+          <>
+            {isUnknown && (
+              <Banner tone="warn" className="text-xs">
+                发送结果未知：切勿重复下单，请先按原单身份查询终端状态或补录券商凭证。
+              </Banner>
+            )}
+
+            <PeekSection title="状态与进度">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg border border-border-soft bg-inset/50 p-3.5">
+                <PeekKv label="发送态" value={SEND_STATE[order.send_state]} />
+                <PeekKv label="受理态" value={ACCEPTANCE[order.acceptance]} />
+                <PeekKv
+                  label="成交股数"
+                  value={
+                    planPoll.data
+                      ? `${shares(order.filled_shares)} / ${shares(planPoll.data.shares)} 股`
+                      : `${shares(order.filled_shares)} 股`
+                  }
+                  mono
+                />
+                <PeekKv label="已成金额" value={`${yuan(order.filled_amount)} 元`} mono />
+                <PeekKv label="券商原单号" value={order.external_order_id ?? UNKNOWN} mono />
+                <PeekKv label="计算费用" value={`${yuan(order.calculated_fee)} 元`} mono />
+              </dl>
+            </PeekSection>
+
+            <PeekSection title="关联对象">
+              <div className="space-y-2 rounded-lg border border-border-soft bg-card p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-faint">来源计划</span>
+                  <button
+                    type="button"
+                    onClick={() => onSelect({ kind: "plan", id: order.plan_id })}
+                    className="cursor-pointer font-mono text-foreground hover:underline"
+                  >
+                    {shortId(order.plan_id, "P-")}
+                  </button>
+                </div>
+                {planPoll.data && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-faint">所属单元</span>
+                    <button
+                      type="button"
+                      onClick={() => onSelect({ kind: "unit", id: planPoll.data!.position.unit_id })}
+                      className="cursor-pointer font-mono text-foreground hover:underline"
+                    >
+                      {shortId(planPoll.data.position.unit_id, "U-")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </PeekSection>
+
+            <PeekSection title={`已记成交（${fillsPoll.data?.total ?? 0}）`}>
+              {fillsPoll.loading && !fillsPoll.data ? (
+                <Skeleton className="h-12 w-full" />
+              ) : (fillsPoll.data?.items.length ?? 0) > 0 ? (
+                <div className="divide-y divide-border-soft rounded-lg border border-border-soft bg-card text-xs">
+                  {fillsPoll.data!.items.map((f) => (
+                    <div key={f.fill_id} className="flex items-center justify-between gap-2 px-3 py-2 font-mono tabular-nums">
+                      <span className="text-muted-foreground">{f.trading_date}</span>
+                      <span>
+                        {shares(f.shares)} 股 · {yuan(f.amount)} 元
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-lg border border-border-soft bg-inset/40 px-3 py-2.5 text-xs text-faint">
+                  暂无已入账成交记录
+                </p>
+              )}
+            </PeekSection>
+
+            <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
+              {(isUnknown || order.reconciliation === "tracking" || needsEvidence) && (
+                <Button
+                  size="sm"
+                  variant={isUnknown ? "primary" : "secondary"}
+                  disabled={queryOrder.pending}
+                  onClick={() => void handleQuery()}
+                  className="gap-1.5"
+                >
+                  {queryOrder.pending ? <RefreshCw className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
+                  查询原单状态
+                </Button>
+              )}
+              {needsEvidence && (
+                <Button size="sm" variant="primary" onClick={() => setEvidenceOpen(true)} className="gap-1.5">
+                  <ShieldAlert className="size-3.5" />
+                  补录券商证据
+                </Button>
+              )}
+              <ButtonLink href={fullHref} onClick={onClose} variant="ghost" size="sm" className="ml-auto gap-1">
+                前往原单核对
+                <ArrowUpRight className="size-3.5" />
+              </ButtonLink>
+            </div>
+
+            {evidenceOpen && (
+              <EvidenceSheet
+                open={evidenceOpen}
+                onOpenChange={setEvidenceOpen}
+                order={order}
+                plan={planPoll.data}
+                onDone={() => {
+                  orderPoll.refresh();
+                  fillsPoll.refresh();
+                }}
+              />
+            )}
+          </>
+        ) : null}
+      </SheetBody>
+    </>
+  );
+}
+
+function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => void }) {
+  const unitsPoll = usePoll((signal) => api.units({ limit: 200 }, signal), [], { topics: ["account", "orders"] });
+  const positionsPoll = usePoll(
+    (signal) => api.positions({ unit_id: unitId, limit: 50 }, signal),
+    [unitId],
+    { topics: ["account", "orders"] },
+  );
+
+  const unit: Unit | undefined = unitsPoll.data?.items.find((u) => u.unit_id === unitId);
+  const positions: Position[] = (positionsPoll.data?.items ?? []).filter((p) => p.shares > 0);
+  const fullHref = linkFrom(fullPageHref({ kind: "unit", id: unitId }));
+  const availableCash = unit ? subtractDecimal(unit.cash, unit.reserved_cash) : undefined;
+
+  return (
+    <>
+      <SheetHeader>
+        <div className="flex items-center justify-between gap-2 pr-7">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {unit && <EnvironmentPill environment={unit.environment} full />}
+            {unit?.archived && <Badge tone="mute">已归档</Badge>}
+            {unit && unit.blockers.length > 0 && <Badge tone="warn">有差异阻断</Badge>}
+            {unit?.submission_paused && <Badge tone="warn">暂停提交</Badge>}
+            <CopyableId value={unitId} prefix="U-" label="单元编号" />
+          </div>
+          <ButtonLink href={fullHref} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
+            完整页面
+            <ArrowUpRight className="size-3" />
+          </ButtonLink>
+        </div>
+        <SheetTitle className="mt-1.5 flex items-center gap-2 text-base">
+          <Wallet className="size-4 text-muted-foreground" />
+          <span>{unit?.config.name ?? `交易单元 ${shortId(unitId, "U-")}`}</span>
+        </SheetTitle>
+        <SheetDescription>核对单元资金占用、当前持仓与快捷流水入口</SheetDescription>
+      </SheetHeader>
+
+      <SheetBody className="flex flex-col gap-5 p-5">
+        {unitsPoll.error && <ErrorBanner error={unitsPoll.error} />}
+        {unitsPoll.loading && !unit ? (
+          <div className="space-y-3">
+            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-28 w-full" />
+          </div>
+        ) : unit ? (
+          <>
+            <PeekSection title="资金与名额">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg border border-border-soft bg-inset/50 p-3.5">
+                <PeekKv label="可用资金" value={`${yuan(availableCash)} 元`} mono />
+                <PeekKv label="现金余额" value={`${yuan(unit.cash)} 元`} mono />
+                <PeekKv label="在途预占" value={`${yuan(unit.reserved_cash)} 元`} mono />
+                <PeekKv
+                  label="持股名额"
+                  value={`${unit.occupied_holding_quota} / ${unit.config.max_holdings}`}
+                  mono
+                />
+              </dl>
+            </PeekSection>
+
+            <PeekSection title={`当前持仓（${positions.length}）`}>
+              {positionsPoll.loading && !positionsPoll.data ? (
+                <Skeleton className="h-16 w-full" />
+              ) : positions.length > 0 ? (
+                <div className="divide-y divide-border-soft rounded-lg border border-border-soft bg-card text-xs">
+                  {positions.map((pos) => (
+                    <div
+                      key={`${pos.position.security.market}:${pos.position.security.code}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2.5"
+                    >
+                      <SecurityLabel security={pos.position.security} />
+                      <div className="text-right font-mono tabular-nums">
+                        <div className="text-foreground">{shares(pos.shares)} 股</div>
+                        <div className="text-2xs text-faint">
+                          可卖 {shares(pos.sellable_shares)}
+                          {pos.reserved_shares > 0 ? ` · 预占 ${shares(pos.reserved_shares)}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-lg border border-border-soft bg-inset/40 px-3 py-2.5 text-xs text-faint">
+                  当前空仓
+                </p>
+              )}
+            </PeekSection>
+
+            <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
+              <ButtonLink
+                href={linkFrom(`#/execution?unit_id=${encodeURIComponent(unitId)}`)}
+                onClick={onClose}
+                variant="secondary"
+                size="sm"
+                className="gap-1"
+              >
+                <Receipt className="size-3.5" />
+                单元委托
+              </ButtonLink>
+              <ButtonLink
+                href={linkFrom(`#/fills?unit_id=${encodeURIComponent(unitId)}`)}
+                onClick={onClose}
+                variant="secondary"
+                size="sm"
+                className="gap-1"
+              >
+                <Layers className="size-3.5" />
+                单元成交
+              </ButtonLink>
+              <ButtonLink href={fullHref} onClick={onClose} variant="primary" size="sm" className="ml-auto gap-1">
+                管理该单元
+                <ArrowUpRight className="size-3.5" />
+              </ButtonLink>
+            </div>
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground">未找到该交易单元</p>
+        )}
+      </SheetBody>
+    </>
+  );
+}
+
+export { RUN_STATUS };

@@ -1,10 +1,9 @@
 /**
- * 全站统一类型化 Hash 路由（总览默认首页 + 3 个任务工作区 + 底部设置）：
- * - 总览（overview）：默认首页（# / #/ / #/overview）
- * - 盘中执行（desk）：pending（含计划深链与分类筛选）
- * - 策略编排（strategy）：workflows / formulas
- * - 账户账本（ledger）：units（交易单元、未分配资产、交易费率） / execution（原单与核对） / fills（成交记录）
- * - 设置（settings）：plugins（插件与终端、数据备份）
+ * 全站统一类型化 Hash 路由（分组扁平 6+1 一级导航，拆解过载工作区）：
+ * - 执行组：总览（overview：`#/`）、盘中执行（desk：`#/pending`）、委托与成交（orders：`#/execution` | `#/fills`）
+ * - 策略组：工作流（workflows：`#/workflows`）、公式库（formulas：`#/formulas`）
+ * - 资产组：账户账本（ledger：`#/units`、`#/units/unassigned`、`#/units/fee-rule`）
+ * - 底部设置：设置（settings：`#/plugins`、`#/plugins/backups`）
  * 完整保留所有旧版 Hash 深链（含 `#/system`、`#/plugins/fee-rule`），并支持 query 参数筛选（unit_id/cycle_id/order_id/env/filter/open/status）。
  */
 import { useSyncExternalStore } from "react";
@@ -16,7 +15,7 @@ export { navigateHash } from "@/lib/navigation";
 
 export const ROUTES = ["overview", "pending", "workflows", "formulas", "units", "execution", "fills", "plugins"] as const;
 export type Route = (typeof ROUTES)[number];
-export type WorkspaceId = "overview" | "desk" | "strategy" | "ledger" | "settings";
+export type WorkspaceId = "overview" | "desk" | "orders" | "workflows" | "formulas" | "ledger" | "settings";
 export type PluginsTab = "plugins" | "backups";
 export type UnitsTab = "units" | "unassigned" | "fee-rule";
 export type PendingFilterParam = "all" | "pending" | "authorized" | "attention" | "unknown" | "evidence" | "run" | "invalid";
@@ -55,12 +54,14 @@ export function workspaceOf(route: Route): WorkspaceId {
       return "overview";
     case "pending":
       return "desk";
-    case "workflows":
-    case "formulas":
-      return "strategy";
-    case "units":
     case "execution":
     case "fills":
+      return "orders";
+    case "workflows":
+      return "workflows";
+    case "formulas":
+      return "formulas";
+    case "units":
       return "ledger";
     case "plugins":
       return "settings";

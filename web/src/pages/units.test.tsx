@@ -777,12 +777,12 @@ it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持�
   await waitFor(() => expect(seenEnvParams).toContain("simulated"));
   expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
 
-  // 历史周期支持直接按 cycle_id 跳转委托页、成交页及原单详情。
+  // 历史周期支持直接按 cycle_id 跳转委托页、成交页及原单详情（并附带来源返回参数）。
   const orderCycleLinks = await screen.findAllByRole("link", { name: "查看本周期委托" });
-  expect(orderCycleLinks.some((el) => el.getAttribute("href") === "#/execution?unit_id=sim&cycle_id=first")).toBe(true);
+  expect(orderCycleLinks.some((el) => el.getAttribute("href")?.startsWith("#/execution?unit_id=sim&cycle_id=first"))).toBe(true);
   const fillCycleLinks = screen.getAllByRole("link", { name: "查看本周期成交" });
-  expect(fillCycleLinks.some((el) => el.getAttribute("href") === "#/fills?unit_id=sim&cycle_id=first")).toBe(true);
-  expect(screen.getByRole("link", { name: "原单详情" })).toHaveAttribute("href", "#/execution/orders/ord-hist-01");
+  expect(fillCycleLinks.some((el) => el.getAttribute("href")?.startsWith("#/fills?unit_id=sim&cycle_id=first"))).toBe(true);
+  expect(screen.getByRole("link", { name: "原单详情" }).getAttribute("href")).toMatch(/^#\/execution\/orders\/ord-hist-01/);
 
   // 重新挂载后仍保留「模拟」筛选条件（跨页/重开持久化）。
   firstView.unmount();

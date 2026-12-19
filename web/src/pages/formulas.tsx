@@ -311,7 +311,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
             <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
               <TabsList
                 aria-label="公式分类筛选"
-                className="grid w-full grid-cols-4 gap-0.5 rounded-lg bg-muted p-0.5"
+                className="grid w-full grid-cols-4 gap-0.5"
               >
                 {FILTERS.map((key) => {
                   const active = filter === key;
@@ -324,7 +324,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                     <Tip key={key} content={tipText}>
                       <TabsTrigger
                         value={key}
-                        className="flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground data-active:shadow-control"
+                        className="flex flex-col items-center justify-center gap-0.5 px-1 py-1.5"
                       >
                         <span className="flex items-center gap-1">
                           <Icon aria-hidden className={cn("size-3.5", active ? "text-foreground" : "text-muted-foreground")} />

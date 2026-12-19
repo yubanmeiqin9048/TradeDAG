@@ -579,7 +579,7 @@ export function UnitDetail({
         )}
       </Card>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div className="space-y-4">
         <Card ref={lotsView.ref} className="overflow-hidden">
           <CardHeader
             title={
@@ -647,7 +647,7 @@ export function UnitDetail({
                 <Toggle
                   pressed={onlyActiveRes}
                   onPressedChange={setOnlyActiveRes}
-                  className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border px-2 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-border-soft data-pressed:bg-muted data-pressed:text-foreground"
+                  className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border bg-card px-2 text-2xs font-medium text-muted-foreground transition-colors hover:border-input hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-primary data-pressed:bg-primary data-pressed:text-primary-foreground"
                 >
                   {onlyActiveRes ? `仅看占用中（${activeResCount}）` : `全部（${resItems.length}）`}
                 </Toggle>

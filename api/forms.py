@@ -2,18 +2,27 @@
 工作台 HTTP 专用请求与响应模型。
 """
 
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
-from contracts.common import Security, Side, Subject
+from contracts.common import Subject
 from contracts.data import Stamp
 from contracts.execution import Order, Plan
 from contracts.formulas import Definition, FormulaUse
 from contracts.ledger import TradingEnvironment, Unit
-from contracts.workbench import Form, OverviewLiveAccount, OverviewUnit
+from contracts.workbench import (
+    Form,
+    OverviewBuyPerformance,
+    OverviewClosedTrade,
+    OverviewDailyPnl,
+    OverviewPerformanceSummary,
+    OverviewRange,
+    OverviewSecurityPerformance,
+    OverviewUnitPerformance,
+)
 from contracts.workflows import Graph, GraphWarning, PortDescriptor, Run, Workflow
 
 
@@ -230,37 +239,18 @@ class OverviewCounts(Form):
     timed_out_runs: int = Field(description="北京时间当日超时轮次总数")
 
 
-class OverviewFill(Form):
-    """
-    总览最近成交行视图，包含单元名称、方向、价格、数量及交易环境标识。
-    """
-
-    fill_id: str = Field(description="本地成交稳定身份")
-    order_id: str = Field(description="所属本地原单身份")
-    plan_id: str = Field(description="关联固定计划身份")
-    unit_id: str = Field(description="所属交易单元身份")
-    unit_name: str = Field(description="所属交易单元名称")
-    environment: TradingEnvironment = Field(description="交易环境：live（实盘）或 simulated（模拟）")
-    security: Security = Field(description="成交证券")
-    side: Side = Field(description="买卖方向")
-    price: Decimal = Field(description="成交价（元）")
-    shares: int = Field(description="成交股数")
-    amount: Decimal = Field(description="成交金额（元）")
-    fee: Decimal = Field(description="本次成交费用增量（元）")
-    trading_date: date = Field(description="成交交易日（北京时间）")
-    filled_at: datetime | None = Field(default=None, description="成交或观测时间；缺失时按交易日展示")
-
-
 class WorkbenchOverview(Form):
     """
-    工作台默认首页聚合快照：实盘四指标、全范围工作状态统计、可筛选交易单元表与最近成交。
+    总览交易数据分析看板聚合快照：核心绩效 KPI、收益曲线与每日盈亏、每笔平仓收益、历史买入收益与单元/标的归因。
     """
 
-    live_account: OverviewLiveAccount = Field(description="真实证券账户四项资产指标及连接状态（严格排除虚拟单元）")
-    counts: OverviewCounts = Field(description="全范围工作状态计数")
-    units: tuple[OverviewUnit, ...] = Field(description="当前筛选范围内的活跃交易单元列表及估值")
-    units_total: int = Field(description="当前筛选范围内活跃交易单元总数")
-    recent_fills: tuple[OverviewFill, ...] = Field(description="按入账倒序排列的最近工作台成交记录")
-    fills_total: int = Field(description="工作台全部已入账成交总数")
-    environment: TradingEnvironment | None = Field(default=None, description="交易单元表使用的环境筛选；为空表示全部")
+    counts: OverviewCounts = Field(description="全范围工作状态计数（用于顶部紧凑待办脉搏）")
+    summary: OverviewPerformanceSummary = Field(description="当前筛选范围内的核心交易绩效指标汇总")
+    equity_curve: tuple[OverviewDailyPnl, ...] = Field(description="按交易日升序排列的每日盈亏与累计收益曲线")
+    closed_trades: tuple[OverviewClosedTrade, ...] = Field(description="按卖出日倒序排列的每笔平仓收益明细")
+    buy_records: tuple[OverviewBuyPerformance, ...] = Field(description="按买入日倒序排列的历史买入归因收益明细")
+    unit_stats: tuple[OverviewUnitPerformance, ...] = Field(description="按交易单元汇总的收益归因排行")
+    security_stats: tuple[OverviewSecurityPerformance, ...] = Field(description="按证券标的汇总的收益归因排行")
+    environment: TradingEnvironment | None = Field(default=None, description="交易环境筛选；为空表示全部")
+    range: OverviewRange = Field(default="all", description="统计时间范围：7d、30d、90d 或 all")
     refreshed_at: datetime = Field(description="本次聚合读取时刻")

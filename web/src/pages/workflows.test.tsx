@@ -354,7 +354,8 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
   expect(await recentCanvas.findByText("候选 7")).toBeInTheDocument();
   expect(recentCanvas.getByText("新版入口")).toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  // 点选轮次后轮次浮层保持展开，可直接继续切换到其它轮次
+  expect(screen.getByRole("region", { name: "轮次时间轴" })).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
   await screen.findByText("原始入口");
   fireEvent.click(screen.getByRole("button", { name: "编辑图" }));
@@ -1545,6 +1546,16 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
   await selectOption(runsPanel.getByRole("combobox", { name: "按入口筛选轮次" }), "尾盘止盈卖出");
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
   expect(runsPanel.queryByRole("button", { name: /早盘竞价买入/ })).not.toBeInTheDocument();
+
+  // 点击悬浮检视层外部自动收起
+  await user.pointer({ keys: "[MouseLeft]", target: document.body });
+  expect(screen.queryByRole("region", { name: "轮次时间轴" })).not.toBeInTheDocument();
+
+  // 重新打开后无内部弹层时按 Escape 同样自动收起
+  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
+  expect(await screen.findByRole("region", { name: "轮次时间轴" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("region", { name: "轮次时间轴" })).not.toBeInTheDocument();
 });
 
 it("无深链时默认展示未选轮次的当前修订画布，选中轮次后支持再次点击反选、浮层切换或上下文条退出", async () => {
@@ -1558,7 +1569,7 @@ it("无深链时默认展示未选轮次的当前修订画布，选中轮次后�
   expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
   expect(await screen.findByRole("button", { name: /查看轮次 #/ })).toBeInTheDocument();
 
-  // 从轮次浮层选中当前修订轮次 run-0002，再点击同一轮次可反选回到当前修订画布
+  // 从轮次浮层选中当前修订轮次 run-0002 后浮层保持展开，再点击同一轮次可直接反选回到当前修订画布
   fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
   expect(runsPanel.getByRole("button", { name: /当前修订（不选轮次）/ })).toHaveAttribute("aria-current", "true");
@@ -1566,9 +1577,8 @@ it("无深链时默认展示未选轮次的当前修订画布，选中轮次后�
   const runCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
   expect(await runCanvas.findByText("候选 7")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
-  const reopenedRuns = within(await screen.findByRole("region", { name: "轮次时间轴" }));
-  const selectedBtn = reopenedRuns.getByRole("button", { name: /beta/ });
+  const stillOpenRuns = within(screen.getByRole("region", { name: "轮次时间轴" }));
+  const selectedBtn = stillOpenRuns.getByRole("button", { name: /beta/ });
   expect(selectedBtn).toHaveAttribute("aria-current", "true");
   fireEvent.click(selectedBtn);
   await screen.findByRole("region", { name: "当前修订画布" });
@@ -1581,17 +1591,14 @@ it("无深链时默认展示未选轮次的当前修订画布，选中轮次后�
   await screen.findByRole("region", { name: "当前修订画布" });
 
   // 选中旧修订轮次 run-0001 后，点「回到当前修订」直接回到未选轮次的当前修订画布
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
   await screen.findByRole("region", { name: "轮次原修订画布" });
   fireEvent.click(screen.getByRole("button", { name: "回到当前修订" }));
   await screen.findByRole("region", { name: "当前修订画布" });
 
   // 再次选中轮次后，也可通过浮层顶部「当前修订（不选轮次）」回到纯净画布
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
   await screen.findByRole("region", { name: "轮次原修订画布" });
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   fireEvent.click(await screen.findByRole("button", { name: /当前修订（不选轮次）/ }));
   await screen.findByRole("region", { name: "当前修订画布" });
 });

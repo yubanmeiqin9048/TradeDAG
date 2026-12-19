@@ -632,3 +632,20 @@ it("确认后自动选中截止最早的下一个待确认计划", async () => {
   fireEvent.click(await detail.findByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ }));
   await waitFor(() => expect(window.location.hash).toContain("third-plan"));
 });
+
+it("需补证据原单在盘中执行页可直接滑出补录抽屉原地完成，无需跳去原单页", async () => {
+  const needsEvidence: Order = {
+    ...ORIGINAL,
+    order_id: "ord-ev-1",
+    plan_id: WAITING.plan_id,
+    reconciliation: "needs_evidence",
+    send_state: "terminal_received",
+  };
+  mockQueue([], { orders: [needsEvidence] });
+  vi.spyOn(api, "plan").mockResolvedValue(WAITING);
+  renderPending();
+
+  const detail = within(await screen.findByRole("complementary"));
+  fireEvent.click(await detail.findByRole("button", { name: "补录券商证据" }));
+  expect(await screen.findByRole("heading", { name: "补录券商证据" })).toBeInTheDocument();
+});

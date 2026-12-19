@@ -145,6 +145,7 @@ export function ExecutionPage({
     if (scopedUnitId) query.set("unit_id", scopedUnitId);
     if (scopedCycleId) query.set("cycle_id", scopedCycleId);
     if (nextFilter !== "all") query.set("filter", nextFilter);
+    if (route.from) query.set("from", route.from);
     const qs = query.toString();
     const path = orderKey ? `#/execution/orders/${encodeURIComponent(orderKey)}` : "#/execution";
     return qs ? `${path}?${qs}` : path;
@@ -284,7 +285,7 @@ export function ExecutionPage({
             <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
               <TabsList
                 aria-label="原单核对状态筛选"
-                className="grid w-full grid-cols-5 gap-0.5 rounded-lg bg-muted p-0.5"
+                className="grid w-full grid-cols-5 gap-0.5"
               >
                 {FILTERS.map((f) => {
                   const active = filter === f;
@@ -308,7 +309,7 @@ export function ExecutionPage({
                     <Tip key={f} content={tipText}>
                       <TabsTrigger
                         value={f}
-                        className="relative flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground data-active:shadow-control"
+                        className="relative flex flex-col items-center justify-center gap-0.5 px-1 py-1.5"
                       >
                         {f === "tracking" && possiblySentCount > 0 && (
                           <StatusDot tone="warn" className="absolute top-1 right-1" />

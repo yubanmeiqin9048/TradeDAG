@@ -1,12 +1,13 @@
 /**
  * 应用外壳（瑞士清算白纸体系）：
- * - 侧栏列出盘中执行、策略编排和账户账本，设置固定在底部。半屏时可折叠为 56px 宽的图标栏。
+ * - 侧栏按「执行 / 策略 / 资产」分组平铺高频一级导航，设置固定在底部。半屏时可折叠为 56px 宽的图标栏。
  * - 右侧为微浮圆角纯白内嵌画布，顶栏内嵌当前工作区子切页、交易时段徽标、全站唯一「运行与实时连接诊断」胶囊与北京时间。
  */
 import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  FileCode2,
   Inbox,
   LayoutDashboard,
   Menu,
@@ -15,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Radio,
+  Receipt,
   Settings2,
   Sun,
   TrendingUp,
@@ -59,12 +61,38 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-export const NAV: NavItem[] = [
-  { id: "overview", route: "overview", href: "#/", label: "总览", icon: LayoutDashboard },
-  { id: "desk", route: "pending", href: "#/pending", label: "盘中执行", icon: Inbox },
-  { id: "strategy", route: "workflows", href: "#/workflows", label: "策略编排", icon: Workflow },
-  { id: "ledger", route: "units", href: "#/units", label: "账户账本", icon: Wallet },
+export interface NavGroup {
+  id: string;
+  label: string;
+  items: NavItem[];
+}
+
+export const NAV_GROUPS: NavGroup[] = [
+  {
+    id: "execution",
+    label: "执行",
+    items: [
+      { id: "overview", route: "overview", href: "#/", label: "总览", icon: LayoutDashboard },
+      { id: "desk", route: "pending", href: "#/pending", label: "盘中执行", icon: Inbox },
+      { id: "orders", route: "execution", href: "#/execution", label: "委托与成交", icon: Receipt },
+    ],
+  },
+  {
+    id: "strategy",
+    label: "策略",
+    items: [
+      { id: "workflows", route: "workflows", href: "#/workflows", label: "工作流", icon: Workflow },
+      { id: "formulas", route: "formulas", href: "#/formulas", label: "公式库", icon: FileCode2 },
+    ],
+  },
+  {
+    id: "assets",
+    label: "资产",
+    items: [{ id: "ledger", route: "units", href: "#/units", label: "账户账本", icon: Wallet }],
+  },
 ];
+
+export const NAV: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 export const SETTINGS_NAV: NavItem = {
   id: "settings",
@@ -77,7 +105,9 @@ export const SETTINGS_NAV: NavItem = {
 const WORKSPACE_TITLE: Record<WorkspaceId, string> = {
   overview: "总览",
   desk: "盘中执行",
-  strategy: "策略编排",
+  orders: "委托与成交",
+  workflows: "工作流",
+  formulas: "公式库",
   ledger: "账户账本",
   settings: "设置",
 };
@@ -119,7 +149,7 @@ function serviceTargetLink(service: ServiceStatus["service"]): { route: Route; h
   if (service === "reconciliation") {
     return { route: "units", href: "#/units", label: "前往账户核对" };
   }
-  return { route: "workflows", href: "#/workflows", label: "前往策略编排" };
+  return { route: "workflows", href: "#/workflows", label: "前往工作流" };
 }
 
 function readStoredCollapsed(): boolean | null {
@@ -282,9 +312,25 @@ export function Shell({
 
           <nav
             aria-label="工作台导航"
-            className={cn("mt-5 flex w-full flex-col gap-1", collapsed && "items-center")}
+            className={cn("mt-5 flex w-full flex-col", collapsed ? "items-center gap-2.5" : "gap-4")}
           >
-            {NAV.map((item) => renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined))}
+            {NAV_GROUPS.map((group, index) => (
+              <div
+                key={group.id}
+                className={cn("flex w-full flex-col gap-1", collapsed && "items-center")}
+              >
+                {collapsed ? (
+                  index > 0 && <span aria-hidden className="mb-1 h-px w-5 bg-border/70" />
+                ) : (
+                  <span className="px-2.5 pb-0.5 text-[11px] font-medium tracking-[0.02em] text-faint">
+                    {group.label}
+                  </span>
+                )}
+                {group.items.map((item) =>
+                  renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined),
+                )}
+              </div>
+            ))}
           </nav>
 
           <div
@@ -330,8 +376,17 @@ export function Shell({
                 </div>
               </div>
             </SheetHeader>
-            <nav aria-label="工作台导航" className="mt-4 flex flex-col gap-1">
-              {NAV.map((item) => renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined, true))}
+            <nav aria-label="工作台导航" className="mt-4 flex flex-col gap-4">
+              {NAV_GROUPS.map((group) => (
+                <div key={group.id} className="flex flex-col gap-1">
+                  <span className="px-2.5 pb-0.5 text-[11px] font-medium tracking-[0.02em] text-faint">
+                    {group.label}
+                  </span>
+                  {group.items.map((item) =>
+                    renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined, true),
+                  )}
+                </div>
+              ))}
             </nav>
             <div className="mt-auto flex flex-col gap-2 border-t border-border/70 pt-3">
               {renderNavItem(SETTINGS_NAV, undefined, true)}
@@ -371,7 +426,7 @@ export function Shell({
               {tabs && tabs.length > 0 && (
                 <nav
                   aria-label={`${title}子视图`}
-                  className="inline-flex items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="inline-flex items-center gap-0.5 overflow-x-auto rounded-lg border border-border-soft/75 bg-inset p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   {tabs.flatMap((tab, i) => [
                     ...(i > 0 && tab.group !== tabs[i - 1]?.group
@@ -384,7 +439,7 @@ export function Shell({
                       className={cn(
                         "inline-flex h-6 items-center rounded-md px-2.5 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
                         tab.active
-                          ? "bg-card font-medium text-foreground shadow-control"
+                          ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >

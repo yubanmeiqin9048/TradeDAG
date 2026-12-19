@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { api, type FillRecord, type Unit, type Workflow } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
+import { PeekLink } from "@/components/quick-peek";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +28,7 @@ import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, SIDE } from "@/lib/labels";
+import { linkFrom } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
@@ -325,12 +327,13 @@ function FillRow({
       <td>
         <div className="flex flex-wrap items-center gap-1.5">
           <EnvironmentPill environment={record.environment} />
-          <a
-            href={`#/units/${encodeURIComponent(record.position.unit_id)}`}
-            className="font-medium text-foreground transition-colors hover:text-foreground"
+          <PeekLink
+            target={{ kind: "unit", id: record.position.unit_id }}
+            fallbackHref={`#/units/${encodeURIComponent(record.position.unit_id)}`}
+            className="font-medium text-foreground transition-colors hover:underline"
           >
             {unitName}
-          </a>
+          </PeekLink>
         </div>
         {record.cycle_id && (
           <div className="mt-0.5 font-mono text-2xs text-faint">
@@ -360,22 +363,24 @@ function FillRow({
       <td>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs">
           <Tip content={`原单 ${record.order_id}`}>
-            <a
-              href={`#/execution/orders/${encodeURIComponent(record.order_id)}`}
+            <PeekLink
+              target={{ kind: "order", id: record.order_id }}
+              fallbackHref={`#/execution/orders/${encodeURIComponent(record.order_id)}`}
               className="inline-flex items-center gap-0.5 font-mono text-foreground hover:underline"
             >
               {shortId(record.order_id, "O-")}
               <ArrowUpRight className="size-3" />
-            </a>
+            </PeekLink>
           </Tip>
-          <a
-            href={`#/pending/plans/${encodeURIComponent(record.plan_id)}`}
+          <PeekLink
+            target={{ kind: "plan", id: record.plan_id }}
+            fallbackHref={`#/pending/plans/${encodeURIComponent(record.plan_id)}`}
             className="font-mono text-muted-foreground hover:text-foreground hover:underline"
           >
             {shortId(record.plan_id, "P-")}
-          </a>
+          </PeekLink>
           <a
-            href={`#/workflows/${encodeURIComponent(record.workflow_id)}/runs/${encodeURIComponent(record.run_id)}`}
+            href={linkFrom(`#/workflows/${encodeURIComponent(record.workflow_id)}/runs/${encodeURIComponent(record.run_id)}`)}
             className="truncate text-muted-foreground hover:text-foreground hover:underline"
           >
             {wfName} · {record.main_node_id}

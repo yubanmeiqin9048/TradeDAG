@@ -28,6 +28,7 @@ import {
   type Workflow,
 } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
+import { PeekLink } from "@/components/quick-peek";
 import { SecurityLabel } from "@/components/security-label";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -203,13 +204,14 @@ export function OrderDetail({
               </Badge>
               <CopyableId value={id} prefix="O-" label="原单编号" />
               {p && unitName && (
-                <a
-                  href={linkFrom(`#/units/${encodeURIComponent(p.position.unit_id)}`)}
+                <PeekLink
+                  target={{ kind: "unit", id: p.position.unit_id }}
+                  fallbackHref={`#/units/${encodeURIComponent(p.position.unit_id)}`}
                   className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <Layers className="size-2.5 text-faint" />
                   {unitName}
-                </a>
+                </PeekLink>
               )}
             </div>
 
@@ -231,13 +233,14 @@ export function OrderDetail({
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-faint">
               <Tip content={`完整计划编号：${order.plan_id}`}>
-                <a
-                  href={linkFrom(`#/pending/plans/${encodeURIComponent(order.plan_id)}`)}
+                <PeekLink
+                  target={{ kind: "plan", id: order.plan_id }}
+                  fallbackHref={`#/pending/plans/${encodeURIComponent(order.plan_id)}`}
                   className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-foreground"
                 >
                   计划 {shortId(order.plan_id, "P-")}
                   <ArrowUpRight className="size-3" />
-                </a>
+                </PeekLink>
               </Tip>
               <span aria-hidden className="text-border">
                 ·

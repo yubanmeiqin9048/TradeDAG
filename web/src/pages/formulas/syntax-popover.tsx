@@ -64,7 +64,7 @@ export function SyntaxReferencePopover({
         <div className="flex items-center justify-between gap-2 border-b border-border-soft px-3.5 py-2.5">
           <span className="text-xs font-semibold text-foreground">通达信公式子集速查</span>
           <Tabs value={tab} onValueChange={(next) => setTab(next as typeof tab)}>
-            <TabsList aria-label="语法速查分类" className="gap-1 bg-transparent p-0">
+            <TabsList aria-label="语法速查分类" className="gap-1 border-0 bg-transparent p-0">
               {(
                 [
                   ["functions", `函数 ${FUNCTIONS.length}`],

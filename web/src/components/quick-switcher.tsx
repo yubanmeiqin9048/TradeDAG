@@ -41,13 +41,14 @@ interface PageTarget {
 }
 
 const PAGE_TARGETS: PageTarget[] = [
-  { id: "overview", label: "总览", hint: "资产与全局状态", href: "#/", keywords: "overview zonglan 首页", icon: LayoutDashboard },
-  { id: "pending", label: "盘中执行", hint: "待确认计划与异常", href: "#/pending", keywords: "pending desk panzhong 计划", icon: Inbox },
-  { id: "formulas", label: "公式库", hint: "策略编排 · 公式因子", href: "#/formulas", keywords: "formulas gongshi 因子", icon: FileCode2 },
+  { id: "overview", label: "总览", hint: "执行 · 交易数据分析看板", href: "#/", keywords: "overview zonglan 首页 收益 分析 看板", icon: LayoutDashboard },
+  { id: "pending", label: "盘中执行", hint: "执行 · 待确认计划与异常", href: "#/pending", keywords: "pending desk panzhong 计划", icon: Inbox },
+  { id: "execution", label: "原单与核对", hint: "委托与成交 · 委托跟踪与补证", href: "#/execution", keywords: "execution orders 委托 原单", icon: Receipt },
+  { id: "fills", label: "成交记录", hint: "委托与成交 · 成交明细", href: "#/fills", keywords: "fills chengjiao 成交", icon: Receipt },
+  { id: "workflows", label: "工作流", hint: "策略 · 节点图与运行记录", href: "#/workflows", keywords: "workflows gongzuoliu 策略", icon: WorkflowIcon },
+  { id: "formulas", label: "公式库", hint: "策略 · 通达信公式因子", href: "#/formulas", keywords: "formulas gongshi 因子", icon: FileCode2 },
   { id: "units", label: "交易单元", hint: "账户账本 · 资金与持仓", href: "#/units", keywords: "units ledger 账户 单元", icon: Wallet },
-  { id: "execution", label: "原单与核对", hint: "账户账本 · 委托跟踪", href: "#/execution", keywords: "execution orders 委托 原单", icon: Receipt },
-  { id: "fills", label: "成交记录", hint: "账户账本 · 成交明细", href: "#/fills", keywords: "fills chengjiao 成交", icon: Receipt },
-  { id: "plugins", label: "插件与终端", hint: "设置 · 外部接入", href: "#/plugins", keywords: "plugins settings 设置 终端", icon: Settings2 },
+  { id: "plugins", label: "插件与终端", hint: "设置 · 外部接入与备份", href: "#/plugins", keywords: "plugins settings 设置 终端", icon: Settings2 },
 ];
 
 type PaletteItem =
@@ -277,28 +278,16 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
                             <span>{sched}</span>
                             {!w.archived && (
                               <>
-                                <span
-                                  className={cn(
-                                    "font-mono tabular-nums",
-                                    live.level === "all"
-                                      ? "text-ok-fg"
-                                      : live.level === "partial"
-                                        ? "text-warn-fg"
-                                        : "text-faint",
-                                  )}
-                                >
+                                <span className="inline-flex items-center gap-1 font-mono text-muted-foreground tabular-nums">
+                                  <StatusDot
+                                    tone={live.level === "all" ? "ok" : live.level === "partial" ? "warn" : "mute"}
+                                  />
                                   实盘：{live.label}
                                 </span>
-                                <span
-                                  className={cn(
-                                    "font-mono tabular-nums",
-                                    sim.level === "all"
-                                      ? "text-info-fg"
-                                      : sim.level === "partial"
-                                        ? "text-warn-fg"
-                                        : "text-faint",
-                                  )}
-                                >
+                                <span className="inline-flex items-center gap-1 font-mono text-muted-foreground tabular-nums">
+                                  <StatusDot
+                                    tone={sim.level === "all" ? "ok" : sim.level === "partial" ? "warn" : "mute"}
+                                  />
                                   模拟：{sim.label}
                                 </span>
                               </>

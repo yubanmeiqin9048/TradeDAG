@@ -6,12 +6,14 @@ import { shortId } from "@/lib/format";
 import { navigationSnapshot } from "@/lib/navigation";
 
 const WORKSPACE_LABEL: Record<string, string> = {
+  "": "总览",
+  overview: "总览",
   pending: "盘中执行",
-  workflows: "策略编排",
-  formulas: "策略编排",
+  execution: "委托与成交",
+  fills: "委托与成交",
+  workflows: "工作流",
+  formulas: "公式库",
   units: "账户账本",
-  execution: "账户账本",
-  fills: "账户账本",
   plugins: "设置",
 };
 
@@ -24,10 +26,12 @@ function stripFrom(hash: string): string {
   return rest ? `${hash.slice(0, q)}?${rest}` : hash.slice(0, q);
 }
 
-/** 给目标链接追加来源；来源本身的 `from` 会被去掉。 */
+/** 给目标链接追加来源；来源为空、未知或无效时原样返回，来源本身的 `from` 会被剥离。 */
 export function withFrom(href: string, origin: string): string {
+  const cleaned = stripFrom(origin);
+  if (!parseFrom(cleaned)) return href;
   const sep = href.includes("?") ? "&" : "?";
-  return `${href}${sep}from=${encodeURIComponent(stripFrom(origin))}`;
+  return `${href}${sep}from=${encodeURIComponent(cleaned)}`;
 }
 
 /** 以当前页面为来源生成跨页链接，渲染时读取当前 hash。 */
@@ -53,6 +57,11 @@ export function fromLabel(from: string): string {
   try {
     if (head === "pending" && kind === "plans" && id) detail = shortId(decodeURIComponent(id), "P-");
     else if (head === "execution" && kind === "orders" && id) detail = shortId(decodeURIComponent(id), "O-");
+    else if (head === "units" && kind && kind !== "unassigned" && kind !== "fee-rule") {
+      detail = shortId(decodeURIComponent(kind), "U-");
+    } else if (head === "workflows" && kind) {
+      detail = shortId(decodeURIComponent(kind), "W-");
+    }
   } catch {
     detail = "";
   }
