@@ -344,7 +344,6 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
   const terminalSection = within(await screen.findByRole("region", { name: "终端接入能力选用" }));
   const terminalSelect = terminalSection.getByRole("combobox", { name: "终端接入选用插件" });
   await selectOption(terminalSelect, "未选择（无）");
-  // 切回原已选插件不应触发页面跳转或未保存拦截弹窗
   await selectOption(terminalSelect, /同花顺终端/);
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 
@@ -1042,7 +1041,6 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
   await waitFor(() => expect(connects).toBe(2));
   expect(await termSection.findByText("核验于 10:20:00")).toBeInTheDocument();
 
-  // 点击未选用插件并在右侧插件详情内直接一键启用该能力
   fireEvent.click(screen.getByRole("button", { name: /备用选股插件/ }));
   fireEvent.click(await screen.findByRole("button", { name: "加入选股来源" }));
   expect(await screen.findByRole("button", { name: "已保存选用（点击停用）" })).toBeInTheDocument();

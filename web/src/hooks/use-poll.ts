@@ -64,6 +64,10 @@ function isHidden(): boolean {
   return typeof document !== "undefined" && document.visibilityState === "hidden";
 }
 
+function sameDependencies(previous: readonly unknown[], next: readonly unknown[]): boolean {
+  return previous.length === next.length && next.every((value, index) => Object.is(value, previous[index]));
+}
+
 export function usePoll<T>(
   load: (signal: AbortSignal) => Promise<T>,
   deps: readonly unknown[],
@@ -80,6 +84,8 @@ export function usePoll<T>(
 
   const live = useLive();
   const subscribe = live.subscribe;
+  const isLiveConnected = useRef(live.isConnected);
+  isLiveConnected.current = live.isConnected;
   const enabled = options?.enabled ?? true;
   const topics = options?.topics;
   const topicsKey = topics?.join(",") ?? "";
@@ -88,6 +94,11 @@ export function usePoll<T>(
   topicsRef.current = topics;
   const subscribedRef = useRef(subscribed);
   subscribedRef.current = subscribed;
+  const dependencyState = useRef({ deps, version: 0 });
+  if (!sameDependencies(dependencyState.current.deps, deps)) {
+    dependencyState.current = { deps, version: dependencyState.current.version + 1 };
+  }
+  const dependenciesVersion = dependencyState.current.version;
 
   const polling = useRef(options?.polling ?? subscribed);
   polling.current = options?.polling ?? subscribed;
@@ -129,8 +140,7 @@ export function usePoll<T>(
     function schedule() {
       clearTimer();
       if (stopped || !polling.current || isHidden()) return;
-      // SSE 只通知变化，不重发上次通知；重读失败时仍需兜底重试，避免旧数据一直留在页面。
-      if (!failed && subscribedRef.current && live.isConnected()) return;
+      if (!failed && subscribedRef.current && isLiveConnected.current()) return;
       timer = setTimeout(() => void request(), FALLBACK_POLL_MS);
     }
 
@@ -234,7 +244,7 @@ export function usePoll<T>(
       onVisibilityChange: () => {
         if (isHidden()) {
           clearTimer();
-        } else if (polling.current && (failed || !subscribedRef.current || !live.isConnected())) {
+        } else if (polling.current && (failed || !subscribedRef.current || !isLiveConnected.current())) {
           void request();
         }
       },
@@ -259,11 +269,8 @@ export function usePoll<T>(
         document.removeEventListener("visibilitychange", handleVisibility);
       }
     };
-    // 只在启停或业务依赖变化时重建请求；变更与连接状态通过订阅/ref 驱动，避免中断在途请求。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, ...deps]);
+  }, [enabled, dependenciesVersion]);
 
-  // 主题变更只通知相关查询；断线重连由 Provider 统一补读。
   useEffect(() => {
     if (!subscribed) return;
     const requested = topicsRef.current;
@@ -271,7 +278,6 @@ export function usePoll<T>(
     return subscribe(requested, () => void control.current?.wake());
   }, [subscribe, subscribed, topicsKey]);
 
-  // 连接状态只影响兜底轮询调度：可用时停表（失败态则立即补读），断开时补读一次并恢复 5 秒兜底。
   const wasConnected = useRef(live.connected);
   useEffect(() => {
     if (!subscribed) {

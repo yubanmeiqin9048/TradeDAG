@@ -471,7 +471,6 @@ def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order
     )
     assert len(analyze(graph)) == 2
 
-    # 嵌套子组中引用不可用排序依据和非法区间均被静态拒绝
     bad_scalar = ConditionGroup(
         "all",
         (ConditionGroup("any", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(5))),)),),
@@ -586,7 +585,6 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
     buy = BuyNode("buy", ("unit",), RULE)
     const_sort = SortNode("sort", "single", (SortTerm(const_use, "descending", 1),))
 
-    # 1. 直连卖出 / 买入
     for start_node, trade_node in ((POS, sell), (SRC, buy)):
         g = Graph(
             (Node("s", 0, 0, True, start_node), Node("r", 0, 0, True, route_open), Node("t", 0, 0, True, trade_node)),
@@ -596,7 +594,6 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
             analyze(g)
         assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e1")
 
-    # 2. 经排序 / 截取绕行交易
     for mid in (SORT, KEEP):
         g = Graph(
             (
@@ -615,7 +612,6 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
             analyze(g)
         assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e2")
 
-    # 3. 集合运算：双受限并集、与持仓交集、受限被减数差集均不能解除限制
     for set_cfg, edges in (
         (
             SetNode("set", "union"),
@@ -662,7 +658,6 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
             analyze(g)
         assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e4")
 
-    # 4. 纯常量条件分流（无论走规则出口还是兜底「其他」）均不能解除限制
     for port_id in ("rule-1", "other"):
         g = Graph(
             (
@@ -681,7 +676,6 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
             analyze(g, constant_uses={dump(const_use)})
         assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e2")
 
-    # 5. 纯常量排序后按名次分流也不能解除限制
     rank_route = RouteNode(
         "route",
         (
@@ -712,10 +706,6 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
         analyze(g_const_sort, constant_uses={dump(const_use)})
     assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e3")
 
-    # 6. 多输出 FormulaCondition 含纯常量输出时按输出粒度判定解限：
-    #    combine="any" 时 B 可常量命中短路 -> rule-1 拒绝、other 允许；
-    #    combine="all" 时 B 可常量判否落入 other -> other 拒绝、rule-1 允许；
-    #    若 B 的比较右操作数来自真实数据因子，则 rule-1 与 other 均允许。
     mixed_use = FormulaUse("mixed", ("A", "B"), {}, InputSpec("day", "none", False, 1))
     const_outs = {dump(mixed_use): frozenset({"B"})}
 
@@ -773,7 +763,6 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
     )
     sell = SellNode("sell", RULE)
 
-    # 1. 经独立真实条件分流的规则出口或兜底「其他」出口均可恢复交易资格
     for port_id in ("rule-1", "other"):
         g = Graph(
             (
@@ -792,7 +781,6 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
         assert steps["r1"].output_port("incomputable").trade_eligibility == "restricted"
         assert steps["r2"].output_port(port_id).trade_eligibility == "eligible"
 
-    # 2. 正常路径与不可计算路径并集（混合路径）允许保存，交由运行时逐成员复核
     g_mixed = Graph(
         (
             Node("s", 0, 0, True, POS),
@@ -810,7 +798,6 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
     steps_mixed = {st.node.node_id: st for st in analyze(g_mixed)}
     assert steps_mixed["u"].output_port("out").trade_eligibility == "mixed"
 
-    # 3. 真实排序后按名次分流允许恢复交易资格
     rank_route = RouteNode(
         "route",
         (
@@ -843,9 +830,6 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
 
 
 def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected():
-    """
-    兜底「其他」出口仅在未连接时可隐藏，已连接时拒绝保存。
-    """
     rule = RouteRule(
         "tier-1", "高收益", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
     )
@@ -881,9 +865,6 @@ def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected()
 
 
 def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
-    """
-    仅切换未连接「其他」出口显隐不影响执行依据；调整规则优先级顺序必须标记入口受影响。
-    """
     r1 = RouteRule(
         "tier-20", "收益率 >= 20%", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
     )
@@ -929,10 +910,6 @@ def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
 
 
 def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_gate():
-    """
-    统一数值操作数：两侧及区间上限均可选择公式/常量/名次/得分，uses 收集全部公式引用，
-    无效操作数被静态拒绝，纯常量比较不可解除不可计算交易限制，而含真实因子的比较可解除限制。
-    """
     ma5 = FormulaUse("ma", ("MA",), {"N": 5}, VALUE.inputs)
     ma20 = FormulaUse("ma", ("MA",), {"N": 20}, VALUE.inputs)
     ma60 = FormulaUse("ma", ("MA",), {"N": 60}, VALUE.inputs)
@@ -969,7 +946,6 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
         == 2
     )
 
-    # 右侧或上限引用不可用的排序名次/得分、常量非有限值、公式输出与引用不一致、非 between 带上限均拒绝
     bad_conditions = [
         (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("gt", ScalarOperand("rank"))), "value"),
         (
@@ -1014,7 +990,6 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
             analyze(bad_g)
         assert (caught.value.problem.node_id, caught.value.problem.field) == ("r", expected_field)
 
-    # 常量 vs 常量不可解除不可计算出口交易限制；常量 vs 真实因子 或 因子 vs 因子可解除限制
     route_open = RouteNode(
         "route",
         (RouteRule("r1", "主判断", ConditionGroup("all", (cross_cond,))),),
@@ -1083,13 +1058,6 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
 
 
 def test_rank_and_score_capability_propagation_and_illegal_reference_rejection() -> None:
-    """
-    验证排序名次与评分能力的逐端口推导：
-    1. 单项/加权排序同时提供 ranked 与 scored；逐条件排序仅提供 ranked；
-    2. 条件分流各出口与截取均保留上游 (ranked, scored)；
-    3. 集合运算（并集/交集/差集）清零 ranked 与 scored，下游引用名次或评分均被拒绝；
-    4. 集合运算后显式重新排序恢复相应能力。
-    """
     term = SortTerm(VALUE, "descending", 1)
     rank_rule = RouteRule(
         "r_rank",
@@ -1102,7 +1070,6 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
         ConditionGroup("all", (CompareCondition(ScalarOperand("score"), Comparison("ge", ConstantOperand(60))),)),
     )
 
-    # 1. 加权排序 -> 分流 -> 截取 -> 分流：全部保留 ranked=True, scored=True
     g_weighted = Graph(
         (
             Node("src", 0, 0, True, SRC),
@@ -1132,7 +1099,6 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
     assert (steps["t1"].ranked, steps["t1"].scored) == (True, True)
     assert (steps["r2"].ranked, steps["r2"].scored) == (True, True)
 
-    # 2. 逐条件排序 -> 截取 -> 分流：仅允许 rank，拒绝 score（含右侧操作数、区间上限与嵌套子组）
     g_lex_ok = Graph(
         (
             Node("src", 0, 0, True, SRC),
@@ -1185,7 +1151,6 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
             bad_rule.port_id,
         )
 
-    # 3. 集合运算（并集/交集/差集）清零 ranked 与 scored，下游（即便经截取）引用名次或评分均拒绝；显式重排后恢复
     for op in ("union", "intersection", "difference"):
         t1, t2 = ("minuend", "subtrahend") if op == "difference" else ("in", "in")
         g_after_set = Graph(
@@ -1239,10 +1204,6 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
 
 
 def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without_blocking():
-    """
-    验证条件分流静态诊断：同因子同参数确定遮蔽（含 >=10% 在 >=20% 之前）、重复规则与简单区间矛盾均产生非阻断警告，
-    调序后遮蔽消失，且 analyze 始终放行。
-    """
     ret_use = FormulaUse("builtin-position-return", ("return_pct",), {"scale": 1.0}, InputSpec("day", "none", False, 1))
     held_use = FormulaUse("builtin-position-held-days", ("held_days",), {}, InputSpec("day", "none", False, 1))
 
@@ -1255,7 +1216,6 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
             ),
         )
 
-    # 1. 至少 10% 在至少 20% 之前：确定遮蔽，定位被遮蔽规则并指向先前规则
     shadowed_cfg = RouteNode(
         "route", (ge_rule("r10", "至少10%", 10.0), ge_rule("r20", "至少20%", 20.0)), match_mode="exclusive"
     )
@@ -1271,13 +1231,11 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
     assert "至少20%" in w.message and "至少10%" in w.message
     assert diagnose_route_rules("rt", replace(shadowed_cfg, match_mode="independent")) == ()
 
-    # 调序为 至少20% 在 至少10% 之前后，遮蔽警告立即消失
     reordered_cfg = RouteNode(
         "route", (ge_rule("r20", "至少20%", 20.0), ge_rule("r10", "至少10%", 10.0)), match_mode="exclusive"
     )
     assert diagnose_route_rules("rt", reordered_cfg) == ()
 
-    # 2. 重复规则：FormulaCondition 与等价 CompareCondition 也能识别重复
     dup_cfg = RouteNode(
         "route",
         (
@@ -1304,7 +1262,6 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
     assert duplicate.kind == "duplicate" and "不会命中" not in duplicate.message
     assert (dup_warnings[0].kind, dup_warnings[0].port_id, dup_warnings[0].related_port_id) == ("duplicate", "r2", "r1")
 
-    # 3. 简单区间矛盾（含常见边界组合与区间交集为空）
     contradiction_cases = [
         (Comparison("ge", ConstantOperand(20.0)), Comparison("le", ConstantOperand(10.0))),
         (Comparison("gt", ConstantOperand(5.0)), Comparison("lt", ConstantOperand(5.0))),
@@ -1335,7 +1292,6 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
         ws = diagnose_route_rules("rt", cfg)
         assert len(ws) == 1 and ws[0].kind == "contradiction" and ws[0].port_id == f"c{idx}"
 
-    # 临界可满足区间（x >= 5 AND x <= 5, x between [10,20] AND x >= 20）不得误报矛盾
     for c1, c2 in (
         (Comparison("ge", ConstantOperand(5.0)), Comparison("le", ConstantOperand(5.0))),
         (Comparison("between", ConstantOperand(10.0), ConstantOperand(20.0)), Comparison("ge", ConstantOperand(20.0))),
@@ -1359,7 +1315,6 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
         )
         assert diagnose_route_rules("rt", cfg) == ()
 
-    # 4. 复合条件与排序名次的确定遮蔽
     compound_shadow = RouteNode(
         "route",
         (
@@ -1383,7 +1338,6 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
     cw = diagnose_route_rules("rt", compound_shadow)
     assert len(cw) == 1 and (cw[0].kind, cw[0].port_id, cw[0].related_port_id) == ("shadowed", "r2", "r1")
 
-    # 标量名次：rank <= 10 在 rank <= 5 之前确定遮蔽；反之不遮蔽
     rank_shadow = RouteNode(
         "route",
         (
@@ -1409,10 +1363,6 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
 
 
 def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_outputs_or_complex_formulas():
-    """
-    验证静态诊断防误报底线：同公式但参数、输入周期或输出不同，或因子间比较、宽松条件附加额外且项、
-    以及严格不等号在前时，不误报遮蔽或区间矛盾。
-    """
     ma5 = FormulaUse("ma", ("MA",), {"period": 5.0}, InputSpec("day", "none", False, 30))
     ma20 = FormulaUse("ma", ("MA",), {"period": 20.0}, InputSpec("day", "none", False, 30))
     ma20_week = FormulaUse("ma", ("MA",), {"period": 20.0}, InputSpec("60m", "none", False, 30))
@@ -1420,7 +1370,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
     macd_dea = FormulaUse("macd", ("dea",), {"fast": 12.0}, InputSpec("day", "none", False, 60))
     held = FormulaUse("held", ("held_days",), {}, InputSpec("day", "none", False, 1))
 
-    # 不同参数 MA(5) >= 10 在 MA(20) >= 20 之前 -> 不得报遮蔽
     diff_param_shadow = RouteNode(
         "route",
         (
@@ -1443,7 +1392,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
     )
     assert diagnose_route_rules("rt", diff_param_shadow) == ()
 
-    # 不同参数 MA(5) >= 20 AND MA(20) <= 10 -> 不得报矛盾
     diff_param_contra = RouteNode(
         "route",
         (
@@ -1463,7 +1411,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
     )
     assert diagnose_route_rules("rt", diff_param_contra) == ()
 
-    # 不同输入规范（day vs week）-> 不得报遮蔽
     diff_input = RouteNode(
         "route",
         (
@@ -1486,7 +1433,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
     )
     assert diagnose_route_rules("rt", diff_input) == ()
 
-    # 不同输出（dif vs dea）-> 不得报遮蔽
     diff_output = RouteNode(
         "route",
         (
@@ -1509,7 +1455,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
     )
     assert diagnose_route_rules("rt", diff_output) == ()
 
-    # 因子 vs 因子比较不得猜测数学关系（MA5 > MA20 在 MA5 > MA20_week 之前）
     factor_vs_factor = RouteNode(
         "route",
         (
@@ -1533,7 +1478,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
     )
     assert diagnose_route_rules("rt", factor_vs_factor) == ()
 
-    # 严格不等号 > 10 在 >= 10 之前（边界值 10 仍能命中第二路）-> 不遮蔽
     strict_before_inclusive = RouteNode(
         "route",
         (
@@ -1556,7 +1500,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
     )
     assert diagnose_route_rules("rt", strict_before_inclusive) == ()
 
-    # 先前规则多了额外且条件（MA5 >= 10 AND held >= 5）在 MA5 >= 20 之前 -> 不遮蔽
     extra_conjunct_earlier = RouteNode(
         "route",
         (
@@ -1585,11 +1528,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
 
 
 def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs():
-    """
-    验证信号输出在后端图校验中的强约束：
-    1. FormulaCondition 与 CompareCondition 左侧的信号输出仅允许 `= 1`（是）或 `= 0`（否）；
-    2. 数值比较的右操作数与闭区间上限不允许引用信号输出。
-    """
     sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, InputSpec("day", "none", False, 5))
     num_use = FormulaUse("price", ("现价",), {}, InputSpec("day", "none", False, 5))
     signals = {"limit-status": frozenset({"收盘涨停"})}
@@ -1650,7 +1588,6 @@ def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs
             )
         assert exc_c.value.problem.field == "comparisons"
 
-    # 信号输出不能作为数值比较的右操作数或闭区间上限
     for bad_rhs in (
         Comparison("gt", FormulaOperand(sig_use, "收盘涨停")),
         Comparison("between", ConstantOperand(0.0), FormulaOperand(sig_use, "收盘涨停")),
@@ -1664,10 +1601,6 @@ def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs
 
 
 def test_signal_route_diagnostics_projects_to_discrete_boolean_domain():
-    """
-    验证信号输出在静态诊断中按离散值域 {0, 1} 投影：
-    识别 `= 1` 与 `= 0` 矛盾、`= 1` 与 `> 0` 等价重复、以及 `(= 1 或 = 0)` 遮蔽后续信号规则。
-    """
     sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, InputSpec("day", "none", False, 5))
     signals = {"limit-status": frozenset({"收盘涨停"})}
     sig_yes = FormulaCondition(sig_use, {"收盘涨停": Comparison("eq", ConstantOperand(1.0))}, "all")

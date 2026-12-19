@@ -1,7 +1,3 @@
-"""
-执行存储与固定计划接纳、确认、发送及事务参与查询的集中测试。
-"""
-
 from __future__ import annotations
 
 import sqlite3
@@ -222,7 +218,6 @@ def test_execution_store_round_trip_notifications_triggers_and_savepoint() -> No
 
         assert published == [("plans", "orders", "runs", "account")]
 
-        # 原值覆写与重复绑定同一账户不产生虚假通知。
         with uow.write() as tx:
             store.save_batch(tx, batch)
             store.save_plan(tx, plan_a)
@@ -232,7 +227,6 @@ def test_execution_store_round_trip_notifications_triggers_and_savepoint() -> No
 
         assert published == [("plans", "orders", "runs", "account")]
 
-        # 查询批次、跳过、未发计划、原单、原单来源、摘要与账户绑定。
         with uow.read() as tx:
             assert store.get_batch(tx, batch.batch_id) == batch
             assert store.list_batches(tx, run_id="run-1") == (batch,)
@@ -267,16 +261,13 @@ def test_execution_store_round_trip_notifications_triggers_and_savepoint() -> No
             )
             assert resource_revision(tx) == 0
 
-            # 只读事务禁止写入。
             with pytest.raises(TransactionError):
                 store.save_plan(cast(WriteTx, tx), plan_a)
 
-            # 不存在的记录抛出 not_found。
             with pytest.raises(Rejected) as missing:
                 store.get_plan(tx, "missing-plan")
             assert missing.value.problem.code == "not_found"
 
-        # 局部 SAVEPOINT 回滚同时撤销执行写入、资源版本与通知。
         with uow.write() as tx:
             with pytest.raises(RuntimeError), tx.savepoint("rollback_exec"):
                 store.save_order(tx, replace(order, termination="filled", reconciliation="reconciled"))
@@ -287,7 +278,6 @@ def test_execution_store_round_trip_notifications_triggers_and_savepoint() -> No
 
         assert published == [("plans", "orders", "runs", "account")]
 
-        # 终结态更新正常推进资源版本并发布 orders 通知；绑定外部编号后可按 bound_origins 查到。
         with uow.write() as tx:
             filled = replace(order, external_order_id="EXT-001", termination="filled", reconciliation="reconciled")
             store.save_order(tx, filled)
@@ -298,7 +288,6 @@ def test_execution_store_round_trip_notifications_triggers_and_savepoint() -> No
         with uow.read() as tx:
             assert store.list_bound_origins(tx) == (BoundOrigin(date(2026, 11, 20), "EXT-001", order.order_id, plan_a),)
 
-        # 唯一索引阻止同 run_id 重复批次或同 plan_id 重复原单。
         with pytest.raises(sqlite3.IntegrityError), uow.write() as tx:
             store.save_batch(tx, _sample_batch("batch-dup", run_id="run-1"))
         with pytest.raises(sqlite3.IntegrityError), uow.write() as tx:
@@ -388,7 +377,6 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=40000)
 
-        # 已暂停工作流接纳失败时整体回滚，不残留批次、计划或决策。
         _seed_authorized_run(
             uow, wf_store, workflow_id="wf-paused", run_id="run-paused", authorized=False, permitted=False, paused=True
         )
@@ -402,7 +390,6 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             assert execution.batches_in_tx(tx) == ()
             assert execution.plans_in_tx(tx) == ()
 
-        # 未授权但未暂停的轮次生成仅供预览的计划，不进入待确认队列，且确认时被拒绝。
         _seed_authorized_run(
             uow, wf_store, workflow_id="wf-unauth", run_id="run-unauth", authorized=False, permitted=False
         )
@@ -415,7 +402,6 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             execution.confirm_plan(preview_plan.plan_id)
         assert refused.value.problem.code == "unauthorized"
 
-        # 已授权轮次一次提交批次、固定计划和同批跳过决策，且不建立预占。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-ok", authorized=True, permitted=True)
         buy_a = Intent(
             "i-buy-a", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
@@ -430,7 +416,6 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
         assert plan_a.position == PositionKey(unit.unit_id, STOCK_A)
         assert plan_a.status == "pending"
 
-        # 同一 ReadTx 快照跨执行、账本、工作流组合读取，不暗自开启嵌套事务。
         with uow.read() as tx:
             assert ledger.reservations(tx, ()) == ()
             assert execution.get_batch_in_tx(tx, "batch-ok").run_id == "run-ok"
@@ -444,7 +429,6 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             assert execution.order_summary_in_tx(tx).total == 0
             assert execution.unit_references(tx, unit.unit_id) == (plan_a.plan_id,)
 
-        # 同事务撤权失效只作用于未发计划，不影响外部确认。
         with uow.write() as tx:
             execution.invalidate_unsent(tx, "wf-1", "工作流已暂停", run_ids=frozenset({"run-ok"}))
         with uow.read() as tx:
@@ -520,7 +504,6 @@ def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypat
         )
         (plan,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent,)))
 
-        # 暂存事务中途故障时，账本预占、原单、原单来源与计划状态整体回滚，且不调用终端。
         def fail_origin(tx: WriteTx, order_id: str, trading_date: date) -> None:
             raise RuntimeError("模拟写入原单来源失败")
 
@@ -535,7 +518,6 @@ def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypat
             assert execution.get_plan_in_tx(tx, plan.plan_id).status == "pending"
         assert ctrl.commands == []
 
-        # 提交前中断（commit_unknown）不调用终端，账本与计划保持原状。
         faulty_before = WorkbenchExecution(
             cast(UnitOfWork, FaultyDriver(uow, "before")),
             SubmissionGate(wf_store),
@@ -555,7 +537,6 @@ def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypat
             assert ledger.reservations(tx, ()) == ()
             assert execution.get_plan_in_tx(tx, plan.plan_id).status == "pending"
 
-        # 提交后回执丢失按稳定计划身份核对并恢复原单，不调用终端且不重复建单。
         faulty_after = WorkbenchExecution(
             cast(UnitOfWork, FaultyDriver(uow, "after")),
             SubmissionGate(wf_store),
@@ -582,7 +563,9 @@ def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypat
         uow.close()
 
 
-def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revocation() -> None:
+def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revocation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     uow = MemoryUnitOfWork()
     try:
         tx_closed_during_dispatch: list[bool] = []
@@ -591,7 +574,6 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=40000)
 
-        # 场景 1：正常发送时，原生 dispatch 阶段 permit_send 的 ReadTx 已退出，允许并发/同链新事务。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         intent1 = Intent(
             "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
@@ -602,7 +584,6 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
 
         def checking_send(request: OrderRequest, gate: SendGate) -> SendEvidence:
             def dispatch() -> None:
-                # 若 permit_send 的只读事务尚未退出，此处开启短事务会触发同调用链嵌套 TransactionError。
                 with uow.read() as inner_tx:
                     assert inner_tx.read_only is True
                 tx_closed_during_dispatch.append(True)
@@ -617,13 +598,12 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
                 "回显",
             )
 
-        ctrl.send = checking_send  # type: ignore[method-assign]
+        monkeypatch.setattr(ctrl, "send", checking_send)
         order1 = execution.confirm_plan(plan1.plan_id)
         assert tx_closed_during_dispatch == [True]
         assert len(ctrl.commands) == 1
         assert order1.send_state == "terminal_received"
 
-        # 场景 2：在 _stage 提交后、permit_send 最终许可复核前撤销工作流授权，阻止原生发送并释放预占。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-2", run_id="run-2")
         unit2 = ledger.create_unit(UnitConfig("二号单元", 2, "equal_batch"))
         allocate(account, unit2.unit_id, cash=20000)
@@ -637,9 +617,9 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
                 wf_store.revoke_workflow_runs(tx, "wf-2")
             return orig_send(request, gate)
 
-        ctrl.send = revoke_before_permit  # type: ignore[method-assign]
+        monkeypatch.setattr(ctrl, "send", revoke_before_permit)
         order2 = execution.confirm_plan(plan2.plan_id)
-        assert len(ctrl.commands) == 1  # 未发出第二笔原生命令
+        assert len(ctrl.commands) == 1
         assert (order2.send_state, order2.termination, order2.reconciliation) == ("not_sent", "not_sent", "reconciled")
         with uow.read() as tx:
             res = [r for r in ledger.reservations(tx, ()) if r.order_id == order2.order_id]
@@ -648,7 +628,9 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
         uow.close()
 
 
-def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants() -> None:
+def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     uow = MemoryUnitOfWork()
     try:
         _clock, market, wf_store, _exec_store, ledger, account, _terminal, execution, ctrl = _build_offline_stack(uow)
@@ -656,7 +638,6 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=40000)
 
-        # 1. 发送阶段抛出未知异常：保留原单身份与活动预占，重复确认返回同一原单不重发。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         intent1 = Intent(
             "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
@@ -668,41 +649,41 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
             orig_send(request, gate)
             raise TimeoutError("回报超时")
 
-        ctrl.send = timeout_after_dispatch  # type: ignore[method-assign]
-        order1 = execution.confirm_plan(plan1.plan_id)
-        assert (order1.send_state, order1.reconciliation) == ("possibly_sent", "needs_evidence")
-        assert len(ctrl.commands) == 1
-        assert execution.confirm_plan(plan1.plan_id) == order1
-        assert len(ctrl.commands) == 1
-        with uow.read() as tx:
-            res = [r for r in ledger.reservations(tx, ()) if r.order_id == order1.order_id]
-            assert len(res) == 1 and res[0].status == "active"
+        with monkeypatch.context() as patch:
+            patch.setattr(ctrl, "send", timeout_after_dispatch)
+            order1 = execution.confirm_plan(plan1.plan_id)
+            assert (order1.send_state, order1.reconciliation) == ("possibly_sent", "needs_evidence")
+            assert len(ctrl.commands) == 1
+            assert execution.confirm_plan(plan1.plan_id) == order1
+            assert len(ctrl.commands) == 1
+            with uow.read() as tx:
+                res = [r for r in ledger.reservations(tx, ()) if r.order_id == order1.order_id]
+                assert len(res) == 1 and res[0].status == "active"
 
-        # 已建单计划不可取消，拒绝时附上该原单。
-        with pytest.raises(Rejected) as conflict:
-            execution.cancel_plan(plan1.plan_id)
-        assert isinstance(conflict.value.problem, PlanCancellationConflict)
-        assert conflict.value.problem.order == order1
+            with pytest.raises(Rejected) as conflict:
+                execution.cancel_plan(plan1.plan_id)
+            assert isinstance(conflict.value.problem, PlanCancellationConflict)
+            assert conflict.value.problem.order == order1
 
-        # 2. 行情价变动时固定计划不得静默改价或缩量，确认直接拒绝失效且不调用终端。
-        ctrl.send = orig_send  # type: ignore[method-assign]
         _seed_authorized_run(uow, wf_store, workflow_id="wf-2", run_id="run-2")
         intent2 = Intent(
             "i-2", "r-2", "n-1", 0, PositionKey(unit.unit_id, STOCK_B), "buy", RULE, NOW + timedelta(minutes=3)
         )
         (plan2,) = execution.plan_batch(Batch("batch-2", "wf-2", "run-2", (intent2,)))
         orig_quote = market.quote
-        market.quote = lambda security, deadline: replace(  # type: ignore[method-assign]
-            orig_quote(security, deadline),
-            asks=tuple(replace(lv, price=lv.price + D("0.50")) for lv in orig_quote(security, deadline).asks),
-        )
-        with pytest.raises(Rejected, match="定价依据已变更"):
-            execution.confirm_plan(plan2.plan_id)
-        assert len(ctrl.commands) == 1
-        assert execution.get_plan(plan2.plan_id).status == "invalid"
-
-        # 3. 计划取消幂等；未发送即取消不会调用终端。
-        market.quote = orig_quote  # type: ignore[method-assign]
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                market,
+                "quote",
+                lambda security, deadline: replace(
+                    orig_quote(security, deadline),
+                    asks=tuple(replace(lv, price=lv.price + D("0.50")) for lv in orig_quote(security, deadline).asks),
+                ),
+            )
+            with pytest.raises(Rejected, match="定价依据已变更"):
+                execution.confirm_plan(plan2.plan_id)
+            assert len(ctrl.commands) == 1
+            assert execution.get_plan(plan2.plan_id).status == "invalid"
         _seed_authorized_run(uow, wf_store, workflow_id="wf-3", run_id="run-3")
         intent3 = Intent(
             "i-3", "r-3", "n-1", 0, PositionKey(unit.unit_id, STOCK_B), "buy", RULE, NOW + timedelta(minutes=3)
@@ -729,7 +710,6 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
     intent = Intent("i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3))
     (plan_unbound,) = execution.plan_batch(Batch("batch-unbound", "wf-1", "run-1", (intent,)))
 
-    # 未建立账户绑定前发送被拒为 not_sent，不发出原生命令。
     unbound_order = execution.confirm_plan(plan_unbound.plan_id)
     assert (unbound_order.send_state, unbound_order.termination, unbound_order.reconciliation) == (
         "not_sent",
@@ -738,7 +718,6 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
     )
     assert ctrl.commands == []
 
-    # 首次账户证据建立绑定后正常发送并记录外部合同号。
     terminal.account_evidence(AccountEvidence("acct-A", clock.now(), D(60000), D(0), (), ()), 0)
     _seed_authorized_run(db, wf_store, workflow_id="wf-2", run_id="run-2")
     intent2 = Intent(
@@ -749,7 +728,6 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
     assert bound_order.external_order_id == "0007"
     assert len(ctrl.commands) == 1
 
-    # 重新打开磁盘数据库校验 schema 完整且原单、来源、账户绑定均持久保留；不同账户会话被拒绝。
     reopened = replace(WorkbenchDatabase.open(db_dir), synchronous="OFF")
     with reopened.read() as tx:
         assert exec_store.get_bound_account_id(tx) == "acct-A"
@@ -819,7 +797,6 @@ def test_execution_store_fills_evidence_commands_manual_and_resource_rejections(
 
         published.clear()
 
-        # 同日同一外部合同号不能绑定到另一张本地原单，转化为 invalid 业务拒绝。
         with pytest.raises(Rejected) as conflict_bind, uow.write() as tx:
             store.bind_origin_external_id(tx, order_b.order_id, "EXT-1")
         assert conflict_bind.value.problem.code == "invalid"
@@ -858,13 +835,11 @@ def test_execution_store_fills_evidence_commands_manual_and_resource_rejections(
 
         assert published == [("orders",)]
 
-        # 原值覆写成交与证据不产生虚假通知。
         with uow.write() as tx:
             store.save_fill(tx, fill_a)
             store.save_evidence(tx, ev_a)
         assert published == [("orders",)]
 
-        # 只读查询成交、证据、人工标记、命令收据及按条数上限查询原单。
         with uow.read() as tx:
             assert store.find_fill(tx, fill_a.fill_id) == fill_a
             assert store.find_fill(tx, "missing") is None
@@ -882,7 +857,6 @@ def test_execution_store_fills_evidence_commands_manual_and_resource_rejections(
             with pytest.raises(TransactionError):
                 store.save_fill(cast(WriteTx, tx), fill_a)
 
-        # 删除失败查询键后允许原键重试；清理收据只删除早于当日且已核清的原单，且遵守 exclude_order_id。
         with uow.write() as tx:
             store.delete_query_command(tx, order_b.order_id, "k-q-1")
             assert store.try_record_query_command(tx, order_b.order_id, "k-q-1") is True
@@ -893,7 +867,6 @@ def test_execution_store_fills_evidence_commands_manual_and_resource_rejections(
             assert store.find_evidence_command(tx, order_b.order_id, "k-ev-b") == ev_b
             assert store.find_evidence_command(tx, order_c.order_id, "k-ev-c") is not None
 
-        # 资源拒单状态机：pending -> checking -> recover 重置为 pending -> checked。
         with uow.write() as tx:
             assert store.has_pending_resource_rejection(tx) is False
             assert store.record_resource_rejection(tx, order_a.order_id) is True
@@ -909,7 +882,6 @@ def test_execution_store_fills_evidence_commands_manual_and_resource_rejections(
             store.update_resource_rejection_state(tx, order_a.order_id, "checked")
             assert store.has_pending_resource_rejection(tx) is False
 
-        # SAVEPOINT 回滚撤销新成交、证据与资源拒单写入及通知。
         published.clear()
         ev_c = OrderEvidence("ev-sp", order_c.order_id, "EXT-3", NOW, day2, "保存点回滚", "unknown", None, None, ())
         with uow.write() as tx:
@@ -945,7 +917,6 @@ def test_evidence_atomic_fill_rollback_dedup_late_fills_non_finality_and_notific
         fill_a = Fill("F001", order.order_id, "0007", day, 100, D(995))
         fill_b = Fill("F002", order.order_id, "0007", day, 200, D(1998))
 
-        # 1. 成交入账中途注入异常：原单、成交去重、证据、单元现金、持仓、预占、资源版本与通知整体回滚。
         with uow.read() as tx:
             rev_before = resource_revision(tx)
             unit_before = ledger.get_unit(tx, unit.unit_id)
@@ -982,21 +953,18 @@ def test_evidence_atomic_fill_rollback_dedup_late_fills_non_finality_and_notific
             assert execution.list_order_fills_in_tx(tx, order.order_id) == ()
             assert exec_store.find_evidence(tx, "ev-partial") is None
 
-        # 2. 撤余证据缺少迟到成交时保留预占不释放；重复明细不重复记账；补齐迟到明细后单事务释放余量并按累计费用差额记账。
         needs_ev = execution.reconcile_order(order.order_id, ev_partial)
         assert needs_ev.reconciliation == "needs_evidence"
         assert needs_ev.filled_shares == 100
         assert published[-1] == ("orders", "account")
         with uow.read() as tx:
             assert ledger.reservations(tx, ())[0].status == "active"
-            assert resource_revision(tx) == rev_before + 2  # wb_posting 插入 + ex_order 终结态更新各推进 1
+            assert resource_revision(tx) == rev_before + 2
 
-        # 撤单请求（即使时间推到收盘或原计划过期）也不能替代充分终结证据。
         clock.at = plan.deadline + timedelta(hours=6)
         with uow.read() as tx:
             assert ledger.reservations(tx, ())[0].status == "active"
 
-        # 补齐迟到成交（附带已入账的重复 fill_a）：不重复记账，累计费用差额正确，余量同事务释放。
         clock.at = NOW + timedelta(seconds=10)
         ev_complete = replace(ev_partial, evidence_id="ev-complete", observed_at=clock.now(), fills=(fill_b, fill_a))
         published.clear()
@@ -1027,7 +995,6 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=20000)
 
-        # 确认执行服务不持有任何回调钩子（observe_collection 只返回结构化需求）。
         assert not hasattr(execution, "block_rejected_resource")
         assert not hasattr(execution, "check_resources")
 
@@ -1039,7 +1006,6 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
         order = execution.confirm_plan(plan.plan_id)
         day = clock.now().date()
 
-        # 1. observe_collection 遇到终端资源不足拒单时，不触发任何回调，返回结构化 CollectionObservation 与核对需求。
         with uow.read() as tx:
             rev_before = resource_revision(tx)
         published.clear()
@@ -1067,7 +1033,6 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
             assert len(execution.pending_resource_rejections_in_tx(tx)) == 1
         assert published == [("orders", "account")]
 
-        # 2. 对已核清原单输入带成交的矛盾观察：SAVEPOINT 局部回滚撤销数据、资源版本与通知，原单与账本纹丝不动。
         published.clear()
         rev_reconciled = obs.resource_revision
         contradiction = OrderEvidence(
@@ -1117,7 +1082,6 @@ def test_cancel_order_runs_terminal_outside_tx_and_preserves_remainder_on_unknow
         def cancel_outside_tx(_order: Order, _deadline: datetime) -> OrderEvidence:
             nonlocal cancel_calls
             cancel_calls += 1
-            # 若 cancel_order 仍在数据库事务中，此处开启只读短事务将触发同调用链嵌套 TransactionError。
             with uow.read() as inner_tx:
                 assert execution.get_order_in_tx(inner_tx, _order.order_id).cancel_state == "requested"
             raise TimeoutError("撤单回报超时")
@@ -1127,7 +1091,6 @@ def test_cancel_order_runs_terminal_outside_tx_and_preserves_remainder_on_unknow
         assert unknown.cancel_state == "unknown"
         assert unknown.reconciliation != "reconciled"
         assert cancel_calls == 1
-        # 同键或结果未知后重复申请撤单不会自动重发，也不提前释放预占。
         assert execution.cancel_order(order.order_id, "cancel-key-1") == unknown
         assert execution.cancel_order(order.order_id, "cancel-key-2") == unknown
         assert cancel_calls == 1
@@ -1138,7 +1101,9 @@ def test_cancel_order_runs_terminal_outside_tx_and_preserves_remainder_on_unknow
         uow.close()
 
 
-def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejection_unlocked() -> None:
+def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejection_unlocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     uow = MemoryUnitOfWork()
     try:
         _clock, _market, wf_store, _exec_store, ledger, account, _terminal, execution, ctrl = _build_offline_stack(uow)
@@ -1146,7 +1111,6 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=50000)
 
-        # 建立 pending / authorized / invalid 计划与 tracking(possibly_sent) / needs_evidence 原单。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         i_pend = Intent(
             "i-p", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
@@ -1204,17 +1168,15 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
                 ),
             )
         )
-        orig_send = ctrl.send
 
         def unknown_send(request: OrderRequest, gate: SendGate) -> SendEvidence:
             del request, gate
             return SendEvidence("unknown", None, "未知")
 
-        ctrl.send = unknown_send  # type: ignore[method-assign]
-        ord_needs = execution.confirm_plan(p_ord.plan_id)
-        ctrl.send = orig_send  # type: ignore[method-assign]
+        with monkeypatch.context() as patch:
+            patch.setattr(ctrl, "send", unknown_send)
+            ord_needs = execution.confirm_plan(p_ord.plan_id)
 
-        # 单次 ReadTx 快照内一次性读取全部待处理聚合与明细查询，不嵌套事务。
         with uow.read() as tx:
             assert execution.pending_plans_in_tx(tx, limit=10) == (p_pend,)
             assert execution.authorized_plans_in_tx(tx, limit=10) == (p_auto,)
@@ -1230,7 +1192,9 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
         uow.close()
 
 
-def test_collection_handles_resource_rejection_demand_after_releasing_lock() -> None:
+def test_collection_handles_resource_rejection_demand_after_releasing_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     uow = MemoryUnitOfWork()
     try:
         clock, _market, wf_store, _exec_store, ledger, account, terminal, execution, _ctrl = _build_offline_stack(uow)
@@ -1246,11 +1210,10 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock() -> 
             lock_free_during_reconcile.append(not collection._lock.locked())
             return orig_reconcile(*args, **kwargs)
 
-        collection._reconcile = spy_reconcile  # type: ignore[method-assign]
+        monkeypatch.setattr(collection, "_reconcile", spy_reconcile)
         assert collection.reconcile().complete
         lock_free_during_reconcile.clear()
 
-        # 制造一笔已绑定外部合同号的在途原单，并在 collect() 活动回报中收到资源不足拒单。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-4", run_id="run-4")
         (p_rej,) = execution.plan_batch(
             Batch(
@@ -1294,7 +1257,7 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock() -> 
                 return rejected_ev
             return orig_order_ev(order, activity)
 
-        terminal.order_evidence_from_activity = fake_order_evidence  # type: ignore[method-assign]
+        monkeypatch.setattr(terminal, "order_evidence_from_activity", fake_order_evidence)
         clock.at += timedelta(seconds=5)
         collection.collect()
         assert lock_free_during_reconcile == [True]

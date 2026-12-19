@@ -38,11 +38,11 @@ def _problem(problem: Problem, status: int) -> JSONResponse:
     return JSONResponse(jsonable_encoder(problem, custom_encoder={Decimal: str}), status_code=status)
 
 
-def create_http_shell(port: int, *, include_error_responses: bool = False) -> FastAPI:
+def create_http_shell(port: int, *, include_error_responses: bool = False, app_cls: type[FastAPI] = FastAPI) -> FastAPI:
     """
     构造带同源限制与统一异常映射的空白应用壳；业务路由由调用方或共享模板挂载。
     """
-    app = FastAPI(
+    app = app_cls(
         title="TradeDAG",
         version="1",
         docs_url=None,

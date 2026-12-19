@@ -368,7 +368,6 @@ def test_rounds_reusing_persisted_source_snapshot_produce_independent_results_an
     ledger.units.return_value = (SimpleNamespace(unit_id="u", archived=False, environment="live"),)
     calls = []
     source = _batched_source_service(clock, db, calls, lambda _n: ["000001", "000002"])
-    # 推进至发布窗结束后，使单次观测直接产出并持久化完整快照。
     clock.now.return_value = now + timedelta(minutes=3)
     svc.sources = source
     try:

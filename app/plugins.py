@@ -11,6 +11,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 from threading import Condition, Event
 from typing import Any, Literal, Protocol
@@ -66,6 +67,15 @@ from app.plugin_api.terminal import (
     SendGate,
     TerminalCapability,
 )
+from contracts.boundaries import UntrustedBoundary, UntrustedFailure, capture_untrusted
+
+
+def _exception_recorder(event: str, **fields: object) -> Callable[[UntrustedFailure], None]:
+    def record(_: UntrustedFailure) -> None:
+        logger.exception(event, **fields)
+
+    return record
+
 
 type PluginState = Literal[
     "discovered",
@@ -646,10 +656,9 @@ def _extract_dependencies_from_ast(tree: ast.Module, class_name: str) -> tuple[s
 
 
 def _parse_ast(path: Path) -> ast.Module | None:
-    try:
+    with UntrustedBoundary(catch_system_exit=False):
         return ast.parse(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001  静态解析失败时静默回退，绝不泄露源码细节。
-        return None
+    return None
 
 
 def _extract_declared_dependencies(directory: Path) -> tuple[str, ...]:
@@ -773,10 +782,11 @@ class PluginManager:
             for path in subdirs:
                 if path.name == "__pycache__":
                     continue
-                try:
-                    plugin_cls = load_plugin_class(path)
-                except Exception, SystemExit:  # noqa: BLE001  导入、导出异常或 sys.exit 可能含凭据细节，仅返回脱敏原因。
-                    logger.exception("plugin.load_failed", plugin_id=path.name)
+                loaded = capture_untrusted(
+                    partial(load_plugin_class, path),
+                    on_failure=_exception_recorder("plugin.load_failed", plugin_id=path.name),
+                )
+                if loaded.failure is not None:
                     self._records[path.name] = PluginRecord(
                         plugin_id=path.name,
                         name=path.name,
@@ -789,6 +799,8 @@ class PluginManager:
                         capabilities={},
                     )
                     continue
+                plugin_cls = loaded.value
+                assert plugin_cls is not None
                 self._register_discovered(path.name, plugin_cls)
         else:
             for plugin_cls in plugins:
@@ -826,9 +838,8 @@ class PluginManager:
                 capabilities=cap_statuses,
             )
             return
-        try:
-            fields = validate_config_fields(plugin_cls.config_fields())
-        except Exception, SystemExit:  # noqa: BLE001  字段声明错误或 sys.exit 隔离到该插件，不回显原始异常。
+        fields_outcome = capture_untrusted(lambda: validate_config_fields(plugin_cls.config_fields()))
+        if fields_outcome.failure is not None:
             self._records[identity] = PluginRecord(
                 plugin_id=identity,
                 name=plugin_cls.name,
@@ -841,6 +852,8 @@ class PluginManager:
                 capabilities={},
             )
             return
+        fields = fields_outcome.value
+        assert fields is not None
         cap_statuses = {}
         for cap_id, cap_ver in declared.items():
             spec = self.capabilities.get(cap_id)
@@ -1003,10 +1016,11 @@ class PluginManager:
         plugin_cls = self._classes[plugin_id]
         saved = self.settings.plugin_config(plugin_id)
         self._active_configs[plugin_id] = copy.deepcopy(saved)
-        try:
-            normalized = normalize_config(plugin_cls, saved)
-        except Exception, SystemExit:  # noqa: BLE001  启动复核配置失败不得回显配置值或密钥。
-            logger.exception("plugin.config_failed")
+        normalized_outcome = capture_untrusted(
+            lambda: normalize_config(plugin_cls, saved),
+            on_failure=_exception_recorder("plugin.config_failed"),
+        )
+        if normalized_outcome.failure is not None:
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
@@ -1021,13 +1035,16 @@ class PluginManager:
                 capabilities=cap_statuses,
             )
             return
+        normalized = normalized_outcome.value
+        assert normalized is not None
 
         self._normalized_configs[plugin_id] = dict(normalized)
 
-        try:
-            instance = plugin_cls(dict(normalized), PluginContext(clock=self.clock))
-        except Exception, SystemExit:  # noqa: BLE001  插件构造异常隔离为启动失败且不泄露细节。
-            logger.exception("plugin.construct_failed")
+        constructed = capture_untrusted(
+            lambda: plugin_cls(dict(normalized), PluginContext(clock=self.clock)),
+            on_failure=_exception_recorder("plugin.construct_failed"),
+        )
+        if constructed.failure is not None:
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
@@ -1042,11 +1059,14 @@ class PluginManager:
                 capabilities=cap_statuses,
             )
             return
+        instance = constructed.value
+        assert instance is not None
 
-        try:
-            instance.start()
-        except Exception, SystemExit:  # noqa: BLE001  start() 失败须清理已构造实例并隔离异常。
-            logger.exception("plugin.start_failed")
+        started = capture_untrusted(
+            instance.start,
+            on_failure=_exception_recorder("plugin.start_failed"),
+        )
+        if started.failure is not None:
             closed_ok = self._close_instance(plugin_id, instance)
             cap_reason = "插件启动失败" if closed_ok else "插件启动失败且清理关闭失败"
             for cap_id in eligible:
@@ -1073,12 +1093,14 @@ class PluginManager:
         for cap_id in eligible:
             spec = self.capabilities.get(cap_id)
             assert spec is not None
-            try:
-                cap_obj = instance.capability(cap_id)
-            except Exception, SystemExit:  # noqa: BLE001  获取能力对象失败须排空并关闭插件实例。
-                logger.exception("plugin.capability_failed", operation=cap_id)
+            capability_outcome = capture_untrusted(
+                partial(instance.capability, cap_id),
+                on_failure=_exception_recorder("plugin.capability_failed", operation=cap_id),
+            )
+            if capability_outcome.failure is not None:
                 fatal = True
                 break
+            cap_obj = capability_outcome.value
             if cap_obj is None or not isinstance(cap_obj, spec.interface):
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
@@ -1087,12 +1109,15 @@ class PluginManager:
                     reason="插件声明了该能力，但未提供兼容的能力对象",
                 )
                 continue
-            try:
-                wrapped = spec.wrap(plugin_id, cap_obj, self.clock)
-            except Exception, SystemExit:  # noqa: BLE001  包装初始化失败按启动失败处理并清理实例。
-                logger.exception("plugin.wrap_failed", operation=cap_id)
+            wrapped_outcome = capture_untrusted(
+                partial(spec.wrap, plugin_id, cap_obj, self.clock),
+                on_failure=_exception_recorder("plugin.wrap_failed", operation=cap_id),
+            )
+            if wrapped_outcome.failure is not None:
                 fatal = True
                 break
+            wrapped = wrapped_outcome.value
+            assert wrapped is not None
             created.append((cap_id, wrapped))
             cap_statuses[cap_id] = replace(
                 cap_statuses[cap_id],
@@ -1155,20 +1180,18 @@ class PluginManager:
         if token in self._drained_wrappers:
             return
         self._drained_wrappers.add(token)
-        try:
+        with UntrustedBoundary(on_failure=_exception_recorder("plugin.drain_failed"), catch_system_exit=False):
             wrapper.drain()
-        except Exception:  # noqa: BLE001  单个包装排空异常不得阻断其余包装排空或插件关闭。
-            logger.exception("plugin.drain_failed")
-            return
 
     def _close_instance(self, plugin_id: str, instance: Plugin) -> bool:
         if plugin_id in self._closed_ids:
             return True
         self._closed_ids.add(plugin_id)
-        try:
-            instance.close()
-        except Exception, SystemExit:  # noqa: BLE001  关闭失败的实例必须继续由管理器持有。
-            logger.exception("plugin.close_failed", plugin_id=plugin_id)
+        closed = capture_untrusted(
+            instance.close,
+            on_failure=_exception_recorder("plugin.close_failed", plugin_id=plugin_id),
+        )
+        if closed.failure is not None:
             self._held_close_failed[plugin_id] = instance
             return False
         return True

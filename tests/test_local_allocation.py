@@ -1,7 +1,3 @@
-"""
-通过工作台 HTTP 验证本地规划与归属核对的终端读取边界。
-"""
-
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from dataclasses import replace
 from datetime import date, datetime, timedelta

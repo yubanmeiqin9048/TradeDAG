@@ -1,8 +1,3 @@
-"""
-通过工作台公开 HTTP 接口验证同轮实盘与模拟工作流：
-多单元买入、混选持仓身份保持、四象限双授权与未授权预览、跨范围反向交易、故障隔离及重启生命周期。
-"""
-
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -112,7 +107,6 @@ def test_multi_unit_buy_validation_and_dual_authorization_save_copy_lifecycle(tm
         assert wf["live_authorized"] is False
         assert wf["simulated_authorized"] is False
 
-        # 空列表、重复、空白与已归档单元均应被拒绝。
         for bad_ids in ([], [live, live], [""], [live, archived]):
             resp = s.http.post(
                 f"workflows/{wid}/validate",
@@ -153,7 +147,6 @@ def test_multi_unit_buy_validation_and_dual_authorization_save_copy_lifecycle(tm
                 resp.text,
             )
 
-        # 保存含两个入口且买入节点多选一实两虚的图；新建入口默认暂停且双授权关闭。
         saved = _save_graph(
             s,
             wid,
@@ -174,7 +167,6 @@ def test_multi_unit_buy_validation_and_dual_authorization_save_copy_lifecycle(tm
             assert entry["live_authorized"] is False
             assert entry["simulated_authorized"] is False
 
-        # 单独设置入口一实盘授权、整图批量设置模拟授权。
         s.call("POST", f"workflows/{wid}/resume")
         s.call("POST", f"workflows/{wid}/entries/entry1/resume")
         e1 = s.call("PUT", f"workflows/{wid}/entries/entry1/authorization", {"environment": "live", "authorized": True})
@@ -188,7 +180,6 @@ def test_multi_unit_buy_validation_and_dual_authorization_save_copy_lifecycle(tm
         assert entries["entry1"]["live_authorized"] is True and entries["entry1"]["simulated_authorized"] is True
         assert entries["entry2"]["live_authorized"] is False and entries["entry2"]["simulated_authorized"] is True
 
-        # 保存修改（含更换买入目标单元）保留已有入口启停和两项授权。
         _save_graph(
             s,
             wid,
@@ -210,7 +201,6 @@ def test_multi_unit_buy_validation_and_dual_authorization_save_copy_lifecycle(tm
         assert entries_after_save["entry2"]["live_authorized"] is False
         assert entries_after_save["entry2"]["simulated_authorized"] is True
 
-        # 复制工作流：副本暂停、新入口默认暂停且两项授权关闭。
         copied = s.call("POST", f"workflows/{wid}/copy", {"name": "混合图副本"})
         assert copied["paused"] is True
         assert copied["live_authorized"] is False
@@ -229,9 +219,6 @@ def _seed_sim_holding(
     price: Decimal,
     bought: date,
 ) -> None:
-    """
-    通过公开账本合同在模拟单元内记入一笔历史买入成交，用于测试跨日可卖与持仓上下文。
-    """
     from typing import Any, cast
     from uuid import uuid4
 
@@ -347,7 +334,6 @@ def test_four_authorization_combinations_preview_and_zero_terminal_calls_for_sim
                 assert s.call("GET", "orders")["total"] == 0
             else:
                 assert plans[sim1]["status"] == "pending"
-                # sim2 为自动提交，应在宿主本地提交成功且不触发任何终端调用。
                 orders = _wait_orders(s, expected=1)
                 assert any(o["plan_id"] == plans[sim2]["plan_id"] and o["environment"] == "simulated" for o in orders)
                 sim2_order = next(o for o in orders if o["plan_id"] == plans[sim2]["plan_id"])
@@ -355,10 +341,8 @@ def test_four_authorization_combinations_preview_and_zero_terminal_calls_for_sim
                 assert sim2_order["termination"] == "open"
                 assert sim2_order["send_state"] == "not_sent"
                 assert sim2_order["reconciliation"] == "tracking"
-                # 人工确认 sim1 同样零终端调用。
                 sim1_order = s.call("POST", f"plans/{plans[sim1]['plan_id']}/confirm")
                 assert sim1_order["environment"] == "simulated" and sim1_order["acceptance"] == "accepted"
-                # 查询与撤单均走本地，不触发终端；补录实盘证据被拒绝。
                 queried = s.call("POST", f"orders/{sim1_order['order_id']}/query")
                 assert queried["order_id"] == sim1_order["order_id"]
                 bad_ev = s.http.post(
@@ -382,7 +366,6 @@ def test_four_authorization_combinations_preview_and_zero_terminal_calls_for_sim
                 assert cancelled["termination"] == "remainder_cancelled" and cancelled["reconciliation"] == "reconciled"
                 assert Decimal(s.call("GET", f"units/{sim1}")["reserved_cash"]) == 0
 
-            # 在模拟路径及实盘确认前，终端零调用。
             terminal_id.assert_not_called()
             assert not s.window.commands
 
@@ -406,7 +389,7 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
                 {
                     "security": {"market": "SZ", "code": "000001"},
                     "shares": 300,
-                    "amount": 2400,  # 成本 8.00，当前价 10.00 -> 收益率 +25%
+                    "amount": 2400,
                     "fee": 0,
                     "bought": "2026-11-18",
                 }
@@ -425,18 +408,14 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
 
         sim1 = _sim_unit(s, "模拟一", "20000")
         sim2 = _sim_unit(s, "模拟二", "20000")
-        # 模拟一持有 000001 成本 12.00（亏损），模拟二持有 000001 成本 9.00（盈利）
         _seed_sim_holding(s, sim1, "000001", 200, Decimal(12), date(2026, 11, 19))
         _seed_sim_holding(s, sim2, "000001", 400, Decimal(9), date(2026, 11, 17))
-        # 模拟一也持有 000002（同股反向测试：模拟一卖 000002，模拟二买 000002）
         _seed_sim_holding(s, sim1, "000002", 200, Decimal(9), date(2026, 11, 19))
 
         pnl_formula = s.formula("持仓收益率")
         wf = s.call("POST", "workflows", {"name": "混选持仓与反向隔离"})
         wid, rev = wf["workflow_id"], wf["revision_id"]
 
-        # 持仓节点混选 live1、sim1、sim2 -> 条件分流（按收益率分正负）-> 并集汇合（同单元同股去重，跨单元同股保留）
-        # -> 排序 -> 截取前 3 项 -> 卖出；同时同入口来源买 live2、sim2（验证同批反向隔离）。
         graph = {
             "nodes": [
                 {
@@ -612,8 +591,6 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
         skips = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
         intent_by_id = {i["intent_id"]: i for i in batch["intents"]}
 
-        # 盈利持仓有 3 份（live1-000001、sim2-000001、sim1-000002），sim1-000001 亏损被筛掉；
-        # 经两路并集汇合去重后仍为 3 份，各自保留原单元与股数（300、400、200）。
         sell_plans = {
             (p["position"]["unit_id"], p["position"]["security"]["code"]): p for p in plans if p["side"] == "sell"
         }
@@ -626,11 +603,6 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
         assert sell_plans[sim2["unit_id"], "000001"]["shares"] == 400
         assert sell_plans[sim1["unit_id"], "000002"]["shares"] == 200
 
-        # 同批反向隔离：
-        # - live2 买 000001 因同属实盘账户且 live1 卖 000001 被跳过；
-        # - live2 买 000002 不受 sim1 卖 000002 影响，正常生成实盘买计划！
-        # - sim2 买 000002 不受 sim1 卖 000002 影响，正常生成模拟买计划！
-        # - sim2 买 000001 因 sim2 自身卖 000001 被跳过！
         buy_plans = {
             (p["position"]["unit_id"], p["position"]["security"]["code"]): p for p in plans if p["side"] == "buy"
         }
@@ -650,7 +622,6 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
 
 
 def test_mixed_round_fault_isolation_terminal_funds_reset_and_shared_source(tmp_path: Path) -> None:
-    # 1. 终端断开（未加载终端插件）时，模拟单元自动提交仍能正常执行；资金不足仅影响该单元。
     scene = Scene(tmp_path / "faults")
     scene.auction_codes = ["000001"]
     with scene.open(plugin_available=False) as s:
@@ -683,13 +654,11 @@ def test_mixed_round_fault_isolation_terminal_funds_reset_and_shared_source(tmp_
         skips = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
         intent_by_id = {i["intent_id"]: i for i in batch["intents"]}
         skipped_units = {intent_by_id[sk["intent_id"]]["position"]["unit_id"]: sk["reason"] for sk in skips}
-        # sim_poor 资金不足被跳过；live 无账户费用规则或零资金也被跳过；sim_ok 独立成单并本地提交生效。
         assert sim_poor["unit_id"] in skipped_units
         orders = _wait_orders(s, expected=1)
         assert len(orders) == 1
         assert orders[0]["environment"] == "simulated" and orders[0]["acceptance"] == "accepted"
 
-    # 2. 有终端但终端下单断开、模拟缺资、单单元重置与共享来源失败的精准隔离。
     scene2 = Scene(tmp_path / "faults_with_terminal")
     scene2.auction_codes = ["000001"]
     with scene2.open() as s:
@@ -738,7 +707,6 @@ def test_mixed_round_fault_isolation_terminal_funds_reset_and_shared_source(tmp_
             (sim_keep["unit_id"], "sell"),
         } == set(plans)
 
-        # 重置 sim_reset：仅失效 sim_reset 的待确认计划，不影响 live 和 sim_keep。
         s.call(
             "POST", f"units/{sim_reset['unit_id']}/reset", {"cycle_id": sim_reset["cycle_id"], "initial_cash": "30000"}
         )
@@ -746,12 +714,10 @@ def test_mixed_round_fault_isolation_terminal_funds_reset_and_shared_source(tmp_
         assert s.call("GET", f"plans/{plans[live, 'buy']['plan_id']}")["status"] == "pending"
         assert s.call("GET", f"plans/{plans[sim_keep['unit_id'], 'buy']['plan_id']}")["status"] == "pending"
 
-        # 确认 sim_keep 的买入计划：成功且不调用终端。
         sim_order = s.call("POST", f"plans/{plans[sim_keep['unit_id'], 'buy']['plan_id']}/confirm")
         assert sim_order["environment"] == "simulated" and sim_order["acceptance"] == "accepted"
         assert not s.window.commands
 
-        # 共享来源失败：仅阻断依赖来源的买入路径，独立持仓卖出路径仍正常交接。
         s.call("POST", f"plans/{plans[live, 'buy']['plan_id']}/cancel")
         s.call("POST", f"plans/{plans[sim_keep['unit_id'], 'sell']['plan_id']}/cancel")
 
@@ -817,7 +783,6 @@ def test_dual_authorization_revoke_pause_expire_and_restart_preserve_submitted_o
         s.call("PUT", f"workflows/{wid}/authorization", {"environment": "live", "authorized": True})
         s.call("PUT", f"workflows/{wid}/authorization", {"environment": "simulated", "authorized": True})
 
-        # 轮次 1：撤销实盘授权仅使实盘未提交计划失效，模拟计划不受影响；再次授权不恢复旧计划。
         rid1 = s.run(wid, rev)
         (b1,) = s.call("GET", f"batches?run_id={rid1}")["items"]
         p1 = {p["position"]["unit_id"]: p for p in s.call("GET", f"plans?batch_id={b1['batch_id']}")["items"]}
@@ -825,22 +790,18 @@ def test_dual_authorization_revoke_pause_expire_and_restart_preserve_submitted_o
         assert s.call("GET", f"plans/{p1[live]['plan_id']}")["status"] == "invalid"
         assert s.call("GET", f"plans/{p1[sim1]['plan_id']}")["status"] == "pending"
         assert s.call("GET", f"plans/{p1[sim2]['plan_id']}")["status"] == "pending"
-        # 重新允许实盘，旧实盘计划仍为 invalid。
         s.call("PUT", f"workflows/{wid}/entries/entry/authorization", {"environment": "live", "authorized": True})
         assert s.call("GET", f"plans/{p1[live]['plan_id']}")["status"] == "invalid"
-        # 提交 sim1 形成活动模拟委托，然后撤销模拟授权：仅使 sim2 未提交计划失效，不终结已提交 sim1 委托。
         sim1_order = s.call("POST", f"plans/{p1[sim1]['plan_id']}/confirm")
         s.call("PUT", f"workflows/{wid}/entries/entry/authorization", {"environment": "simulated", "authorized": False})
         assert s.call("GET", f"plans/{p1[sim2]['plan_id']}")["status"] == "invalid"
         assert s.call("GET", f"orders/{sim1_order['order_id']}")["reconciliation"] == "tracking"
         assert s.call("GET", f"orders/{sim1_order['order_id']}")["termination"] == "open"
 
-        # 轮次 2：同时生成实盘与模拟计划；先确认实盘形成已提交委托，再暂停入口使未提交计划失效，已提交委托均不受影响。
         s.call("PUT", f"workflows/{wid}/entries/entry/authorization", {"environment": "simulated", "authorized": True})
         rid2 = s.run(wid, rev)
         (b2,) = s.call("GET", f"batches?run_id={rid2}")["items"]
         p2 = {p["position"]["unit_id"]: p for p in s.call("GET", f"plans?batch_id={b2['batch_id']}")["items"]}
-        # sim1 已有活动委托被跳过，live 和 sim2 生成新计划。
         assert set(p2) == {live, sim2}
         live_order = s.call("POST", f"plans/{p2[live]['plan_id']}/confirm")
         s.call("POST", f"workflows/{wid}/entries/entry/pause")
@@ -848,7 +809,6 @@ def test_dual_authorization_revoke_pause_expire_and_restart_preserve_submitted_o
         assert s.call("GET", f"orders/{live_order['order_id']}")["environment"] == "live"
         assert s.call("GET", f"orders/{sim1_order['order_id']}")["reconciliation"] == "tracking"
 
-        # 轮次 3：恢复入口并生成待确认计划，随后推进时间让计划过期；已提交委托仍继续跟踪。
         s.call("POST", f"workflows/{wid}/entries/entry/resume")
         rid3 = s.run(wid, rev)
         (b3,) = s.call("GET", f"batches?run_id={rid3}")["items"]
@@ -858,7 +818,6 @@ def test_dual_authorization_revoke_pause_expire_and_restart_preserve_submitted_o
         assert s.call("GET", f"plans/{p3[sim2]['plan_id']}")["status"] == "invalid"
         assert s.call("GET", f"orders/{sim1_order['order_id']}")["reconciliation"] == "tracking"
 
-        # 轮次 4：留下一张未提交计划，测试重启保留启停状态、关闭两项授权、失效未提交计划并保留已提交委托。
         rid4 = s.run(wid, rev)
         (b4,) = s.call("GET", f"batches?run_id={rid4}")["items"]
         p4 = {p["position"]["unit_id"]: p for p in s.call("GET", f"plans?batch_id={b4['batch_id']}")["items"]}
@@ -874,12 +833,10 @@ def test_dual_authorization_revoke_pause_expire_and_restart_preserve_submitted_o
         assert entry_after["live_authorized"] is False
         assert entry_after["simulated_authorized"] is False
         assert s.call("GET", f"plans/{p4[sim2]['plan_id']}")["status"] == "invalid"
-        # 重启后，已提交的模拟与实盘委托仍保留。
         sim_after = s.call("GET", f"orders/{sim1_order['order_id']}")
         assert sim_after["environment"] == "simulated" and sim_after["reconciliation"] == "tracking"
         live_after = s.call("GET", f"orders/{live_order['order_id']}")
         assert live_after["environment"] == "live"
-        # 重启后未重新授权触发新轮次 -> 仅预览，不可提交。
         rid5 = s.run(wid, rev)
         (b5,) = s.call("GET", f"batches?run_id={rid5}")["items"]
         p5 = s.call("GET", f"plans?batch_id={b5['batch_id']}")["items"]

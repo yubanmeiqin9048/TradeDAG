@@ -8,7 +8,6 @@ export class FakeEventSource {
   static instances: FakeEventSource[] = [];
 
   readonly url: string;
-  /** 真实 EventSource 的状态在本实现中可写，用于模拟浏览器判定关闭。 */
   readyState = 0;
   closed = false;
   private listeners = new Map<string, Set<EventListener>>();
@@ -33,7 +32,6 @@ export class FakeEventSource {
     this.readyState = 2;
   }
 
-  /** 触发一次事件；change 事件可携带服务端正文。 */
   emit(type: "open" | "error" | "change", data = ""): void {
     if (type === "open") this.readyState = 1;
     for (const listener of [...(this.listeners.get(type) ?? [])]) {

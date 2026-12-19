@@ -20,29 +20,38 @@ from .change_tracking import ChangeTopic, track_changes
 _SAVEPOINT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-class _ActiveTransactions(local):
+def _transaction_owner() -> Task[object] | None:
+    try:
+        return current_task()
+    except RuntimeError:
+        return None
+
+
+class _ThreadTaskTransactions(local):
     def __init__(self) -> None:
         self.owners: set[Task[object] | None] = set()
 
+    def claim(self) -> Task[object] | None:
+        owner = _transaction_owner()
+        if owner in self.owners:
+            raise TransactionError("同一调用链已持有活动事务，禁止隐式嵌套")
+        self.owners.add(owner)
+        return owner
 
-_active_transactions = _ActiveTransactions()
+    def release(self, owner: Task[object] | None) -> None:
+        self.owners.remove(owner)
+
+
+_active_transactions = _ThreadTaskTransactions()
 
 
 @contextmanager
 def _claim_transaction() -> Generator[None]:
-    # 每个线程按实际任务登记；创建子任务时复制的上下文不带走事务所有权。
-    try:
-        owner = current_task()
-    except RuntimeError:
-        owner = None
-    owners = _active_transactions.owners
-    if owner in owners:
-        raise TransactionError("同一调用链已持有活动事务，禁止隐式嵌套")
-    owners.add(owner)
+    owner = _active_transactions.claim()
     try:
         yield
     finally:
-        owners.remove(owner)
+        _active_transactions.release(owner)
 
 
 def _deny_transaction_control(

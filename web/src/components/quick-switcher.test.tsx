@@ -93,7 +93,6 @@ it("左上浮空快切条展示槽位与许可微标，展开后支持搜索、�
     expect(actionSpy).toHaveBeenCalledWith("w5", "pause");
   });
 
-  // 开启实盘许可须经二次确认框。
   await user.click(screen.getByRole("button", { name: "北向跟踪 实盘：全禁止" }));
   const confirmBtn = await screen.findByRole("button", { name: "确认允许实盘提交" });
   await user.click(confirmBtn);

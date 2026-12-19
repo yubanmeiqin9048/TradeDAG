@@ -1,10 +1,3 @@
-/**
- * 总览交易数据分析看板（`#/`）：
- * - 顶部控制与待办脉搏条：全站环境筛选（全部/实盘/模拟）+ 时间范围（近 7 天/30 天/90 天/全部）+ 紧凑 4 项运行状态胶囊；
- * - 第一层：5 项核心交易绩效 KPI（综合总收益、平仓胜率、每笔均收益、盈亏比、交易笔数与费用）；
- * - 第二层：12 栅格非对称主视觉（左 8 列交互式收益曲线/每日盈亏柱图，右 4 列风险与效率剖析清单）；
- * - 第三层：分段切换明细分析区（历史买入收益追踪 | 每笔平仓收益明细 | 单元与标的归因排行），关联单元与原单支持右侧抽屉速览。
- */
 import {
   Activity,
   AlertTriangle,
@@ -164,7 +157,6 @@ export function OverviewPage() {
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
       {overview.error && <ErrorBanner error={overview.error} />}
 
-      {/* 0. 单行控制与待办脉搏栏 */}
       <section
         aria-label="分析筛选与运行脉搏"
         className="flex flex-wrap items-center justify-between gap-2.5"
@@ -223,7 +215,6 @@ export function OverviewPage() {
         </nav>
       </section>
 
-      {/* 1. 核心交易绩效 5 项 KPI 条 */}
       <section aria-label="核心交易绩效">
         <Card className="overflow-hidden">
           {initialLoading ? (
@@ -238,7 +229,6 @@ export function OverviewPage() {
             </div>
           ) : summary ? (
             <div className="grid grid-cols-2 divide-y divide-border-soft sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
-              {/* KPI 1: 综合总收益 */}
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>综合净收益</span>
@@ -261,7 +251,6 @@ export function OverviewPage() {
                 </p>
               </div>
 
-              {/* KPI 2: 平仓胜率 */}
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>平仓胜率</span>
@@ -290,7 +279,6 @@ export function OverviewPage() {
                 )}
               </div>
 
-              {/* KPI 3: 每笔平均收益 */}
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>每笔平均收益</span>
@@ -313,7 +301,6 @@ export function OverviewPage() {
                 </p>
               </div>
 
-              {/* KPI 4: 盈亏比（利润因子） */}
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>盈亏比</span>
@@ -337,7 +324,6 @@ export function OverviewPage() {
                 </p>
               </div>
 
-              {/* KPI 5: 交易笔数与费用 */}
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>交易笔数</span>
@@ -359,7 +345,6 @@ export function OverviewPage() {
         </Card>
       </section>
 
-      {/* 2. 主视觉区：8 列收益曲线 / 每日盈亏 + 4 列风险与效率剖析 */}
       <section aria-label="收益曲线与风险剖析" className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <Card className="overflow-hidden xl:col-span-8">
           <CardHeader
@@ -472,7 +457,6 @@ export function OverviewPage() {
         </Card>
       </section>
 
-      {/* 3. 分段分析明细区：历史买入收益 | 每笔平仓收益 | 单元与标的归因 */}
       <section aria-label="交易收益明细分析">
         <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-soft px-4 py-2.5 sm:px-5">
@@ -863,7 +847,6 @@ function AttributionTables({
 
   return (
     <div className="grid grid-cols-1 divide-y divide-border-soft xl:grid-cols-2 xl:divide-x xl:divide-y-0">
-      {/* 左表：按交易单元归因 */}
       <div className="min-w-0">
         <div className="flex items-center justify-between border-b border-border-soft bg-overlay/[.018] px-5 py-2 text-2xs font-medium text-muted-foreground">
           <span>按交易单元归因</span>
@@ -928,7 +911,6 @@ function AttributionTables({
         )}
       </div>
 
-      {/* 右表：按证券标的归因 */}
       <div className="min-w-0">
         <div className="flex items-center justify-between border-b border-border-soft bg-overlay/[.018] px-5 py-2 text-2xs font-medium text-muted-foreground">
           <span>按证券标的归因</span>

@@ -1,7 +1,3 @@
-"""
-受限短事务、显式存储登记与公式目录读取的共享契约测试；生产库与内存工作单元共用同一套语义断言。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -140,7 +136,6 @@ def test_tx_hides_raw_connection_and_rejects_readonly_write(uow_pair: tuple[str,
             portfolio.create_unit(cast(WriteTx, rtx), "u1", UnitConfig("甲", 2, "equal_batch"))
         with pytest.raises(TransactionError):
             _write_conn(cast(WriteTx, rtx))
-        # 验证底层只读连接本身（mode=ro / query_only=ON）同样拒绝写入。
         with pytest.raises(sqlite3.OperationalError):
             _read_conn(rtx).execute("INSERT INTO wb_unit VALUES ('u1','{}',0,'0')")
 
@@ -167,7 +162,6 @@ def test_participant_cannot_commit_or_rollback_outer_transaction(uow_pair: tuple
         ):
             with pytest.raises(sqlite3.DatabaseError):
                 attempt()
-        # 外层事务仍保持活动并能继续写入与正常提交。
         portfolio.create_unit(tx, "u2", UnitConfig("乙", 2, "equal_batch"))
 
     with uow.read() as tx:
@@ -216,7 +210,6 @@ def test_same_call_chain_implicit_nesting_is_rejected(
     with outer_cm() as tx:
         with pytest.raises(TransactionError), inner_cm():
             pass
-        # 拒绝隐式嵌套后，外层事务仍保持有效。
         assert resource_revision(tx) == 0
 
 
@@ -394,7 +387,6 @@ def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit
         assert len(observed) == 1
         assert observed[0] == (TOPICS, 1)
 
-        # 原值覆盖（无实质变更）不应发出任何主题通知。
         with uow.write() as tx:
             portfolio.update_unit_config(tx, "u1", unit_cfg)
             exec_store.save_plan(tx, plan)

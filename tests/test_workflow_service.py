@@ -382,7 +382,6 @@ def test_validate_enforces_signal_comparisons_and_discrete_diagnostics(workflow_
             )
         )
 
-    # 非是/否比较（> 0）在 validate 阶段即被拒绝
     bad_graph = build(
         (
             RouteRule(
@@ -402,7 +401,6 @@ def test_validate_enforces_signal_comparisons_and_discrete_diagnostics(workflow_
         "comparisons",
     )
 
-    # 合法的是/否比较通过校验，且 (是 或 否) 会被诊断出确定遮蔽后续规则
     yes_cond = FormulaCondition(use, {"涨停": Comparison("eq", ConstantOperand(1.0))}, "all")
     no_cond = FormulaCondition(use, {"涨停": Comparison("eq", ConstantOperand(0.0))}, "all")
     shadow_graph = build(

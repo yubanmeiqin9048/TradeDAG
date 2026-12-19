@@ -1,7 +1,3 @@
-"""
-通过工作台公开 HTTP 接口验证实盘与模拟交易记录视图筛选、统计、全局成交、历史周期、竞价缺失与无终端边界（#262）。
-"""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -28,9 +24,6 @@ def _authorize(s: MatchingScene, wid: str, environment: str, authorized: bool) -
 
 
 def _live_and_sim_mixed_setup(s: MatchingScene) -> dict[str, Any]:
-    """
-    在同一工作台内建立实盘与虚拟单元，并完成同股不同单元的委托与成交，返回相关身份。
-    """
     live_uid = s.setup_unit("实盘主仓", 60000)
     sim_fee = {
         "commission_rate": "0.00025",
@@ -43,7 +36,6 @@ def _live_and_sim_mixed_setup(s: MatchingScene) -> dict[str, Any]:
     sim_a_uid = sim_a["unit_id"]
     sim_b_uid = sim_b["unit_id"]
 
-    # 工作流同时向实盘和模拟单元下买单（同股 SZ000001）。
     wf = s.call("POST", "workflows", {"name": "实盘模拟混合买入"})
     wid, rev = wf["workflow_id"], wf["revision_id"]
     saved = _save_graph(
@@ -82,9 +74,6 @@ def _live_and_sim_mixed_setup(s: MatchingScene) -> dict[str, Any]:
 def test_mixed_environment_filters_and_full_scope_totals_across_units_positions_orders_and_summary(
     tmp_path: Path,
 ) -> None:
-    """
-    验证交易单元、持仓、批次、预占、委托列表及委托统计摘要均支持按实盘/模拟筛选并返回完整筛选范围计数。
-    """
     scene = MatchingScene(tmp_path / "mixed_filters")
     with scene.open(plugin_available=True) as s:
         ctx = _live_and_sim_mixed_setup(scene)
@@ -93,7 +82,6 @@ def test_mixed_environment_filters_and_full_scope_totals_across_units_positions_
         sim_b_uid = ctx["sim_b_uid"]
         plans = ctx["plans"]
 
-        # 1. GET /units 按 environment 筛选，且 total 反映筛选后完整范围（即使 limit=1）。
         all_units = s.call("GET", "units?limit=1")
         live_units = s.call("GET", "units?environment=live&limit=1")
         sim_units = s.call("GET", "units?environment=simulated&limit=1")
@@ -102,12 +90,10 @@ def test_mixed_environment_filters_and_full_scope_totals_across_units_positions_
         assert sim_units["total"] == 2
         assert all(u["environment"] == "simulated" for u in s.call("GET", "units?environment=simulated")["items"])
 
-        # 2. 确认三张计划：1 笔实盘（补录成交证据核清），2 笔模拟（A、B 按五档盘口部分成交）。
         live_order = s.call("POST", f"plans/{plans[live_uid]['plan_id']}/confirm")
         sim_a_order = s.call("POST", f"plans/{plans[sim_a_uid]['plan_id']}/confirm")
         sim_b_order = s.call("POST", f"plans/{plans[sim_b_uid]['plan_id']}/confirm")
 
-        # 实盘手动补录证据：全部成交并核对完成（验证实盘核对与补证能力仍可用）。
         live_plan = plans[live_uid]
         live_shares = live_plan["shares"]
         live_amount = Decimal(live_plan["limit_price"]) * live_shares
@@ -138,13 +124,11 @@ def test_mixed_environment_filters_and_full_scope_totals_across_units_positions_
         assert reconciled_live["reconciliation"] == "reconciled"
         assert reconciled_live["filled_shares"] == live_shares
 
-        # 模拟委托按五档盘口撮合（部分成交 1,000 股，保留余量挂单）。
         scene.asks[STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(1000)),)
         scene.source_time[STOCK] = s.clock.now() + timedelta(seconds=1)
         scene.sequence[STOCK] = 10
         scene.tick_market(STOCK)
 
-        # 验证 GET /positions、/lots、/reservations 支持 environment 筛选。
         all_pos = s.call("GET", "positions?limit=1")
         live_pos = s.call("GET", "positions?environment=live")
         sim_pos = s.call("GET", "positions?environment=simulated")
@@ -157,7 +141,6 @@ def test_mixed_environment_filters_and_full_scope_totals_across_units_positions_
         assert s.call("GET", "reservations?environment=live")["total"] == 1
         assert s.call("GET", "reservations?environment=simulated")["total"] == 2
 
-        # 3. 验证 GET /orders/summary 与 GET /orders 支持 environment、cycle_id、open_only 筛选且计数与列表一致。
         summary_all = s.call("GET", "orders/summary")
         summary_live = s.call("GET", "orders/summary?environment=live")
         summary_sim = s.call("GET", "orders/summary?environment=simulated")
@@ -178,7 +161,6 @@ def test_mixed_environment_filters_and_full_scope_totals_across_units_positions_
         cycle_a_plans = s.call("GET", f"plans?cycle_id={ctx['sim_a_cycle']}")
         assert cycle_a_plans["total"] == 1 and cycle_a_plans["items"][0]["plan_id"] == plans[sim_a_uid]["plan_id"]
 
-        # 4. 模拟委托绝对拒绝实盘补证（无论是否带幂等键，包括服务层调用）。
         bad_ev = s.http.post(
             f"orders/{sim_a_order['order_id']}/evidence",
             headers={"Idempotency-Key": "sim-ev-reject"},
@@ -196,7 +178,6 @@ def test_mixed_environment_filters_and_full_scope_totals_across_units_positions_
             },
         )
         assert bad_ev.status_code == 409 and bad_ev.json()["code"] == "blocked"
-        # 验证实盘查询原单仍可用（含发送回报证据与人工补录证据）。
         live_ev_list = s.call("GET", f"orders/{live_order['order_id']}/evidence")
         assert live_ev_list["total"] == 2
         assert any(ev["evidence_id"] == "live-ev-1" for ev in live_ev_list["items"])
@@ -204,9 +185,6 @@ def test_mixed_environment_filters_and_full_scope_totals_across_units_positions_
 
 
 def test_global_fills_filtering_pagination_traceability_and_external_trade_isolation(tmp_path: Path) -> None:
-    """
-    验证全局成交查询 GET /fills 支持按环境、单元、原单、周期筛选与分页计数，带全链路溯源与费用，且不混入外部人工成交。
-    """
     scene = MatchingScene(tmp_path / "global_fills")
     scene.window.available_cash = Decimal(80000)
     with scene.open(plugin_available=True) as s:
@@ -216,12 +194,10 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
         sim_b_uid = ctx["sim_b_uid"]
         plans = ctx["plans"]
 
-        # 确认 1 笔实盘 + 2 笔模拟。
         live_order = s.call("POST", f"plans/{plans[live_uid]['plan_id']}/confirm")
         sim_a_order = s.call("POST", f"plans/{plans[sim_a_uid]['plan_id']}/confirm")
         sim_b_order = s.call("POST", f"plans/{plans[sim_b_uid]['plan_id']}/confirm")
 
-        # 实盘补录成交并核清。
         live_plan = plans[live_uid]
         live_shares = live_plan["shares"]
         live_amount = Decimal(live_plan["limit_price"]) * live_shares
@@ -254,7 +230,6 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
             },
         )
 
-        # 模拟委托按两档撮合（每单元生成 2 笔成交，共 4 笔模拟成交）。
         scene.asks[STOCK] = (
             BookLevel(1, Decimal("10.00"), Decimal(500)),
             BookLevel(2, Decimal("10.02"), Decimal(500)),
@@ -263,7 +238,6 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
         scene.sequence[STOCK] = 21
         scene.tick_market(STOCK)
 
-        # 注入一笔实盘外部人工成交并刷新账户，验证仅归属外部人工成交而不混入 /fills。
         s.window.orders = (
             *s.window.orders,
             order_fact(
@@ -326,14 +300,12 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
         )
         s.window.holdings = (position_fact("000001", "SZ", live_shares + 100, 0),)
         live_fee = Decimal(s.call("GET", f"orders/{live_order['order_id']}")["calculated_fee"])
-        # Scene 默认账户费率最低佣金 5 元、其余为 0，外部买入 1,000 元费用为 5 元。
         s.window.available_cash = Decimal(80000) - live_amount - live_fee - Decimal(1005)
         s.clock.at += timedelta(seconds=1)
         refreshed = s.call("POST", "account/refresh")
         assert refreshed["complete"], refreshed
         assert s.call("GET", "account/external-trades")["total"] == 1
 
-        # 清空终端命令记录，验证后续查询模拟记录与全局成交不触发终端访问。
         s.window.commands.clear()
 
         all_fills = s.call("GET", "fills?limit=2")
@@ -370,25 +342,19 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
         assert sim_a_fills["total"] == 2
         assert all(item["position"]["unit_id"] == sim_a_uid for item in sim_a_fills["items"])
         assert {Decimal(item["price"]) for item in sim_a_fills["items"]} == {Decimal("10.00"), Decimal("10.02")}
-        # 累计费用：首笔 5,000 元佣金 5 + 过户 0.05 = 5.05；次笔累计 10,010 元佣金 5 + 过户 0.10 -> 增量 0.05。
         assert sum(Decimal(item["fee"]) for item in sim_a_fills["items"]) == Decimal("5.10")
 
         order_filtered = s.call("GET", f"fills?order_id={sim_b_order['order_id']}")
         assert order_filtered["total"] == 2
         assert all(item["order_id"] == sim_b_order["order_id"] for item in order_filtered["items"])
 
-        # 查询全局成交与模拟依据零终端调用。
         assert s.call("GET", f"orders/{sim_a_order['order_id']}/matches")["total"] >= 1
         assert s.window.commands == []
 
 
 def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_without_terminal(tmp_path: Path) -> None:
-    """
-    无终端插件下验证：缺失开盘竞价数据记录跳过依据、连续竞价部分成交与撤单、重置周期后按历史周期查委托/成交/撮合依据。
-    """
     day1 = date(2026, 11, 20)
     scene = AuctionScene(tmp_path / "no_terminal_cycles", start=_at(day1, 9, 18))
-    # 明确配置开盘竞价无可靠市场时间与数据缺失。
     scene.auctions[(MORNING_STOCK, "open")] = lambda sec, d, sess, dl: AuctionResult(
         sec,
         Stamp(uuid4().hex, scene.clock.now(), None, d, "offline_market"),
@@ -420,14 +386,12 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         s.call("POST", f"workflows/{wid}/entries/entry/resume")
         _authorize(s, wid, "simulated", True)
 
-        # 周期 1：09:18 确认提交，09:25 开盘竞价数据缺失被跳过。
         run1 = s.run(wid, rev)
         (batch1,) = s.call("GET", f"batches?run_id={run1}")["items"]
         (plan1,) = s.call("GET", f"plans?batch_id={batch1['batch_id']}")["items"]
         order1 = s.call("POST", f"plans/{plan1['plan_id']}/confirm")
         oid1 = order1["order_id"]
 
-        # 推进至 09:25:05 触发开盘竞价撮合（竞价数据缺失 -> skipped）。
         scene.clock.at = _at(day1, 9, 25, 4)
         scene.tick_market(MORNING_STOCK, step_seconds=1, expect_update=False)
         matches_after_open = s.call("GET", f"orders/{oid1}/matches")["items"]
@@ -437,7 +401,6 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         assert open_skip["quote_source_time"] is None
         assert open_skip["waiting_reason"] and "跳过" in open_skip["waiting_reason"]
 
-        # 推进至 09:31:00 连续竞价两档部分成交（1,000 + 800 = 1,800 股，余量挂单）。
         scene.clock.at = _at(day1, 9, 31, 0)
         scene.asks[MORNING_STOCK] = (
             BookLevel(1, Decimal("10.00"), Decimal(1000)),
@@ -454,7 +417,6 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         assert partial_order["termination"] == "open"
         assert partial_order["waiting_reason"]
 
-        # 连续竞价时段内无终端手动撤余。
         cancelled = s.call("POST", f"orders/{oid1}/cancel")
         assert cancelled["termination"] == "remainder_cancelled"
         assert cancelled["cancel_state"] == "confirmed"
@@ -462,7 +424,6 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         assert cancelled["remaining_shares"] == 0
         assert Decimal(s.call("GET", f"units/{uid}")["reserved_cash"]) == 0
 
-        # 重置虚拟单元进入周期 2，恢复提交并执行一笔新委托与成交。
         reset_unit = s.call("POST", f"units/{uid}/reset", {"cycle_id": cycle1, "initial_cash": "30000"})
         cycle2 = reset_unit["cycle_id"]
         assert cycle2 != cycle1
@@ -481,7 +442,6 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         scene.sequence[MORNING_STOCK] = 60
         scene.tick_market(MORNING_STOCK)
 
-        # 按历史周期 cycle1 与当前周期 cycle2 分别查询委托、成交与撮合依据，严格隔离且完整可溯源。
         c1_orders = s.call("GET", f"orders?unit_id={uid}&cycle_id={cycle1}")
         c2_orders = s.call("GET", f"orders?unit_id={uid}&cycle_id={cycle2}")
         assert c1_orders["total"] == 1 and c1_orders["items"][0]["order_id"] == oid1
@@ -495,7 +455,6 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         assert c2_fills["total"] == 1
         assert all(f["cycle_id"] == cycle2 and f["run_id"] == run2 for f in c2_fills["items"])
 
-        # 历史周期委托的撮合依据（含开盘竞价跳过 + 连续两档明细）仍完整保留。
         c1_matches = s.call("GET", f"orders/{oid1}/matches")["items"]
         assert any(m["mode"] == "open_auction" and m["outcome"] == "skipped" for m in c1_matches)
         cont_match = next(m for m in c1_matches if m["mode"] == "continuous" and m["outcome"] == "partial")
@@ -506,9 +465,6 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
 
 
 def test_pending_overview_environment_filter_and_full_scope_counts_beyond_slice_limits(tmp_path: Path) -> None:
-    """
-    验证 GET /pending 支持按交易环境筛选并返回不受单次快照截断上限影响的完整范围统计计数，且活跃现金不混算实盘与模拟。
-    """
     from api.pending import INVALID_LIMIT
 
     scene = MatchingScene(tmp_path / "pending_env_counts")
@@ -516,7 +472,6 @@ def test_pending_overview_environment_filter_and_full_scope_counts_beyond_slice_
         live_uid = s.setup_unit("实盘待办仓", 50000)
         sim_uid = _create_sim_unit(s, "模拟待办仓", initial_cash="120000", max_holdings=2)["unit_id"]
 
-        # 建立实盘专用、模拟专用、混合三条工作流。
         wf_live = s.call("POST", "workflows", {"name": "实盘专用图"})
         w_live, r_live = wf_live["workflow_id"], wf_live["revision_id"]
         r_live = _save_graph(
@@ -545,7 +500,6 @@ def test_pending_overview_environment_filter_and_full_scope_counts_beyond_slice_
         s.call("POST", f"workflows/{w_sim}/entries/entry/resume")
         _authorize(s, w_sim, "simulated", True)
 
-        # 生成 7 条模拟失效计划（> INVALID_LIMIT=6）与 2 条实盘失效计划。
         for _ in range(INVALID_LIMIT + 1):
             s.clock.at += timedelta(seconds=2)
             s.run(w_sim, r_sim)
@@ -557,7 +511,6 @@ def test_pending_overview_environment_filter_and_full_scope_counts_beyond_slice_
             (p,) = s.call("GET", f"plans?unit_id={live_uid}&status=pending")["items"]
             s.call("POST", f"plans/{p['plan_id']}/cancel")
 
-        # 再生成 1 条实盘待确认计划 + 1 条模拟待确认计划。
         s.clock.at += timedelta(seconds=2)
         s.run(w_live, r_live)
         s.clock.at += timedelta(seconds=2)
@@ -567,7 +520,6 @@ def test_pending_overview_environment_filter_and_full_scope_counts_beyond_slice_
         live_ov = s.call("GET", "pending?environment=live")
         sim_ov = s.call("GET", "pending?environment=simulated")
 
-        # 完整范围计数不受 INVALID_LIMIT=6 截断。
         assert len(all_ov["invalid_plans"]) == INVALID_LIMIT
         assert all_ov["counts"]["invalid_plans"] == INVALID_LIMIT + 3
         assert len(sim_ov["invalid_plans"]) == INVALID_LIMIT
@@ -581,7 +533,6 @@ def test_pending_overview_environment_filter_and_full_scope_counts_beyond_slice_
         assert sim_ov["counts"]["pending_plans"] == 1
         assert all(p["environment"] == "simulated" for p in sim_ov["pending_plans"])
 
-        # 单元与活跃单元现金严格隔离（全部/实盘仅计实盘现金，模拟仅计模拟现金）。
         assert all_ov["counts"]["units"] == 2
         assert live_ov["counts"]["units"] == 1
         assert sim_ov["counts"]["units"] == 1

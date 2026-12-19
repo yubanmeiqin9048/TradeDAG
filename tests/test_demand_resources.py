@@ -1,7 +1,3 @@
-"""
-通过工作台 HTTP 验证固定计划使用本地推算资源及按需核对。
-"""
-
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta

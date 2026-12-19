@@ -68,7 +68,6 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
     const e2 = makeEntry({
       entry_id: "buy-2",
       name: "补仓入口",
-      // 等价的 UTC 表示应归为同一秒
       next_scheduled_at: "2026-12-21T01:26:00Z",
     });
     const e3 = makeEntry({
@@ -90,7 +89,6 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
     expect(summary.tone).toBe("ok");
     expect(summary.headline).toBe("下一批触发：今日 09:26（2 个入口同时触发）");
     expect([...summary.nextBatchIds].sort()).toEqual(["buy-1", "buy-2"]);
-    // 同批按中文名称排序：补仓入口（b）在买入入口（m）前，随后为较晚触发的卖出入口
     expect(summary.items.map((item) => item.entry.entry_id)).toEqual(["buy-2", "buy-1", "sell-1"]);
     expect(summary.items[0]!.isNextBatch).toBe(true);
     expect(summary.items[1]!.isNextBatch).toBe(true);

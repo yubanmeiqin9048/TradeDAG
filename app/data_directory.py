@@ -12,6 +12,11 @@ from contracts.errors import StorageUnavailable
 
 _PROGRAM_DIRECTORY = Path(__file__).resolve().parents[1]
 _PROGRAM_DATA_DIRECTORY = _PROGRAM_DIRECTORY / "config"
+_LOCK_FILE_SUFFIX = ".workbench.lock"
+
+
+def _sibling_lock_path(path: Path) -> Path:
+    return path.with_name(f".{path.name}{_LOCK_FILE_SUFFIX}")
 
 
 class DataDirectory:
@@ -37,8 +42,7 @@ class DataDirectory:
         if ctypes.windll.kernel32.GetDriveTypeW(self.path.anchor) == 4:
             raise StorageUnavailable("数据目录必须位于本机磁盘。")
         self.path.mkdir(parents=True, exist_ok=True)
-        # 锁住目录的同级文件：未知现场不写入，空目录判定与初始化仍在同一把锁内。
-        file = self.path.with_name(f".{self.path.name}.workbench.lock").open("a+b")
+        file = _sibling_lock_path(self.path).open("a+b")
         try:
             if file.seek(0, os.SEEK_END) == 0:
                 file.write(b"\0")

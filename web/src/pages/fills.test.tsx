@@ -106,7 +106,6 @@ it("同股不同单元可清晰区分实盘与模拟成交，筛选与分页按�
       if (q.cycle_id && f.cycle_id !== q.cycle_id) return false;
       return true;
     });
-    // 模拟全量总数大于当前页条数，验证总数展示使用 backend total 而非 items.length。
     const total = q.environment ? filtered.length : 60;
     return { items: filtered, total, refreshed_at: NOW };
   });
@@ -123,7 +122,6 @@ it("同股不同单元可清晰区分实盘与模拟成交，筛选与分页按�
   expect(screen.getByText("模拟策略A")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: /成交记录/ })).toHaveTextContent("60");
 
-  // 两行同股 SZ000001 均可辨认且带追溯链接。
   expect(screen.getAllByText("SZ000001")).toHaveLength(2);
   const orderLinks = screen.getAllByRole("link", { name: /O-/ });
   expect(orderLinks.map((el) => el.getAttribute("href"))).toEqual([
@@ -139,7 +137,6 @@ it("同股不同单元可清晰区分实盘与模拟成交，筛选与分页按�
   expect(screen.getByRole("cell", { name: "SZ000001 买入" })).toBeInTheDocument();
   expect(screen.getAllByText("SZ000001")).toHaveLength(2);
 
-  // 切换到「模拟」筛选，请求带 environment="simulated"，隐藏实盘记录。
   const filterGroup = screen.getByRole("group", { name: "交易类型筛选" });
   fireEvent.click(within(filterGroup).getByRole("button", { name: "模拟" }));
 
@@ -181,7 +178,6 @@ it("历史模拟周期深链按 cycle_id 过滤，并支持跨页保留所选环
   );
   expect(await screen.findByText(/周期：C-CYCL/i)).toBeInTheDocument();
 
-  // 在成交页选中「模拟」，再切换到「原单与核对」，筛选条件保持为「模拟」。
   const filterGroup = screen.getByRole("group", { name: "交易类型筛选" });
   fireEvent.click(within(filterGroup).getByRole("button", { name: "模拟" }));
 

@@ -1,7 +1,3 @@
-"""
-工作流集中存储与原子路径测试：覆盖 WorkflowStore 契约、保存冲突、触发去重、暂停/撤权竞态、历史依据不可变及同秒局部回滚。
-"""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -74,7 +70,6 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
 
         assert published == [("workflows",)]
 
-        # 原值覆写不应产生虚假通知。
         with uow.write() as tx:
             store.update_workflow(tx, wf)
             store.set_entry_paused(tx, "wf-1", "entry-a", True)
@@ -82,7 +77,6 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
 
         assert published == [("workflows",)]
 
-        # 汇总授权与入口分页。
         with uow.write() as tx:
             store.set_entry_authorized(tx, "wf-1", "entry-a", "live", True)
         with uow.read() as tx:
@@ -100,7 +94,6 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
                 and entries[0].simulated_authorized is False
             )
 
-        # 轮次、跳过、节点结果与成员切片。
         run = Run(
             run_id="run-1",
             workflow_id="wf-1",
@@ -280,7 +273,6 @@ def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
             store.insert_result(tx, waiting)
         published.clear()
 
-        # 事务内中途抛出异常时，所有出口结果与成员一起回滚，不留任何部分交付。
         done = replace(
             waiting,
             status="succeeded",
@@ -312,7 +304,6 @@ def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
                 items, count = store.list_members_page(tx, "res-p", port_id=port_id, kind="delivered")
                 assert (count, items) == (0, ())
 
-        # 正常提交后，全部出口（含零命中与未连接出口）原子可见并仅发一次 runs 变更通知。
         with uow.write() as tx:
             store.publish_node_result(
                 tx,
@@ -474,7 +465,6 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
 
     svc = WorkflowService(uow, sources, market, formulas_proxy, ledger, execution, clock, store=store)
     try:
-        # 情况 1：同一秒两个入口，入口 A 在生成第一个快照后第二个快照失败，入口 B 合法。
         w = svc.create("同秒双入口")
         wid = w.workflow_id
         schedule = DailySchedule("daily", due.strftime("%H:%M:%S"))
@@ -544,7 +534,6 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
 
         runs = svc.list_runs(wid).items
         assert len(runs) == 1 and runs[0].entry_id == "good_entry"
-        # bad_entry 在快照失败前创建的第一个公式快照也必须随 SAVEPOINT 一起回滚。
         assert len(reverted_snapshot_ids) == 1
         with pytest.raises(Rejected) as missing_snap:
             formulas.get_snapshot(reverted_snapshot_ids[0])
@@ -554,7 +543,6 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             assert store.has_schedule_check(tx, wid, "good_entry", due.isoformat()) is True
         assert any("runs" in topics for topics in published)
 
-        # 情况 2：下一秒仅有失败入口命中，SAVEPOINT 回滚后不得发出虚假 runs 通知。
         due2 = due + timedelta(seconds=10)
         bad_only = Node(
             "bad_only",
@@ -577,7 +565,6 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
         )
         svc.control(w2.workflow_id, "resume")
         svc.control_entry(w2.workflow_id, "bad_only", "resume")
-        # 等待 good_entry 跑完，清空通知，确保本次 tick 只有 bad_only 触发。
         from tests.test_workflow_service import _finished
 
         _finished(svc, runs[0].run_id)
@@ -638,7 +625,6 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         start = s.clock.at
         unit = s.setup_unit("工作流集成单元", 6000)
         use_ok = s.formula("1")
-        # 再保存第二个公式用于同秒 SAVEPOINT 故障注入。
         bad_formula = {
             "formula_id": "flaky_formula",
             "name": "局部回滚公式",
@@ -707,7 +693,6 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         saved = s.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
         rev1 = saved["revision_id"]
 
-        # 1. 保存冲突：使用过期预期修订必须被拒绝并返回 current_revision_id。
         conflict = s.http.post(path + "/revisions", json={"expected_revision_id": w["revision_id"], "graph": graph})
         assert conflict.status_code == 409
         assert conflict.json()["code"] == "revision_conflict"
@@ -718,7 +703,6 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
             s.call("POST", path + f"/entries/{eid}/resume")
         s.call("PUT", path + "/entries/manual/authorization", {"environment": "live", "authorized": True})
 
-        # 2. 重复触发幂等：同一 Idempotency-Key 返回原轮次。
         first_resp = s.http.post(
             path + "/entries/manual/runs", json={"revision_id": rev1}, headers={"Idempotency-Key": "dup-key"}
         )
@@ -730,7 +714,6 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         assert dup_resp.is_success and dup_resp.json()["run_id"] == run1["run_id"]
         s.wait_run(run1["run_id"], advance_clock=False)
 
-        # 3. 撤权与未发送计划协同失效，且重新授权不恢复旧计划或旧轮次。
         (batch,) = s.call("GET", f"batches?run_id={run1['run_id']}")["items"]
         (plan,) = s.call("GET", "plans?status=pending")["items"]
         assert plan["batch_id"] == batch["batch_id"] and batch["workflow_id"] == wid
@@ -739,13 +722,11 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         s.call("PUT", path + "/entries/manual/authorization", {"environment": "live", "authorized": True})
         assert s.call("GET", f"plans/{plan['plan_id']}")["status"] == "invalid"
 
-        # 4. 修改公式定义并保存新修订，历史轮次的修订与公式快照仍保持原值。
         s.formula("2")
         run1_results = {item["node_id"]: item for item in s.call("GET", f"runs/{run1['run_id']}/results")["items"]}
         (snap_id,) = run1_results["sort_manual"]["snapshot_ids"]
         assert s.call("GET", f"snapshots/{snap_id}")["definition"]["text"] == "值:1;"
 
-        # 5. 模拟时钟推进至同秒并主动唤醒后台调度：auto_bad 快照失败触发 SAVEPOINT 回滚，auto_good 正常接纳并完成。
         app = s.http.app
         real_snapshot = app.state.formulas.snapshot
 
@@ -766,7 +747,6 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         }
         (good_snap_id,) = good_results["sort_good"]["snapshot_ids"]
         assert s.call("GET", f"snapshots/{good_snap_id}")["definition"]["text"] == "值:2;"
-        # 历史轮次仍保持原公式快照。
         assert s.call("GET", f"snapshots/{snap_id}")["definition"]["text"] == "值:1;"
 
 

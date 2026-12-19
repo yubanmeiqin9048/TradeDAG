@@ -12,6 +12,22 @@ from contracts.common import Problem
 
 type Cell = float | Problem
 
+_SUM_OPS = frozenset({"SUM", "MA", "STD"})
+_EXTREMA_OPS = frozenset({"HHV", "LLV"})
+_STD_CANCELLATION_RATIO = 1e-12
+
+
+def _is_sum_op(op: str) -> bool:
+    return op in _SUM_OPS
+
+
+def _rebuild_interval_due(op: str, index: int, period: int) -> bool:
+    return _is_sum_op(op) and index % period == 0
+
+
+def _std_cancellation_is_severe(variance: float, square_sum: float, correction: float) -> bool:
+    return variance <= _STD_CANCELLATION_RATIO * max(abs(square_sum), abs(correction))
+
 
 class _Sum:
     def __init__(self) -> None:
@@ -48,7 +64,7 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
             old = source[i - period]
             if isinstance(old, float):
                 count -= bool(old)
-                if op in {"SUM", "MA", "STD"}:
+                if _is_sum_op(op):
                     value = old - origin if op == "STD" else old
                     total.add(-value)
                     if op == "STD":
@@ -57,20 +73,19 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
             (missing if current.code == "missing_input" else errors).append((i, current))
         else:
             count += bool(current)
-            if op in {"SUM", "MA", "STD"}:
+            if _is_sum_op(op):
                 value = current - origin if op == "STD" else current
                 total.add(value)
                 if op == "STD":
                     squares.add(value * value)
-            if op in {"HHV", "LLV"}:
+            if op in _EXTREMA_OPS:
                 while extrema and (extrema[-1][1] < current if op == "HHV" else extrema[-1][1] > current):
                     extrema.pop()
                 extrema.append((i, current))
         for queue in (errors, missing, extrema):
             while queue and queue[0][0] < start:
                 queue.popleft()
-        # 每 N 根重建一次，限制删除误差；总重建工作量仍与输入长度成正比。
-        if op in {"SUM", "MA", "STD"} and i % period == 0:
+        if _rebuild_interval_due(op, i, period):
             total, squares = _Sum(), _Sum()
             numbers = [v for v in source[start : i + 1] if isinstance(v, float)]
             if op == "STD":
@@ -88,7 +103,7 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
             continue
         if op == "COUNT":
             value = float(count)
-        elif op in {"HHV", "LLV"}:
+        elif op in _EXTREMA_OPS:
             value = extrema[0][1]
         elif op == "STD":
             square_sum = squares.value()
@@ -96,8 +111,7 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
             variance = (square_sum - correction) / (period - 1)
             if square_sum == correction == 0:
                 value = 0.0
-            elif variance <= 1e-12 * max(abs(square_sum), abs(correction)):
-                # 严重抵消时丢失有效位，改用逐项的参考算法。
+            elif _std_cancellation_is_severe(variance, square_sum, correction):
                 value = stdev(v for v in source[start : i + 1] if isinstance(v, float))
             else:
                 value = math.sqrt(variance)

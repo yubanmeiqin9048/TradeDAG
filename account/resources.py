@@ -11,6 +11,7 @@ from typing import Protocol
 
 from contracts.common import Security
 from contracts.ledger import (
+    AccountFreeze,
     AccountHolding,
     AccountSnapshot,
     CashSync,
@@ -23,6 +24,26 @@ from contracts.runtime import ReadTx, WriteTx
 from contracts.workbench import Allocation, AllocationView, Unassigned
 
 ZERO = Decimal(0)
+
+
+def _covered_freezes(
+    snapshot: AccountSnapshot, covered_reservations: dict[str, Reservation]
+) -> tuple[dict[str, AccountFreeze], Counter[Security]]:
+    freezes = {f.order_id: f for f in snapshot.order_freezes if f.order_id in covered_reservations}
+    frozen_shares: Counter[Security] = Counter()
+    for order_id, freeze in freezes.items():
+        frozen_shares[covered_reservations[order_id].position.security] += freeze.shares
+    return freezes, frozen_shares
+
+
+def _uncovered_reservation_usage(
+    reservation: Reservation, freezes: dict[str, AccountFreeze], covered: dict[str, Reservation]
+) -> tuple[Decimal, int]:
+    freeze = freezes.get(reservation.order_id)
+    covered_reservation = covered.get(reservation.order_id)
+    if freeze is None or covered_reservation is None:
+        return ZERO, 0
+    return max(ZERO, freeze.cash - covered_reservation.cash), max(0, freeze.shares - covered_reservation.shares)
 
 
 class AccountLedger(Protocol):
@@ -79,23 +100,16 @@ def project_resources(
     """
     covered_holdings = {h.security: h for h in holdings_at_read}
     covered_reservations = {r.order_id: r for r in reservations_at_read}
-    # 实测已经扣除了对应的冻结；还原基准已匹配的部分，然后用原单当前余额统一扣减。
-    freezes = {f.order_id: f for f in snapshot.order_freezes if f.order_id in covered_reservations}
-    frozen_shares: Counter[Security] = Counter()
-    for order_id, freeze in freezes.items():
-        frozen_shares[covered_reservations[order_id].position.security] += freeze.shares
+    freezes, frozen_shares = _covered_freezes(snapshot, covered_reservations)
     available = snapshot.available_cash
     if available is not None:
         available += sum((f.cash for f in freezes.values()), ZERO) + cash - cash_at_read
     reserved_shares: Counter[Security] = Counter()
     for reservation in active:
-        freeze = freezes.get(reservation.order_id)
-        covered = covered_reservations.get(reservation.order_id)
+        excess_cash, excess_shares = _uncovered_reservation_usage(reservation, freezes, covered_reservations)
         if available is not None:
-            available -= reservation.cash + (max(ZERO, freeze.cash - covered.cash) if freeze and covered else ZERO)
-        reserved_shares[reservation.position.security] += reservation.shares + (
-            max(0, freeze.shares - covered.shares) if freeze and covered else 0
-        )
+            available -= reservation.cash + excess_cash
+        reserved_shares[reservation.position.security] += reservation.shares + excess_shares
     measured = {h.security: h for h in snapshot.holdings}
     projected: dict[Security, ProjectedAccountHolding] = {}
     for security in measured.keys() | holdings.keys():

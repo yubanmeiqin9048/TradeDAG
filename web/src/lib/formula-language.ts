@@ -112,13 +112,25 @@ const SERIES_FUNCTIONS = new Set([
   "BARSLASTCOUNT",
 ]);
 
-// 与服务端 TOKEN 同序；注释与文本未闭合时延伸到行尾或文末，便于着色并单独报告。
 const IDENT_SOURCE = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
 const NUMBER_SOURCE = String.raw`(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?`;
-const TOKEN = new RegExp(
-  String.raw`\s+|\{[^{}]*\}?|'[^'\r\n]*'?|"[^"\r\n]*"?|${NUMBER_SOURCE}|${IDENT_SOURCE}|:=|<>|>=|<=|[\s\S]`,
-  "gu",
-);
+const UNTERMINATED_COMMENT_SOURCE = String.raw`\{[^{}]*\}?`;
+const UNTERMINATED_SINGLE_QUOTED_SOURCE = String.raw`'[^'\r\n]*'?`;
+const UNTERMINATED_DOUBLE_QUOTED_SOURCE = String.raw`"[^"\r\n]*"?`;
+const TOKEN_PATTERNS_IN_SERVER_ORDER = [
+  String.raw`\s+`,
+  UNTERMINATED_COMMENT_SOURCE,
+  UNTERMINATED_SINGLE_QUOTED_SOURCE,
+  UNTERMINATED_DOUBLE_QUOTED_SOURCE,
+  NUMBER_SOURCE,
+  IDENT_SOURCE,
+  ":=",
+  "<>",
+  ">=",
+  "<=",
+  String.raw`[\s\S]`,
+];
+const TOKEN = new RegExp(TOKEN_PATTERNS_IN_SERVER_ORDER.join("|"), "gu");
 const IDENT = new RegExp(`^${IDENT_SOURCE}$`, "u");
 const NUMBER = new RegExp(`^${NUMBER_SOURCE}$`);
 const OPERATORS = new Set(["+", "-", "*", "/", ">", "<", "=", "<>", ">=", "<="]);
@@ -202,6 +214,44 @@ const unique = (names: string[]) => {
   return names.filter((name) => !seen.has(up(name)) && !!seen.add(up(name)));
 };
 
+function declarationKindAt(
+  token: Working,
+  nextText: string | undefined,
+): Declaration["kind"] | null {
+  if (token.kind !== "identifier") return null;
+  if (nextText === ":") return "output";
+  if (nextText === ":=") return "variable";
+  return null;
+}
+
+type CallFrame = { name?: Working; open: number; commas: number };
+type DiagnosticFlag = (token: { start: number; end: number }, message: string) => void;
+
+function reportUnclosedCalls(stack: CallFrame[], sig: Working[], flag: DiagnosticFlag): void {
+  for (const entry of stack) flag(sig[entry.open]!, "括号未闭合");
+  stack.length = 0;
+}
+
+function reportCallClosing(
+  call: CallFrame,
+  sig: Working[],
+  closingIndex: number,
+  flag: DiagnosticFlag,
+): void {
+  const spec = call.name && FUNCTION_MAP.get(up(call.name.text));
+  if (!call.name || !spec) return;
+  const count = closingIndex === call.open + 1 ? 0 : call.commas + 1;
+  if (count !== spec.params.length) {
+    flag(call.name, `${spec.name} 需要 ${spec.params.length} 个参数，当前 ${count} 个`);
+  } else if (spec.name === "DYNAINFO") {
+    const args = sig.slice(call.open + 1, closingIndex);
+    const code = args.length === 1 && args[0]?.kind === "number" ? Number(args[0].text) : NaN;
+    if (!DYNAINFO_CODES.includes(code)) {
+      flag(call.name, `DYNAINFO 的编号只能是 ${DYNAINFO_CODES.join("、")}`);
+    }
+  }
+}
+
 /**
  * 切分、分类并诊断公式文本。分类顺序与服务端解析一致：语句开头的声明、关键字、函数调用、
  * 此前已声明的名称、字段，其余标识符即为参数。
@@ -225,34 +275,33 @@ export function analyzeFormula(text: string): FormulaAnalysis {
   }
   const sig = tokens.filter((token) => token.kind !== "space" && token.kind !== "comment");
 
-  // 语句开头的 名称: / 名称:= 为声明；服务端按大写比较，保留名与重复名都会被拒绝。
   const declarations: Declaration[] = [];
   const declared = new Map<string, Declaration>();
   const statements: { token: Working; named: boolean }[] = [];
-  let atStart = true;
+  let atStatementStart = true;
   sig.forEach((token, index) => {
     if (token.text === ";") {
-      atStart = true;
+      atStatementStart = true;
       return;
     }
-    if (!atStart) return;
-    atStart = false;
-    const op = sig[index + 1]?.text;
-    const named = token.kind === "identifier" && (op === ":" || op === ":=");
+    if (!atStatementStart) return;
+    atStatementStart = false;
+    const declarationKind = declarationKindAt(token, sig[index + 1]?.text);
+    const named = declarationKind !== null;
     statements.push({ token, named });
-    if (!named) return;
+    if (!declarationKind) return;
     const declaration: Declaration = {
       name: token.text,
-      kind: op === ":" ? "output" : "variable",
+      kind: declarationKind,
       start: token.start,
       end: token.end,
     };
-    const key = up(token.text);
-    if (RESERVED.has(key)) flag(token, `「${token.text}」与函数、字段或关键字重名`);
-    else if (declared.has(key)) flag(token, `「${token.text}」重复声明`);
-    else declared.set(key, declaration);
+    const normalizedName = up(token.text);
+    if (RESERVED.has(normalizedName)) flag(token, `「${token.text}」与函数、字段或关键字重名`);
+    else if (declared.has(normalizedName)) flag(token, `「${token.text}」重复声明`);
+    else declared.set(normalizedName, declaration);
     declarations.push(declaration);
-    token.kind = declaration.kind;
+    token.kind = declarationKind;
   });
 
   const outputs = unique(declarations.filter((d) => d.kind === "output").map((d) => d.name));
@@ -289,36 +338,23 @@ export function analyzeFormula(text: string): FormulaAnalysis {
     }
   });
 
-  // 括号配对、参数个数与 DYNAINFO 编号。
-  const stack: { name?: Working; open: number; commas: number }[] = [];
-  const unclosed = () => {
-    for (const entry of stack) flag(sig[entry.open]!, "括号未闭合");
-    stack.length = 0;
-  };
+  const callStack: CallFrame[] = [];
+  const reportUnclosed = () => reportUnclosedCalls(callStack, sig, flag);
   sig.forEach((token, index) => {
     if (token.text === "(") {
       const previous = sig[index - 1];
-      stack.push({ name: previous?.kind === "function" ? previous : undefined, open: index, commas: 0 });
+      callStack.push({ name: previous?.kind === "function" ? previous : undefined, open: index, commas: 0 });
     } else if (token.text === ",") {
-      const top = stack.at(-1);
+      const top = callStack.at(-1);
       if (top) top.commas += 1;
       else flag(token, "逗号只能出现在函数参数之间");
     } else if (token.text === ")") {
-      const top = stack.pop();
+      const top = callStack.pop();
       if (!top) return flag(token, "多余的右括号");
-      const spec = top.name && FUNCTION_MAP.get(up(top.name.text));
-      if (!top.name || !spec) return;
-      const count = index === top.open + 1 ? 0 : top.commas + 1;
-      if (count !== spec.params.length) {
-        flag(top.name, `${spec.name} 需要 ${spec.params.length} 个参数，当前 ${count} 个`);
-      } else if (spec.name === "DYNAINFO") {
-        const args = sig.slice(top.open + 1, index);
-        const code = args.length === 1 && args[0]?.kind === "number" ? Number(args[0].text) : NaN;
-        if (!DYNAINFO_CODES.includes(code)) flag(top.name, `DYNAINFO 的编号只能是 ${DYNAINFO_CODES.join("、")}`);
-      }
-    } else if (token.text === ";") unclosed();
+      reportCallClosing(top, sig, index, flag);
+    } else if (token.text === ";") reportUnclosed();
   });
-  unclosed();
+  reportUnclosed();
 
   diagnostics.sort((a, b) => a.start - b.start || a.end - b.end);
   return {

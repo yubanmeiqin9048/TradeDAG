@@ -1,7 +1,3 @@
-"""
-行情能力接入通用插件框架的宿主装配加 HTTP API 测试（接缝 1）。
-"""
-
 from __future__ import annotations
 
 from dataclasses import replace

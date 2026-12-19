@@ -1,8 +1,3 @@
-"""
-通过工作台公开 HTTP 接口、可控时钟与内存替身验证总览交易数据分析看板接口：
-绩效 KPI、收益曲线与回撤、每笔平仓收益、历史买入归因收益、环境/时间范围筛选、行情缺失未知语义与零终端调用。
-"""
-
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
@@ -11,6 +6,8 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
+
+import pytest
 
 from contracts.common import Security
 from contracts.data import BookLevel, Quote, Stamp
@@ -85,9 +82,6 @@ def _match_sim_order(
 
 
 def test_overview_empty_returns_zero_counts_and_null_trade_ratios(tmp_path: Path) -> None:
-    """
-    空数据时，工作脉搏统计与成交笔数均为 0，无平仓样本的胜率/每笔均收益/盈亏比为空，且零终端调用。
-    """
     scene = MatchingScene(tmp_path / "overview_empty")
     with scene.open_sim(plugin_available=False) as s:
         overview = s.call("GET", "overview")
@@ -128,10 +122,6 @@ def test_overview_empty_returns_zero_counts_and_null_trade_ratios(tmp_path: Path
 
 
 def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and_reset(tmp_path: Path) -> None:
-    """
-    两笔完整闭环交易（1 笔盈利平仓 + 1 笔亏损平仓）后重置模拟周期：
-    验证每笔平仓收益、胜率 50%、盈亏比、每笔均收益、最大回撤、历史买入归因收益、单元/标的归因及资金调整排除。
-    """
     scene = MatchingScene(tmp_path / "overview_analytics_sim")
     fee_rule = {
         "commission_rate": "0.00025",
@@ -149,7 +139,6 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         for wid in (w_buy, w_sell_win, w_sell_loss):
             _authorize(s, wid, "simulated", True)
 
-        # 1. 第 1 日（11-20）买入 SZ000001 @ 10.00（记录实际成交股数与含费成本）。
         s.auction_codes = ["000001"]
         s.last_price[STOCK] = Decimal("10.00")
         run_b1 = s.run(w_buy, rev_buy)
@@ -162,11 +151,9 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         assert buy_o1_done["reconciliation"] == "reconciled"
         b1_cost = _d(buy_o1_done["filled_amount"]) + _d(buy_o1_done["calculated_fee"])
 
-        # 追加 50,000 元资金，绝不计入交易收益。
         unit_now = s.call("GET", "units")["items"][0]
         s.call("POST", f"units/{uid}/adjustments", {"cycle_id": unit_now["cycle_id"], "amount": "50000.00"})
 
-        # 持仓中实时估值（推进时钟以读取 10.60 新报价）。
         s.clock.at += timedelta(seconds=10)
         s.last_price[STOCK] = Decimal("10.60")
         expected_open_unreal = Decimal("10.60") * b1_shares - b1_cost
@@ -179,7 +166,6 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         assert open_ov["buy_records"][0]["status"] == "open"
         assert _d(open_ov["buy_records"][0]["total_pnl"]) == expected_open_unreal
 
-        # 2. 次日（11-23）盈利清仓 SZ000001 @ 11.00。
         s.clock.at = datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING)
         s.last_price[STOCK] = Decimal("11.00")
         run_s1 = s.run(w_sell_win, rev_sell_win)
@@ -192,7 +178,6 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         win_pnl = _d(sell_o1_done["filled_amount"]) - _d(sell_o1_done["calculated_fee"]) - b1_cost
         assert win_pnl > Decimal(0)
 
-        # 同日（11-23）买入第二只股票 SH600001 @ 10.00，准备次日止损卖出。
         s.clock.at += timedelta(seconds=10)
         s.auction_codes = ["600001"]
         s.last_price[STOCK2] = Decimal("10.00")
@@ -203,7 +188,6 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         _match_sim_order(s, STOCK2, asks=(BookLevel(1, Decimal("10.00"), Decimal(10000)),))
         assert s.call("GET", f"orders/{buy_o2['order_id']}")["reconciliation"] == "reconciled"
 
-        # 3. 第 3 日（11-24）止损清仓 SH600001 @ 9.20（产生确定亏损与曲线回撤）。
         s.clock.at = datetime(2026, 11, 24, 10, 0, tzinfo=BEIJING)
         s.last_price[STOCK2] = Decimal("9.20")
         run_s2 = s.run(w_sell_loss, rev_sell_loss)
@@ -229,14 +213,12 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         assert _d(summary["unrealized_pnl"]) == Decimal(0)
         assert _d(summary["total_pnl"]) == _d(summary["realized_pnl"])
 
-        # 收益曲线 3 个交易日按日期升序，末日体现回撤。
         curve = final_ov["equity_curve"]
         assert [c["trading_date"] for c in curve] == ["2026-11-20", "2026-11-23", "2026-11-24"]
         assert _d(curve[1]["cumulative_pnl"]) == win_pnl
         assert _d(curve[2]["cumulative_pnl"]) == _d(summary["realized_pnl"])
         assert _d(curve[2]["drawdown"]) == _d(summary["max_drawdown"])
 
-        # 历史买入 2 笔均已清仓，每笔归因总收益与对应平仓收益完全吻合。
         assert len(final_ov["buy_records"]) == 2
         assert all(b["status"] == "closed" for b in final_ov["buy_records"])
         buy_by_code = {b["security"]["code"]: b for b in final_ov["buy_records"]}
@@ -245,13 +227,11 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         assert _d(buy_by_code["600001"]["total_pnl"]) == _d(summary["worst_trade_pnl"])
         assert buy_by_code["600001"]["holding_days"] == 1
 
-        # 单元与标的归因准确。
         assert len(final_ov["closed_trades"]) == 2
         assert len(final_ov["unit_stats"]) == 1
         assert _d(final_ov["unit_stats"][0]["win_rate_pct"]) == Decimal("50.00")
         assert len(final_ov["security_stats"]) == 2
 
-        # 4. 重置模拟周期后，当前周期分析归零。
         s.call("POST", f"units/{uid}/reset", {"cycle_id": unit_now["cycle_id"], "initial_cash": "10000.00"})
         reset_ov = s.call("GET", "overview")
         assert reset_ov["summary"]["trade_count"] == 0
@@ -261,9 +241,6 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
 
 
 def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tmp_path: Path) -> None:
-    """
-    同时验证 environment 筛选、range（7d / 30d / all）时间范围过滤，以及缺失现价时诚实返回空值与中文原因。
-    """
     scene = MatchingScene(tmp_path / "overview_filters_and_unknown")
     with scene.open(plugin_available=True) as s:
         sim_uid = _create_sim_unit(s, "模拟过滤仓", initial_cash="10000", max_holdings=2)["unit_id"]
@@ -284,7 +261,6 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
         _match_sim_order(s, STOCK, asks=(BookLevel(1, Decimal("10.00"), Decimal(1000)),))
         assert s.call("GET", f"orders/{order['order_id']}")["reconciliation"] == "reconciled"
 
-        # 推进时钟至 20 天后（12-10）：range=7d 排除 11-20 买入，range=30d 包含 11-20 买入。
         s.clock.at = datetime(2026, 12, 10, 10, 0, tzinfo=BEIJING)
         s.last_price[STOCK] = Decimal("10.80")
         ov_7d = s.call("GET", "overview?range=7d")
@@ -306,7 +282,6 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
         assert ov_sim["environment"] == "simulated"
         assert len(ov_sim["unit_stats"]) == 1 and ov_sim["unit_stats"][0]["unit_id"] == sim_uid
 
-        # 注入缺失现价（last=None）：浮盈亏与总收益必须为 None 并附原因，绝不补 0。
         def missing_last(sec: Security, deadline: datetime) -> Quote:
             now = s.clock.now()
             st = Stamp(uuid4().hex, now, None, date(2026, 12, 10), "offline_market")
@@ -341,10 +316,9 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
         assert missing_ov["buy_records"][0]["valuation_reason"]
 
 
-def test_overview_makes_zero_terminal_calls_and_counts_anomalies(tmp_path: Path) -> None:
-    """
-    总览接口读取绝不发起任何终端调用，且当日失败轮次准确计入异常脉搏并与 GET /pending 一致。
-    """
+def test_overview_makes_zero_terminal_calls_and_counts_anomalies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene = MatchingScene(tmp_path / "overview_zero_terminal")
     checking = Event()
     release = Event()
@@ -384,7 +358,7 @@ def test_overview_makes_zero_terminal_calls_and_counts_anomalies(tmp_path: Path)
         def fail_source(*args: object, **kwargs: object) -> object:
             raise RuntimeError("来源接口故障")
 
-        s.source = fail_source  # type: ignore[method-assign]
+        monkeypatch.setattr(s, "source", fail_source)
         rid = s.call("POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
         s.wait_run(rid, expected_status="failed")
 

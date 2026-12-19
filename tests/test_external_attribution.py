@@ -1,7 +1,3 @@
-"""
-人工成交按公共账本接口归属、守恒与去重。
-"""
-
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D

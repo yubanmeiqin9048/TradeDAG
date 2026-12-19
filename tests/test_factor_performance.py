@@ -1,7 +1,3 @@
-"""
-优化后的公式以独立窗口参考值、异常传播和工作量边界验收，不用机器耗时作为测试阈值。
-"""
-
 from dataclasses import replace
 from random import Random
 from statistics import stdev

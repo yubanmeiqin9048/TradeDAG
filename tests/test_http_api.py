@@ -13,9 +13,6 @@ from contracts.sources import Strategy, StrategyGroup
 
 @pytest.fixture(scope="module")
 def api() -> dict[str, Any]:
-    """
-    只读合同文档生成一次，字段断言不重复构建全部模型。
-    """
     return openapi_contract()
 
 

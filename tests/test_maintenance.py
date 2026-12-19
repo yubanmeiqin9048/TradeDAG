@@ -1,7 +1,3 @@
-"""
-验证正式入口拒绝旧现场、损坏副本及非合同输入；失败不创建替代现场。
-"""
-
 from pathlib import Path
 from typing import ClassVar
 

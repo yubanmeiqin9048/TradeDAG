@@ -1,7 +1,3 @@
-"""
-插件作者离线检查工具（接缝 4）：覆盖 `check_plugin` 入口与 `python -m app.plugin_api` CLI 行为。
-"""
-
 import json
 import sys
 from pathlib import Path

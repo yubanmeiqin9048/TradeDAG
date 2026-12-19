@@ -127,21 +127,17 @@ it("支持自动排版、撤销/重做（Ctrl+Z/Ctrl+Y）与 Ctrl+S 快捷保存
   expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "重做" })).toBeDisabled();
 
-  // 一键自动排版后进入未保存态且可撤销
   fireEvent.click(screen.getByRole("button", { name: "自动排版" }));
   expect(screen.getByText("未保存")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "撤销" })).toBeEnabled();
 
-  // Ctrl+Z 撤销自动排版，恢复为未修改底稿
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(screen.queryByText("未保存")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "重做" })).toBeEnabled();
 
-  // Ctrl+Y 重做自动排版
   fireEvent.keyDown(window, { key: "y", ctrlKey: true });
   expect(screen.getByText("未保存")).toBeInTheDocument();
 
-  // Ctrl+S 保存为新修订：提交排版后的合法图并清空撤销栈
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
   const savedNodes = saveSpy.mock.calls[0][1].graph.nodes;
@@ -198,21 +194,16 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
     </TooltipProvider>,
   );
 
-  // 右键「筛选」节点 → 克隆为新分支：复制 筛选→截取 整条子链，并自动接到 选股来源 上
   const filterNode = document.querySelector("[data-canvas-node='n-flt']") as HTMLElement;
   fireEvent.contextMenu(filterNode, { clientX: 300, clientY: 120 });
   fireEvent.click(screen.getByRole("menuitem", { name: "克隆为新分支" }));
 
-  // 原本 3 节点 2 连线 -> 克隆 2 节点 + 1 条内部连线 + 1 条接回原上游的连线 = 5 节点 4 连线
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
-  // 克隆后自动选中新分支的 2 个节点，顶部出现多选浮动条
   expect(screen.getByText("已选 2 个节点")).toBeInTheDocument();
 
-  // Ctrl+D 再次克隆当前多选的 2 个节点（保留内部连线）-> 7 节点 5 连线
   fireEvent.keyDown(window, { key: "d", ctrlKey: true });
   expect(screen.getByText(/7 节点 · 5 连线/)).toBeInTheDocument();
 
-  // Ctrl+C 复制单节点后，移动光标到指定位置按 Ctrl+V，新节点应跟随光标落位
   const viewport = document.querySelector("[data-canvas-viewport]") as HTMLElement;
   vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({
     left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => {},
@@ -256,7 +247,6 @@ it("自动排版保留重复分支及其连线", async () => {
     comparisons: { 涨幅: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold }, upper: null } },
   });
 
-  // 两条平行分支：重复的 涨幅>=-10% 条件分流节点（仅连接满足出口）
   const dupRev: Revision = {
     workflow_id: "wf-1",
     revision_id: "rev-1",
@@ -313,7 +303,6 @@ it("自动排版保留重复分支及其连线", async () => {
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
   expect(screen.getByText("未保存")).toBeInTheDocument();
 
-  // Ctrl+Z 撤销恢复原 5 节点 4 连线
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
   expect(screen.queryByText("未保存")).not.toBeInTheDocument();
@@ -384,21 +373,18 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
     </TooltipProvider>,
   );
 
-  // 1. 尝试非法连线（候选输出 → 卖出持仓输入）：画布即时拒绝且不增加连线
   const src1Out = container.querySelector("[data-port-node='n-src1'][data-port-id='out']") as HTMLElement;
   const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
   fireEvent.pointerDown(src1Out, { button: 0, clientX: 370, clientY: 28 });
   fireEvent.pointerUp(sellIn, { button: 0, clientX: 680, clientY: 68 });
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
-  // 2. 尝试反向连线（输入端口 → 输出端口）：画布即时拒绝
   const minuendIn = container.querySelector("[data-port-node='n-diff'][data-port-id='minuend']") as HTMLElement;
   const subtrahendIn = container.querySelector("[data-port-node='n-diff'][data-port-id='subtrahend']") as HTMLElement;
   fireEvent.pointerDown(minuendIn, { button: 0, clientX: 440, clientY: 64 });
   fireEvent.pointerUp(src1Out, { button: 0, clientX: 370, clientY: 28 });
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
-  // 3. 合法接入差集的「被减数」端口：建立连线且不弹出连线检查器侧栏，画布保留中点快捷删除按钮
   fireEvent.pointerDown(src1Out, { button: 0, clientX: 370, clientY: 28 });
   fireEvent.pointerUp(minuendIn, { button: 0, clientX: 440, clientY: 64 });
   expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
@@ -409,7 +395,6 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   expect(newEdgeGroup).not.toBeNull();
   expect(screen.getByRole("button", { name: "删除连线" })).toBeInTheDocument();
 
-  // 4. 点击校验问题定位到缺少「减数」端口连线的集合运算节点
   const issueBtn = screen.getByRole("button", { name: /减数.*至少需要 1 条连线/ });
   fireEvent.click(issueBtn);
   const inspector = screen.getByLabelText("检查器");
@@ -417,7 +402,6 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   expect(inspector).toHaveTextContent("被减数");
   expect(inspector).toHaveTextContent("减数");
 
-  // 5. 接通减数端口后，差集端口校验问题消失
   const src2Out = container.querySelector("[data-port-node='n-src2'][data-port-id='out']") as HTMLElement;
   fireEvent.pointerDown(src2Out, { button: 0, clientX: 370, clientY: 148 });
   fireEvent.pointerUp(subtrahendIn, { button: 0, clientX: 440, clientY: 88 });
@@ -480,12 +464,10 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
     </TooltipProvider>,
   );
 
-  // 编辑器不再渲染左侧常驻节点面板，改由左上角胶囊按钮下拉添加节点
   expect(screen.queryByRole("navigation", { name: "节点面板" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
   const addMenu = screen.getByRole("menu", { name: "添加节点" });
 
-  // 节点库仅有「条件分流」，没有独立的「筛选」节点
   expect(within(addMenu).getByRole("menuitem", { name: "条件分流" })).toBeInTheDocument();
   expect(within(addMenu).queryByRole("menuitem", { name: "筛选" })).not.toBeInTheDocument();
 
@@ -512,7 +494,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   expect(routeRule).toHaveAttribute("aria-label", "输出端口 满足");
   expect(routeOther).toHaveAttribute("aria-label", "输出端口 其他");
 
-  // 连接 source -> route.in、route.rule-1 -> take-hit.in、route.other -> take-other.in
   const srcOut = container.querySelector("[data-port-node='n-src'][data-port-id='out']") as HTMLElement;
   const hitIn = container.querySelector("[data-port-node='n-take-hit'][data-port-id='in']") as HTMLElement;
   const otherIn = container.querySelector("[data-port-node='n-take-other'][data-port-id='in']") as HTMLElement;
@@ -523,7 +504,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   fireEvent.pointerDown(routeOther, { button: 0, clientX: 492, clientY: 130 });
   fireEvent.pointerUp(otherIn, { button: 0, clientX: 560, clientY: 208 });
 
-  // 在属性面板中选择公式并保存修订
   fireEvent.pointerDown(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
   fireEvent.pointerUp(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
@@ -544,7 +524,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
     ]),
   );
 
-  // 关闭后重新打开已保存修订，双出口节点与连线完整恢复
   cleanup();
   const reopened = render(
     <TooltipProvider>
@@ -676,7 +655,6 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
     </TooltipProvider>,
   );
 
-  // 1. 点击画布第二路，检查器自动打开并定位到 tier-10
   const row2 = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-10']") as HTMLElement;
   fireEvent.pointerDown(row2, { button: 0, clientX: 400, clientY: 160 });
   fireEvent.pointerUp(row2, { button: 0, clientX: 400, clientY: 160 });
@@ -695,7 +673,6 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   expect(container.querySelector("[data-edge-id='e-20']")).toBeTruthy();
   expect(container.querySelector("[data-edge-id='e-10']")).toBeTruthy();
 
-  // 2. 在画布双击第一路自定义改名，随后尝试重名被拒绝
   const row1Name = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-20']") as HTMLElement;
   fireEvent.doubleClick(within(row1Name).getByText("收益率 ≥ 20%"));
   const inlineInput = screen.getByRole("textbox", { name: "重命名规则" });
@@ -703,7 +680,6 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   fireEvent.keyDown(inlineInput, { key: "Enter" });
   expect(within(container.querySelector("[data-canvas-node='n-route']") as HTMLElement).getByText("高收益止盈")).toBeInTheDocument();
 
-  // 3. 在画布拖动 tier-10 到第一路，原连线仍按 port_id 保持（连线数不变）
   const handle2 = container.querySelector("[data-rule-drag-handle='tier-10']") as HTMLElement;
   const row1 = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-20']") as HTMLElement;
   fireEvent.dragStart(handle2);
@@ -715,35 +691,28 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   expect(reorderedRows).toEqual(["tier-10", "tier-20", "other"]);
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
 
-  // 4. 在检查器复制第一路（tier-10），副本紧随其后且不复制连线（仍为 4 条连线）
   fireEvent.click(within(inspector).getByRole("button", { name: /复制规则 收益率 ≥ 10%/ }));
   expect(container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")).toHaveLength(4);
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
 
-  // 5. 删除未连接的副本规则：直接删除且 Ctrl+Z 可撤销恢复
   fireEvent.click(within(inspector).getByRole("button", { name: /删除规则 .*副本/ }));
   expect(container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")).toHaveLength(3);
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")).toHaveLength(4);
-  // 再次删掉副本保持干净
   fireEvent.click(within(inspector).getByRole("button", { name: /删除规则 .*副本/ }));
   expect(container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")).toHaveLength(3);
 
-  // 6. 删除已连接的「高收益止盈」规则：弹出确认框列出受影响连线与下游，确认后只删规则与连线、完整保留下游节点 n-take-20
   fireEvent.click(within(inspector).getByRole("button", { name: "删除规则 高收益止盈" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(dialog).toHaveTextContent("高收益止盈");
   expect(dialog).toHaveTextContent("取前 2 只");
   fireEvent.click(within(dialog).getByRole("button", { name: "确认删除规则" }));
-  // 规则从 2 条变 1 条，连线从 4 条变 3 条，节点仍为 5 个（下游 n-take-20 被保留！）
   expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(container.querySelector("[data-canvas-node='n-take-20']")).toBeTruthy();
 
-  // 7. 隐藏未连接的「其他」出口后保存并重开，状态与连线完整恢复
   fireEvent.click(within(inspector).getByRole("switch", { name: "在画布显示「其他」出口" }));
   expect(container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
 
-  // 先删除孤立的 n-take-20 使整图合法可保存（因 n-take-20 已保留且此时无输入）
   const take20El = container.querySelector("[data-canvas-node='n-take-20']") as HTMLElement;
   fireEvent.pointerDown(take20El, { button: 0, clientX: 640, clientY: 60 });
   fireEvent.pointerUp(take20El, { button: 0, clientX: 640, clientY: 60 });
@@ -958,10 +927,8 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
     </TooltipProvider>,
   );
 
-  // 1. 默认未展开「不可计算」出口，画布上不展示该端口接线点
   expect(container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']")).toBeNull();
 
-  // 2. 选中 n-r1 并在检查器展开「不可计算」出口
   const r1Node = container.querySelector("[data-canvas-node='n-r1']") as HTMLElement;
   fireEvent.pointerDown(r1Node, { button: 0, clientX: 460, clientY: 110 });
   fireEvent.pointerUp(r1Node, { button: 0, clientX: 460, clientY: 110 });
@@ -980,13 +947,11 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   fireEvent.click(within(quickMenu).getByRole("menuitem", { name: "卖出" }));
   expect(screen.getByText(/6 节点 · 2 连线/)).toBeInTheDocument();
 
-  // 3. 尝试将不可计算出口直连卖出：即时拒绝，连线数不变
   const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
   fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
   fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
   expect(screen.getByText(/6 节点 · 2 连线/)).toBeInTheDocument();
 
-  // 4. 连接到排序节点成功，且此时「不可计算」出口已连接、开关被锁定禁止隐藏；再尝试从排序连到卖出同样被即时拒绝
   const sortIn = container.querySelector("[data-port-node='n-sort'][data-port-id='in']") as HTMLElement;
   fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
   fireEvent.pointerUp(sortIn, { button: 0, clientX: 640, clientY: 68 });
@@ -1001,7 +966,6 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
   expect(screen.getByText(/6 节点 · 3 连线/)).toBeInTheDocument();
 
-  // 5. 接入独立的持有天数替代判断节点并连到卖出，保存并重开核对
   const altIn = container.querySelector("[data-port-node='n-alt'][data-port-id='in']") as HTMLElement;
   fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
   fireEvent.pointerUp(altIn, { button: 0, clientX: 640, clientY: 208 });
@@ -1024,7 +988,6 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
     ]),
   );
 
-  // 重开保存后的修订，确认不可计算出口仍保持展开与接线
   unmount();
   const reopened = render(
     <TooltipProvider>
@@ -1185,17 +1148,13 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
     fireEvent.pointerUp(inDot, { button: 0, clientX: 740, clientY: 160 });
   };
 
-  // 1. 同一 n-r1 的 tier-20 与 tier-10 分别接入同一并集 n-union
   wire("n-r1", "tier-20", "n-union", "in");
   wire("n-r1", "tier-10", "n-union", "in");
-  // 2. 同一 n-r1 的 tier-20 与 tier-10 分别接入同一差集 n-diff 的 minuend 与 subtrahend
   wire("n-r1", "tier-20", "n-diff", "minuend");
   wire("n-r1", "tier-10", "n-diff", "subtrahend");
-  // 3. 出口扇出：n-r1.tier-20 再接入嵌套分流 n-r2
   wire("n-r1", "tier-20", "n-r2", "in");
   expect(screen.getByText(/6 节点 · 7 连线/)).toBeInTheDocument();
 
-  // 4. 保存修订
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
   expect(savedRevision?.graph.edges).toEqual(
@@ -1208,7 +1167,6 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
     ]),
   );
 
-  // 5. 重开编辑器，核对所有多端口连线与独立曲线完整保留
   unmount();
   const reopened = render(
     <TooltipProvider>
@@ -1375,7 +1333,6 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
     </TooltipProvider>,
   );
 
-  // 1. 初始在加权排序下，名次与得分分流 + 截取前 2 校验通过；微调截取数量后保存并重开
   expect(screen.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument();
   const takeNode = container.querySelector("[data-canvas-node='n-take']") as HTMLElement;
   fireEvent.pointerDown(takeNode, { button: 0, clientX: 940, clientY: 140 });
@@ -1384,7 +1341,6 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   fireEvent.change(countInput, { target: { value: "3" } });
   fireEvent.change(countInput, { target: { value: "2" } });
 
-  // 修改截取数量并保存后重开验证持久化
   fireEvent.change(countInput, { target: { value: "3" } });
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
@@ -1404,7 +1360,6 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   );
   expect(reopened.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument();
 
-  // 2. 将上游排序从加权切换为逐条件 -> 保留名次但丢失得分能力，立即出现校验问题且保存按钮禁用
   const sortNode = reopened.container.querySelector("[data-canvas-node='n-sort']") as HTMLElement;
   fireEvent.pointerDown(sortNode, { button: 0, clientX: 460, clientY: 140 });
   fireEvent.pointerUp(sortNode, { button: 0, clientX: 460, clientY: 140 });
@@ -1414,11 +1369,9 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   expect(issueRegion).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);
   expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
 
-  // 点击校验问题跳转到条件分流对应规则，面板内即时告警提示缺少排序得分
   fireEvent.click(within(issueRegion).getByRole("button", { name: /须有本路径可用的排序依据/ }));
   expect(await reopened.findByText(/上游路径未提供所需排序依据/)).toHaveTextContent(/高评分档.*排序得分/);
 
-  // 3. 删掉 排序 -> 分流 连线并改接 来源 -> 分流 -> 同时丢失名次与得分能力，两条规则均即时报错
   const e2 = reopened.container.querySelector("[data-edge-id='e-2']") as HTMLElement;
   fireEvent.pointerDown(e2, { button: 0, clientX: 560, clientY: 140 });
   fireEvent.pointerUp(e2, { button: 0, clientX: 560, clientY: 140 });
@@ -1433,7 +1386,6 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   expect(afterRewire).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);
   expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
 
-  // 选中条件分流节点，面板告警同时覆盖原名次前二与高评分档
   const routeNode = reopened.container.querySelector("[data-canvas-node='n-route']") as HTMLElement;
   fireEvent.pointerDown(routeNode, { button: 0, clientX: 680, clientY: 130 });
   fireEvent.pointerUp(routeNode, { button: 0, clientX: 680, clientY: 130 });
@@ -1441,7 +1393,6 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   expect(routeAlert).toHaveTextContent(/原名次前二.*排序名次/);
   expect(routeAlert).toHaveTextContent(/高评分档.*排序得分/);
 
-  // 4. 改回 排序(加权) -> 分流 后告警清除，保存恢复可用
   const directEdge = [...reopened.container.querySelectorAll("[data-edge-id]")].find(
     (el) => el.getAttribute("data-source-node") === "n-src" && el.getAttribute("data-target-node") === "n-route",
   ) as HTMLElement;
@@ -1564,24 +1515,20 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
     </TooltipProvider>,
   );
 
-  // 顶部显示非阻断警告徽标，且无阻塞错误
   expect(screen.getByText("1 项警告")).toBeInTheDocument();
   expect(screen.queryByText(/个问题/)).toBeNull();
 
-  // 选中条件分流节点，验证面板定位被遮蔽规则 r20 且仍允许保存（警告不阻断保存）
   const r20Row = container.querySelector("[data-canvas-node='n-rt'] [data-route-row='r20']") as HTMLElement;
   fireEvent.pointerDown(r20Row, { button: 0, clientX: 480, clientY: 160 });
   fireEvent.pointerUp(r20Row, { button: 0, clientX: 480, clientY: 160 });
   expect(container.querySelector("[data-panel-rule='r20'] [data-rule-warning='shadowed']")).not.toBeNull();
 
-  // 通过复制一条规则制造脏状态且仍有警告，验证保存按钮可用并成功保存
   fireEvent.click(screen.getByRole("button", { name: "复制规则 至少20%" }));
   const saveBtn = screen.getByRole("button", { name: "保存为新修订" });
   expect(saveBtn).not.toBeDisabled();
   fireEvent.click(saveBtn);
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
 
-  // 删除复制出的规则并把 至少20% 上移到 至少10% 之前 -> 所有警告清空
   const dupDeleteBtn = screen
     .getAllByRole("button", { name: /^删除规则 至少20%/ })
     .find((btn) => btn.getAttribute("aria-label") !== "删除规则 至少20%")!;
@@ -1638,7 +1585,6 @@ it("点击连线不再打开侧栏，并支持画布快捷删除、右键删除�
     </TooltipProvider>,
   );
 
-  // 先点击节点打开右侧检查器，再点击连线应关闭检查器且不再出现连线侧栏
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
   fireEvent.pointerDown(srcCard, { button: 0, clientX: 280, clientY: 100 });
   fireEvent.pointerUp(srcCard, { button: 0, clientX: 280, clientY: 100 });
@@ -1649,7 +1595,6 @@ it("点击连线不再打开侧栏，并支持画布快捷删除、右键删除�
   fireEvent.pointerUp(dataEdge, { button: 0, clientX: 430, clientY: 110 });
   expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();
 
-  // 点击连线中点快捷删除按钮删除该连线，并可 Ctrl+Z 撤销恢复
   const quickDelBtn = container.querySelector("[data-edge-delete='e-data']") as HTMLButtonElement;
   expect(quickDelBtn).not.toBeNull();
   fireEvent.click(quickDelBtn);
@@ -1660,7 +1605,6 @@ it("点击连线不再打开侧栏，并支持画布快捷删除、右键删除�
   expect(screen.getByText(/3 节点 · 2 连线/)).toBeInTheDocument();
   expect(container.querySelector("[data-edge-id='e-data']")).not.toBeNull();
 
-  // 悬停启动连线直接点击中点删除按钮（无需先选中）
   const startEdge = container.querySelector("[data-edge-id='e-start']") as SVGGElement;
   fireEvent.mouseEnter(startEdge);
   const startDelBtn = container.querySelector("[data-edge-delete='e-start']") as HTMLButtonElement;
@@ -1668,7 +1612,6 @@ it("点击连线不再打开侧栏，并支持画布快捷删除、右键删除�
   fireEvent.click(startDelBtn);
   expect(screen.getByText(/3 节点 · 1 连线/)).toBeInTheDocument();
 
-  // 右键数据连线可通过快捷菜单删除，且不弹出检查器侧栏
   const dataEdgeAgain = container.querySelector("[data-edge-id='e-data']") as SVGGElement;
   fireEvent.contextMenu(dataEdgeAgain, { clientX: 430, clientY: 110 });
   expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();

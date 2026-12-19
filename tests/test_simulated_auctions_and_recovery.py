@@ -1,7 +1,3 @@
-"""
-通过工作台公开 HTTP 接口、可控时钟、主动唤醒调度与持久化重开验证集合竞价、交易时段与模拟委托恢复（#261）。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -20,13 +16,13 @@ from app.plugin_api import Plugin
 from contracts.common import Problem, Security
 from contracts.data import AuctionResult, AuctionSession, BookLevel, Stamp, auction_at
 from tests.test_mixed_workflows import _save_graph
-from tests.test_simulated_matching import MatchingScene, _create_sim_unit
+from tests.test_simulated_matching import MatchingMarketCapability, MatchingScene, _create_sim_unit
 from tests.test_trading_journeys import BASE, source
 
 BEIJING = timezone(timedelta(hours=8))
-DAY1 = date(2026, 11, 20)  # 周五（交易日）
-DAY2 = date(2026, 11, 23)  # 周一（次交易日）
-MORNING_STOCK = Security("SZ", "000002")  # Scene 中 morning_star 来源固定返回 000002
+DAY1 = date(2026, 11, 20)
+DAY2 = date(2026, 11, 23)
+MORNING_STOCK = Security("SZ", "000002")
 
 
 def _at(day: date, hour: int, minute: int, second: int = 0) -> datetime:
@@ -79,10 +75,40 @@ def _sell_node(
     }
 
 
+class AuctionMarketCapability(MatchingMarketCapability):
+    def __init__(self, scene: AuctionScene) -> None:
+        super().__init__(scene)
+        self._auction_scene = scene
+
+    def auction(
+        self, security: Security, day: date, session: AuctionSession, deadline: datetime, *, stop: Any = None
+    ) -> AuctionResult:
+        scene_ref = self._auction_scene
+        scene_ref.auction_calls.append((security, day, session))
+        spec = scene_ref.auctions.get((security, session))
+        if isinstance(spec, BaseException):
+            raise spec
+        if spec is not None and not isinstance(spec, tuple):
+            return spec(security, day, session, deadline)
+        now = scene_ref.clock.now()
+        at = auction_at(day, session)
+        stamp = Stamp(uuid4().hex, now, at, day, "offline_market")
+        if spec is None:
+            return AuctionResult(
+                security,
+                stamp,
+                session,
+                None,
+                None,
+                Problem("missing_input", "行情来源未返回最终竞价结果。", subject=security),
+            )
+        price, shares, problem = spec
+        return AuctionResult(security, stamp, session, price, shares, problem)
+
+
 class AuctionScene(MatchingScene):
-    """
-    支持开收盘集合竞价最终价量定制、调用计数、精确时刻推进与持久化重开的模拟场景。
-    """
+    def _create_market_capability(self) -> AuctionMarketCapability:
+        return AuctionMarketCapability(self)
 
     def __init__(self, path: Path, *, start: datetime | None = None) -> None:
         super().__init__(path)
@@ -96,34 +122,6 @@ class AuctionScene(MatchingScene):
             | BaseException,
         ] = {}
         self.auction_calls: list[tuple[Security, date, AuctionSession]] = []
-
-        scene_ref = self
-
-        def custom_auction(
-            security: Security, day: date, session: AuctionSession, deadline: datetime, *, stop: Any = None
-        ) -> AuctionResult:
-            scene_ref.auction_calls.append((security, day, session))
-            spec = scene_ref.auctions.get((security, session))
-            if isinstance(spec, BaseException):
-                raise spec
-            if spec is not None and not isinstance(spec, tuple):
-                return spec(security, day, session, deadline)
-            now = scene_ref.clock.now()
-            at = auction_at(day, session)
-            stamp = Stamp(uuid4().hex, now, at, day, "offline_market")
-            if spec is None:
-                return AuctionResult(
-                    security,
-                    stamp,
-                    session,
-                    None,
-                    None,
-                    Problem("missing_input", "行情来源未返回最终竞价结果。", subject=security),
-                )
-            price, shares, problem = spec
-            return AuctionResult(security, stamp, session, price, shares, problem)
-
-        self.market_capability.auction = custom_auction  # type: ignore[method-assign]
 
     @contextmanager
     def open_sim(self, *, plugin_available: bool = False):
@@ -179,10 +177,6 @@ class AuctionScene(MatchingScene):
 
 
 def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover(tmp_path: Path) -> None:
-    """
-    验证 09:15–09:20 可报可撤、09:20–09:25 可报禁撤不排队、09:25 开盘竞价（含等价与不合格限价及余量延续）、
-    09:25–09:30 预提交等待开市不参与 09:25 竞价，以及 09:30 进入连续竞价撮合（含次日卖出开盘竞价）。
-    """
     scene = AuctionScene(tmp_path / "open_boundaries", start=_at(DAY1, 9, 16, 0))
     scene.bids[MORNING_STOCK] = ()
     scene.asks[MORNING_STOCK] = ()
@@ -221,7 +215,6 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         s.call("POST", f"workflows/{wid}/entries/entry/resume")
         s.call("PUT", f"workflows/{wid}/authorization", {"environment": "simulated", "authorized": True})
 
-        # 09:16 报单：四个单元在开盘集合竞价时段提交。
         rid = s.run_now(wid, rev)
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
         plans = {p["position"]["unit_id"]: p for p in s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]}
@@ -230,13 +223,11 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         o_low = s.call("POST", f"plans/{plans[u_low['unit_id']]['plan_id']}/confirm")["order_id"]
         o_high = s.call("POST", f"plans/{plans[u_high['unit_id']]['plan_id']}/confirm")["order_id"]
 
-        # 09:15–09:20 可撤单：09:18 撤掉 u_cancel，立即释放预占，不参与 09:25 开盘竞价。
         s.clock.at = _at(DAY1, 9, 18, 0)
         cancelled = s.call("POST", f"orders/{o_cancel}/cancel")
         assert cancelled["termination"] == "remainder_cancelled" and cancelled["reconciliation"] == "reconciled"
         assert Decimal(s.call("GET", f"units/{u_cancel['unit_id']}")["reserved_cash"]) == 0
 
-        # 09:20–09:25 禁撤：09:21 尝试撤单必须明确拒绝且不排队。
         s.clock.at = _at(DAY1, 9, 21, 0)
         denied = s.http.post(f"orders/{o_equal}/cancel", headers={"Idempotency-Key": "deny-0921"})
         assert denied.status_code >= 400 and denied.json()["code"] == "blocked"
@@ -244,16 +235,10 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         still_open = s.call("GET", f"orders/{o_equal}")
         assert still_open["termination"] == "open" and still_open["cancel_state"] == "none"
 
-        # 09:21 集合竞价未结束前不触发连续撮合也不读取竞价结果。
         calls_before = s.quote_calls
         s.tick_at(_at(DAY1, 9, 22, 0), expect_update=False)
         assert s.quote_calls == calls_before and s.auction_calls == []
 
-        # 09:25:00 开盘集合竞价：最终成交价 10.10，最终成交量 1,500 股。
-        # - u_cancel 已撤单 -> 0 股；
-        # - u_equal 限价 10.10 == 10.10，买 1,000 股 -> 按 10.10 全成 1,000 股；
-        # - u_low 限价 10.05 < 10.10 -> 不成交，余量 1,000 股进入连续竞价；
-        # - u_high 限价 10.30 > 10.10，买 3,100 股 -> 按最终价 10.10 成交 1,500 股（不超场次量），余 1,600 股进入连续竞价。
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), 1500, None)
         s.tick_at(_at(DAY1, 9, 25, 0))
 
@@ -280,7 +265,6 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         high_matches = s.call("GET", f"orders/{o_high}/matches")["items"]
         assert high_matches[-1]["mode"] == "open_auction" and high_matches[-1]["outcome"] == "partial"
 
-        # 09:26 预提交窗口（09:25–09:30）：允许预提交，但不参与 09:25 开盘竞价，且 09:25–09:30 不可撤单。
         s.clock.at = _at(DAY1, 9, 26, 0)
         wf_pre = s.call("POST", "workflows", {"name": "预提交买入"})
         pwid, prev = wf_pre["workflow_id"], wf_pre["revision_id"]
@@ -305,14 +289,12 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         (plan_pre,) = s.call("GET", f"plans?batch_id={batch_pre['batch_id']}")["items"]
         o_pre = s.call("POST", f"plans/{plan_pre['plan_id']}/confirm")["order_id"]
 
-        # 09:27 推进调度：不触发开盘竞价也不触发连续撮合，且 09:27 撤单被拒绝。
         s.tick_at(_at(DAY1, 9, 27, 0), expect_update=False)
         assert s.call("GET", f"orders/{o_pre}")["filled_shares"] == 0
-        assert len(s.auction_calls) == 1  # 仅 09:25 读过一次，不重复读取
+        assert len(s.auction_calls) == 1
         pre_cancel_denied = s.http.post(f"orders/{o_pre}/cancel", headers={"Idempotency-Key": "deny-0927"})
         assert pre_cancel_denied.status_code >= 400 and pre_cancel_denied.json()["code"] == "blocked"
 
-        # 09:30:01 进入连续竞价：卖一 10.05 x 2,000 股 -> u_low、u_high 余量、u_pre 均按各自限价正常撮合！
         s.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.05"), Decimal(2000)),)
         s.bids[MORNING_STOCK] = (BookLevel(1, Decimal("10.04"), Decimal(2000)),)
         s.sequence[MORNING_STOCK] = 1
@@ -322,10 +304,8 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         assert s.call("GET", f"orders/{o_low}")["termination"] == "filled"
         assert s.call("GET", f"orders/{o_high}")["termination"] == "filled"
         assert s.call("GET", f"orders/{o_pre}")["termination"] == "filled"
-        # u_pre 从未出现 open_auction 依据记录。
         assert all(m["mode"] == "continuous" for m in s.call("GET", f"orders/{o_pre}/matches")["items"])
 
-    # 次交易日（DAY2）09:16 验证卖出开盘集合竞价：卖价等于最终价成交，卖价高于最终价不成交。
     scene.clock.at = _at(DAY2, 9, 16, 0)
     scene.bids[MORNING_STOCK] = ()
     scene.asks[MORNING_STOCK] = ()
@@ -359,7 +339,6 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         so_eq = s.call("POST", f"plans/{splans[u_equal['unit_id']]['plan_id']}/confirm")["order_id"]
         so_high = s.call("POST", f"plans/{splans[u_low['unit_id']]['plan_id']}/confirm")["order_id"]
 
-        # 09:25 开盘竞价最终价 10.20 x 2,000 股：限价 10.20（相等）全成，限价 10.25（高于最终价）未成等待连续竞价。
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.20"), 2000, None)
         s.tick_at(_at(DAY2, 9, 25, 0))
 
@@ -373,10 +352,6 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
 
 
 def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppression(tmp_path: Path) -> None:
-    """
-    验证同单元多笔委托共享单场集合竞价实际成交量（合计不超量），多虚拟单元各自独立享有全额成交量，
-    且重复分发或同日重启不能再次消耗同一（证券、交易日、场次）竞价结果。
-    """
     from typing import cast
 
     from contracts.common import PositionKey
@@ -394,8 +369,8 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
     with scene.open_sim(plugin_available=False) as s:
         u1 = _create_sim_unit(s, "共享竞价单元", initial_cash="50000", max_holdings=3)
         u2 = _create_sim_unit(s, "独立竞价单元", initial_cash="50000", max_holdings=3)
-        execution = cast(WorkbenchExecution, s.http.app.state.execution)  # type: ignore[union-attr]
-        ledger = cast(WorkbenchLedger, s.http.app.state.ledger)  # type: ignore[union-attr]
+        execution = cast(WorkbenchExecution, s.http.app.state.execution)
+        ledger = cast(WorkbenchLedger, s.http.app.state.ledger)
         fee_rule = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
         now = s.clock.now()
 
@@ -460,9 +435,6 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
         o1c = seed_open_auction_buy(u1, 500, "u1c")
         o2a = seed_open_auction_buy(u2, 1000, "u2a")
 
-        # 09:25:00 开盘竞价最终价 10.10、最终量 1,000 股：
-        # u1 三单共享 1,000 股 -> 600 全成 + 400 部分成（余 400）+ 0 股（余 500，同单元量耗尽）；
-        # u2 独立享有全额 1,000 股 -> 1,000 股全成。
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), 1000, None)
         s.tick_at(_at(DAY1, 9, 25, 0))
 
@@ -479,7 +451,6 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
         assert s.call("GET", f"orders/{o2a}")["filled_shares"] == 1000
         assert s.call("GET", f"orders/{o2a}")["termination"] == "filled"
 
-        # 重复分发同一（证券、交易日、场次）竞价结果：绝对不得再次消耗或入账！
         at_open = _at(DAY1, 9, 25, 0)
         dup_stamp = Stamp("dup-open", at_open, at_open, DAY1, "offline_market")
         dup_update = MarketUpdate(
@@ -496,7 +467,6 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
         assert s.call("GET", f"orders/{o1b}")["filled_shares"] == 400
         assert s.call("GET", f"orders/{o1c}")["filled_shares"] == 0
 
-    # 重开工作台（同日 09:26）后仍不能再次消耗开盘竞价，也不会再次请求 auction()。
     scene.clock.at = _at(DAY1, 9, 26, 0)
     with scene.open_sim(plugin_available=False) as s:
         calls_before = len(s.auction_calls)
@@ -507,11 +477,6 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
 
 
 def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backfill(tmp_path: Path) -> None:
-    """
-    验证集合竞价缺失可靠最终价或成交量时跳过并持久化原因（后续补来结果也不补算）、
-    真实零成交量与缺失分别表达，以及迟到竞价结果直接跳过且不回补。
-    """
-    # 场景 A：缺失成交股数 -> skipped，公开详情保留已有价格与跳过原因，后续补回有效价量不补算。
     scene_miss = AuctionScene(tmp_path / "auction_missing", start=_at(DAY1, 9, 16, 0))
     scene_miss.bids[MORNING_STOCK] = ()
     scene_miss.asks[MORNING_STOCK] = ()
@@ -546,13 +511,11 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
         assert matches[0]["auction_shares"] is None
         assert "缺少" in (matches[0]["waiting_reason"] or "")
 
-        # 即使随后行情源补出完整价量，同场不再补算也不再重复调用 auction()。
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), 5000, None)
         s.tick_at(_at(DAY1, 9, 26, 0), expect_update=False)
         assert len(s.auction_calls) == 1
         assert s.call("GET", f"orders/{oid}")["filled_shares"] == 0
 
-    # 场景 B：真实 0 股成交量（有效价格 + 0 股）-> outcome="waiting" 而非 skipped，余量进入连续竞价。
     scene_zero = AuctionScene(tmp_path / "auction_zero_shares", start=_at(DAY1, 9, 16, 0))
     scene_zero.bids[MORNING_STOCK] = ()
     scene_zero.asks[MORNING_STOCK] = ()
@@ -582,7 +545,6 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
         assert matches[0]["mode"] == "open_auction" and matches[0]["outcome"] == "waiting"
         assert matches[0]["auction_shares"] == 0 and Decimal(matches[0]["auction_price"]) == Decimal("10.10")
 
-    # 场景 C：调度错过 09:25:00（同进程跳至 09:26:00）-> 迟到结果不补算，不调 auction()，记 skipped。
     scene_late = AuctionScene(tmp_path / "auction_late", start=_at(DAY1, 9, 16, 0))
     scene_late.bids[MORNING_STOCK] = ()
     scene_late.asks[MORNING_STOCK] = ()
@@ -607,7 +569,7 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
 
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), 5000, None)
         s.tick_at(_at(DAY1, 9, 26, 0))
-        assert s.auction_calls == []  # 迟到不回补调用
+        assert s.auction_calls == []
         assert s.call("GET", f"orders/{oid}")["filled_shares"] == 0
         matches = s.call("GET", f"orders/{oid}/matches")["items"]
         assert len(matches) == 1 and matches[0]["mode"] == "open_auction" and matches[0]["outcome"] == "skipped"
@@ -615,10 +577,6 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
 
 
 def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_path: Path) -> None:
-    """
-    验证午休（11:30–13:00）暂停撮合并保留挂单且禁撤、14:57–15:00 收盘竞价可报禁撤不排队、
-    15:00 先处理收盘竞价再终结模拟余单并释放冻结资金与股份，而同场实盘原单不受模拟日终终结影响且模拟零终端调用。
-    """
     scene = AuctionScene(tmp_path / "lunch_close_eod", start=_at(DAY1, 11, 25, 0))
     scene.bids[MORNING_STOCK] = (BookLevel(1, Decimal("9.98"), Decimal(1000)),)
     scene.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.05"), Decimal(1000)),)
@@ -630,7 +588,6 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
     }
 
     with scene.open_sim(plugin_available=True) as s:
-        # 1. 建立实盘单元（带 20,000 现金）和三个模拟单元（含一个先全成以便次日验证卖单冻结股份释放）。
         live_uid = s.setup_unit("实盘单元", 20000)
         u_lunch = _create_sim_unit(s, "午休延续单元", initial_cash="21000", max_holdings=1, fee_rule=fee_rule)
         u_close_part = _create_sim_unit(s, "收盘部分成单元", initial_cash="21000", max_holdings=1, fee_rule=fee_rule)
@@ -665,10 +622,8 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         live_initial = s.call("GET", f"orders/{o_live}")
         assert live_initial["reconciliation"] != "reconciled" and live_initial["termination"] in ("unknown", "open")
 
-        # 清空实盘命令记录作为基线，后续全部模拟操作不得产生任何终端命令。
         s.window.commands.clear()
 
-        # 11:28 上午连续竞价部分成交 500 股（计划共 2,000 股，余 1,500 股）。
         s.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(500)),)
         s.sequence[MORNING_STOCK] = 1
         s.source_time[MORNING_STOCK] = _at(DAY1, 11, 28, 0)
@@ -676,7 +631,6 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         assert s.call("GET", f"orders/{o_sim}")["filled_shares"] == 500
         assert s.call("GET", f"orders/{o_sim}")["remaining_shares"] == 1500
 
-        # 11:30–13:00 午休：停止撮合（零行情采集），挂单保持开放，撤单被明确拒绝且不排队。
         calls_at_noon = s.quote_calls
         s.asks[MORNING_STOCK] = (BookLevel(1, Decimal("9.99"), Decimal(5000)),)
         s.sequence[MORNING_STOCK] = 2
@@ -689,7 +643,6 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         assert noon_cancel.status_code >= 400 and noon_cancel.json()["code"] == "blocked"
         assert "午间休市" in noon_cancel.json()["message"]
 
-        # 13:05 下午连续竞价恢复：再成交 500 股（累计 1,000 股，余 1,000 股）。
         s.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(500)),)
         s.sequence[MORNING_STOCK] = 3
         s.source_time[MORNING_STOCK] = _at(DAY1, 13, 5, 0)
@@ -697,7 +650,6 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         assert s.call("GET", f"orders/{o_sim}")["filled_shares"] == 1000
         assert s.call("GET", f"orders/{o_sim}")["remaining_shares"] == 1000
 
-        # 14:58 收盘集合竞价时段：允许提交 closing_auction=True 的新单，但 14:57–15:00 禁撤且不排队、不连续撮合。
         s.clock.at = _at(DAY1, 14, 58, 0)
         wf_c = s.call("POST", "workflows", {"name": "收盘竞价买入"})
         cwid, crev = wf_c["workflow_id"], wf_c["revision_id"]
@@ -726,7 +678,6 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         o_close_full = s.call("POST", f"plans/{cplans[u_close_full['unit_id']]['plan_id']}/confirm")["order_id"]
         o_close_miss = s.call("POST", f"plans/{cplans[u_close_miss['unit_id']]['plan_id']}/confirm")["order_id"]
 
-        # 14:59 禁撤不排队，且不触发连续盘口采集。
         s.clock.at = _at(DAY1, 14, 59, 0)
         close_cancel = s.http.post(f"orders/{o_close_part}/cancel", headers={"Idempotency-Key": "deny-1459"})
         assert close_cancel.status_code >= 400 and close_cancel.json()["code"] == "blocked"
@@ -736,12 +687,6 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         s.tick_at(_at(DAY1, 14, 59, 30), expect_update=False)
         assert s.quote_calls == calls_1459
 
-        # 15:00:00 收盘集合竞价：最终价 10.10、最终量 1,200 股！
-        # 先按收盘竞价撮合：
-        # - o_sim（限价 10.00 < 10.10，余 1,000 股）-> 收盘竞价未成，随后日终终结（保留已成 1,000 股），释放剩余冻结现金；
-        # - o_close_part（限价 10.20 >= 10.10，2,000 股）-> 按 10.10 成 1,200 股，余 800 股日终终结并释放冻结现金；
-        # - o_close_miss（限价 10.05 < 10.10，1,000 股）-> 0 股成交、0 费用，日终终结并释放全部冻结现金；
-        # - o_live（实盘原单）-> 不受模拟收盘终结影响，仍保持 open / tracking！
         s.auctions[(MORNING_STOCK, "close")] = (Decimal("10.10"), 1200, None)
         s.tick_at(_at(DAY1, 15, 0, 0))
 
@@ -775,12 +720,10 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         assert Decimal(s.call("GET", f"units/{u_close_miss['unit_id']}")["reserved_cash"]) == 0
         assert Decimal(s.call("GET", f"units/{u_close_miss['unit_id']}")["cash"]) == Decimal(11000)
 
-        # 实盘原单保持未终结，且模拟全过程零终端命令！
         live_now = s.call("GET", f"orders/{o_live}")
         assert live_now["termination"] in ("unknown", "open") and live_now["reconciliation"] != "reconciled"
         assert s.window.commands == []
 
-    # 次交易日（DAY2）14:58 验证卖出收盘竞价缺失价量 -> 跳过收盘竞价并日终释放冻结股份。
     scene.clock.at = _at(DAY2, 14, 58, 0)
     scene.auction_calls.clear()
     with scene.open_sim(plugin_available=False) as s:
@@ -806,10 +749,8 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         (batch_s,) = s.call("GET", f"batches?run_id={rid_s}")["items"]
         (plan_s,) = s.call("GET", f"plans?batch_id={batch_s['batch_id']}")["items"]
         soid = s.call("POST", f"plans/{plan_s['plan_id']}/confirm")["order_id"]
-        # 委托生效后 1,200 股全部冻结，可卖为 0。
         assert s.call("GET", f"positions?unit_id={u_close_part['unit_id']}")["items"][0]["sellable_shares"] == 0
 
-        # 15:00 收盘竞价缺失最终成交价 -> 记录 skipped，日终终结并释放全部 1,200 股冻结股份！
         s.auctions[(MORNING_STOCK, "close")] = (None, 3000, None)
         s.tick_at(_at(DAY2, 15, 0, 0))
 
@@ -826,9 +767,6 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
 
 
 def test_market_outage_deduplicated_record_and_recovery_without_replay(tmp_path: Path) -> None:
-    """
-    验证行情中断期间停止撮合且仅保留必要去重中断记录，水线不丢失，恢复后重读旧盘口不重复成交，只接受新有效行情。
-    """
     scene = AuctionScene(tmp_path / "market_outage", start=_at(DAY1, 10, 0, 0))
     scene.bids[MORNING_STOCK] = (BookLevel(1, Decimal("9.98"), Decimal(1000)),)
     scene.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.05"), Decimal(1000)),)
@@ -851,14 +789,12 @@ def test_market_outage_deduplicated_record_and_recovery_without_replay(tmp_path:
         (plan,) = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
         oid = s.call("POST", f"plans/{plan['plan_id']}/confirm")["order_id"]
 
-        # 先正常成交 500 股（sequence=10）。
         s.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(500)),)
         s.sequence[MORNING_STOCK] = 10
         s.source_time[MORNING_STOCK] = _at(DAY1, 10, 1, 0)
         s.tick_at(_at(DAY1, 10, 1, 0))
         assert s.call("GET", f"orders/{oid}")["filled_shares"] == 500
 
-        # 注入连续三次行情中断（OSError）：不撮合、仅保留一条去重中断记录。
         def fail_quote(security: Security, deadline: datetime) -> Any:
             raise OSError("行情通道暂时断开")
 
@@ -874,7 +810,6 @@ def test_market_outage_deduplicated_record_and_recovery_without_replay(tmp_path:
         assert len(outage_records) == 1
         assert datetime.fromisoformat(outage_records[0]["observed_at"]) == _at(DAY1, 10, 2, 10)
 
-        # 中断恢复后若重读旧序号 10 -> 重复不成交；新序号 11 -> 正常成交剩余 1,500 股。
         s.sequence[MORNING_STOCK] = 10
         s.source_time[MORNING_STOCK] = _at(DAY1, 10, 3, 0)
         s.quote_override = None
@@ -890,10 +825,6 @@ def test_market_outage_deduplicated_record_and_recovery_without_replay(tmp_path:
 
 
 def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(tmp_path: Path) -> None:
-    """
-    验证停机跨过开盘竞价（不补算、记录跳过）、同日盘中重启恢复（恢复账本/委托/预占/水线、拒绝停机前时间戳行情、
-    不重复入账），以及同日收盘后重启（停机跨过收盘竞价不补算、立即日终终结并释放冻结资金）。
-    """
     scene = AuctionScene(tmp_path / "downtime_same_day", start=_at(DAY1, 9, 18, 0))
     scene.bids[MORNING_STOCK] = ()
     scene.asks[MORNING_STOCK] = ()
@@ -904,7 +835,6 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
         "stamp_tax_rate": "0.0005",
     }
 
-    # 1. 09:18 提交 2,000 股开盘竞价买单，09:22 停机跨过 09:25 开盘竞价。
     with scene.open_sim(plugin_available=False) as s:
         u = _create_sim_unit(s, "同日停机恢复单元", initial_cash="21000", max_holdings=1, fee_rule=fee_rule)
         uid = u["unit_id"]
@@ -927,7 +857,6 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
         reserved_initial = Decimal(s.call("GET", f"units/{uid}")["reserved_cash"])
         assert reserved_initial > 0
 
-    # 2. 09:26 重启（停机跨过 09:25）：不调用 auction()，立即记录开盘竞价 skipped，保留原单与预占。
     scene.clock.at = _at(DAY1, 9, 26, 0)
     scene.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), 5000, None)
     with scene.open_sim(plugin_available=False) as s:
@@ -939,7 +868,6 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
         assert len(matches) == 1 and matches[0]["mode"] == "open_auction" and matches[0]["outcome"] == "skipped"
         assert "停机" in (matches[0]["waiting_reason"] or "")
 
-        # 09:30:01 正常开市后，新行情成交 1,000 股（余 1,000 股），验证不会再拉取开盘竞价。
         s.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(1000)),)
         s.bids[MORNING_STOCK] = (BookLevel(1, Decimal("9.99"), Decimal(1000)),)
         s.sequence[MORNING_STOCK] = 5
@@ -949,8 +877,6 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
         assert s.call("GET", f"orders/{oid}")["filled_shares"] == 1000
         cash_after_part1 = Decimal(s.call("GET", f"units/{uid}")["cash"])
 
-    # 3. 10:15 同日盘中重启：恢复账本/委托/预占/水线；早于重启时刻 10:15:00 的行情被拒绝（不回放停机缺口），
-    # 重读停机前序号 5 不重复入账，仅接受恢复后的新有效行情再成 500 股（累计 1,500 股，余 500 股）。
     scene.clock.at = _at(DAY1, 10, 15, 0)
     with scene.open_sim(plugin_available=False) as s:
         assert Decimal(s.call("GET", f"units/{uid}")["cash"]) == cash_after_part1
@@ -958,19 +884,16 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
         matches_reopen = s.call("GET", f"orders/{oid}/matches")["items"]
         assert any("重启恢复" in (m["waiting_reason"] or "") for m in matches_reopen)
 
-        # 早于恢复时刻 10:15:00 的停机期间盘口（source_time=10:14:58）被拒绝。
         s.sequence[MORNING_STOCK] = 6
         s.source_time[MORNING_STOCK] = _at(DAY1, 10, 14, 58)
         s.tick_at(_at(DAY1, 10, 15, 1))
         assert s.call("GET", f"orders/{oid}")["filled_shares"] == 1000
 
-        # 重读停机前序号 5 -> 重复不成交。
         s.sequence[MORNING_STOCK] = 5
         s.source_time[MORNING_STOCK] = _at(DAY1, 10, 15, 2)
         s.tick_at(_at(DAY1, 10, 15, 2))
         assert s.call("GET", f"orders/{oid}")["filled_shares"] == 1000
 
-        # 恢复后的新有效行情（sequence=7, source_time=10:15:05）-> 成交 500 股（累计 1,500，余 500）。
         s.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.05"), Decimal(500)),)
         s.sequence[MORNING_STOCK] = 7
         s.source_time[MORNING_STOCK] = _at(DAY1, 10, 15, 5)
@@ -979,7 +902,6 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
         assert s.call("GET", f"orders/{oid}")["remaining_shares"] == 500
         cash_before_close_downtime = Decimal(s.call("GET", f"units/{uid}")["cash"])
 
-    # 4. 同日 15:05 重启（停机跨过 15:00 收盘竞价）：不补算收盘竞价，立即终结余量 500 股并释放冻结资金。
     scene.clock.at = _at(DAY1, 15, 5, 0)
     scene.auctions[(MORNING_STOCK, "close")] = (Decimal("10.00"), 9000, None)
     with scene.open_sim(plugin_available=False) as s:
@@ -997,10 +919,6 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
 
 
 def test_cross_day_restart_terminates_previous_day_sim_orders_without_touching_live_or_baseline(tmp_path: Path) -> None:
-    """
-    验证跨交易日重启恢复：先终结前日剩余模拟委托并释放预占、保留前日已成交批次（次日 T+1 可卖）、
-    不补算且不重复入账，不触碰实盘未决原单；并验证存在开放模拟委托时不影响实盘首次账户核对基准建立。
-    """
     scene = AuctionScene(tmp_path / "cross_day_recovery", start=_at(DAY1, 14, 0, 0))
     scene.bids[MORNING_STOCK] = (BookLevel(1, Decimal("9.98"), Decimal(1000)),)
     scene.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.05"), Decimal(1000)),)
@@ -1011,7 +929,6 @@ def test_cross_day_restart_terminates_previous_day_sim_orders_without_touching_l
         "stamp_tax_rate": "0.0005",
     }
 
-    # DAY1 14:00：提交模拟买单（部分成 1,000/2,000，余 1,000）与实盘买单（未终结），14:50 停机过夜。
     with scene.open_sim(plugin_available=True) as s:
         live_uid = s.setup_unit("跨日实盘单元", 20000)
         sim_u = _create_sim_unit(s, "跨日模拟单元", initial_cash="21000", max_holdings=1, fee_rule=fee_rule)
@@ -1041,7 +958,6 @@ def test_cross_day_restart_terminates_previous_day_sim_orders_without_touching_l
         o_sim = s.call("POST", f"plans/{plans[sim_uid]['plan_id']}/confirm")["order_id"]
         o_live = s.call("POST", f"plans/{plans[live_uid]['plan_id']}/confirm")["order_id"]
 
-        # DAY1 14:10 模拟买单成交 1,000 股，余 1,000 股未成交即停机过夜。
         s.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(1000)),)
         s.sequence[MORNING_STOCK] = 1
         s.source_time[MORNING_STOCK] = _at(DAY1, 14, 10, 0)
@@ -1052,7 +968,6 @@ def test_cross_day_restart_terminates_previous_day_sim_orders_without_touching_l
         fills_day1 = s.call("GET", f"orders/{o_sim}/fills")["total"]
         assert fills_day1 == 1
 
-    # DAY2 09:35 跨交易日重开：前日模拟余单立即终结并释放预占，实盘原单保持未终结，零补算零重复入账。
     scene.clock.at = _at(DAY2, 9, 35, 0)
     scene.auction_calls.clear()
     with scene.open_sim(plugin_available=True) as s:
@@ -1072,11 +987,9 @@ def test_cross_day_restart_terminates_previous_day_sim_orders_without_touching_l
         assert len(close_matches) == 1 and close_matches[0]["outcome"] == "skipped"
         assert "跨交易日" in (close_matches[0]["waiting_reason"] or "")
 
-        # 实盘前日原单仍未终结，绝不由模拟日终规则终结。
         live_after = s.call("GET", f"orders/{o_live}")
         assert live_after["termination"] in ("unknown", "open") and live_after["reconciliation"] != "reconciled"
 
-    # 额外核对账户基准隔离：无实盘基准时先提交模拟开放委托，再首次接入实盘刷新账户基准不得被模拟单阻挡。
     scene_iso = AuctionScene(tmp_path / "sim_does_not_block_baseline", start=_at(DAY1, 10, 0, 0))
     scene_iso.bids[MORNING_STOCK] = (BookLevel(1, Decimal("9.98"), Decimal(1000)),)
     scene_iso.asks[MORNING_STOCK] = (BookLevel(1, Decimal("10.05"), Decimal(1000)),)
@@ -1100,7 +1013,6 @@ def test_cross_day_restart_terminates_previous_day_sim_orders_without_touching_l
         o_sim2 = s.call("POST", f"plans/{plan2['plan_id']}/confirm")["order_id"]
         assert s.call("GET", f"orders/{o_sim2}")["reconciliation"] == "tracking"
 
-        # 存在未决模拟委托时，首次实盘账户刷新仍可正常建立实盘核对基准。
         refreshed = s.call("POST", "account/refresh")
         assert refreshed["snapshot"]["account_snapshot_id"]
         resources = s.call("GET", "account/resources")

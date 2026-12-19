@@ -107,10 +107,6 @@ def disk_desk(tmp_path: Path):
 
 
 class FixtureAccountOrchestrator:
-    """
-    仅供离线账本和存储单元测试使用的外层核对与归属编排替身，不向 AccountService 注入回调属性。
-    """
-
     def __init__(
         self,
         account: AccountService,
@@ -173,18 +169,12 @@ def wire_fixture_reconciliation(
     ledger: WorkbenchLedger,
     read_account: Callable[[datetime], AccountSnapshot],
 ) -> FixtureAccountOrchestrator:
-    """
-    为独立账本和执行测试登记离线外层编排替身；生产采集由工作台 HTTP 场景覆盖。
-    """
     orchestrator = FixtureAccountOrchestrator(account, ledger, read_account)
     _FIXTURE_ORCHESTRATORS[account] = orchestrator
     return orchestrator
 
 
 def register_fixture_orchestrator(account: AccountService, orchestrator: WorkbenchOrchestrator) -> None:
-    """
-    为集成测试登记真实外层编排器，供 allocate/reconcile_fixture 复用而不触碰 AccountService 回调。
-    """
     _FIXTURE_ORCHESTRATORS[account] = orchestrator
 
 

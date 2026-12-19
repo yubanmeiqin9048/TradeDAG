@@ -331,13 +331,11 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   const combo = screen.getByRole("combobox", { name: "公式" });
 
-  // 点击弹出全部候选，可手选
   await user.click(combo);
   expect(screen.getByRole("option", { name: "MACD" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "均线金叉" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: /板块排除/ })).toBeInTheDocument();
 
-  // 输入搜索过滤候选并回车选中
   combo.focus();
   fireEvent.change(combo, { target: { value: "金叉" } });
   expect(screen.queryByRole("option", { name: "MACD" })).not.toBeInTheDocument();
@@ -347,7 +345,6 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   expect(saved!).toMatchObject({ rules: [{ condition: { items: [{ use: { formula_id: singleSignal.formula_id } }] } }] });
   expect(combo).toHaveValue("均线金叉");
 
-  // 再次点击弹出完整列表（未残留搜索词）并可手选其他公式；输入无匹配时提示且 Escape 还原显示
   await user.click(combo);
   expect(screen.getByRole("option", { name: "MACD" })).toBeInTheDocument();
   fireEvent.change(combo, { target: { value: "不存在的公式" } });
@@ -397,7 +394,6 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
   );
   render(<Editor initial={start} />);
 
-  // 顶层添加嵌套子组（默认与父组相反的 any），在子组内编辑多输出公式并保持输出组合为 all，独立于子组的 any
   fireEvent.click(screen.getByRole("button", { name: "添加条件组" }));
   const subGroup = screen.getByRole("region", { name: "条件组 2" });
   expect(
@@ -406,7 +402,6 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
     }),
   ).toBeChecked();
 
-  // 在子组内展开第一条条件、选择 MACD 多输出（DIF + DEA）且保持输出组合为全部满足，再追加一条标量条件
   fireEvent.click(within(subGroup).getByRole("button", { name: /条件 2\.1/ }));
   await selectOption(within(subGroup).getByRole("combobox", { name: "公式" }), "MACD");
   fireEvent.click(within(subGroup).getByRole("checkbox", { name: "DEA" }));
@@ -418,7 +413,6 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
   await selectOption(within(subGroup).getByRole("combobox", { name: "左侧类型" }), "排序名次");
   fireEvent.change(within(subGroup).getByLabelText("比较 阈值"), { target: { value: "5" } });
 
-  // 验证嵌套结构与独立组合方式
   expect(saved!).toMatchObject({
     kind: "route",
     match_mode: "exclusive",
@@ -452,7 +446,6 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
     ],
   });
 
-  // 模拟保存后重开：完整回显嵌套组、组合方式、独立多输出组合及阈值，且支持删除子组
   const persisted = JSON.stringify(saved!);
   cleanup();
   render(<Editor initial={JSON.parse(persisted) as NodeConfig} />);
@@ -473,7 +466,6 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
   ).toBeChecked();
   expect(within(reopenedGroup).getByLabelText("DEA 阈值")).toHaveValue("3");
 
-  // 删除嵌套子组后仅剩顶层条件 1
   fireEvent.click(within(reopenedGroup).getByRole("button", { name: "删除条件组" }));
   expect(screen.queryByRole("region", { name: "条件组 2" })).not.toBeInTheDocument();
   expect(saved!.kind === "route" && saved!.rules[0]!.condition.items).toHaveLength(1);
@@ -560,20 +552,16 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
 
   const { rerender } = render(<Editor />);
 
-  // 仅剩一条普通规则时禁止删除
   expect(screen.getByRole("button", { name: /删除规则/ })).toBeDisabled();
 
-  // 未自定义名称时修改阈值，规则名自动刷新
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   fireEvent.change(screen.getByLabelText("DIF 阈值"), { target: { value: "25" } });
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("25");
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(false);
 
-  // 不再渲染独立的「规则 1 配置」框或重复名称输入框，直接双击规则项改名
   expect(screen.queryByText("规则 1 配置")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("规则名称")).not.toBeInTheDocument();
 
-  // 双击自定义改名后，再改条件阈值不覆盖自定义名，并可恢复自动命名
   const autoName = saved!.kind === "route" ? saved!.rules[0]!.name : "";
   fireEvent.doubleClick(screen.getByRole("button", { name: (name) => name.startsWith(autoName) }));
   const renameInput = screen.getByLabelText(`重命名规则 ${autoName}`);
@@ -583,7 +571,6 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   fireEvent.change(screen.getByLabelText("DIF 阈值"), { target: { value: "30" } });
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toBe("高收益档");
 
-  // 复制规则：完整深拷贝条件和参数到下一行，分配独立 port_id 与唯一名称
   fireEvent.click(screen.getByRole("button", { name: "复制规则 高收益档" }));
   expect(saved!.kind === "route" && saved!.rules).toHaveLength(2);
   let dupName = "";
@@ -594,7 +581,6 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
     dupName = saved!.rules[1]!.name;
   }
 
-  // 双击第二路改为重名时给出错误提示
   fireEvent.doubleClick(screen.getByRole("button", { name: (name) => name.startsWith(dupName) }));
   const dupRenameInput = screen.getByLabelText(`重命名规则 ${dupName}`);
   fireEvent.change(dupRenameInput, { target: { value: "高收益档" } });
@@ -602,12 +588,10 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(screen.getByText(/已存在名为「高收益档」/)).toBeInTheDocument();
   fireEvent.keyDown(dupRenameInput, { key: "Escape" });
 
-  // 自定义名称的规则支持一键恢复自动命名
   fireEvent.click(screen.getByRole("button", { name: "恢复自动命名 高收益档" }));
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(false);
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("30");
 
-  // 兜底出口未连接时可隐藏，已连接时开关禁用
   const toggleOther = screen.getByRole("switch", { name: "在画布显示「其他」出口" });
   expect(toggleOther).toBeEnabled();
   fireEvent.click(toggleOther);
@@ -616,7 +600,6 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   rerender(<Editor otherConnected />);
   expect(screen.getByRole("switch", { name: "在画布显示「其他」出口" })).toHaveAttribute("aria-disabled", "true");
 
-  // 添加条件操作行在条件分流面板中后面仍有出口卡片，不应带吸底负边距以免遮挡下方卡片上框线
   const addCondRow = screen.getByRole("button", { name: "添加条件" }).parentElement;
   expect(addCondRow?.className).not.toContain("-mb-3.5");
   expect(addCondRow?.className).not.toContain("sticky");
@@ -663,11 +646,9 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
       within(screen.getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }),
     );
 
-    // 左侧选择均线公式，并将参数 N 设为 5
     await selectOption(screen.getByRole("combobox", { name: "左侧 公式" }), "技术 · 均线");
     fireEvent.change(screen.getByLabelText("左侧 N"), { target: { value: "5" } });
 
-    // 右侧从常量切换为公式输出，选择同一均线公式并套用「20日均线」预设（N=20）
     await selectOption(screen.getByRole("combobox", { name: "比较 右侧类型" }), "公式输出");
     await selectOption(screen.getByRole("combobox", { name: "比较 右侧 公式" }), "技术 · 均线");
 
@@ -701,7 +682,6 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
       ],
     });
 
-    // 保存并重开后，两侧独立参数 N=5 与 N=20 均完整回显
     const persisted = JSON.stringify(saved!);
     cleanup();
     render(<Editor initial={JSON.parse(persisted) as NodeConfig} ranked={false} scored={false} />);
@@ -745,7 +725,6 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
     );
   }
 
-  // 1. 无排序能力 -> 不开放名次与得分；逐条件排序（ranked=true, scored=false）-> 仅开放名次；加权/单项 -> 两者都开放
   const compareStart = routeCfg([
     {
       kind: "compare",
@@ -773,7 +752,6 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
 
   cleanup();
 
-  // 2. 多规则节点：规则 1 用公式，规则 2 引用 rank <= 2 与 score >= 60；改线丢失能力后无需切规则或展开即告警
   const multiRule: NodeConfig = {
     kind: "route",
     match_mode: "exclusive",
@@ -824,18 +802,15 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
   const view = render(<Editor initial={multiRule} ranked={true} scored={true} />);
   expect(view.queryByRole("alert")).not.toBeInTheDocument();
 
-  // 切换为逐条件排序（ranked=true, scored=false）：即使仍停留在规则 1，也立即在告警条与规则 2 卡片提示缺少排序得分
   view.rerender(<Editor initial={multiRule} ranked={true} scored={false} />);
   expect(view.getByRole("alert")).toHaveTextContent(/核心前二.*排序得分/);
   const rule2Card = view.container.querySelector("[data-panel-rule='rule-2']") as HTMLElement;
   expect(within(rule2Card).getByText("缺少排序得分")).toBeInTheDocument();
 
-  // 改线断开排序或接入集合运算（ranked=false, scored=false）：立即提示缺少排序名次、排序得分
   view.rerender(<Editor initial={multiRule} ranked={false} scored={false} />);
   expect(view.getByRole("alert")).toHaveTextContent(/核心前二.*排序名次、排序得分/);
   expect(within(rule2Card).getByText("缺少排序名次、排序得分")).toBeInTheDocument();
 
-  // 切到规则 2，收起状态的条件项卡片也立即标注缺少的能力；展开后操作数编辑区继续给出修正说明
   fireEvent.click(within(rule2Card).getByRole("button", { name: /^核心前二/ }));
   expect(screen.getByRole("button", { name: /条件 1/ })).toHaveTextContent("缺少排序名次");
   expect(screen.getByRole("button", { name: /条件 2/ })).toHaveTextContent("缺少排序得分");
@@ -888,7 +863,6 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
     );
   }
 
-  // 1. 同参数 N=5：至少10% 在 至少20% 之前 -> 定位被遮蔽规则 r20 并显示非阻断警告
   const { container, unmount } = render(
     <Editor
       initial={{
@@ -905,12 +879,10 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
   expect(r20Card.querySelector("[data-rule-warning='shadowed']")?.textContent).toContain("至少10%");
   expect(r10Card.querySelector("[data-rule-warning]")).toBeNull();
 
-  // 上移 至少20% 到首位后，遮蔽警告立即消失
   fireEvent.click(screen.getByRole("button", { name: "上移规则 至少20%" }));
   expect(container.querySelector("[data-rule-warning]")).toBeNull();
   unmount();
 
-  // 2. 重复规则与简单区间矛盾均在对应规则上展示警告
   const multi = render(
     <Editor
       initial={{
@@ -950,7 +922,6 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
   expect(multi.container.querySelector("[data-panel-rule='r3'] [data-rule-warning='contradiction']")).not.toBeNull();
   multi.unmount();
 
-  // 3. 不同参数 N=5 vs N=20 不产生误报警告
   const diffParams = render(
     <Editor
       initial={{
@@ -1006,7 +977,6 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
     return <NodeForm config={config} catalog={customCatalog} inputs={[]} onChange={setConfig} />;
   }
 
-  // 1. 仅选「实时换手」时隐藏 K 线输入；勾选「末根换手」后动态出现
   render(
     <Editor
       initial={routeCfg([
@@ -1031,7 +1001,6 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   fireEvent.click(screen.getByRole("checkbox", { name: "末根换手" }));
   expect(screen.getByRole("button", { name: /K 线输入/ })).toBeInTheDocument();
 
-  // 2. 切到纯事件公式「近期龙虎榜」时自动归一为已收盘日线，锁定周期且隐藏复权与含当前开关
   await selectOption(screen.getByRole("combobox", { name: "公式" }), /近期龙虎榜/);
   expect(saved!).toMatchObject({
     rules: [
@@ -1057,13 +1026,11 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   expect(screen.queryByLabelText("包含未完成的当前 K 线")).not.toBeInTheDocument();
   expect(screen.getByText(/龙虎榜最多回看 60 个交易日/)).toBeInTheDocument();
 
-  // 3. 切到同时引用 AMOUNT 的事件公式「封成比」时保留复权选择，仍锁定已收盘日线
   await selectOption(screen.getByRole("combobox", { name: "公式" }), /封成比/);
   expect(screen.getByRole("radiogroup", { name: "复权" })).toBeInTheDocument();
   expect(screen.queryByLabelText("包含未完成的当前 K 线")).not.toBeInTheDocument();
   cleanup();
 
-  // 4. 历史草稿中若存在非法的已收盘日线配置，展示一键修复按钮
   render(
     <Editor
       initial={routeCfg([
@@ -1134,13 +1101,11 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
 
-  // 切换到多信号公式「涨停状态」：默认选中首个信号「收盘涨停」且默认判断为「是」（= 1），不显示数值比较符
   await selectOption(screen.getByRole("combobox", { name: "公式" }), /涨停状态/);
   expect(screen.queryByRole("combobox", { name: "收盘涨停 比较符" })).not.toBeInTheDocument();
   const closeGroup = screen.getByRole("radiogroup", { name: "收盘涨停 信号判断" });
   expect(within(closeGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
 
-  // 同一公式追加第二个信号「开盘涨停」，也默认「是」，并切换为「否」（= 0）
   fireEvent.click(screen.getByRole("checkbox", { name: "开盘涨停 · 信号" }));
   const openGroup = screen.getByRole("radiogroup", { name: "开盘涨停 信号判断" });
   expect(within(openGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
@@ -1166,7 +1131,6 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
     ],
   });
 
-  // 切换为「数值比较」形式：左侧为信号输出时同样只展示「是 / 否」判断
   fireEvent.click(within(screen.getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }));
   expect(screen.queryByRole("combobox", { name: "比较 比较符" })).not.toBeInTheDocument();
   const compareSignalGroup = screen.getByRole("radiogroup", { name: "比较 信号判断" });
@@ -1188,7 +1152,6 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
     ],
   });
 
-  // 左侧切回数值公式「MACD」：恢复数值比较符且自动重置默认数值比较
   await selectOption(screen.getByRole("combobox", { name: "左侧 公式" }), "MACD");
   expect(screen.getByRole("combobox", { name: "比较 比较符" })).toBeInTheDocument();
   expect(screen.queryByRole("radiogroup", { name: "比较 信号判断" })).not.toBeInTheDocument();

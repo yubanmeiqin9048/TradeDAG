@@ -356,7 +356,6 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
   expect(await recentCanvas.findByText("候选 7")).toBeInTheDocument();
   expect(recentCanvas.getByText("新版入口")).toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
-  // 点选轮次后轮次浮层保持展开，可直接继续切换到其它轮次
   expect(screen.getByRole("region", { name: "轮次时间轴" })).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
   await screen.findByText("原始入口");
@@ -554,14 +553,12 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
     />,
   );
 
-  // 底部不再保留重复的展开汇总表；从底栏管线横条点选节点直接打开右侧抽屉，并在抽屉内一步切换相邻节点。
   expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "汇总表" })).not.toBeInTheDocument();
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
   fireEvent.click(pipeline.getByRole("button", { name: /条件分流 2/ }));
 
   const drawerEl = await screen.findByRole("dialog");
-  // 抽屉打开时聚焦容器本身，不应自动聚焦左上角带 Tip 的步骤按钮而弹出气泡提示。
   await waitFor(() => expect(document.activeElement).toBe(drawerEl));
   expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   const drawer = within(drawerEl);
@@ -573,7 +570,6 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
   expect(drawer.getByRole("tab", { name: "不可计算 0" })).toBeInTheDocument();
   expect(drawer.getByText("条件（全部）")).toBeInTheDocument();
 
-  // 在抽屉内切换到下一节点（排序）：展示排序规则（加权）、名次与综合分列、方向与权重提示
   fireEvent.click(drawer.getByRole("button", { name: "下一节点" }));
   expect(await drawer.findByText("排序规则（加权）")).toBeInTheDocument();
   expect(drawer.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
@@ -801,7 +797,6 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   expect(overview.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "/#/pending/plans/previous-plan");
   expect(overview.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "/#/execution/orders/original-order");
 
-  // 需关注筛选与总览 -> 成员明细 -> 返回总览无缝切换
   fireEvent.click(drawer.getByRole("tab", { name: /需关注/ }));
   expect(drawer.getByRole("list", { name: "本轮节点总览" }).querySelectorAll("li")).toHaveLength(2);
   fireEvent.click(overview.getByRole("button", { name: "查看sell成员" }));
@@ -985,7 +980,6 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   fireEvent.pointerDown(originNode);
   fireEvent.pointerUp(originNode);
   fireEvent.click(screen.getByRole("button", { name: "删除节点" }));
-  // 编辑改动只更新顶部工具条胶囊，不自动弹出占高横条导致页面偏移；点击胶囊后在浮层查看完整明细。
   const previewBtn = await screen.findByRole("button", { name: /保存影响 · 删 1 \/ 增 1/ });
   expect(screen.queryByRole("region", { name: "保存影响预览" })).not.toBeInTheDocument();
   fireEvent.click(previewBtn);
@@ -1185,7 +1179,6 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
     { edge_id: "e3", kind: "data" as const, source_node_id: "n-source", source_port_id: "out", target_node_id: "n-var-sort", target_port_id: "in" },
     { edge_id: "e4", kind: "data" as const, source_node_id: "n-var-sort", source_port_id: "out", target_node_id: "n-var-take", target_port_id: "in" },
   ];
-  // 模拟后端 BFS 拓扑序交错排列两个分支的节点
   const runNodeIds = ["n-source", "n-var-sort", "n-main-flt", "n-var-take", "n-buy"];
   const counts: Record<string, number> = { "n-source": 8, "n-var-sort": 8, "n-main-flt": 4, "n-var-take": 2, "n-buy": 2 };
   const results: NodeResult[] = runNodeIds.map((node_id) => ({
@@ -1228,24 +1221,20 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
 
   const stepText = (btn: HTMLElement) => Array.from(btn.querySelectorAll("span"), (el) => el.textContent).join(" ");
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  // 默认优先展示买入链路，不混入另一条变体的排序/截取节点
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "条件分流 4", "买入意图 2"]);
 
-  // 在底部结果栏切换到仅排序变体分支，再切回买入链路
   const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
   await selectOption(barSelect, "分支 2 · 截取 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
   await selectOption(barSelect, "买入链路 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "条件分流 4", "买入意图 2"]);
 
-  // 点开买入节点抽屉：仅显示买入链路 3 步
   fireEvent.click(pipeline.getByRole("button", { name: /买入意图 2/ }));
   const drawer = await screen.findByRole("dialog");
   const drawerSteps = within(within(drawer).getByRole("navigation", { name: "抽屉步骤切换" }));
   expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "条件分流 4", "买入意图 2"]);
   expect(drawer).toHaveTextContent("买入链路 · 步骤 03/03");
 
-  // 在抽屉中切换到仅排序变体分支
   const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
   await selectOption(drawerSelect, "分支 2 · 截取 (3)");
   expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
@@ -1342,15 +1331,12 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 
   const stepText = (btn: HTMLElement) => Array.from(btn.querySelectorAll("span"), (el) => el.textContent).filter(Boolean).join(" ");
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  // 第一条泳道直接展示 r1 出口名与本出口计数 3（而非全节点汇总 5）
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "涨幅≥-10% 3", "保留 2"]);
 
-  // 切换到第二条出口分支，分支下拉按「出口名 → 终点」区分
   const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
   await selectOption(barSelect, "量比≥1.2 → 截取 (3)");
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "量比≥1.2 2", "保留 1"]);
 
-  // 点击第二条泳道的分流出口胶囊 -> 抽屉聚焦当前泳道出口，隐藏全出口重复切页与「各出口分布」，仅展示当前出口规则与本出口输出
   fireEvent.click(pipeline.getByRole("button", { name: /量比≥1.2 2/ }));
   const drawer = await screen.findByRole("dialog");
   expect(within(drawer).queryByText("各出口分布")).not.toBeInTheDocument();
@@ -1360,7 +1346,6 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
   expect(drawer).not.toHaveTextContent("1. 涨幅≥-10%：");
   expect(within(drawer).getByRole("button", { name: "切换其他出口" })).toBeInTheDocument();
 
-  // 在抽屉顶部切回第一条泳道 -> 抽屉自动切到 r1 出口规则与输出
   const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
   await selectOption(drawerSelect, "涨幅≥-10% → 截取 (3)");
   expect(drawer).toHaveTextContent("1. 涨幅≥-10%");
@@ -1525,7 +1510,6 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
   const entryPanel = within(await screen.findByRole("region", { name: "触发入口" }));
   expect(entryPanel.getByText(/1 实盘允许 · 1 暂停/)).toBeInTheDocument();
 
-  // 6 个及以上入口时展示名称筛选输入框
   const searchInput = entryPanel.getByRole("textbox", { name: "筛选触发入口" });
   fireEvent.change(searchInput, { target: { value: "尾盘" } });
   expect(entryPanel.getByRole("region", { name: "尾盘止盈卖出" })).toBeInTheDocument();
@@ -1533,7 +1517,6 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
   fireEvent.click(entryPanel.getByRole("button", { name: "清空入口筛选" }));
   expect(entryPanel.getByRole("region", { name: "早盘竞价买入" })).toBeInTheDocument();
 
-  // 轮次记录浮层使用下拉选择器按入口筛选，筛选后浮层保持展开
   fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
   const user = userEvent.setup();
@@ -1549,11 +1532,9 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
   expect(runsPanel.queryByRole("button", { name: /早盘竞价买入/ })).not.toBeInTheDocument();
 
-  // 点击悬浮检视层外部自动收起
   await user.pointer({ keys: "[MouseLeft]", target: document.body });
   expect(screen.queryByRole("region", { name: "轮次时间轴" })).not.toBeInTheDocument();
 
-  // 重新打开后无内部弹层时按 Escape 同样自动收起
   fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   expect(await screen.findByRole("region", { name: "轮次时间轴" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
@@ -1565,13 +1546,11 @@ it("无深链时默认展示未选轮次的当前修订画布，选中轮次后�
   window.location.hash = "#/workflows/wf-1";
   renderPage(<WorkflowsPage />);
 
-  // 当前修订已有最近轮次 run-0002，但无深链时默认展示纯净当前修订画布
   const currentCanvas = within(await screen.findByRole("region", { name: "当前修订画布" }));
   expect(currentCanvas.getByText("新版入口")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
   expect(await screen.findByRole("button", { name: /查看轮次 #/ })).toBeInTheDocument();
 
-  // 从轮次浮层选中当前修订轮次 run-0002 后浮层保持展开，再点击同一轮次可直接反选回到当前修订画布
   fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
   expect(runsPanel.getByRole("button", { name: /当前修订（不选轮次）/ })).toHaveAttribute("aria-current", "true");
@@ -1586,19 +1565,16 @@ it("无深链时默认展示未选轮次的当前修订画布，选中轮次后�
   await screen.findByRole("region", { name: "当前修订画布" });
   expect(window.location.hash).toBe("#/workflows/wf-1");
 
-  // 通过上下文条快捷按钮进入当前修订轮次后，可点「退出轮次」返回纯净画布
   fireEvent.click(await screen.findByRole("button", { name: /查看轮次 #/ }));
   await screen.findByRole("region", { name: "轮次原修订画布" });
   fireEvent.click(screen.getByRole("button", { name: "退出轮次" }));
   await screen.findByRole("region", { name: "当前修订画布" });
 
-  // 选中旧修订轮次 run-0001 后，点「回到当前修订」直接回到未选轮次的当前修订画布
   fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
   await screen.findByRole("region", { name: "轮次原修订画布" });
   fireEvent.click(screen.getByRole("button", { name: "回到当前修订" }));
   await screen.findByRole("region", { name: "当前修订画布" });
 
-  // 再次选中轮次后，也可通过浮层顶部「当前修订（不选轮次）」回到纯净画布
   fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
   await screen.findByRole("region", { name: "轮次原修订画布" });
   fireEvent.click(await screen.findByRole("button", { name: /当前修订（不选轮次）/ }));
@@ -1856,7 +1832,6 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   const drawer = within(await screen.findByRole("dialog"));
   await drawer.findByText("古越龙山");
 
-  // 满足条件与阈值不使用绿色高饱和样式；明确不满足保留红色提示，同时区分未求值与不可计算
   const passIcon = drawer.getAllByLabelText("满足")[0];
   expect(passIcon.className).not.toContain("bg-ok");
   expect(passIcon.className).not.toContain("text-ok-fg");
@@ -1883,7 +1858,6 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   expect(await screen.findByRole("tooltip")).toHaveTextContent("否（= 是：不可计算）");
   fireEvent.blur(noChip);
 
-  // 切换到买入节点：信号输出“是”保持无绿噪点，抽屉显示“执行跳过”而非无意义的“未通过”与单选项 Tab 栏
   fireEvent.click(drawer.getByRole("button", { name: "下一节点" }));
   await drawer.findByText("执行跳过");
   expect(drawer.queryByRole("tablist", { name: "成员分类" })).not.toBeInTheDocument();
@@ -1981,7 +1955,6 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
   expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
   expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "high", "members", { offset: 0, limit: 100 }, expect.anything());
 
-  // 切换到未连接出口与零命中出口，均可独立下钻核对。
   const portTabs = within(drawer.getByRole("tablist", { name: "输出端口" }));
   fireEvent.click(portTabs.getByRole("tab", { name: /unconnected.*未连接.*1/ }));
   expect(await drawer.findByText("万科A")).toBeInTheDocument();
@@ -2016,7 +1989,6 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
   }));
 
   renderPage(<WorkflowsPage />);
-  // 初始位于旧轮次 run-0001（入口 alpha，原修订 rev-1，输出 3 只），在右侧抽屉打开成员明细。
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
   fireEvent.click(pipeline.getByRole("button", { name: /候选 3/ }));
   const drawer = within(await screen.findByRole("dialog"));
@@ -2024,7 +1996,6 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
   fireEvent.click(drawer.getByRole("button", { name: "关闭抽屉" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  // 切换到另一入口的轮次 run-0002（入口 beta，当前修订 rev-2，输出 7 只），重置选择状态且不串用旧入口结果。
   fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
   await waitFor(() => expect(within(screen.getByRole("navigation", { name: "管线节点结果" })).getByRole("button", { name: /候选 7/ })).toBeInTheDocument());
@@ -2540,7 +2511,6 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     />,
   );
 
-  // 1) 运行画布展示输入数、占比、未连接、零命中弱化与空输入无 NaN
   const rtCard = await waitFor(() => {
     const el = container.querySelector("[data-canvas-node='rt']") as HTMLElement | null;
     expect(el?.textContent).toContain("输入 4");
@@ -2551,14 +2521,12 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   expect(emptyCard.textContent).toContain("输入 0");
   expect(emptyCard.textContent).not.toContain("NaN");
 
-  // 2) 点击画布零命中未连接出口 -> 抽屉直接落在该出口并显示「成功空集」（区别于节点失败）
   const zeroRow = rtCard.querySelector("[data-route-row='r_zero']") as HTMLElement;
   fireEvent.pointerDown(zeroRow, { button: 0, clientX: 280, clientY: 140 });
   fireEvent.pointerUp(zeroRow, { button: 0, clientX: 280, clientY: 140 });
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("成功空集")).toBeInTheDocument();
 
-  // 3) 切到高价档，用键盘选择成员 -> 触发反向追溯，高亮画布实际路径，抽屉展示条件树、双侧实测值、命中出口、停止原因与未求值后项
   fireEvent.click(drawer.getByRole("tab", { name: /原高价档/ }));
   const member = await drawer.findByRole("button", { name: /追溯成员 浦发银行 SH600000 · 主板单元/ });
   member.focus();
@@ -2579,12 +2547,10 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   expect(tracePanel.getByText(/命中规则后停止/)).toBeInTheDocument();
   expect(tracePanel.getByText(/25 vs 20/)).toBeInTheDocument();
   expect(tracePanel.getByText("均线历史不足")).toBeInTheDocument();
-  // 后项规则标记为未求值，不展示虚构的 99 比较实测值
   const secondRuleCard = tracePanel.getByTestId("trace-rule-r_zero");
   expect(secondRuleCard.textContent).toContain("未求值");
   expect(secondRuleCard.textContent).not.toContain("实测");
 
-  // 支持抽屉宽度切换与追溯面板全览展开/还原
   const widenBtn = drawer.getByRole("button", { name: "加宽抽屉" });
   fireEvent.click(widenBtn);
   expect(drawer.getByRole("button", { name: "恢复标准抽屉宽度" })).toHaveAttribute("aria-pressed", "true");
@@ -2593,7 +2559,6 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   fireEvent.click(tracePanel.getByRole("button", { name: "还原分栏视图" }));
   expect(drawer.getByRole("table")).toBeInTheDocument();
 
-  // 4) 查看失败节点 -> 显示「节点失败」与原始失败原因（与「成功空集」清晰区分）
   const failCard = container.querySelector("[data-canvas-node='n_fail']") as HTMLElement;
   fireEvent.pointerDown(failCard, { button: 0, clientX: 580, clientY: 300 });
   fireEvent.pointerUp(failCard, { button: 0, clientX: 580, clientY: 300 });
@@ -2670,7 +2635,6 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     enabled: true,
     config: origRouteConfig,
   };
-  // 新修订修改了规则名称并调换了优先级（r2 在 r1 之前）
   const newRoute: GraphNode = {
     ...origRoute,
     config: {
@@ -2850,7 +2814,6 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   window.history.replaceState(null, "", "#/workflows/wf-1/runs/run-old");
   const { container } = renderPage(<WorkflowsPage />);
 
-  // 画布呈现原修订规则名、原优先级顺序及悬停原冻结公式名称，不显示新修订或新修改公式名称
   const rtCard = await waitFor(() => {
     const el = container.querySelector("[data-canvas-node='rt']") as HTMLElement | null;
     expect(el?.querySelector("[data-route-row='r1']")?.getAttribute("data-rule-summary")).toContain("原冻结公式");
@@ -2868,7 +2831,6 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   expect(rtCard.textContent).not.toContain("新调序二档");
   expect(rtCard.querySelector("[data-route-row='r1']")?.getAttribute("data-rule-summary")).not.toContain("新修改公式");
 
-  // 点击出口与成员后，追溯面板同样显示原冻结公式、原规则名、原顺序与原实测值
   fireEvent.pointerDown(rows[0]!, { button: 0, clientX: 280, clientY: 100 });
   fireEvent.pointerUp(rows[0]!, { button: 0, clientX: 280, clientY: 100 });
   const drawer = within(await screen.findByRole("dialog"));
@@ -3137,7 +3099,6 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
   const sellSection = await panel.findByRole("region", { name: "T+1 卖出" });
   expect(sellSection).toHaveAttribute("data-focused", "true");
 
-  // 抽屉打开状态下直接点击另一个触发节点，应无缝切换高亮而不误关抽屉
   const buyCard = document.querySelector('[data-canvas-node="trg-buy"]');
   expect(buyCard).not.toBeNull();
   fireEvent.pointerDown(buyCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });

@@ -1,12 +1,6 @@
 @import "tailwindcss" source("./");
 @import "tw-animate-css";
 
-/*
- * 主题：Linear Light（浅色）与 Linear Magic Blue（深色）双套全语义令牌；深色由 <html class="dark"> 启用。
- * 字体采用本地打包的可变 WOFF2（Geist + JetBrains Mono）配中文无衬线回退，零外网请求。
- * 方向色按 A 股习惯解耦：买入红、卖出天青蓝；盈亏涨跌独立为红盈绿亏；
- * 主操作、开关与焦点环统一采用克制 Linear 靛紫蓝，常驻工具入口用柔和浮面次按钮。
- */
 
 @font-face {
   font-family: "Geist";
@@ -47,7 +41,6 @@
   color-scheme: light;
   --radius: 0.625rem;
 
-  /* 层次（Linear Light）：清润铂灰外框 #efeff0 < 柔雪主画布 #f9f9fa < 纯白微浮卡片 #ffffff */
   --background: #f9f9fa;
   --foreground: #222226;
   --sidebar: #efeff0;
@@ -70,7 +63,6 @@
   --danger-panel-shadow: 0 -2px 12px rgb(209 52 56 / 0.07);
   --scrim: rgb(24 24 28 / 0.34);
 
-  /* 主控统一采用克制 Linear 靛紫蓝，避免强黑白反色砖块，常驻入口归次按钮 */
   --primary: #5e6ad2;
   --primary-foreground: #ffffff;
   --primary-edge: #444fb6;
@@ -94,7 +86,6 @@
   --body: #3c3c42;
   --hint: #55555c;
   --slot: #d8d8dd;
-  /* 交易方向：红买 · 天青蓝卖；盈亏涨跌：红盈 · 绿亏 */
   --buy: #d63638;
   --sell: #0284c7;
   --gain: #d63638;
@@ -104,7 +95,6 @@
   --info: #5e6ad2;
   --info-fg: #4b56c0;
   --info-foreground: #ffffff;
-  /* 状态文字：比状态底色更深，确保浅色微底上满足 AA 对比度 */
   --buy-fg: #b42329;
   --sell-fg: #0369a1;
   --gain-fg: #b42329;
@@ -113,7 +103,6 @@
   --fail-fg: #b02227;
   --ok-fg: #146c3d;
 
-  /* Linear Light 词法高亮色 */
   --syntax-function: #3b5bdb;
   --syntax-field: #0f766e;
   --syntax-parameter: #b45309;
@@ -130,7 +119,6 @@
 .dark {
   color-scheme: dark;
 
-  /* 层次（Linear Magic Blue）：深靛外轨 #13131c < 暮蓝主画布 #191a23 < 浮层卡片 #21222c / #262733 */
   --background: #191a23;
   --foreground: #f1f1f4;
   --sidebar: #13131c;
@@ -193,7 +181,6 @@
   --fail-fg: #ff8b8e;
   --ok-fg: #5cd69a;
 
-  /* Linear Dark 词法高亮色 */
   --syntax-function: #79b8ff;
   --syntax-field: #5cd69a;
   --syntax-parameter: #e5b567;

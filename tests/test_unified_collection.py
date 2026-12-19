@@ -1,7 +1,3 @@
-"""
-从公共执行与账本接口验证全账户活动覆盖、归属和恢复准入。
-"""
-
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
@@ -150,7 +146,6 @@ def test_failed_activity_backs_off_and_unchanged_success_resets_cadence(tmp_path
     monkeypatch.setattr(plugin, "account", account)
     scene.clock.at = sent + timedelta(seconds=1.9)
     assert not collection.tracking_due(scene.clock.now())
-    # collect 返回后本轮退避已经登记；旧的 limited 状态不能证明当前后台轮次已结束。
     for count, (due, early) in enumerate(((2, 5.9), (6, 13.9), (14, 29.9), (30, 45.9)), start=1):
         scene.clock.at = sent + timedelta(seconds=due)
         assert collection.tracking_due(scene.clock.now())
@@ -261,9 +256,6 @@ def test_unknown_submission_cannot_be_reclassified_as_manual(tmp_path: Path) -> 
 
 
 def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path: Path) -> None:
-    """
-    已核清原单又报出矛盾成交时不入账、不挂全局阻断；真实持仓偏差由资产核对按证券和现金阻断。
-    """
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
     assert collection.reconcile().complete
     intent = scene.intent("600001", "n", 0)
@@ -396,7 +388,6 @@ def test_transient_activity_read_failure_preserves_reason_and_schedules_retry(tm
     assert failed.checks.cash.state == "verified"
     assert failed.checks.holdings.state == "verified"
     assert failed.checks.freezes.state == "failed"
-    # 临时读表失败不能进入人工复核停摆，等待退避后应允许自动重试。
     assert not restarted.lifecycle_due(scene.clock.now() + timedelta(seconds=4))
     assert restarted.lifecycle_due(scene.clock.now() + timedelta(seconds=6))
 
@@ -408,7 +399,9 @@ def test_transient_activity_read_failure_preserves_reason_and_schedules_retry(tm
     assert recovered is not None and recovered.complete
 
 
-def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path: Path) -> None:
+def test_history_read_failure_still_reconciles_today_order_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
     collection.reconcile()
     day = scene.clock.now().date()
@@ -472,7 +465,7 @@ def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path:
         )
         return ReconciliationEvidence(incomplete, account, activity_error="历史委托读取失败：表格未复制成功")
 
-    plugin.reconciliation = reconciliation_with_history_read_error  # type: ignore[method-assign]
+    monkeypatch.setattr(plugin, "reconciliation", reconciliation_with_history_read_error)
     restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
     failed = restarted.run_lifecycle(scene.clock.now())
     assert failed is not None and not failed.complete

@@ -1,7 +1,3 @@
-"""
-通过离线宿主的公开接口核对重开后的轮次、画布与公式依据。
-"""
-
 from pathlib import Path
 from unittest.mock import patch
 
@@ -91,7 +87,6 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
             assert port_members["total"] == 2
             assert port_members["items"] == members["items"]
 
-        # 入口间不串用：两轮分别绑定各自入口与修订，互查不存在的节点/出口返回 404。
         missing_port = s.http.get(f"runs/{first_run['run_id']}/nodes/sort/ports/nonexistent")
         assert missing_port.status_code == 404
         assert missing_port.json()["code"] == "not_found"
@@ -108,9 +103,6 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
 
 
 def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(tmp_path: Path) -> None:
-    """
-    端到端核对：同图双入口隔离、单出口多下游复用、零命中空集汇合，以及改图改公式并重开后的原修订按出口历史查询。
-    """
     scene = Scene(tmp_path / "port-history")
     with scene.open() as s:
         w = s.call("POST", "workflows", {"name": "出口历史与入口隔离"})
@@ -118,8 +110,6 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         revisions = wf_path + "/revisions"
         use = s.formula("1")
 
-        # 入口甲：src_a -> flt_hit（命中全部，扇出给 take_1、take_2 与 union）与 flt_zero（零命中空集，接入同一 union）。
-        # 入口乙：独立来源与截取，验证入口间结果互不串用。
         entry_a = node("entry_a", {"kind": "trigger", "name": "入口甲"})
         entry_b = node("entry_b", {"kind": "trigger", "name": "入口乙"})
         src_a = node("src_a", source("auction_long"))
@@ -209,7 +199,6 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         assert s.call("GET", f"runs/{run_a['run_id']}")["status"] == "succeeded"
         assert s.call("GET", f"runs/{run_b['run_id']}")["status"] == "succeeded"
 
-        # 保存新修订：删除入口甲下的 flt_zero 与 merged，且修改公式定义，验证旧轮次查询仍按原修订呈现。
         s.formula("99")
         rev2_graph = {
             "nodes": [entry_b, src_b, take_b],
@@ -221,7 +210,6 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         source_reads = list(scene.requests)
         market_reads = list(scene.market_capability.calls)
 
-        # 入口甲旧轮次保留全部原修订节点与按出口结果（含零命中空集与多消费者复用结果）。
         run_a_results = {item["node_id"]: item for item in s.call("GET", f"runs/{run_a['run_id']}/results")["items"]}
         assert set(run_a_results) == {"src_a", "flt_hit", "flt_zero", "take_1", "take_2", "merged"}
         zero_port = s.call("GET", f"runs/{run_a['run_id']}/nodes/flt_zero/ports/rule-1")
@@ -234,22 +222,16 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
         take2_members = s.call("GET", f"runs/{run_a['run_id']}/nodes/take_2/ports/out/members")["items"]
         assert len(merged_members) == len(take1_members) == 2 and len(take2_members) == 1
 
-        # 入口乙旧轮次仅包含入口乙节点，不串用入口甲的节点或出口结果。
         run_b_results = {item["node_id"]: item for item in s.call("GET", f"runs/{run_b['run_id']}/results")["items"]}
         assert set(run_b_results) == {"src_b", "take_b"}
         assert s.http.get(f"runs/{run_b['run_id']}/nodes/flt_hit/ports/rule-1").status_code == 404
         assert s.http.get(f"runs/{run_a['run_id']}/nodes/take_b/ports/out").status_code == 404
 
-        # 重开历史查询不触发任何新来源或行情读取。
         assert scene.requests == source_reads
         assert scene.market_capability.calls == market_reads
 
 
 def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_path: Path) -> None:
-    """
-    端到端核对：多路分流（命中、未连接命中、零命中、兜底其他、不可计算转替代判断）的输入数、
-    每成员反向路径追溯、实测依据与停止原因，并在修改公式/规则名/优先级并重开后仍按原修订与快照展示且零行情请求。
-    """
     scene = Scene(tmp_path / "trace-history")
     scene.auction_codes = ["000001", "000002", "600005", "600009"]
     with scene.open() as s:
@@ -350,7 +332,6 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
         run1 = s.call("POST", wf_path + "/entries/entry/runs", {"revision_id": rev1["revision_id"]})
         s.wait_run(run1["run_id"], expected_status="partial")
 
-        # 修改公式名称与表达式、修改规则名并调换优先级，保存新修订
         s.call(
             "PUT",
             "formulas/f_price",
@@ -381,7 +362,6 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
         }
         s.call("POST", revisions, {"expected_revision_id": rev1["revision_id"], "graph": rev2_graph})
 
-    # 重开数据库回看原轮次
     with scene.open() as s:
         source_reads = list(scene.requests)
         market_reads = list(scene.market_capability.calls)
@@ -406,14 +386,12 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
         }
         assert res_by_node["route_alt"]["input_total"] == 1
 
-        # 冻结快照保持原名称与原公式文本
         for sid in res_by_node["route_main"]["snapshot_ids"]:
             snap = s.call("GET", f"snapshots/{sid}")
             if snap["use"]["formula_id"] == "f_price":
                 assert snap["definition"]["name"] == "原收盘名称"
                 assert snap["definition"]["text"] == "价:C;"
 
-        # 1) 600009 命中 r_high -> take_high；后续规则未求值且无虚构实测值
         tr_high = s.call("GET", f"runs/{run1['run_id']}/member-trace?market=SH&code=600009")
         assert tr_high["subject"] == {"market": "SH", "code": "600009", "name": "样本"}
         assert tr_high["revision_id"] == rev1["revision_id"]
@@ -432,7 +410,6 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
         assert rm_hop["evaluations"][1]["condition"]["items"][0]["measurement"] is None
         assert rm_hop["evaluations"][2]["condition"]["items"][0]["measurement"] is None
 
-        # 2) 600005 命中未连接出口 r_mid
         tr_mid = s.call("GET", f"runs/{run1['run_id']}/member-trace?market=SH&code=600005")
         assert tr_mid["node_ids"] == ["src", "route_main"]
         assert tr_mid["edge_ids"] == [e_src["edge_id"]]
@@ -442,7 +419,6 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
         assert [ev["status"] for ev in mid_hop["evaluations"]] == ["not_matched", "matched", "not_evaluated"]
         assert mid_hop["evaluations"][2]["condition"]["items"][0]["measurement"] is None
 
-        # 3) 000001 落入兜底 other
         tr_other = s.call("GET", f"runs/{run1['run_id']}/member-trace?market=SZ&code=000001")
         assert tr_other["node_ids"] == ["src", "route_main"]
         other_hop = next(h for h in tr_other["hops"] if h["node_id"] == "route_main")
@@ -450,7 +426,6 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
         assert other_hop["stop_reason"] == "fallback_other"
         assert [ev["status"] for ev in other_hop["evaluations"]] == ["not_matched", "not_matched", "not_matched"]
 
-        # 4) 000002 在 r_div 不可计算 -> 走 incomputable -> route_alt 替代放行
         tr_inc = s.call("GET", f"runs/{run1['run_id']}/member-trace?market=SZ&code=000002")
         assert tr_inc["node_ids"] == ["src", "route_main", "route_alt"]
         assert tr_inc["edge_ids"] == [e_src["edge_id"], e_inc["edge_id"]]
@@ -463,6 +438,5 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
         assert alt_hop["stop_reason"] == "matched_rule"
         assert alt_hop["trade_restricted"] is False
 
-        # 全程回看零来源、零行情请求
         assert scene.requests == source_reads
         assert scene.market_capability.calls == market_reads

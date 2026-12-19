@@ -1,9 +1,3 @@
-/**
- * 交易收益分析交互式 SVG 图表（瑞士清算白纸风格，零外部图表重依赖，全语义令牌）：
- * - 支持「累计已实现收益曲线」与「每日已实现盈亏柱图」双模式切换；
- * - 全等宽数字读数条随悬停同步更新日期、当日盈亏、累计收益、峰值回撤与交易笔数，零布局抖动；
- * - 自动适配浅色/深色主题，按 A 股红盈绿亏习惯着色。
- */
 import { BarChart3 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 
@@ -112,7 +106,6 @@ export function PnlChart({
 
   return (
     <div className="flex flex-col">
-      {/* 顶部等宽读数条：默认展示末日累计，悬停平滑切换当日明细 */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs sm:px-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
           <span className="font-semibold text-foreground">{active.trading_date}</span>
@@ -136,7 +129,6 @@ export function PnlChart({
         </div>
       </div>
 
-      {/* SVG 画布 */}
       <div className="px-2 py-2.5 sm:px-3">
         <svg
           role="img"
@@ -152,7 +144,6 @@ export function PnlChart({
             </linearGradient>
           </defs>
 
-          {/* 水平网格与 Y 轴刻度 */}
           {yTicks.map((tick, idx) => {
             const y = yOf(tick);
             const isZero = Math.abs(tick) < 0.001;
@@ -194,7 +185,6 @@ export function PnlChart({
                   strokeLinecap="round"
                 />
               )}
-              {/* 悬停垂线与激活点 */}
               <line
                 x1={xOf(activeIdx)}
                 y1={PAD_T}
@@ -244,7 +234,6 @@ export function PnlChart({
             })
           )}
 
-          {/* 透明悬停命中热区 */}
           {points.map((p, idx) => {
             const cx =
               mode === "daily"
@@ -268,7 +257,6 @@ export function PnlChart({
             );
           })}
 
-          {/* X 轴日期标签 */}
           {xLabelIndices.map((idx) => {
             const p = points[idx]!;
             const cx =

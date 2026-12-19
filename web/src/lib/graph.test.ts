@@ -197,7 +197,6 @@ describe("图本地校验", () => {
       terms: [{ use: { ...emptyUse(), formula_id: "held", outputs: ["值"] }, direction: "descending", weight: 1 }],
     });
 
-    // 1. 已连接的不可计算出口不能隐藏
     const hiddenConnected: Graph = {
       nodes: [
         pos,
@@ -210,7 +209,6 @@ describe("图本地校验", () => {
       expect.objectContaining({ node_id: "r1", field: "show_incomputable", port_id: "incomputable" }),
     );
 
-    // 2. 直连卖出被即时连线校验与整图校验双阻断
     const baseOpen: Graph = {
       nodes: [pos, node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)), sell],
       edges: [edge("pos", "r1")],
@@ -224,7 +222,6 @@ describe("图本地校验", () => {
       expect.objectContaining({ node_id: "sell", field: "edges" }),
     );
 
-    // 3. 经排序绕行卖出同样被即时连线校验与整图校验阻断
     const viaSortBase: Graph = {
       nodes: [pos, node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)), sortNode, sell],
       edges: [edge("pos", "r1"), edge("r1", "sort", "data", "incomputable", "in")],
@@ -238,7 +235,6 @@ describe("图本地校验", () => {
       expect.objectContaining({ node_id: "sell", field: "edges" }),
     );
 
-    // 4. 经纯常量条件分流绕行卖出被阻断
     const viaConstIllegal: Graph = {
       nodes: [
         pos,
@@ -256,7 +252,6 @@ describe("图本地校验", () => {
       expect.objectContaining({ node_id: "sell", field: "edges" }),
     );
 
-    // 5. 经独立真实条件（持有交易日数）重判的满足出口或兜底出口均允许卖出
     for (const outPort of ["rule-1", "other"]) {
       const validAlt: Graph = {
         nodes: [
@@ -274,7 +269,6 @@ describe("图本地校验", () => {
       expect(validate(validAlt, formulas)).toEqual([]);
     }
 
-    // 6. 混合并集（正常路径 + 不可计算路径）允许保存，交由运行时按成员复核
     const mixedUnion: Graph = {
       nodes: [
         pos,
@@ -391,7 +385,6 @@ describe("图本地校验", () => {
     expect(canConnectPorts(g, "pos", "out", "diff", "subtrahend").ok).toBe(false);
     expect(canConnectPorts(g, "take", "out", "diff", "subtrahend").ok).toBe(false);
     expect(canConnectPorts(g, "src", "out", "diff", "minuend").ok).toBe(false);
-    // 同对节点但目标端口不同（minuend 与 subtrahend）允许同时连接。
     expect(canConnectPorts(g, "src", "out", "diff", "subtrahend")).toEqual({ ok: true, kind: "data" });
   });
 
@@ -514,21 +507,17 @@ it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链
     nodes: [
       { ...node("buy-trg", defaultConfig("trigger")), x: 0, y: 0 },
       { ...node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }), x: 100, y: 0 },
-      // 分支 A（5 步长链）
       { ...node("a1", defaultConfig("route", "exclusive")), x: 200, y: 0 },
       { ...node("a2", defaultConfig("sort")), x: 300, y: 0 },
       { ...node("a3", defaultConfig("take")), x: 400, y: 0 },
       { ...node("a4", defaultConfig("route", "exclusive")), x: 500, y: 0 },
       { ...node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig), x: 600, y: 0 },
-      // 分支 B（短 2 步变体）
       { ...node("b1", defaultConfig("sort")), x: 200, y: 120 },
       { ...node("b2", defaultConfig("take")), x: 300, y: 120 },
-      // 分支 C（长 4 步变体，不应在分支 B 结束后被顶到上一行）
       { ...node("c1", defaultConfig("route", "exclusive")), x: 200, y: 240 },
       { ...node("c2", defaultConfig("sort")), x: 300, y: 240 },
       { ...node("c3", defaultConfig("take")), x: 400, y: 240 },
       { ...node("c4", defaultConfig("route", "exclusive")), x: 500, y: 240 },
-      // 独立卖出流程（短链）
       { ...node("sell-trg", defaultConfig("trigger")), x: 0, y: 400 },
       { ...node("pos", { kind: "positions", unit_ids: ["u1"] }), x: 100, y: 400 },
       { ...node("s1", defaultConfig("route", "exclusive")), x: 200, y: 400 },
@@ -556,14 +545,12 @@ it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链
   const laid = autoLayoutGraph(g);
   const byId = new Map(laid.nodes.map((n) => [n.node_id, n]));
 
-  // 每条非分叉变体分支各自保持平直水平泳道
   expect(byId.get("a1")!.y).toBe(byId.get("buy")!.y);
   expect(byId.get("b1")!.y).toBe(byId.get("b2")!.y);
   expect(byId.get("c1")!.y).toBe(byId.get("c4")!.y);
   expect(byId.get("a1")!.y).toBeLessThan(byId.get("b1")!.y);
   expect(byId.get("b1")!.y).toBeLessThan(byId.get("c1")!.y);
 
-  // 独立卖出流程完整位于买入流程下方且平直排布，sell 紧随 s1 而不被拉到 buy 同列
   const buyMaxY = Math.max(...["buy-trg", "src", "a1", "b1", "c1", "buy"].map((id) => byId.get(id)!.y));
   const sellMinY = Math.min(...["sell-trg", "pos", "s1", "sell"].map((id) => byId.get(id)!.y));
   expect(sellMinY).toBeGreaterThan(buyMaxY);
@@ -595,7 +582,6 @@ it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链
     { id: "var-take", leafNodeId: "var-take", nodeIds: ["src", "var-sort", "var-take"] },
   ]);
 
-  // 无数据边时退化为完整序列
   expect(extractRunBranches(runNodeIds, nodes, [])).toEqual([
     { id: "__all__", leafNodeId: "main-buy", nodeIds: runNodeIds },
   ]);
@@ -648,16 +634,13 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
     edges: [
       edge("trg", "src", "start"),
       edge("src", "r1"),
-      // 同一 r1 的两个不同出口连到同一并集、同一交集、同一差集（minuend/subtrahend）
       edge("r1", "u", "data", "tier-20", "in"),
       edge("r1", "u", "data", "tier-10", "in"),
       edge("r1", "inter", "data", "tier-20", "in"),
       edge("r1", "inter", "data", "tier-10", "in"),
       edge("r1", "diff", "data", "tier-20", "minuend"),
       edge("r1", "diff", "data", "tier-10", "subtrahend"),
-      // r1.tier-20 扇出到嵌套分流 r2
       edge("r1", "r2", "data", "tier-20", "in"),
-      // 混合并集（正常 u + 受限 r1.incomputable）允许连到买入节点（运行时复核）
       edge("u", "u_mixed", "data", "out", "in"),
       edge("r1", "u_mixed", "data", "incomputable", "in"),
       edge("u_mixed", "buy", "data", "out", "in"),
@@ -665,11 +648,8 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
   };
 
   expect(validate(baseGraph, formulas)).toEqual([]);
-  // 同源同目标但不同端口允许继续添加（如 diff.subtrahend 允许多条减数输入，r1.other 可再连入）
   expect(canConnectPorts(baseGraph, "r1", "other", "diff", "subtrahend", formulas)).toEqual({ ok: true, kind: "data" });
-  // 同一对端口不可重复连线
   expect(canConnectPorts(baseGraph, "r1", "tier-20", "u", "in", formulas).ok).toBe(false);
-  // 自动布局处理多边不出错且保持严格从左到右拓扑序
   const laid = autoLayoutGraph(baseGraph);
   const byId = new Map(laid.nodes.map((n) => [n.node_id, n]));
   expect(byId.get("u")!.x).toBeGreaterThan(byId.get("r1")!.x);
@@ -717,7 +697,6 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     expect(validate(validGraph, formulas)).toEqual([]);
     expect(routeInputCapabilities(validGraph, "rt")).toEqual({ ranked: false, scored: false });
 
-    // 非法操作数：右操作数选仅筛选公式、输出不一致、未排序路径引用名次、纯常量比较不能解除受限交易
     const badOperandGraph: Graph = {
       ...validGraph,
       nodes: [
@@ -738,7 +717,6 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     expect(issues).toContainEqual(expect.objectContaining({ node_id: "rt", field: "comparisons" }));
     expect(issues).toContainEqual(expect.objectContaining({ node_id: "rt", field: "value" }));
 
-    // 常量 vs 常量不可解除不可计算出口的交易限制
     const blockedConstTrade: Graph = {
       ...blankGraph(),
       nodes: [
@@ -828,13 +806,11 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       ],
     });
 
-    // any + rule-1 拒绝（B:1 可常量命中短路）；any + other 允许（失败需 A 为否）
     expect(validate(buildGraph("any", "rule-1"), formulas)).toContainEqual(
       expect.objectContaining({ node_id: "sell", field: "edges" }),
     );
     expect(validate(buildGraph("any", "other"), formulas)).toEqual([]);
 
-    // all + other 拒绝（B==2 可常量判否落入兜底）；all + rule-1 允许（命中需 A 为真）
     expect(validate(buildGraph("all", "other"), formulas)).toContainEqual(
       expect.objectContaining({ node_id: "sell", field: "edges" }),
     );
@@ -861,7 +837,6 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       comparison: { operator: "ge" as const, threshold: constantOperand(60), upper: null },
     };
 
-    // 1. 逐条件排序 -> 截取 -> 分流：具备 rank，不具备 score
     const lexGraph: Graph = {
       ...blankGraph(),
       nodes: [
@@ -885,7 +860,6 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       { message: "须有本路径可用的排序依据", field: "value", node_id: "rt_score", port_id: "rule-1" },
     ]);
 
-    // 2. 加权排序 -> 分流1 -> 截取 -> 分流2 保留 rank & score；经过集合并集后清零；再显式排序后恢复
     const pipeline: Graph = {
       ...blankGraph(),
       nodes: [
@@ -919,7 +893,6 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       { message: "须有本路径可用的排序依据", field: "value", node_id: "rt_after_set", port_id: "rule-1" },
     ]);
 
-    // 3. unavailableScalarsInCondition 递归定位嵌套组、比较两侧/区间上限与公式比较中的失效名次/得分
     const nested = {
       kind: "group" as const,
       combine: "all" as const,
@@ -972,7 +945,6 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       edges: [edge("s", "rt")],
     });
 
-    // 合法的是 / 否比较
     expect(
       validate(
         graphWith({
@@ -995,7 +967,6 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       ),
     ).toEqual([]);
 
-    // 非法信号比较（> 0、= 2、between 等）均被拒绝
     expect(
       validate(
         graphWith({
@@ -1018,7 +989,6 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       ),
     ).toContainEqual(expect.objectContaining({ node_id: "rt", field: "comparisons", message: "信号输出仅支持判断是或否" }));
 
-    // 信号输出禁止作为数值比较的右操作数或闭区间上限
     expect(
       validate(
         graphWith({

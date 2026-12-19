@@ -8,7 +8,7 @@ from datetime import date, datetime
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError
 from threading import Event
 from time import monotonic_ns
-from typing import Literal, cast
+from typing import Literal
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
@@ -20,6 +20,7 @@ from contracts.workflows import (
     BuyNode,
     ConditionEvaluation,
     Member,
+    Node,
     NodeResult,
     PortResult,
     PositionsNode,
@@ -64,6 +65,73 @@ def _input_total(step: Step, rows: dict[tuple[str, str], tuple[Member, ...]]) ->
     if isinstance(step.node.config, (SetNode, StrategyHitsNode)):
         return len(set(valid))
     return sum(1 for _ in valid)
+
+
+_DEFERRED_CONTROL_REJECTIONS = frozenset({"unauthorized", "paused", "expired"})
+
+
+def _trade_dependencies(steps: tuple[Step, ...], trades: set[str]) -> set[str]:
+    required = trades.copy()
+    for step in reversed(steps):
+        if step.node.node_id in required:
+            required.update(step.parents)
+    return required
+
+
+def _trade_first_steps(steps: tuple[Step, ...], required: set[str]) -> list[Step]:
+    return sorted(steps, key=lambda step: step.node.node_id not in required)
+
+
+def _next_source_read_at(wait_until: datetime, outcome: SourceResult) -> datetime:
+    return min(wait_until, outcome.next_check_at or wait_until)
+
+
+def _rejudge_incomputable_delivery(delivery: PortDelivery) -> tuple[Member, ...]:
+    rejudged = tuple(
+        replace(
+            m,
+            problem=None,
+            evaluations=(),
+            matched_port_id=None,
+            stop_reason=None,
+            trade_restricted=True,
+        )
+        for m in delivery.delivered
+    )
+    return rejudged + delivery.skipped
+
+
+def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member) -> tuple[Intent, ...]:
+    cfg = node.config
+    if isinstance(cfg, BuyNode):
+        assert isinstance(member.subject, Security)
+        return tuple(
+            Intent(
+                identity(),
+                state.result_id,
+                node.node_id,
+                sequence,
+                PositionKey(uid, member.subject),
+                cfg.kind,
+                cfg.rule,
+                state.deadline,
+            )
+            for uid in cfg.unit_ids
+        )
+    assert isinstance(cfg, SellNode)
+    assert isinstance(member.subject, PositionKey)
+    return (
+        Intent(
+            identity(),
+            state.result_id,
+            node.node_id,
+            sequence,
+            member.subject,
+            cfg.kind,
+            cfg.rule,
+            state.deadline,
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -234,11 +302,8 @@ class Round:
         next_read: dict[str, datetime] = {}
         steps = self.steps
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
-        required = trades.copy()
-        for step in reversed(steps):
-            if step.node.node_id in required:
-                required.update(step.parents)
-        remaining = sorted(steps, key=lambda s: s.node.node_id not in required)
+        required = _trade_dependencies(steps, trades)
+        remaining = _trade_first_steps(steps, required)
         active_node: str | None = None
         phase = "节点执行"
         try:
@@ -252,7 +317,6 @@ class Round:
                 progress = False
                 for step in remaining.copy():
                     nid = step.node.node_id
-                    # 观察路径排在交易依赖之后；即使交易来源正在等下一次检查，也不能让观察占住推进线程。
                     if trades and nid not in required:
                         break
                     if any(self.states[i].status in ("waiting", "running") for i in step.parents):
@@ -315,9 +379,8 @@ class Round:
                                 with logger.bind(node_id=nid):
                                     outcome = self._execute_node(step, rows, cache, evidence)
                             if isinstance(outcome, SourceResult):
-                                # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
                                 wait_until = self.source_deadlines[nid]
-                                next_read[nid] = min(wait_until, outcome.next_check_at or wait_until)
+                                next_read[nid] = _next_source_read_at(wait_until, outcome)
                                 phase = "来源等待状态写入"
                                 self._publish(
                                     replace(
@@ -422,22 +485,7 @@ class Round:
                                 delivery = deliveries_by_port[pid]
                                 self._rank_backed[nid, pid] = node_rank_backed
                                 if isinstance(step.node.config, RouteNode) and pid == ROUTE_INCOMPUTABLE_PORT_ID:
-                                    # 离开「不可计算」出口供下游重新判断时，仅对本节点新产生的不可计算成员清除原因
-                                    # 并强制保留 trade_restricted=True；上游已未知的成员仍保持未知不得借道放行。
-                                    rows[nid, pid] = (
-                                        tuple(
-                                            replace(
-                                                m,
-                                                problem=None,
-                                                evaluations=(),
-                                                matched_port_id=None,
-                                                stop_reason=None,
-                                                trade_restricted=True,
-                                            )
-                                            for m in delivery.delivered
-                                        )
-                                        + delivery.skipped
-                                    )
+                                    rows[nid, pid] = _rejudge_incomputable_delivery(delivery)
                                 else:
                                     rows[nid, pid] = delivery.delivered + delivery.skipped
                         else:
@@ -508,35 +556,7 @@ class Round:
             for sequence, m in enumerate(
                 (m for m in rows[n.node_id, ""] if m.problem is None and not m.trade_restricted), 1
             ):
-                # 图校验保证买入只接候选、卖出只接持仓；买入多选单元按同一有序候选独立展开意图。
-                if isinstance(cfg, BuyNode):
-                    sec = cast(Security, m.subject)
-                    intents.extend(
-                        Intent(
-                            identity(),
-                            state.result_id,
-                            n.node_id,
-                            sequence,
-                            PositionKey(uid, sec),
-                            cfg.kind,
-                            cfg.rule,
-                            state.deadline,
-                        )
-                        for uid in cfg.unit_ids
-                    )
-                else:
-                    intents.append(
-                        Intent(
-                            identity(),
-                            state.result_id,
-                            n.node_id,
-                            sequence,
-                            cast(PositionKey, m.subject),
-                            cfg.kind,
-                            cfg.rule,
-                            state.deadline,
-                        )
-                    )
+                intents.extend(_trade_intents(n, state, sequence, m))
         if intents:
             unit_ids = tuple(dict.fromkeys(intent.position.unit_id for intent in intents))
             with svc.uow.read() as tx:
@@ -556,17 +576,22 @@ class Round:
                     Batch(identity(), r.workflow_id, r.run_id, typed_intents, self.run.plan_seconds)
                 )
             except Rejected as exc:
-                # 排队期间控制事务可能已暂停、删除入口或到期，计算历史不因此变为失败。
-                if exc.problem.code not in ("unauthorized", "paused", "expired"):
+                if exc.problem.code not in _DEFERRED_CONTROL_REJECTIONS:
                     raise
                 problem = exc.problem
             if problem is not None:
-                for node_id in dict.fromkeys(intent.node_id for intent in intents):
-                    state = self.states[node_id]
-                    self._publish(
-                        replace(state, submission_problem=replace(problem, workflow_id=r.workflow_id, node_id=node_id)),
-                        (),
-                    )
+                self._publish_submission_problem(intents, problem)
+
+    def _publish_submission_problem(self, intents: list[Intent], problem: Problem) -> None:
+        for node_id in dict.fromkeys(intent.node_id for intent in intents):
+            state = self.states[node_id]
+            self._publish(
+                replace(
+                    state,
+                    submission_problem=replace(problem, workflow_id=self.run.workflow_id, node_id=node_id),
+                ),
+                (),
+            )
 
     def _finish(
         self,
@@ -580,21 +605,24 @@ class Round:
                 return
         logger.info("run.finished", status=status, error_code=failure.code if failure else None)
 
+    def _retry_publish_after_busy(self, tx, state: NodeResult, previous_error: OperationalError) -> bool:
+        if self.service._require_result(tx, state.result_id) == state:
+            return True
+        if self.service.clock.now() >= state.deadline:
+            raise previous_error
+        return False
+
     def _publish(
         self,
         state: NodeResult,
         member_batches: tuple[PortMemberBatch, ...],
     ) -> None:
-        # 只重试同一份节点结果。重取写锁后核对上次提交，避免重复写成员或重新执行节点。
         def publish(previous_error: OperationalError | None = None) -> None:
             with self.service.uow.write() as tx:
                 if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
                     raise _Interrupted
-                if previous_error is not None:
-                    if self.service._require_result(tx, state.result_id) == state:
-                        return
-                    if self.service.clock.now() >= state.deadline:
-                        raise previous_error
+                if previous_error is not None and self._retry_publish_after_busy(tx, state, previous_error):
+                    return
                 self.service.store.publish_node_result(tx, state, member_batches)
 
         with logger.bind(node_id=state.node_id):
@@ -714,6 +742,11 @@ class Round:
             skipped_total=len(skipped),
         )
 
+    def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> datetime:
+        result_deadline = evidence.deadline
+        evidence.deadline = self.source_deadlines.get(node_id, result_deadline)
+        return result_deadline
+
     def _execute(
         self, s: Step, rows: dict[tuple[str, str], tuple[Member, ...]], cache: RoundCache, e: Evidence
     ) -> tuple[Member, ...] | SourceResult:
@@ -731,8 +764,7 @@ class Round:
                     )
                 )
         if isinstance(c, SourceNode):
-            result_deadline = e.deadline
-            e.deadline = self.source_deadlines.get(s.node.node_id, result_deadline)
+            result_deadline = self._apply_source_fetch_deadline(s.node.node_id, e)
             if now >= e.deadline:
                 raise Rejected(Problem("timeout", "已到来源等待截止时间"))
             data = svc.sources.candidates(c.plugin_id, c.strategy_id, day, e.deadline)
@@ -750,7 +782,6 @@ class Round:
                 snapshot_id=data.snapshot_id,
                 output_total=len(data.members),
             )
-            # 完整发布已及时取得；来源等待时间只约束获取，下游沿用本轮结果期限。
             e.deadline = result_deadline
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, data.plugin_id))
             source_ref = f"{data.plugin_id}/{c.strategy_id}"

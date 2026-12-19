@@ -268,11 +268,15 @@ class OrderEvidence:
     cumulative_shares: int | None
     cancelled_shares: int | None
     fills: tuple[Fill, ...]
-    # 有券商累计金额时按元核验，不用委托限价反推。
     cumulative_amount: Annotated[
         Decimal | None, Field(description="与累计股数对应的券商累计成交金额（元）；未知留空")
     ] = None
     resource_rejected: Annotated[bool, Field(description="终端已证实按资金或数量不足拒单")] = False
+
+    def reported_cumulative_point(self) -> tuple[int, Decimal] | None:
+        if self.cumulative_shares is None or self.cumulative_amount is None:
+            return None
+        return self.cumulative_shares, self.cumulative_amount
 
 
 class Execution(Protocol):

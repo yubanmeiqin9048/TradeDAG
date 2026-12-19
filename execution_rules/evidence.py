@@ -10,7 +10,7 @@ from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 from contracts.common import BEIJING, Problem, Rejected
-from contracts.execution import BookedFill, Order, OrderEvidence, Plan
+from contracts.execution import BookedFill, Fill, Order, OrderEvidence, Plan
 from contracts.ledger import Ledger
 from contracts.runtime import WriteTx
 from storage.execution import ExecutionStore
@@ -30,6 +30,41 @@ def _amount_matches(plan: Plan, shares: int, amount: Decimal) -> bool:
     return amount > 0 and (amount <= limit if plan.side == "buy" else amount >= limit)
 
 
+def _validate_cumulative_amount_in_yuan(plan: Plan, unique: dict[str, Fill], cumulative: int, amount: Decimal) -> None:
+    quantity = sum(f.shares for f in unique.values())
+    remaining = cumulative - quantity
+    balance = amount - sum((f.amount for f in unique.values()), Decimal(0))
+    _check(_amount_matches(plan, remaining, balance), "逐笔成交与原单累计金额或限价不符")
+
+
+def _validate_reported_amount_progression(
+    plan: Plan,
+    reports: tuple[OrderEvidence, ...],
+    total_shares: int,
+    total_amount: Decimal,
+    final_shares: int,
+) -> None:
+    points = [
+        (r.cumulative_shares, r.cumulative_amount)
+        for r in reports
+        if r.cumulative_shares is not None and r.cumulative_amount is not None
+    ]
+    if total_shares == final_shares:
+        points.append((total_shares, total_amount))
+    previous_qty, previous_amount = 0, Decimal(0)
+    for qty, gross in sorted(points):
+        if qty == final_shares:
+            _check(
+                _amount_matches(plan, qty - total_shares, gross - total_amount),
+                "去重逐笔与最终累计金额或限价不符",
+            )
+        _check(
+            _amount_matches(plan, qty - previous_qty, gross - previous_amount),
+            "累计成交金额与其他凭证或完整明细不一致",
+        )
+        previous_qty, previous_amount = qty, gross
+
+
 def validate_amounts(plan: Plan, evidence: OrderEvidence) -> None:
     """
     校验同一份凭证的累计及明细。部分明细之外的差额也须能按本单限价成交。
@@ -46,10 +81,9 @@ def validate_amounts(plan: Plan, evidence: OrderEvidence) -> None:
     if amount is None:
         return
     _check(cumulative is not None and amount.is_finite(), "累计金额缺少有效累计股数或不是有限值")
-    assert cumulative is not None
-    remaining = cumulative - quantity
-    balance = amount - sum((f.amount for f in unique.values()), Decimal(0))
-    _check(_amount_matches(plan, remaining, balance), "逐笔成交与原单累计金额或限价不符")
+    point = evidence.reported_cumulative_point()
+    assert point is not None
+    _validate_cumulative_amount_in_yuan(plan, unique, *point)
 
 
 def same_observation(previous: OrderEvidence, current: OrderEvidence) -> bool:
@@ -185,24 +219,8 @@ def apply_evidence(
         store.save_fill(tx, booked)
         ledger.apply_fill(tx, plan, booked, total - f.shares, amount)
         amount += f.amount
-    # 只有完整明细才能作为一个累计点，部分明细不一定按成交先后到达。
-    points = [
-        (r.cumulative_shares, r.cumulative_amount)
-        for r in reports
-        if r.cumulative_shares is not None and r.cumulative_amount is not None
-    ]
     final_shares = terminal[1] if terminal else plan.shares
-    if total == final_shares:
-        points.append((total, amount))
-    previous_qty, previous_amount = 0, Decimal(0)
-    for qty, gross in sorted(points):
-        # 只有最终股数处的累计金额覆盖全部逐笔；中途累计之后仍可能有新成交。
-        if qty == final_shares:
-            _check(_amount_matches(plan, qty - total, gross - amount), "去重逐笔与最终累计金额或限价不符")
-        _check(
-            _amount_matches(plan, qty - previous_qty, gross - previous_amount), "累计成交金额与其他凭证或完整明细不一致"
-        )
-        previous_qty, previous_amount = qty, gross
+    _validate_reported_amount_progression(plan, reports, total, amount, final_shares)
     result = replace(
         order,
         external_order_id=ext or order.external_order_id,

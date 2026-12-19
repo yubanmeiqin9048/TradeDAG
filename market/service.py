@@ -10,9 +10,11 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
 from time import monotonic
+from typing import cast
 from uuid import uuid4
 
 from app.plugin_api.market import MarketCapability, StopSignal
+from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security, market_for
 from contracts.data import (
     AuctionResult,
@@ -242,19 +244,27 @@ class MarketService(XshgCalendar):
             self._in_flight += 1
 
         def runner() -> None:
+            value: T | None = None
+
+            def record_failure(failure: UntrustedFailure) -> None:
+                if isinstance(failure, Rejected):
+                    logger.warning("market.rejected", plugin_id=self._source, error_code=failure.problem.code)
+                else:
+                    logger.exception("market.failed", plugin_id=self._source)
+
             try:
-                value = operation(reader, stop)
-            except Rejected as exc:
-                logger.warning("market.rejected", plugin_id=self._source, error_code=exc.problem.code)
-                self._record_observation(False)
-                done.set_exception(exc)
-            except Exception, SystemExit:  # noqa: BLE001  隔离读取实现异常与 SystemExit，避免泄漏细节或令等待方挂死。
-                logger.exception("market.failed", plugin_id=self._source)
-                self._record_observation(False)
-                done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
-            else:
-                self._record_observation(True)
-                done.set_result(value)
+                with UntrustedBoundary(on_failure=record_failure) as boundary:
+                    value = operation(reader, stop)
+                if boundary.failure is not None:
+                    self._record_observation(False)
+                    failure = boundary.failure
+                    if isinstance(failure, Rejected):
+                        done.set_exception(failure)
+                    else:
+                        done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
+                else:
+                    self._record_observation(True)
+                    done.set_result(cast(T, value))
             finally:
                 if not done.done():
                     self._record_observation(False)

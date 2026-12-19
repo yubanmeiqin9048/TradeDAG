@@ -458,7 +458,6 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert len(observed) == 1
         assert observed[-1] == (("formulas",), initial, ())
 
-        # 预设保存：校验通过后提交并发布通知；非法参数失败回滚不发通知。
         preset = Preset(preset_id="p1", formula_id="alpha", name="默认档", parameters={"K": 2.0})
         formulas.save_preset(preset)
         assert len(observed) == 2
@@ -471,7 +470,6 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert len(observed) == 2
         assert formulas.presets("alpha") == (preset,)
 
-        # 保存真实工作流节点并复制预设参数。
         copied_use = FormulaUse("alpha", ("分数",), dict(preset.parameters), InputSpec("day", "none", False, 5))
         wf = workflows.create("实盘策略")
         graph = Graph(
@@ -495,12 +493,10 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         observed.clear()
         checked_tx_read_only.clear()
 
-        # 编辑或删除预设均发通知且不回写已保存工作流节点。
         edited_preset = preset.model_copy(update={"parameters": {"K": 5.0}})
         formulas.save_preset(edited_preset)
         assert len(observed) == 1
         assert observed[-1] == (("formulas",), initial, (edited_preset,))
-        # 原值重存预设不发虚假通知。
         formulas.save_preset(edited_preset)
         assert len(observed) == 1
 
@@ -518,7 +514,6 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert isinstance(sort_node.config, SortNode)
         assert sort_node.config.terms[0].use.parameters == {"K": 2.0}
 
-        # 校验 references() 与 preview_impact() 通过同一受限只读事务协同 WorkflowReferences。
         refs = formulas.references("alpha")
         assert len(refs) == 1
         assert (refs[0].workflow_id, refs[0].revision_id, refs[0].node_id) == (
@@ -531,7 +526,6 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert len(impact) == 1
         assert impact[0].workflow_id == wf.workflow_id
 
-        # 保存公式与当前工作流引用校验共享同一个写事务；冲突时回滚且不发通知。
         observed.clear()
         checked_tx_read_only.clear()
         incompatible = replace(initial, text="分数:持仓成本价+K;")
@@ -545,7 +539,6 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert observed == []
         assert formulas.get_formula("alpha") == initial
 
-        # 合法修改与工作流引用共享同一写事务，返回受影响入口并在提交后可读新定义。
         updated = replace(initial, text="分数:C+K*2;")
         result = formulas.save_formula(updated)
         assert result.definition == updated
@@ -555,11 +548,9 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert len(observed) == 1
         assert observed[-1] == (("formulas",), updated, ())
 
-        # 原值重存公式不发虚假通知。
         formulas.save_formula(updated)
         assert len(observed) == 1
 
-        # 轮次公式快照：外层事务异常回滚、SAVEPOINT 局部回滚均撤销快照；快照本身不发 formulas 通知且后续修改不改变历史快照。
         observed.clear()
         with pytest.raises(RuntimeError), uow.write() as tx:
             rolled_back = formulas.snapshot(tx, "run-rolled-back", copied_use)
@@ -580,7 +571,6 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert sp_gone.value.problem.code == "not_found"
         assert formulas.get_snapshot(committed_snap.snapshot_id) == committed_snap
 
-        # 后续更新与归档均不影响历史快照，且重复归档不发虚假通知。
         later = replace(updated, text="分数:C+K*3;")
         formulas.save_formula(later)
         archived = formulas.archive("alpha")

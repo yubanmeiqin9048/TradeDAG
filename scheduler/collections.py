@@ -30,6 +30,15 @@ def order_key(subject: Subject) -> tuple[str, str, str]:
     return subject.market, subject.code, ""
 
 
+def _select_union_members(valid: list[Member], unknown: list[Member]) -> tuple[Member, list[Member], bool]:
+    if not valid:
+        return unknown[0], unknown, all(m.trade_restricted for m in unknown)
+    eligible = [m for m in valid if not m.trade_restricted]
+    if eligible:
+        return eligible[0], eligible, False
+    return valid[0], valid, True
+
+
 def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tuple[Member, ...]:
     """
     按确定存在、确定不存在、不可计算三种状态合并，不沿用分支评分。
@@ -73,16 +82,8 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
                 chosen = unknown[0] if unknown else valid[0]
                 merged = unknown if unknown else valid
                 restricted = any(m.trade_restricted for m in matches)
-            elif valid:
-                eligible = [m for m in valid if not m.trade_restricted]
-                # 并集存在独立正常路径时保留其交易资格，不让异常路径污染或混入正常依据。
-                chosen = eligible[0] if eligible else valid[0]
-                merged = eligible if eligible else valid
-                restricted = not eligible
             else:
-                chosen = unknown[0]
-                merged = unknown
-                restricted = all(m.trade_restricted for m in unknown)
+                chosen, merged, restricted = _select_union_members(valid, unknown)
         rows.append(
             replace(
                 chosen,
@@ -190,6 +191,12 @@ def _fraction(x: float, lo: float, hi: float) -> float:
     return (x - lo) / (hi - lo)
 
 
+def _direction_fraction(value: float, lo: float, hi: float, direction: str) -> float:
+    if direction == "descending":
+        return _fraction(value, lo, hi)
+    return _fraction(-value, -hi, -lo)
+
+
 def rank(
     node_id: str, c: SortNode, rows: tuple[Member, ...], snapshots: dict[str, FormulaSnapshot]
 ) -> tuple[Member, ...]:
@@ -212,9 +219,8 @@ def rank(
         values = [m.outputs[k[0]][k[1]] for k in keys]
         score = None
         if c.method == "weighted":
-            # 越小越好直接用 (max-x)/(max-min)，不能用 1 减已舍入的比值。
             fractions = (
-                _fraction(v, lo, hi) if t.direction == "descending" else _fraction(-v, -hi, -lo)
+                _direction_fraction(v, lo, hi, t.direction)
                 for v, (lo, hi), t in zip(values, ranges, terms, strict=True)
             )
             score = 100 * fsum(w * f for w, f in zip(weights, fractions, strict=True)) / fsum(weights)

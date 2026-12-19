@@ -168,7 +168,6 @@ function defaultComparisonFor(def: Definition | undefined, outputName: string): 
 const shiftOpen = (open: number | null, i: number) =>
   open === null || open < i ? open : open === i ? null : open - 1;
 
-/* ---------- 基础控件 ---------- */
 
 export function Field({
   label,
@@ -452,13 +451,18 @@ function Item({
   );
 }
 
-function AddButtonRow({ children, sticky = true }: { children: ReactNode; sticky?: boolean }) {
-  // 处于检查器最底部时吸底并共用底部渐变；后面仍有其他区块或嵌套组内时随内容流排布，避免负边距遮挡下方卡片上框线。
+function AddButtonRow({
+  children,
+  stickyAtPanelBottom = true,
+}: {
+  children: ReactNode;
+  stickyAtPanelBottom?: boolean;
+}) {
   return (
     <div
       className={cn(
         "grid auto-cols-fr grid-flow-col gap-2",
-        sticky && "sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5",
+        stickyAtPanelBottom && "sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5",
       )}
     >
       {children}
@@ -658,7 +662,6 @@ function ScheduleForm({
   );
 }
 
-/* ---------- 节点表单 ---------- */
 
 export interface NodeInputBinding {
   edgeId?: string;
@@ -1080,7 +1083,7 @@ function ConditionGroupEditor({
   scored = true,
   depth = 0,
   pathLabel = "",
-  stickyActions = true,
+  actionsStickyAtPanelBottom = true,
   onRemove,
 }: {
   group: GroupCfg;
@@ -1090,7 +1093,7 @@ function ConditionGroupEditor({
   scored?: boolean;
   depth?: number;
   pathLabel?: string;
-  stickyActions?: boolean;
+  actionsStickyAtPanelBottom?: boolean;
   onRemove?: () => void;
 }) {
   const [open, setOpen] = useState<number | null>(null);
@@ -1348,7 +1351,7 @@ function ConditionGroupEditor({
           );
         })}
       </div>
-      <AddButtonRow sticky={stickyActions && depth === 0}>
+      <AddButtonRow stickyAtPanelBottom={actionsStickyAtPanelBottom && depth === 0}>
         <AddButton onClick={addCondition}>添加条件</AddButton>
         <AddButton onClick={addSubGroup}>添加条件组</AddButton>
       </AddButtonRow>
@@ -1762,7 +1765,7 @@ function RouteForm({
         formulas={formulas}
         ranked={routeContext?.ranked ?? true}
         scored={routeContext?.scored ?? true}
-        stickyActions={false}
+        actionsStickyAtPanelBottom={false}
       />
       <div
         ref={specialOtherRef}
@@ -2027,6 +2030,13 @@ const METHOD_HINT = {
   weighted: "各项归一化后按权重求和得到得分",
 } as const;
 
+function sortTermForFormulaOutput(
+  baseTerm: Of<"sort">["terms"][number],
+  output: string,
+): Of<"sort">["terms"][number] {
+  return { ...baseTerm, use: { ...baseTerm.use, outputs: [output] } };
+}
+
 function SortForm({
   c,
   onChange,
@@ -2048,17 +2058,13 @@ function SortForm({
     if (open === from) setOpen(to);
     else if (open === to) setOpen(from);
   };
-  // 同一公式的其他输出批量追加为新排序项：复用第 i 项的公式、参数与 K 线输入，仅替换输出名。
   const addForOutputs = (i: number, outputs: string[]) => {
     if (!outputs.length) return;
-    const base = c.terms[i];
-    const added: Term[] = outputs.map((output) => ({
-      ...base,
-      use: { ...base.use, outputs: [output] },
-    }));
+    const sourceTerm = c.terms[i]!;
+    const addedTerms: Term[] = outputs.map((output) => sortTermForFormulaOutput(sourceTerm, output));
     onChange({
       ...c,
-      terms: [...c.terms.slice(0, i + 1), ...added, ...c.terms.slice(i + 1)],
+      terms: [...c.terms.slice(0, i + 1), ...addedTerms, ...c.terms.slice(i + 1)],
     });
   };
   const weighted = c.method === "weighted";
@@ -2611,6 +2617,13 @@ function FormulaPicker({
   );
 }
 
+const isBookPricingMode = (mode: Mode) => mode === "bid" || mode === "ask";
+const BOOK_PRICING_DISABLED_SESSIONS = {
+  opening_auction: false,
+  closing_auction: false,
+  pre_submit: false,
+} as const;
+
 function priceSummary(p: Pricing): string {
   const name = nameOf(MODES, p.mode);
   if (p.mode === "bid" || p.mode === "ask") return `${name} 第 ${p.rank ?? 1} 档`;
@@ -2628,9 +2641,9 @@ function RuleForm({
   onChange: (r: TradeRule) => void;
 }) {
   const p = rule.pricing;
-  const book = p.mode === "bid" || p.mode === "ask";
+  const book = isBookPricingMode(p.mode);
   const setMode = (mode: Mode) => {
-    const toBook = mode === "bid" || mode === "ask";
+    const toBook = isBookPricingMode(mode);
     const pricing = toBook
       ? { mode, rank: 1, price: null, offset_pct: "0" }
       : mode === "fixed"
@@ -2642,13 +2655,10 @@ function RuleForm({
             offset_pct:
               book || p.mode === "fixed" ? "0" : (p.offset_pct ?? "0"),
           };
-    // 盘口档位只在连续竞价有效，切换时一并清掉集合竞价与预埋。
     onChange({
       ...rule,
       pricing,
-      ...(toBook
-        ? { opening_auction: false, closing_auction: false, pre_submit: false }
-        : {}),
+      ...(toBook ? BOOK_PRICING_DISABLED_SESSIONS : {}),
     });
   };
   return (

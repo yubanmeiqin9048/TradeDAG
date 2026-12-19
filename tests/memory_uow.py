@@ -1,7 +1,3 @@
-"""
-纯内存 SQLite 工作单元替身；与 WorkbenchDatabase 共用同一显式存储登记及受限短事务运行时。
-"""
-
 from __future__ import annotations
 
 import sqlite3
@@ -17,10 +13,6 @@ from storage.tx import run_read_tx, run_write_tx
 
 
 class MemoryUnitOfWork:
-    """
-    基于共享缓存内存 SQLite 的 UnitOfWork 实现；支持多读并发与独占写串行，与生产库保持一致的受限短事务语义。
-    """
-
     def __init__(
         self,
         *,
@@ -71,9 +63,6 @@ class MemoryUnitOfWork:
 
     @contextmanager
     def write(self) -> Generator[WriteTx]:
-        """
-        取得独占写权并开启受限写事务；正常退出提交并释放锁后发布变化主题，异常回滚，禁止同调用链隐式嵌套。
-        """
 
         def open_conn() -> sqlite3.Connection:
             self._acquire_write()
@@ -96,9 +85,6 @@ class MemoryUnitOfWork:
 
     @contextmanager
     def read(self) -> Generator[ReadTx]:
-        """
-        取得共享读权并提供受限只读快照；支持并发线程与协程同时读取，退出后使句柄失效，禁止同调用链隐式嵌套。
-        """
 
         def open_conn() -> sqlite3.Connection:
             self._acquire_read()
@@ -118,9 +104,6 @@ class MemoryUnitOfWork:
             yield tx
 
     def close(self) -> None:
-        """
-        关闭底层内存数据库保活连接以释放内存库资源。
-        """
         self._acquire_write()
         try:
             self._keeper.close()

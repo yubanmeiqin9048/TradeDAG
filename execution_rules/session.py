@@ -21,6 +21,7 @@ from app.plugin_api.terminal import (
     StopSignal,
     TerminalCapability,
 )
+from contracts.boundaries import UntrustedBoundary, UntrustedFailure, capture_untrusted
 from contracts.common import Clock, Problem, Rejected
 from diagnostics import logger
 
@@ -149,6 +150,24 @@ class _SendGate:
             return self._dispatched
 
 
+def _identity_record_failure(call: TerminalCall) -> UntrustedFailure | None:
+    if call.identity_failed is None:
+        return None
+    outcome = capture_untrusted(
+        call.identity_failed,
+        on_failure=lambda _: logger.exception("terminal.identity_record_failed", request_id=call.request_id),
+    )
+    return outcome.failure
+
+
+def _identity_exception(failure: UntrustedFailure) -> Exception:
+    return RuntimeError("终端核验失败记录异常退出") if isinstance(failure, SystemExit) else failure
+
+
+def _driver_exception(failure: UntrustedFailure) -> Exception:
+    return RuntimeError("终端驱动异常退出") if isinstance(failure, SystemExit) else failure
+
+
 class TerminalSession:
     """
     包装一个终端能力对象：管理总期限、超时不中断原生驱动、迟到发送回报缓存与排空关闭。
@@ -182,26 +201,28 @@ class TerminalSession:
         result: Future[T] = Future()
 
         def run() -> None:
+            def record_failure(failure: UntrustedFailure) -> None:
+                if not isinstance(failure, Rejected):
+                    logger.exception("terminal.read_failed", request_id=call.request_id)
+
             try:
-                if combined.is_set():
-                    raise Rejected(Problem("timeout", "终端读取已停止"))
-                result.set_result(work(combined))
-            except Rejected as exc:
-                if exc.problem.code == "blocked" and call.identity_failed is not None:
-                    try:
-                        call.identity_failed()
-                    except (Exception, SystemExit) as failure:  # noqa: BLE001  将核验失败的保存错误交回宿主。
-                        logger.exception("terminal.identity_record_failed", request_id=call.request_id)
-                        result.set_exception(
-                            RuntimeError("终端核验失败记录异常退出") if isinstance(failure, SystemExit) else failure
-                        )
+                with UntrustedBoundary(on_failure=record_failure) as boundary:
+                    if combined.is_set():
+                        raise Rejected(Problem("timeout", "终端读取已停止"))
+                    result.set_result(work(combined))
+                if boundary.failure is not None:
+                    failure = boundary.failure
+                    if isinstance(failure, Rejected):
+                        if failure.problem.code == "blocked" and call.identity_failed is not None:
+                            identity_failure = _identity_record_failure(call)
+                            if identity_failure is not None:
+                                result.set_exception(_identity_exception(identity_failure))
+                            else:
+                                result.set_exception(failure)
+                        else:
+                            result.set_exception(failure)
                     else:
-                        result.set_exception(exc)
-                else:
-                    result.set_exception(exc)
-            except (Exception, SystemExit) as exc:  # noqa: BLE001  驱动异常或 SystemExit 须交回调用者，避免挂死。
-                logger.exception("terminal.read_failed", request_id=call.request_id)
-                result.set_exception(RuntimeError("终端驱动异常退出") if isinstance(exc, SystemExit) else exc)
+                        result.set_exception(_driver_exception(failure))
             finally:
                 if not result.done():
                     result.set_exception(RuntimeError("终端驱动未返回结果"))
@@ -246,52 +267,60 @@ class TerminalSession:
         result: Future[SendEvidence] = Future()
 
         def run() -> None:
-            try:
-                gate.check()
-                proof = work(gate)
-                if not gate.dispatched and proof.status != "not_sent":
-                    proof = SendEvidence("unknown", reference, "驱动未提供发送点证据")
-                elif gate.dispatched and proof.status == "not_sent":
-                    proof = SendEvidence("unknown", reference, "跨发送点后不能证明未发送")
-                result.set_result(proof)
-            except _PermitDenied as exc:
-                logger.warning(
-                    "terminal.stopped",
-                    request_id=call.request_id,
-                    status="possibly_sent" if gate.dispatched else "not_sent",
-                )
-                if gate.dispatched:
-                    result.set_result(SendEvidence("unknown", reference, "跨发送点后不能证明未发送"))
-                else:
-                    result.set_result(SendEvidence("not_sent", reference, str(exc) or "在发送点之前停止，未发送"))
-            except Rejected as exc:
-                logger.warning(
-                    "terminal.stopped",
-                    request_id=call.request_id,
-                    status="possibly_sent" if gate.dispatched else "not_sent",
-                )
-                try:
-                    if exc.problem.code == "blocked" and call.identity_failed is not None:
-                        call.identity_failed()
-                except (Exception, SystemExit) as failure:  # noqa: BLE001  将核验失败的保存错误交回宿主。
-                    logger.exception("terminal.identity_record_failed", request_id=call.request_id)
-                    result.set_exception(
-                        RuntimeError("终端核验失败记录异常退出") if isinstance(failure, SystemExit) else failure
-                    )
-                else:
-                    if gate.dispatched:
-                        result.set_result(SendEvidence("unknown", reference, "跨发送点后不能证明未发送"))
-                    elif exc.problem.code == "blocked":
-                        result.set_result(SendEvidence("not_sent", reference, "终端原账户或日期核验失败，未发送"))
-                    else:
-                        result.set_result(SendEvidence("not_sent", reference, "在发送点之前停止，未发送"))
-            except (Exception, SystemExit) as exc:  # noqa: BLE001  驱动异常或 SystemExit 须交回调用者，不丢失发送点认知。
+            def record_failure(failure: UntrustedFailure) -> None:
+                if isinstance(failure, (_PermitDenied, Rejected)):
+                    return
                 logger.exception(
                     "terminal.failed",
                     request_id=call.request_id,
                     phase="after_dispatch" if gate.dispatched else "before_dispatch",
                 )
-                result.set_exception(RuntimeError("终端驱动异常退出") if isinstance(exc, SystemExit) else exc)
+
+            def resolve_rejected(failure: Rejected) -> None:
+                if failure.problem.code == "blocked" and call.identity_failed is not None:
+                    identity_failure = _identity_record_failure(call)
+                    if identity_failure is not None:
+                        result.set_exception(_identity_exception(identity_failure))
+                        return
+                if gate.dispatched:
+                    result.set_result(SendEvidence("unknown", reference, "跨发送点后不能证明未发送"))
+                elif failure.problem.code == "blocked":
+                    result.set_result(SendEvidence("not_sent", reference, "终端原账户或日期核验失败，未发送"))
+                else:
+                    result.set_result(SendEvidence("not_sent", reference, "在发送点之前停止，未发送"))
+
+            try:
+                with UntrustedBoundary(on_failure=record_failure) as boundary:
+                    gate.check()
+                    proof = work(gate)
+                    if not gate.dispatched and proof.status != "not_sent":
+                        proof = SendEvidence("unknown", reference, "驱动未提供发送点证据")
+                    elif gate.dispatched and proof.status == "not_sent":
+                        proof = SendEvidence("unknown", reference, "跨发送点后不能证明未发送")
+                    result.set_result(proof)
+                if boundary.failure is not None:
+                    failure = boundary.failure
+                    if isinstance(failure, _PermitDenied):
+                        logger.warning(
+                            "terminal.stopped",
+                            request_id=call.request_id,
+                            status="possibly_sent" if gate.dispatched else "not_sent",
+                        )
+                        if gate.dispatched:
+                            result.set_result(SendEvidence("unknown", reference, "跨发送点后不能证明未发送"))
+                        else:
+                            result.set_result(
+                                SendEvidence("not_sent", reference, str(failure) or "在发送点之前停止，未发送")
+                            )
+                    elif isinstance(failure, Rejected):
+                        logger.warning(
+                            "terminal.stopped",
+                            request_id=call.request_id,
+                            status="possibly_sent" if gate.dispatched else "not_sent",
+                        )
+                        resolve_rejected(failure)
+                    else:
+                        result.set_exception(_driver_exception(failure))
             finally:
                 if not result.done():
                     result.set_exception(RuntimeError("终端驱动未返回结果"))
@@ -306,9 +335,14 @@ class TerminalSession:
                     self._late[call.request_id] = done.result()
 
         Thread(target=logger.wrap(run), name="terminal-call", daemon=True).start()
-        try:
-            return result.result(timeout=gate.remaining())
-        except TimeoutError:
+        outcome = capture_untrusted(
+            lambda: result.result(timeout=gate.remaining()),
+            catch_system_exit=False,
+        )
+        if outcome.failure is None:
+            assert outcome.value is not None
+            return outcome.value
+        if isinstance(outcome.failure, TimeoutError):
             call_stop.set()
             if remember:
                 result.add_done_callback(collect)
@@ -321,8 +355,7 @@ class TerminalSession:
             if not dispatched:
                 return SendEvidence("not_sent", reference, "已收回发送许可，确定未跨发送点")
             return SendEvidence("unknown", reference, "未确认终端动作结果")
-        except Exception:  # noqa: BLE001  未知动作只能查询核对，不能回显驱动异常或补发。
-            return SendEvidence("unknown", reference, "未确认终端动作结果")
+        return SendEvidence("unknown", reference, "未确认终端动作结果")
 
     def account(self, call: TerminalCall) -> AccountEvidence:
         """

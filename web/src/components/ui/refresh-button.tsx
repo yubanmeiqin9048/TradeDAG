@@ -1,8 +1,3 @@
-/**
- * 统一手感刷新按钮：
- * - 本机查询往往在 2~15ms 内返回，直接绑 loading 会导致动画 0 帧闪过、形同未点击；
- * - 点击后立即进入最小旋转驻留（默认 360ms），成功后原位切换为绿色对勾确认（650ms），失败则微抖动提示。
- */
 import { AlertTriangle, Check, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 

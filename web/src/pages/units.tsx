@@ -1,9 +1,3 @@
-/**
- * 交易单元与账户资产页：
- * - 顶部：结构化双组账户概览条（本地推算决策口径 vs 终端实测基准）；
- * - 二级视图导航：将原先被塞在左栏列表脚底的全局「未分配资产」与「A 股交易费用」解耦为顶层切页（支持 `#/units`、`#/units/unassigned`、`#/units/fee-rule` 深链），
- *   让左栏纯粹服务于交易单元列表管理。
- */
 import { Layers, Plus, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -47,6 +41,14 @@ async function loadUnits(environment: TradingEnvironment | undefined, signal: Ab
   return { ...first, items };
 }
 
+function isListOrPageShortcutTarget(target: Element | null, list: HTMLElement | null): boolean {
+  return Boolean(target && list?.contains(target)) || target === document.body || target === document.documentElement;
+}
+
+function hasOpenModalDialog(): boolean {
+  return Boolean(document.querySelector('[role="alertdialog"], [role="dialog"]'));
+}
+
 export function UnitsPage({
   tab,
   embedded = false,
@@ -64,10 +66,10 @@ export function UnitsPage({
   const units = usePoll((s) => loadUnits(environment, s), [environment], ACCOUNT_CHANGES);
   const account = usePoll((s) => api.account(s), [], ACCOUNT_CHANGES);
   const unassigned = usePoll((s) => api.unassigned(s), [], ACCOUNT_CHANGES);
+  const feeSummaryNeeded = !embedded || activeTab === "fee-rule";
   const fee = usePoll((s) => api.feeRule(s), [], {
     ...ACCOUNT_CHANGES,
-    // 独立页的切页按钮显示费率摘要，嵌入工作台时只在交易费率页读取。
-    enabled: !embedded || activeTab === "fee-rule",
+    enabled: feeSummaryNeeded,
   });
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -116,7 +118,6 @@ export function UnitsPage({
     void navigate({ to: "/units/$unitId", params: { unitId: id }, search: { ...query, env }, replace: true });
   };
 
-  // ↑/↓ 切换单元，Esc 取消选中；只响应页面空白处或列表内的按键，与盘中执行一致。
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (viewingUnassigned || viewingFee) return;
@@ -124,8 +125,8 @@ export function UnitsPage({
       if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const target = event.target instanceof Element ? event.target : document.activeElement;
       const inList = Boolean(target && listRef.current?.contains(target));
-      if (!inList && target !== document.body && target !== document.documentElement) return;
-      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      if (!isListOrPageShortcutTarget(target, listRef.current)) return;
+      if (hasOpenModalDialog()) return;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (list.length === 0) return;
         event.preventDefault();

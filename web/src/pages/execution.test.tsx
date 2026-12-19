@@ -240,7 +240,6 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
 
   render(<ExecutionPage />);
 
-  // 默认选中「全部」，左栏同时展示需补证据与已核对原单，右栏默认选中首条并展示单元名
   expect(await screen.findByRole("tab", { name: /全部/ })).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByText("#00991")).toBeInTheDocument();
   expect(screen.getByText("#00882")).toBeInTheDocument();
@@ -248,15 +247,12 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
   expect(await screen.findByText("动量主仓")).toBeInTheDocument();
   expect(screen.getByText("SH600519")).toBeInTheDocument();
 
-  // 点击左栏「已核对」状态标签切到已核对列表
   fireEvent.click(screen.getByRole("tab", { name: /已核对/ }));
 
-  // 展示 100% 进度、成交均价 100.05 元、入账成交 2 笔合计与证据来源
   expect(await screen.findByText("成交均价 100.05 元")).toBeInTheDocument();
   expect(await screen.findByText("合计（2 笔）")).toBeInTheDocument();
   expect(await screen.findByText("交割单 2026-11-20 第 5 行")).toBeInTheDocument();
 
-  // 关键字搜索过滤
   const searchInput = screen.getByLabelText("搜索原单");
   fireEvent.change(searchInput, { target: { value: "not-found-xyz" } });
   expect(screen.getByText("没有匹配的原单")).toBeInTheDocument();
@@ -306,11 +302,9 @@ it("按原身份查询与通过 ConfirmDialog 确认撤单（不使用 window.co
 
   expect(await screen.findByText(/券商编号 00777/)).toBeInTheDocument();
 
-  // 按原身份查询
   fireEvent.click(screen.getByRole("button", { name: "按原身份查询" }));
   await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(1));
 
-  // 点击撤单打开非阻塞 ConfirmDialog
   fireEvent.click(screen.getByRole("button", { name: "撤单" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("确认请求撤单")).toBeInTheDocument();
@@ -376,17 +370,14 @@ it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿�
 
   expect(await screen.findByText(/原单可能已发送，结果未知/)).toBeInTheDocument();
 
-  // 打开右侧补录证据抽屉（操作按钮统一位于详情卡右上角，不在下方横幅重复）
   expect(screen.getAllByRole("button", { name: "补录证据" })).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "补录证据" }));
   const sheet = await screen.findByRole("dialog");
   expect(within(sheet).getByText("补录券商证据")).toBeInTheDocument();
 
-  // 未填来源时，底部内联提示明确说明原因
   expect(within(sheet).getByText(/请填写凭证来源/)).toBeInTheDocument();
   fireEvent.change(within(sheet).getByLabelText("凭证来源"), { target: { value: "交割单 2026-11-20 第 1 行" } });
 
-  // 添加两笔逐笔成交（保留前导零），未填券商委托编号时应阻断并提示
   fireEvent.click(within(sheet).getByRole("button", { name: "添加成交" }));
   fireEvent.click(within(sheet).getByRole("button", { name: "添加成交" }));
 
@@ -402,22 +393,18 @@ it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿�
   fireEvent.change(fillShares[1], { target: { value: "200" } });
   fireEvent.change(fillAmounts[1], { target: { value: "20000.25" } });
 
-  // 校验精确 BigInt 汇总并一键同步至累计成交
   expect(within(sheet).getByText(/合计 300 股 · 30,000\.35 元/)).toBeInTheDocument();
   fireEvent.click(within(sheet).getByRole("button", { name: "按逐笔汇总填入" }));
   expect(within(sheet).getByLabelText("累计成交（股）")).toHaveValue("300");
   expect(within(sheet).getByLabelText("累计成交金额（元）")).toHaveValue("30000.35");
 
-  // 未填券商委托编号时给出明确提示
   expect(within(sheet).getByText("填写逐笔成交时需要券商委托编号")).toBeInTheDocument();
   fireEvent.change(within(sheet).getByLabelText("券商委托编号"), { target: { value: "00588" } });
 
-  // 第一次提交遇到 commit_unknown：内联警示条保留、按钮切换为「按原身份重试」
   fireEvent.click(within(sheet).getByRole("button", { name: "提交证据" }));
   expect(await within(sheet).findByRole("alert")).toHaveTextContent(/结果未知/);
   const retryBtn = within(sheet).getByRole("button", { name: "按原身份重试" });
 
-  // 第二次点击沿用同一 Idempotency-Key 与同一 evidence_id 重试并成功关闭抽屉
   fireEvent.click(retryBtn);
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
@@ -648,19 +635,16 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
   render(<ExecutionPage />);
 
   expect(await screen.findByText("SZ000001")).toBeInTheDocument();
-  // 严格隐藏实盘专属操作与券商证据区，不触发 api.evidence。
   expect(screen.queryByRole("button", { name: /按原身份查询/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /补录证据/ })).not.toBeInTheDocument();
   expect(screen.queryByText(/券商编号/)).not.toBeInTheDocument();
   expect(evidenceSpy).not.toHaveBeenCalled();
 
-  // 展示模拟等待原因与完整上游溯源链（工作流、轮次、节点、批次、计划、周期）。
   expect(screen.getByText(/对手盘不足，余量 1,200 股继续挂单等待/)).toBeInTheDocument();
   expect(await screen.findByRole("link", { name: "五档实时模拟策略" })).toHaveAttribute("href", expect.stringContaining("#/workflows/wf-sim-01?from="));
   expect(screen.getByText("buy-sim")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /模拟周期 C-CYCL/i })).toBeInTheDocument();
 
-  // 展开模拟撮合依据卡，验证竞价跳过、行情时间不可用与连续两档明细。
   reveal(screen.getByRole("heading", { name: "模拟撮合依据" }));
   expect(await screen.findByText(/开盘集合竞价跳过：缺少可靠的最终竞价价格或成交股数/)).toBeInTheDocument();
   expect(screen.getByText("行情时间不可用")).toBeInTheDocument();
@@ -668,7 +652,6 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
   expect(screen.getByText("序号 50")).toBeInTheDocument();
   expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { limit: 200 }, expect.any(AbortSignal));
 
-  // 模拟撤单确认弹窗明确说明本地撤销、释放虚拟预占且不访问终端。
   fireEvent.click(screen.getByRole("button", { name: "撤销余单" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText(/不会访问交易终端/)).toBeInTheDocument();

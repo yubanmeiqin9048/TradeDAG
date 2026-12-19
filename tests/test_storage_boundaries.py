@@ -1,7 +1,3 @@
-"""
-集中存储与模块边界静态检查：验证生产 SQL 与表定义唯一归属 storage、无跨域读表、无反向依赖及无公开通用 CRUD。
-"""
-
 from __future__ import annotations
 
 import ast
@@ -93,9 +89,6 @@ def _python_files(relative_dir: str) -> list[Path]:
 
 
 def test_no_raw_sql_or_db_connection_leaks_outside_storage() -> None:
-    """
-    验证 storage 以外的全部生产代码不含原始 SQL、DDL、底层连接调用或 storage 私有辅助导入。
-    """
     violations: list[str] = []
     files = [path for directory in PRODUCTION_DIRS for path in _python_files(directory)]
     files.append(ROOT / "main.py")
@@ -130,9 +123,6 @@ def test_no_raw_sql_or_db_connection_leaks_outside_storage() -> None:
 
 
 def test_business_domains_import_only_their_own_typed_storage_and_respect_direction() -> None:
-    """
-    验证各业务域只导入所属领域的类型化存储、账本不反向依赖账户核对、HTTP 路由层不绕过业务服务直连存储。
-    """
     violations: list[str] = []
     for package, allowed in ALLOWED_STORAGE_IMPORTS.items():
         for path in _python_files(package):
@@ -173,9 +163,6 @@ def test_business_domains_import_only_their_own_typed_storage_and_respect_direct
 
 
 def test_storage_domain_modules_have_unique_table_ownership_and_no_cross_domain_sql() -> None:
-    """
-    验证显式存储登记中每张表、每个索引与触发器都有唯一业务所有者，且各域存储 SQL 不引用其他域表名。
-    """
     component_names = [component.name for component in SCHEMA_COMPONENTS]
     assert len(component_names) == len(set(component_names))
 
@@ -207,9 +194,6 @@ def test_storage_domain_modules_have_unique_table_ownership_and_no_cross_domain_
 
 
 def test_no_public_generic_crud_or_legacy_account_callbacks_remain() -> None:
-    """
-    验证生产代码中不存在公开通用 CRUD（Records）或旧账户核对回调属性赋值。
-    """
     violations: list[str] = []
     for directory in (*PRODUCTION_DIRS, "storage"):
         for path in _python_files(directory):

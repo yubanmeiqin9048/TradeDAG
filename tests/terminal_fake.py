@@ -1,7 +1,4 @@
-"""
-离线工作台场景使用标准终端事实，不依赖具体券商窗口、文本解析或插件安装。
-"""
-
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 from typing import ClassVar, cast
@@ -36,13 +33,20 @@ from app.plugin_api.terminal import (
     TerminalMarket,
     TerminalSecurity,
 )
+from contracts.boundaries import capture_untrusted
+
+
+def _optional_reconciliation_part[T](read: Callable[[], T]) -> T | None:
+    outcome = capture_untrusted(read, catch_system_exit=False)
+    if outcome.failure is None:
+        assert outcome.value is not None
+        return outcome.value
+    if isinstance(outcome.failure, Rejected) and outcome.failure.problem.code in ("blocked", "timeout"):
+        raise outcome.failure
+    return None
 
 
 class Control:
-    """
-    外部终端事实替身，测试通过公开字段安排下一次观察结果。
-    """
-
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self.account_id = "test"
@@ -54,15 +58,9 @@ class Control:
         self.contract = "0007"
 
     def identity(self) -> str:
-        """
-        返回替身当前呈现的账户身份。
-        """
         return self.account_id
 
     def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
-        """
-        申请发送许可后返回替身的回显事实。
-        """
 
         def verify_identity() -> None:
             if self.identity() != request.account_id:
@@ -78,10 +76,6 @@ class Control:
 
 
 class OfflineTerminal(TerminalCapability):
-    """
-    仅用于离线测试的终端能力替身，供 TerminalSession 与 OfflinePlugin 复用。
-    """
-
     def __init__(self, config: dict[str, ConfigValue], clock: Clock, *, control: Control | None = None) -> None:
         self.config = dict(config)
         self.clock = clock
@@ -89,15 +83,9 @@ class OfflineTerminal(TerminalCapability):
 
     @property
     def account_id(self) -> str:
-        """
-        返回配置中的预期账户身份。
-        """
         return str(self.config["account_id"])
 
     def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
-        """
-        核验替身身份并返回安排的账户事实。
-        """
         del deadline, stop
         if self.control.identity() != self.account_id:
             raise Rejected(Problem("blocked", "账户不一致"))
@@ -113,9 +101,6 @@ class OfflineTerminal(TerminalCapability):
         *,
         stop: StopSignal | None = None,
     ) -> ActivityEvidence:
-        """
-        离线替身显式提供完整区间；真实窗口能力由独立终端协议测试验证。
-        """
         del deadline, stop
         if self.control.identity() != self.account_id:
             raise Rejected(Problem("blocked", "账户不一致"))
@@ -131,31 +116,12 @@ class OfflineTerminal(TerminalCapability):
         *,
         stop: StopSignal | None = None,
     ) -> ReconciliationEvidence:
-        """
-        读取活动与资产事实，保留可独立核验的结果。
-        """
-        try:
-            activity = self.activity(start_date, end_date, deadline, stop=stop)
-        except Rejected as exc:
-            if exc.problem.code in ("blocked", "timeout"):
-                raise
-            activity = None
-        except Exception:  # noqa: BLE001  活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
-            activity = None
-        try:
-            account = self.account(deadline, stop=stop)
-        except Rejected as exc:
-            if exc.problem.code in ("blocked", "timeout"):
-                raise
-            account = None
-        except Exception:  # noqa: BLE001  资产失败时保留有效活动证据，不记录原生异常中的账户数据。
-            account = None
-        return ReconciliationEvidence(activity, account)
+        return ReconciliationEvidence(
+            _optional_reconciliation_part(lambda: self.activity(start_date, end_date, deadline, stop=stop)),
+            _optional_reconciliation_part(lambda: self.account(deadline, stop=stop)),
+        )
 
     def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
-        """
-        申请发送许可后返回替身的回显事实。
-        """
         if self.control.identity() != self.account_id:
             raise Rejected(Problem("blocked", "账户不一致"))
         return self.control.send(request, gate)
@@ -167,9 +133,6 @@ class OfflineTerminal(TerminalCapability):
         *,
         stop: StopSignal | None = None,
     ) -> QueryEvidence:
-        """
-        只返回与指定原单身份一致的替身证据。
-        """
         del deadline, stop
         if self.control.identity() != self.account_id:
             raise Rejected(Problem("blocked", "账户不一致"))
@@ -179,9 +142,6 @@ class OfflineTerminal(TerminalCapability):
         )
 
     def cancel(self, request: OrderRequest, reference: ExternalOrderRef, gate: SendGate) -> SendEvidence:
-        """
-        申请一次撤单许可并返回原单回显。
-        """
         del request
         if self.control.identity() != self.account_id:
             raise Rejected(Problem("blocked", "账户不一致"))
@@ -190,10 +150,6 @@ class OfflineTerminal(TerminalCapability):
 
 
 class _OfflinePluginTerminal(TerminalCapability):
-    """
-    将插件容器的终端方法暴露为独立的 TerminalCapability 对象。
-    """
-
     def __init__(self, owner: OfflinePlugin) -> None:
         self._owner = owner
 
@@ -241,10 +197,6 @@ class _OfflinePluginTerminal(TerminalCapability):
 
 
 class OfflinePlugin(Plugin):
-    """
-    仅用于离线测试的通用插件容器（提供终端能力 v2），不加载窗口驱动。
-    """
-
     plugin_id = "xiadan"
     name = "离线终端替身"
     version = "2.0.0"
@@ -266,37 +218,22 @@ class OfflinePlugin(Plugin):
 
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
-        """
-        返回测试插件声明的配置字段。
-        """
         return cls.fields
 
     @classmethod
     def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-        """
-        直接返回已校验的配置副本。
-        """
         return dict(config)
 
     def start(self) -> None:
-        """
-        创建独立的终端能力对象，不连接外部终端。
-        """
         self._terminal = _OfflinePluginTerminal(self)
 
     def capability(self, capability_id: str) -> object | None:
-        """
-        返回终端能力对象。
-        """
         if capability_id == TERMINAL_CAPABILITY_ID:
             return self._terminal
         return None
 
     @property
     def account_id(self) -> str:
-        """
-        返回配置中的预期账户身份。
-        """
         return self._delegate.account_id
 
     def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
@@ -320,23 +257,10 @@ class OfflinePlugin(Plugin):
         *,
         stop: StopSignal | None = None,
     ) -> ReconciliationEvidence:
-        try:
-            activity = self.activity(start_date, end_date, deadline, stop=stop)
-        except Rejected as exc:
-            if exc.problem.code in ("blocked", "timeout"):
-                raise
-            activity = None
-        except Exception:  # noqa: BLE001  活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
-            activity = None
-        try:
-            account = self.account(deadline, stop=stop)
-        except Rejected as exc:
-            if exc.problem.code in ("blocked", "timeout"):
-                raise
-            account = None
-        except Exception:  # noqa: BLE001  资产失败时保留有效活动证据，不记录原生异常中的账户数据。
-            account = None
-        return ReconciliationEvidence(activity, account)
+        return ReconciliationEvidence(
+            _optional_reconciliation_part(lambda: self.activity(start_date, end_date, deadline, stop=stop)),
+            _optional_reconciliation_part(lambda: self.account(deadline, stop=stop)),
+        )
 
     def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
         return self._delegate.send(request, gate)
@@ -354,9 +278,6 @@ class OfflinePlugin(Plugin):
         return self._delegate.cancel(request, reference, gate)
 
     def close(self) -> None:
-        """
-        释放替身持有的终端能力对象引用。
-        """
         self._terminal = None
 
 
@@ -374,9 +295,6 @@ def order_fact(
     cancelled: str | int,
     amount: str | int,
 ) -> OrderEvidence:
-    """
-    把场景夹具写成原单事实，数量为股、价格与金额为元。
-    """
     status_map: dict[str, OrderStatus] = {"已报": "accepted", "已撤": "cancelled", "已成": "filled"}
     return OrderEvidence(
         ExternalOrderRef("test", datetime.strptime(day, "%Y%m%d").date(), contract),
@@ -403,9 +321,6 @@ def fill_fact(
     quantity: str | int,
     amount: str | int,
 ) -> FillEvidence:
-    """
-    构造带独立成交身份的固定测试事实，金额不由价格乘数量推算。
-    """
     return FillEvidence(
         ExternalOrderRef("test", datetime.strptime(day, "%Y%m%d").date(), contract),
         datetime.strptime(filled_day, "%Y%m%d").date(),
@@ -418,7 +333,4 @@ def fill_fact(
 
 
 def position_fact(code: str, exchange: str, quantity: str | int, sellable: str | int) -> AccountPosition:
-    """
-    构造总数量与可卖数量均以股计的测试持仓。
-    """
     return AccountPosition(TerminalSecurity(cast(TerminalMarket, exchange), code), int(quantity), int(sellable))

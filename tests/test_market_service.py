@@ -1,7 +1,3 @@
-"""
-以 MarketCapability 内存替身验证宿主行情服务的日历、缓存、新鲜度、截止、来源标记与在途排空语义。
-"""
-
 import ast
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -156,10 +152,6 @@ def test_only_uncovered_security_days_are_supplemented_and_checked():
 
 
 class FakeReader(MarketCapability):
-    """
-    可编程内存行情能力替身，记录实际外部调用参数以便断言宿主缓存与排空行为。
-    """
-
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self.calls: list[tuple[str, object]] = []

@@ -47,6 +47,12 @@ _EVIDENCE = TypeAdapter(OrderEvidence)
 _SIM_MATCH = TypeAdapter(SimulatedMatch)
 
 _NOT_FOUND_MESSAGE = "指定的交易记录不存在"
+_BOUND_ACCOUNT_ROW_ID = 1
+
+
+def _bound_account_id(conn: Connection) -> str | None:
+    row = conn.execute("SELECT account_id FROM ex_account WHERE id=?", (_BOUND_ACCOUNT_ROW_ID,)).fetchone()
+    return None if row is None else str(row[0])
 
 
 @dataclass(frozen=True)
@@ -135,7 +141,6 @@ def install_execution_tables(conn: Connection) -> None:
         "CREATE TABLE ex_order(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)",
         "CREATE TABLE ex_fill(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)",
         "CREATE TABLE ex_evidence(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)",
-        # 本库首次核验的终端账户身份；之后不同账户的会话不能读写本库原单。
         "CREATE TABLE ex_account(id INTEGER PRIMARY KEY CHECK(id=1), account_id TEXT NOT NULL)",
         "CREATE UNIQUE INDEX ex_one_batch ON ex_batch(json_extract(body,'$.run_id'))",
         "CREATE UNIQUE INDEX ex_one_order ON ex_order(json_extract(body,'$.plan_id'))",
@@ -719,8 +724,7 @@ class ExecutionStore:
         :param tx: 调用方活动只读或写事务句柄。
         :return: 已绑定的终端账户身份，或 None。
         """
-        row = _read_conn(tx).execute("SELECT account_id FROM ex_account WHERE id=1").fetchone()
-        return None if row is None else str(row[0])
+        return _bound_account_id(_read_conn(tx))
 
     def bind_account_id(self, tx: WriteTx, account_id: str) -> str:
         """
@@ -731,9 +735,13 @@ class ExecutionStore:
         :return: 持久化后的实际绑定账户身份；若与传入值不同说明本库已绑定其他账户。
         """
         conn = _write_conn(tx)
-        conn.execute("INSERT OR IGNORE INTO ex_account(id,account_id) VALUES (1,?)", (account_id,))
-        row = conn.execute("SELECT account_id FROM ex_account WHERE id=1").fetchone()
-        return str(row[0])
+        conn.execute(
+            "INSERT OR IGNORE INTO ex_account(id,account_id) VALUES (?,?)",
+            (_BOUND_ACCOUNT_ROW_ID, account_id),
+        )
+        bound = _bound_account_id(conn)
+        assert bound is not None
+        return bound
 
     def save_fill(self, tx: WriteTx, fill: BookedFill) -> None:
         """

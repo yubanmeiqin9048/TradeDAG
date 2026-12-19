@@ -3,7 +3,6 @@ import { act, renderHook } from "@testing-library/react";
 import { useTheme } from "@/hooks/use-theme";
 import { readPreference, resolveTheme, THEME_STORAGE_KEY } from "@/lib/theme";
 
-/** 可控的系统配色查询，change 事件由测试手动触发。 */
 function mockSystem(dark: boolean) {
   const listeners = new Set<(e: MediaQueryListEvent) => void>();
   const query = {

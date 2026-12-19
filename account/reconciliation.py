@@ -14,6 +14,7 @@ from sqlite3 import DatabaseError
 from threading import Lock
 from typing import Literal
 
+from contracts.boundaries import capture_untrusted
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.execution import Order, OrderEvidence, Plan
 from contracts.ledger import (
@@ -92,6 +93,21 @@ def _make_issue(scope: ScopeKey, reason: str) -> AccountResourceIssue:
     if isinstance(scope, Security):
         return AccountResourceIssue("security", scope, reason)
     return AccountResourceIssue(scope, None, reason)
+
+
+def _blocker_applies(issue: AccountResourceIssue, plan: Plan) -> bool:
+    return (
+        issue.scope == "all"
+        or (issue.scope == "cash" and plan.side == "buy")
+        or (issue.scope == "holdings" and plan.side == "sell")
+        or (issue.scope == "security" and issue.security == plan.position.security)
+    )
+
+
+def _blocker_is_retryable(issue: AccountResourceIssue, retryable_blockers: dict[ScopeKey, str]) -> bool:
+    if issue.reason == _RESOURCE_REJECTION_REASON:
+        return True
+    return retryable_blockers.get(_issue_key(issue)) == issue.reason
 
 
 @dataclass
@@ -289,24 +305,11 @@ class AccountReadiness:
         :param plan: 待核验准入的固定交易计划。
         """
         self._require_basis(tx)
-        blockers = self.store.list_blockers(tx)
-        relevant = [
-            issue
-            for issue in blockers
-            if issue.scope == "all"
-            or (issue.scope == "cash" and plan.side == "buy")
-            or (issue.scope == "holdings" and plan.side == "sell")
-            or (issue.scope == "security" and issue.security == plan.position.security)
-        ]
+        relevant = [issue for issue in self.store.list_blockers(tx) if _blocker_applies(issue, plan)]
         if relevant:
             reason = "；".join(sorted({issue.reason for issue in relevant}))
             with self._lock:
-                # 拒单阻断随证据提交即具备补查资格，无需等待调用方收到回执。
-                retryable = all(
-                    issue.reason == _RESOURCE_REJECTION_REASON
-                    or self._retryable_blockers.get(_issue_key(issue)) == issue.reason
-                    for issue in relevant
-                )
+                retryable = all(_blocker_is_retryable(issue, self._retryable_blockers) for issue in relevant)
             if retryable:
                 raise AccountRefreshNeeded(reason)
             raise Rejected(Problem("read_failed", reason))
@@ -664,69 +667,72 @@ class AccountCollection:
         generation: int | None = None,
     ) -> tuple[tuple[Order, ...], AccountReconciliation | None, bool, tuple[ResourceRejectionDemand, ...]]:
         self._reset_round()
-        try:
-            return self._collect(full=full, deadline=deadline, generation=generation)
-        except Exception as exc:  # noqa: BLE001  采集失败留水位，公开脱敏原因并等待下一轮。
-            reason = exc.problem.message if isinstance(exc, Rejected) else "账户活动采集失败或历史能力不可用，等待核对"
-            tracking_read_failed = (
-                full is None
-                and self._observed is None
-                and (not isinstance(exc, Rejected) or exc.problem.code != "blocked")
+        outcome = capture_untrusted(
+            lambda: self._collect(full=full, deadline=deadline, generation=generation),
+            catch_system_exit=False,
+        )
+        if outcome.failure is None:
+            assert outcome.value is not None
+            return outcome.value
+        exc = outcome.failure
+        reason = exc.problem.message if isinstance(exc, Rejected) else "账户活动采集失败或历史能力不可用，等待核对"
+        tracking_read_failed = (
+            full is None and self._observed is None and (not isinstance(exc, Rejected) or exc.problem.code != "blocked")
+        )
+        retryable = tracking_read_failed or (
+            isinstance(exc, AccountDifference)
+            and exc.retryable
+            or (
+                isinstance(exc, Rejected)
+                and not isinstance(exc, AccountDifference)
+                and exc.problem.code in ("read_failed", "timeout", "busy")
             )
-            retryable = tracking_read_failed or (
-                isinstance(exc, AccountDifference)
-                and exc.retryable
-                or (
-                    isinstance(exc, Rejected)
-                    and not isinstance(exc, AccountDifference)
-                    and exc.problem.code in ("read_failed", "timeout", "busy")
-                )
-            )
-            scopes: set[ScopeKey] = {"cash", *(fill.security for fill in self._manual)} if self._manual else {"all"}
-            if isinstance(exc, AccountDifference):
-                scopes = exc.scopes | (scopes if self._manual else set())
-            saved_result: AccountReconciliation | None = None
-            saved_blockers: dict[ScopeKey, str] = {}
-            with self.uow.write() as tx:
+        )
+        scopes: set[ScopeKey] = {"cash", *(fill.security for fill in self._manual)} if self._manual else {"all"}
+        if isinstance(exc, AccountDifference):
+            scopes = exc.scopes | (scopes if self._manual else set())
+        saved_result: AccountReconciliation | None = None
+        saved_blockers: dict[ScopeKey, str] = {}
+        with self.uow.write() as tx:
+            if (
+                full is not None
+                and not full.activity.reason
+                and isinstance(exc, Rejected)
+                and exc.problem.code in ("read_failed", "timeout", "busy")
+            ):
+                full.activity = _failed(reason)
+            self.store.record_collection_reason(tx, reason)
+            if tracking_read_failed:
+                tracking_reason = f"{_TRACKING_READ_FAILURE}{reason}"
+                if self.store.insert_blocker_if_absent(tx, _make_issue("all", tracking_reason)):
+                    saved_blockers["all"] = tracking_reason
+            elif not isinstance(exc, Rejected) or exc.problem.code != "busy":
                 if (
-                    full is not None
-                    and not full.activity.reason
-                    and isinstance(exc, Rejected)
-                    and exc.problem.code in ("read_failed", "timeout", "busy")
+                    isinstance(exc, AccountDifference)
+                    and full is not None
+                    and full.cash.state == "verified"
+                    and "cash" not in scopes
+                ):
+                    self.store.delete_blockers_by_scope(tx, "cash")
+                saved_blockers = dict.fromkeys(scopes, reason)
+                self.store.upsert_blockers(tx, tuple(_make_issue(scope, reason) for scope in saved_blockers))
+            if full is not None:
+                full.needs_review = (
+                    not self.terminal.available
+                    or (isinstance(exc, AccountDifference) and not exc.retryable)
+                    or (isinstance(exc, Rejected) and exc.problem.code in ("insufficient_evidence", "unsupported"))
+                )
+                if all(
+                    check.state == "verified"
+                    for check in (full.identity, full.activity, full.cash, full.holdings, full.freezes)
                 ):
                     full.activity = _failed(reason)
-                self.store.record_collection_reason(tx, reason)
-                if tracking_read_failed:
-                    tracking_reason = f"{_TRACKING_READ_FAILURE}{reason}"
-                    if self.store.insert_blocker_if_absent(tx, _make_issue("all", tracking_reason)):
-                        saved_blockers["all"] = tracking_reason
-                elif not isinstance(exc, Rejected) or exc.problem.code != "busy":
-                    if (
-                        isinstance(exc, AccountDifference)
-                        and full is not None
-                        and full.cash.state == "verified"
-                        and "cash" not in scopes
-                    ):
-                        self.store.delete_blockers_by_scope(tx, "cash")
-                    saved_blockers = dict.fromkeys(scopes, reason)
-                    self.store.upsert_blockers(tx, tuple(_make_issue(scope, reason) for scope in saved_blockers))
-                if full is not None:
-                    full.needs_review = (
-                        not self.terminal.available
-                        or (isinstance(exc, AccountDifference) and not exc.retryable)
-                        or (isinstance(exc, Rejected) and exc.problem.code in ("insufficient_evidence", "unsupported"))
-                    )
-                    if all(
-                        check.state == "verified"
-                        for check in (full.identity, full.activity, full.cash, full.holdings, full.freezes)
-                    ):
-                        full.activity = _failed(reason)
-                    saved_result = full.save(tx, self.store, self.clock.now())
-                elif self._observed is not None:
-                    self.store.update_checked_at(tx, self._observed)
-            if saved_blockers:
-                self.readiness.update_retryable_blockers(saved_blockers, retryable=retryable)
-            return (), saved_result, False, ()
+                saved_result = full.save(tx, self.store, self.clock.now())
+            elif self._observed is not None:
+                self.store.update_checked_at(tx, self._observed)
+        if saved_blockers:
+            self.readiness.update_retryable_blockers(saved_blockers, retryable=retryable)
+        return (), saved_result, False, ()
 
     def _reset_round(self) -> None:
         self._manual = ()
@@ -752,6 +758,41 @@ class AccountCollection:
             if observation.rejection_demand is not None:
                 self.block_rejected_resource_in_tx(tx, observation.rejection_demand.plan)
         return observation
+
+    def _observe_tracked_orders(
+        self,
+        known: dict[ExternalOrderRef, Order],
+        activity,
+        external_orders: set[ExternalOrderRef],
+        activity_error,
+        today: date,
+        tracked: set[str],
+        started: datetime,
+        revision_before_capture: int | None,
+        generation: int,
+        rejection_demands: list[ResourceRejectionDemand],
+    ) -> tuple[list[Order], bool, int | None]:
+        results: list[Order] = []
+        contradicted = False
+        for reference, order in known.items():
+            if activity_error is not None and reference.order_date != today:
+                continue
+            if order.order_id not in tracked or not self.execution.activity_covers(order.order_id, started):
+                continue
+            if order.reconciliation != "reconciled" or reference in external_orders:
+                observation = self._observe_order_step(
+                    order.order_id,
+                    self.terminal.order_evidence_from_activity(order, activity),
+                    revision_before_capture,
+                    generation=generation,
+                    activity_started=started,
+                )
+                revision_before_capture = observation.resource_revision
+                results.append(observation.order)
+                contradicted = contradicted or observation.conflict
+                if observation.rejection_demand is not None:
+                    rejection_demands.append(observation.rejection_demand)
+        return results, contradicted, revision_before_capture
 
     def _collect(
         self,
@@ -810,27 +851,18 @@ class AccountCollection:
         external_orders = {o.reference for o in activity.orders}
         with self.uow.read() as tx:
             known = self._known(tx, activity.account_id)
-        results = []
-        contradicted = False
-        # 第一阶段：逐原单独立提交证据、成交入账与余量释放；后段核对失败不撤销此处已确认原单。
-        for reference, order in known.items():
-            if activity_error is not None and reference.order_date != today:
-                continue
-            if order.order_id not in tracked or not self.execution.activity_covers(order.order_id, started):
-                continue
-            if order.reconciliation != "reconciled" or reference in external_orders:
-                observation = self._observe_order_step(
-                    order.order_id,
-                    self.terminal.order_evidence_from_activity(order, activity),
-                    revision_before_capture,
-                    generation=generation,
-                    activity_started=started,
-                )
-                revision_before_capture = observation.resource_revision
-                results.append(observation.order)
-                contradicted = contradicted or observation.conflict
-                if observation.rejection_demand is not None:
-                    rejection_demands.append(observation.rejection_demand)
+        results, contradicted, revision_before_capture = self._observe_tracked_orders(
+            known,
+            activity,
+            external_orders,
+            activity_error,
+            today,
+            tracked,
+            started,
+            revision_before_capture,
+            generation,
+            rejection_demands,
+        )
         if activity_error is not None:
             raise activity_error
         with self.uow.read() as tx:
@@ -856,7 +888,38 @@ class AccountCollection:
             raise Rejected(Problem("read_failed", "原单累计与逐笔尚未核清，等待有效证据"))
         if full is not None and account is None:
             raise Rejected(Problem("read_failed", "未取得资产核对证据"))
-        # 第二阶段：单次短写事务校验连接代次与资源版本后，原子提交人工成交、现金同步、活动覆盖与条件基准更新。
+        return (
+            tuple(results),
+            self._commit_collection_round(
+                full=full,
+                generation=generation,
+                today=today,
+                start=start,
+                activity=activity,
+                account=account,
+                baseline=baseline,
+                revision=revision,
+                contradicted=contradicted,
+                rejection_demands=rejection_demands,
+            ),
+            False,
+            (),
+        )
+
+    def _commit_collection_round(
+        self,
+        *,
+        full: _FullRound | None,
+        generation: int,
+        today: date,
+        start: date,
+        activity,
+        account: AccountSnapshot | None,
+        baseline: datetime | None,
+        revision: int,
+        contradicted: bool,
+        rejection_demands: list[ResourceRejectionDemand],
+    ) -> AccountReconciliation | None:
         blockers: dict[ScopeKey, str] = {}
         retryable_blockers: set[ScopeKey] = set()
         result: AccountReconciliation | None = None
@@ -981,7 +1044,7 @@ class AccountCollection:
             self.readiness.set_retryable_blockers({scope: blockers[scope] for scope in retryable_blockers})
         else:
             self.readiness.discard_retryable_scope("all")
-        return tuple(results), result, False, ()
+        return result
 
     def _measure(
         self,

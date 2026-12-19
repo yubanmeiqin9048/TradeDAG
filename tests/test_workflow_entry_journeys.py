@@ -1,7 +1,3 @@
-"""
-通过离线宿主验证入口图、控制及轮次的业务结果。
-"""
-
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -256,7 +252,6 @@ def test_formula_save_fixes_all_current_entries_and_preserves_old_run_and_plan(t
             entries={"one": ["source", "observer"], "two": ["source"], "other": ["observer"]},
         )
         second, _ = s.graph({"src": source("auction_long"), "again": sort}, [("src", "again")])
-        # 同一轮的交易路径已产生计划，独立观察路径仍在等待来源。
         s.pending.add("morning_star")
         rid = s.run(wid, rev, wait=False, entry="one")
         until = monotonic() + 8
@@ -307,7 +302,6 @@ def test_formula_save_fixes_all_current_entries_and_preserves_old_run_and_plan(t
             (snapshot,) = result["snapshot_ids"]
             assert s.call("GET", f"snapshots/{snapshot}")["definition"]["text"] == expected_text
             assert s.call("GET", f"runs/{run_id}")["revision_id"] == expected_revision
-        # 第二张图删除所有节点后，同一公式保存回执仍定位到当时的入口。
         other = s.call("GET", f"workflows/{second}")
         s.call(
             "POST",
@@ -418,7 +412,6 @@ def test_long_entry_durations_still_obey_the_submission_phase(tmp_path: Path) ->
                 }
             ],
         )
-        # 10:00 接纳，两小时期限越过上午连续竞价结束，应截到 11:30。
         seconds = 7200
         wid, rev = s.graph(
             {
@@ -670,7 +663,6 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         assert set(runs) == {"buy", "sell"}
         s.wait_run(runs["sell"]["run_id"])
         assert s.call("GET", "runs/" + runs["buy"]["run_id"])["status"] == "running"
-        # 等待中的入口改为同一间隔；当前格点已处理，新修订只从未来格点接纳。
         graph["nodes"][0]["config"]["schedule"] = schedule
         s.call("POST", path + "/revisions", {"expected_revision_id": rev["revision_id"], "graph": graph})
         s.advance(start + timedelta(seconds=35))
@@ -760,7 +752,6 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         use = s.formula("DYNAINFO(7)")
         wf = s.call("POST", "workflows", {"name": "显式端口差集"})
         path = f"workflows/{wf['workflow_id']}"
-        # 刻意先连 subtrahend 再连 minuend，验证连接次序不改变差集语义。
         graph = {
             "nodes": [
                 node("entry-buy", {"kind": "trigger", "name": "买入入口"}),
@@ -792,7 +783,6 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
             ],
         }
 
-        # 不存在的端口、方向不符、类型不符、循环均被保存接口拒绝。
         bad_port = {
             **graph,
             "edges": [
@@ -826,7 +816,6 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
             s.call("POST", path + f"/entries/{eid}/resume")
             s.call("PUT", path + f"/entries/{eid}/authorization", {"environment": "live", "authorized": True})
 
-    # 重开工作台数据库后核对修订中的显式端口身份完整保留，并触发两条入口核对实际差集与买卖结果。
     with scene.open() as s:
         reopened = s.call("GET", f"{path}/revisions/{rev_id}")["graph"]
         assert reopened == saved_graph
@@ -838,7 +827,6 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         s.wait_run(buy_run["run_id"])
         buy_results = {r["node_id"]: r for r in s.call("GET", f"runs/{buy_run['run_id']}/results")["items"]}
         diff_members = s.call("GET", f"results/{buy_results['diff']['result_id']}/members")["items"]
-        # auction_long（minuend）为 [000002, 600000]，morning_star（subtrahend）为 [000002]，差集应仅余 600000。
         assert [m["subject"]["code"] for m in diff_members] == ["600000"]
         buy_members = s.call("GET", f"results/{buy_results['buy']['result_id']}/members")["items"]
         assert [m["subject"]["code"] for m in buy_members] == ["600000"]
@@ -850,13 +838,7 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         assert [m["subject"]["security"]["code"] for m in sell_members] == ["000001"]
 
 
-def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
-    """
-    离线宿主端到端验证：
-    1. 不可计算出口直连交易、经排序绕行、经纯常量公式绕行及隐藏已连出口均在保存校验阶段被 422 拒绝；
-    2. 10 份持仓全部缺少 MA60 历史时，不可计算出口原子发布全部 10 份及原因，下游按持有交易日数重判后
-       明确满足与明确兜底均可恢复交易资格并生成卖出计划。
-    """
+def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from contracts.common import Rejected
     from contracts.data import History
 
@@ -867,10 +849,9 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
     def short_history(security, spec, as_of, deadline, *, stop=None) -> History:
         raise Rejected(Problem("history_short", "历史 K 线不足 60 根", subject=security))
 
-    scene.market_capability.history = short_history  # type: ignore[method-assign]
+    monkeypatch.setattr(scene.market_capability, "history", short_history)
 
     with scene.open() as s:
-        # 前 6 份持仓买入于 2026-11-02（持有 >= 5 个交易日），后 4 份买入于 2026-11-18（持有 < 5 个交易日）。
         s.call(
             "PUT",
             "account/fee-rule",
@@ -987,7 +968,6 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
         path = f"workflows/{wf['workflow_id']}"
         rev_id = wf["revision_id"]
 
-        # 1. 保存校验拒绝：直连卖出、经排序卖出、纯常量条件重判卖出、隐藏已连接不可计算出口。
         illegal_graphs = [
             {
                 "nodes": [
@@ -1052,7 +1032,6 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
                     edge("r1", "r2", "data", source_port="incomputable"),
                 ],
             },
-            # 多输出 FormulaCondition 中含纯常量输出 B:1：combine=any 时 B==1 可常量命中短路，rule-1 不能解除限制
             {
                 "nodes": [
                     node("entry", {"kind": "trigger", "name": "盘中"}),
@@ -1105,7 +1084,6 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
                     edge("r_multi_any", "sell", "data", source_port="rule-1"),
                 ],
             },
-            # 多输出 FormulaCondition 中含纯常量输出 B:1：combine=all 时 B==2 可常量判否落入 other，other 不能解除限制
             {
                 "nodes": [
                     node("entry", {"kind": "trigger", "name": "盘中"}),
@@ -1163,7 +1141,6 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
             resp = s.http.post(path + "/revisions", json={"expected_revision_id": rev_id, "graph": bad})
             assert resp.status_code == 422 and resp.json()["code"] == "invalid"
 
-        # 2. 保存合法重判图并触发运行：全部 10 份缺少 MA60 -> 按持有天数重判 -> 满足与兜底均生成卖出计划。
         valid_graph = {
             "nodes": [
                 node("entry", {"kind": "trigger", "name": "盘中"}),
@@ -1207,13 +1184,9 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
         assert planned_codes == codes
 
 
-def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path: Path) -> None:
-    """
-    离线宿主端到端验证 #251：
-    1. 同一分流不同出口接入同一并集与同一差集（minuend/subtrahend）、出口扇出、嵌套分流与空集汇合可保存、重开并无阻塞完成；
-    2. 混合并集保留独立正常路径且运行时拦截纯常量受限成员；差集减数未知成员不被误选生成买入计划；
-    3. 交易批次继续负责跨路径同目标合并、同轮买卖方向冲突裁决与交易单元资源规划。
-    """
+def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from contracts.common import Rejected
     from contracts.data import History
 
@@ -1226,7 +1199,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
             return SourceObservation("complete", ())
         return orig_source(strategy_id, trading_date, deadline, observed)
 
-    scene.source = source_with_empty  # type: ignore[method-assign]
+    monkeypatch.setattr(scene, "source", source_with_empty)
     scene.window.holdings = (
         position_fact("000001", "SZ", "100", "100"),
         position_fact("600000", "SH", "100", "100"),
@@ -1238,7 +1211,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
             raise Rejected(Problem("history_short", "历史 K 线不足", subject=security))
         return orig_history(security, spec, as_of, deadline, stop=stop)
 
-    scene.market_capability.history = partial_history  # type: ignore[method-assign]
+    monkeypatch.setattr(scene.market_capability, "history", partial_history)
 
     with scene.open() as s:
         s.call(
@@ -1251,7 +1224,6 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                 "stamp_tax_rate": "0.001",
             },
         )
-        # max_holdings=3（已占 2 份：000001 与 600000，剩余 1 个买入名额）
         unit = s.call(
             "POST", "units", {"environment": "live", "name": "汇合单元", "max_holdings": 3, "allocation": "equal_batch"}
         )["unit_id"]
@@ -1408,12 +1380,9 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                         ],
                     },
                 ),
-                # 同一 r1 的两个出口连到同一并集与同一差集（minuend/subtrahend）
                 node("u_same", {"kind": "set", "operation": "union"}),
                 node("d_same", {"kind": "set", "operation": "difference"}),
-                # 差集反例：src_main \ r1.rule-a，600003 在减数中未知，不得被误选买入
                 node("d_sub_unknown", {"kind": "set", "operation": "difference"}),
-                # 混合并集（含空集 + 正常路径 + 纯常量受限路径）
                 node("u_mixed", {"kind": "set", "operation": "union"}),
                 node("buy_mixed", trade(unit)),
                 node("buy_dup", trade(unit)),
@@ -1427,7 +1396,6 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                 edge("src_main", "r1", "data"),
                 edge("src_empty", "r_empty", "data"),
                 edge("pos", "r_pos", "data"),
-                # 同一 r1 的不同出口接入同一 u_same 与同一 d_same，同时 r1.rule-a 多连扇出到 r_nested 与 d_sub_unknown
                 edge("r1", "u_same", "data", source_port="rule-a"),
                 edge("r1", "u_same", "data", source_port="rule-b"),
                 edge("r1", "d_same", "data", source_port="rule-a", target_port="minuend"),
@@ -1436,14 +1404,12 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                 edge("src_main", "d_sub_unknown", "data", target_port="minuend"),
                 edge("r1", "d_sub_unknown", "data", source_port="rule-a", target_port="subtrahend"),
                 edge("d_sub_unknown", "buy_diff_unknown", "data"),
-                # 混合并集：r_nested.nested-zero（零命中空集） + r_empty.empty-hit（空输入） + u_same（正常） + r_const（受限）
                 edge("r1", "r_const", "data", source_port="incomputable"),
                 edge("r_nested", "u_mixed", "data", source_port="nested-zero"),
                 edge("r_empty", "u_mixed", "data", source_port="empty-hit"),
                 edge("u_same", "u_mixed", "data"),
                 edge("r_const", "u_mixed", "data", source_port="const-pass"),
                 edge("u_mixed", "buy_mixed", "data"),
-                # 跨路径同目标：d_same 也指向 buy_dup，与 buy_mixed 同轮提出 000002 买入意图
                 edge("d_same", "buy_dup", "data"),
                 edge("r_pos", "sell_pos", "data", source_port="held-ok"),
             ],
@@ -1456,7 +1422,6 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
         s.call("POST", path + "/entries/entry/resume")
         s.call("PUT", path + "/entries/entry/authorization", {"environment": "live", "authorized": True})
 
-    # 重开数据库核对多端口连线完整持久化，并执行整轮核对结果与交易批次裁决。
     with scene.open() as s:
         reopened = s.call("GET", f"{path}/revisions/{rev_id}")["graph"]
         assert reopened == saved_graph
@@ -1466,7 +1431,6 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
         s.wait_run(run["run_id"], expected_status="partial")
         results = {r["node_id"]: r for r in s.call("GET", f"runs/{run['run_id']}/results")["items"]}
 
-        # 空来源与嵌套零命中均产出成功空集且不悬挂等待，u_same / d_same 按 (market, code) 产出全部 3 只有效成员 [SH 600000, SZ 000001, SZ 000002]，600003 保持未知。
         assert results["src_empty"]["status"] == "succeeded" and results["src_empty"]["total"] == 0
         assert results["r_empty"]["status"] == "succeeded" and results["r_empty"]["total"] == 0
         assert [
@@ -1483,7 +1447,6 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
             "000001",
             "000002",
         ]
-        # 差集反例：d_sub_unknown 仅有未知成员 600003（0 有效成员），buy_diff_unknown 不得生成意图。
         assert results["d_sub_unknown"]["status"] == "partial"
         assert s.call("GET", f"results/{results['d_sub_unknown']['result_id']}/members")["items"] == []
         assert [
@@ -1492,16 +1455,10 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
         ] == ["600003"]
         assert results["buy_diff_unknown"]["status"] == "not_computable"
 
-        # 混合并集：buy_mixed 运行时仅放行独立正常成员 [600000, 000001, 000002]，拦截受限成员 600003。
         assert [
             m["subject"]["code"] for m in s.call("GET", f"results/{results['buy_mixed']['result_id']}/members")["items"]
         ] == ["600000", "000001", "000002"]
 
-        # 交易批次裁决：
-        # - 600003 绝未进入任何意图或计划；
-        # - 000001 同时出现买入与卖出 -> 方向冲突保留卖出计划，跳过买入（本批含同证券卖出意图）；
-        # - 600000 单元已持有 -> 跳过买入（交易单元已持有该证券）；
-        # - 000002 来自 buy_mixed 与 buy_dup 两条路径 -> 合并为 1 条买入计划（且在剩余 1 个名额内成功规划）。
         (batch,) = s.call("GET", f"batches?run_id={run['run_id']}")["items"]
         assert all(intent["position"]["security"]["code"] != "600003" for intent in batch["intents"])
         intents_by_id = {intent["intent_id"]: intent for intent in batch["intents"]}
@@ -1528,15 +1485,9 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
         assert skip_reasons["600000", "buy"] == "交易单元已持有该证券"
 
 
-def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_journey(tmp_path: Path) -> None:
-    """
-    离线宿主端到端验证 #250：
-    1. 后端 HTTP 保存校验拒绝无排序、逐条件引用评分及集合运算后引用名次/评分的非法草稿；
-    2. 原名次 1、3、5 分流保留相对顺序、原名次及评分：Take(2) 按当前位置截取得到 1、3，rank <= 2 只得到 1；
-    3. 集合并集后不按规则优先级或连线顺序暗定买入优先级（max_holdings=1 仍按默认键规划 000001）；
-       显式重新排序后才建立买入优先级（规划 000005，其余因名额不足跳过）；
-    4. 排序节点非空输入全员不可计算时置为 not_computable，继续阻断下游条件分流、截取与买入节点。
-    """
+def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_journey(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from contracts.common import Rejected
 
     scene = Scene(tmp_path / "live")
@@ -1549,7 +1500,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
             raise Rejected(Problem("history_short", "全员缺少历史 K 线", subject=security))
         return orig_history(security, spec, as_of, deadline, stop=stop)
 
-    scene.market_capability.history = controllable_history  # type: ignore[method-assign]
+    monkeypatch.setattr(scene.market_capability, "history", controllable_history)
 
     with scene.open() as s:
         s.call(
@@ -1562,7 +1513,6 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                 "stamp_tax_rate": "0.001",
             },
         )
-        # max_holdings=1：用来清晰观测集合运算后与显式重排后的买入优先级归属
         unit = s.call(
             "POST",
             "units",
@@ -1630,7 +1580,6 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
             ],
         }
 
-        # 1. 后端拒绝无排序、逐条件引用评分与集合运算后引用名次
         for bad_graph in (
             {
                 "nodes": [
@@ -1745,7 +1694,6 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
             bad_problem = bad_resp.json()
             assert (bad_problem["code"], bad_problem["node_id"], bad_problem["field"]) == ("invalid", "rt", "value")
 
-        # 2. 保存并运行：原名次 1、3、5 -> Take(2) 得 1、3；rank<=2 只得 1；并集不暗定买入优先级（规划 000001）
         def build_graph(*, resort_before_buy: bool, sort_use=last_use):
             nodes = [
                 node("entry", {"kind": "trigger", "name": "主入口"}),
@@ -1823,7 +1771,6 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         s.call("POST", f"{path}/entries/entry/resume")
         s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
 
-    # 重开工作台验证配置完整持久化，并执行第 1 轮（未重排并集）、第 2 轮（显式重排）与第 3 轮（排序全员不可计算阻断）
     with scene.open() as s:
         assert s.call("GET", f"{path}/revisions/{rev1}")["graph"] == saved1_graph
         s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
@@ -1831,13 +1778,11 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         s.wait_run(run1["run_id"], expected_status="succeeded")
         res1 = {r["node_id"]: r for r in s.call("GET", f"runs/{run1['run_id']}/results")["items"]}
 
-        # 原名次 1、3、5 截取前二得 1、3，保留原名次、评分和 sort_node_id
         take2_items = s.call("GET", f"results/{res1['take2']['result_id']}/members")["items"]
         assert [(m["subject"]["code"], m["rank"], m["score"], m["sort_node_id"]) for m in take2_items] == [
             ("000005", 1, 14.0, "sort1"),
             ("000003", 3, 12.0, "sort1"),
         ]
-        # 原名次 <= 2 分流只得 1，3 与 5 进入「其他」
         rank2_top = s.call("GET", f"results/{res1['r_rank2']['result_id']}/members?port_id=top2")["items"]
         rank2_other = s.call("GET", f"results/{res1['r_rank2']['result_id']}/members?port_id=other")["items"]
         assert [(m["subject"]["code"], m["rank"], m["score"]) for m in rank2_top] == [("000005", 1, 14.0)]
@@ -1845,12 +1790,10 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
             ("000003", 3, 12.0),
             ("000001", 5, 10.0),
         ]
-        # 未重排并集后直接买入：名额 1 分配给默认键首个 000001，而非规则 1 / 原名次 1 的 000005
         plans1 = s.call("GET", "plans")["items"]
         assert [(p["side"], p["position"]["security"]["code"]) for p in plans1] == [("buy", "000001")]
         s.call("POST", f"plans/{plans1[0]['plan_id']}/cancel")
 
-        # 3. 显式重新排序后，名额 1 按新排序优先级规划给 000005，其余因名额不足跳过
         rev2 = s.call(
             "POST",
             f"{path}/revisions",
@@ -1869,7 +1812,6 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         assert [(p["side"], p["position"]["security"]["code"]) for p in active_plans2] == [("buy", "000005")]
         s.call("POST", f"plans/{active_plans2[0]['plan_id']}/cancel")
 
-        # 4. 排序非空输入全员不可计算仍阻断下游条件分流、截取与买入，不生成计划
         rev3 = s.call(
             "POST",
             f"{path}/revisions",
@@ -1889,13 +1831,6 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
 
 
 def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path: Path) -> None:
-    """
-    端到端验证 /validate 返回非阻断的规则遮蔽/重复/矛盾警告：
-    - 至少 10% 在至少 20% 之前时 /validate 返回 valid=True 且定位被遮蔽规则；
-    - 带警告的工作流草稿仍允许直接保存为新修订；
-    - 调序为 至少 20% 在至少 10% 之前后警告清空；
-    - 同公式不同参数（如 period=5 vs period=20）不产生误报遮蔽警告。
-    """
     with Scene(tmp_path / "live").open() as s:
         s.call(
             "PUT",
@@ -1952,7 +1887,6 @@ def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path:
                 ],
             }
 
-        # 1. 同参数 N=5：至少 10 在至少 20 之前 -> 返回非阻断遮蔽警告，且保存成功
         shadowed_graph = make_graph([make_rule("r10", "至少10", 5, 10), make_rule("r20", "至少20", 5, 20)])
         validated = s.call("POST", f"{path}/validate", shadowed_graph)
         assert validated["valid"] is True
@@ -1962,11 +1896,9 @@ def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path:
         saved = s.call("POST", f"{path}/revisions", {"expected_revision_id": w["revision_id"], "graph": shadowed_graph})
         assert saved["revision_id"] != w["revision_id"]
 
-        # 2. 调序为 至少 20 在至少 10 之前 -> 警告消失
         reordered_graph = make_graph([make_rule("r20", "至少20", 5, 20), make_rule("r10", "至少10", 5, 10)])
         validated_ok = s.call("POST", f"{path}/validate", reordered_graph)
         assert validated_ok == {"valid": True, "warnings": []}
 
-        # 3. 不同参数 N=5 vs N=20 -> 不误报遮蔽
         diff_param_graph = make_graph([make_rule("r5", "5日线", 5, 10), make_rule("r20", "20日线", 20, 20)])
         assert s.call("POST", f"{path}/validate", diff_param_graph) == {"valid": True, "warnings": []}

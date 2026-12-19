@@ -14,6 +14,8 @@ from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
 
+from contracts.boundaries import capture_untrusted
+
 from .market import MARKET_API_VERSION, MARKET_CAPABILITY_ID
 from .plugin import FRAMEWORK_VERSION, ConfigField, ConfigValue, Plugin
 from .sources import SOURCES_API_VERSION, SOURCES_CAPABILITY_ID
@@ -361,22 +363,25 @@ def check_plugin(
 
     plugin: type[Plugin] | None = None
     try:
-        try:
-            plugin = load_plugin(resolved)
-        except PluginIncompatibleError:
-            return False, "检查失败：插件框架主版本与当前宿主不兼容。"
-        except PluginLoadError as exc:
-            return False, _LOAD_DIAGNOSTICS.get(
-                str(exc), "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
-            )
-        except Exception, SystemExit:  # noqa: BLE001  离线检查不得暴露导入异常、sys.exit 或环境细节。
+        loaded = capture_untrusted(lambda: load_plugin(resolved))
+        if loaded.failure is not None:
+            failure = loaded.failure
+            if isinstance(failure, PluginIncompatibleError):
+                return False, "检查失败：插件框架主版本与当前宿主不兼容。"
+            if isinstance(failure, PluginLoadError):
+                return False, _LOAD_DIAGNOSTICS.get(
+                    str(failure), "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
+                )
             return False, "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
+        plugin = loaded.value
+        assert plugin is not None
 
         expected_capabilities = KNOWN_CAPABILITY_VERSIONS if capability_versions is None else capability_versions
-        try:
-            declared = dict(plugin.capabilities)
-        except Exception, SystemExit:  # noqa: BLE001  禁止暴露插件自定义映射异常或 sys.exit。
+        declared_outcome = capture_untrusted(lambda: dict(plugin.capabilities))
+        if declared_outcome.failure is not None:
             return False, "检查失败：插件能力声明格式无效。"
+        declared = declared_outcome.value
+        assert declared is not None
         if any(cap_id not in expected_capabilities for cap_id in declared):
             return False, "检查失败：存在宿主未注册的能力声明。"
         if any(expected_capabilities[cap_id] != cap_ver for cap_id, cap_ver in declared.items()):
@@ -393,13 +398,13 @@ def check_plugin(
                 return False, "检查失败：配置文件不是有效的 JSON。"
             if not isinstance(values, dict):
                 return False, "检查失败：配置文件须为 JSON 对象。"
-            try:
-                normalize_config(plugin, values)
-            except PluginLoadError as exc:
-                return False, _LOAD_DIAGNOSTICS.get(str(exc), "检查失败：插件配置字段声明无效。")
-            except PluginConfigError as exc:
-                return False, _CONFIG_DIAGNOSTICS.get(str(exc), "检查失败：配置文件未通过插件配置校验。")
-            except Exception, SystemExit:  # noqa: BLE001  配置校验失败禁止回显配置值或敏感凭据。
+            normalized = capture_untrusted(lambda: normalize_config(plugin, values))
+            if normalized.failure is not None:
+                failure = normalized.failure
+                if isinstance(failure, PluginLoadError):
+                    return False, _LOAD_DIAGNOSTICS.get(str(failure), "检查失败：插件配置字段声明无效。")
+                if isinstance(failure, PluginConfigError):
+                    return False, _CONFIG_DIAGNOSTICS.get(str(failure), "检查失败：配置文件未通过插件配置校验。")
                 return False, "检查失败：配置文件未通过插件配置校验。"
 
         caps_summary = ", ".join(f"{cap_id}:v{ver}" for cap_id, ver in sorted(declared.items()))

@@ -1,7 +1,3 @@
-"""
-通过工作台调度、行情插件内存替身及只读 HTTP 查询核对待撮合行情。
-"""
-
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace

@@ -1,8 +1,3 @@
-"""
-离线因子性能基线：固定 500 根 K 线、选取全部输出，预热后测量每组均值的中位数。
-以 python -m tests.benchmark_factors 运行；不读取外部行情，也不复用因子结果。
-"""
-
 import argparse
 from dataclasses import replace
 from statistics import median
@@ -13,9 +8,6 @@ from tests.test_formula_engine import CATALOG, fixture
 
 
 def main() -> None:
-    """
-    输出各公式的每次求值毫秒数；包含输入校验，不包含网络、排队和持久化。
-    """
     parser = argparse.ArgumentParser(description="测量固定离线输入上的因子求值耗时")
     parser.add_argument("--iterations", type=int, default=30, help="每组重复求值次数，须为正整数")
     parser.add_argument("--samples", type=int, default=3, help="测量组数，须为正整数")

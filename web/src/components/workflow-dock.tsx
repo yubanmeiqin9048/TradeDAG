@@ -1,9 +1,3 @@
-/**
- * 画布左上角浮空工作流快切条与工作流态势面板：
- * - 锚定于画布左上角（top-3 left-3），与右下角缩放条错落对称，零遮挡底排卖出链路；
- * - 胶囊按视口宽度展示 2~4 个常用/最近工作流，仅在开放实盘或模拟许可时亮出克制单字微标，悬停展示完整调度与提交许可；
- * - 末尾「+N ▾」向下展开工作流态势与就地快控面板：支持搜索、键盘导航、置顶、整图暂停/恢复与实盘/模拟提交许可开关。
- */
 import { Check, ChevronDown, Pause, Pin, Play, Plus, Search } from "lucide-react";
 import { useMemo, useState, type KeyboardEvent } from "react";
 

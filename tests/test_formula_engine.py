@@ -26,7 +26,6 @@ CATALOG = {d.formula_id: d for d in BUILTIN_FORMULAS}
 
 def fixture(definition: Definition, output: str | None, count: int, close: int = 12, volume: int = 30000):
     spec = InputSpec("1m", "none", False, count)
-    # 三个连续交易日的实际盘中分钟，不跨午休生成 K 线。
     starts = [
         datetime(2026, 11, day, 1, 30, tzinfo=UTC) + timedelta(minutes=i + (90 if i >= 120 else 0))
         for day in (18, 19, 20)
@@ -371,7 +370,6 @@ def test_dynainfo_combines_with_explicit_history_last_value():
 
 def test_const_fixes_last_value_and_preserves_missing_input():
     snap, inputs = expression("结果:REF(CONST(C),1)+DYNAINFO(7);")
-    # REF 返回序列，当前快照仍不允许隐式广播。
     with pytest.raises(Rejected):
         select(snap.definition, snap.use)
     snap, inputs = expression("结果:CONST(MA(C,3))+DYNAINFO(7);")

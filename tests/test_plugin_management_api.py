@@ -1,7 +1,3 @@
-"""
-通用插件管理后端 HTTP API 测试（接缝 1：宿主装配 + FastAPI TestClient）。
-"""
-
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -771,7 +767,6 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
         _client(app) as http,
     ):
         try:
-            # 启动核对已经发起但尚未返回证据；初始状态不依赖后台线程是否抢先完成。
             assert read_started.wait(3), "启动未发起终端核对"
             rows = {row["service"]: row for row in http.get("status").json()}
             for cap_id in ("sources", "market", "terminal"):

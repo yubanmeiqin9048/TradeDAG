@@ -133,11 +133,9 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
 
   render(<FormulasPage />);
 
-  // 默认显示可用公式（2 个），已归档不混入可用列表
   expect(await screen.findByDisplayValue("放量突破")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /旧版回撤/ })).not.toBeInTheDocument();
 
-  // 按输出名或参数名搜索
   const searchInput = screen.getByLabelText("搜索公式");
   fireEvent.change(searchInput, { target: { value: "SLOW" } });
   expect(screen.getByRole("button", { name: /双均线金叉/ })).toBeInTheDocument();
@@ -147,11 +145,9 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
   expect(screen.getByText("没有匹配的公式")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
 
-  // 切换到已归档标签页查看归档公式
   fireEvent.click(screen.getByRole("tab", { name: /已归档/ }));
   expect(screen.getByRole("button", { name: /旧版回撤/ })).toBeInTheDocument();
 
-  // 切到内置标签页并复制为新公式（只读说明收进「内置 · 只读」徽标提示，不重复出现第二个复制按钮）
   fireEvent.click(screen.getByRole("tab", { name: /内置/ }));
   fireEvent.click(screen.getByRole("button", { name: /双均线金叉/ }));
   expect(await screen.findByText("内置 · 只读")).toBeInTheDocument();
@@ -267,7 +263,6 @@ it("复制后的仅筛选公式保持无命名输出，可编辑、校验和保�
   expect(filterMode).toBeChecked();
   expect(saveButton).toBeEnabled();
 
-  // 未命名表达式仍可作为旧式命名输出使用；切回仅筛选时不生成「结果」。
   fireEvent.click(filterMode);
   expect(within(screen.getByRole("group", { name: "试算输出选择" })).getByRole("button", { name: /结果/ })).toBeInTheDocument();
   fireEvent.click(filterMode);
@@ -327,18 +322,15 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   const nameInput = await screen.findByRole("textbox", { name: "公式名称" });
   fireEvent.change(nameInput, { target: { value: "动量主信号-草稿" } });
 
-  // 有未保存修改时点击另一条公式，应弹出非阻塞确认窗
   fireEvent.click(screen.getByRole("button", { name: /成交额排名/ }));
   const leaveDialog = await screen.findByRole("alertdialog");
   expect(within(leaveDialog).getByText("放弃当前未保存的修改？")).toBeInTheDocument();
   fireEvent.click(within(leaveDialog).getByRole("button", { name: "继续编辑" }));
   expect(screen.getByDisplayValue("动量主信号-草稿")).toBeInTheDocument();
 
-  // 点击还原恢复初始内容
   fireEvent.click(screen.getByRole("button", { name: "还原" }));
   expect(screen.getByDisplayValue("动量主信号")).toBeInTheDocument();
 
-  // 打开「更多操作」下拉菜单 -> 归档公式 -> ConfirmDialog 确认
   const moreTrigger = screen.getByRole("button", { name: "更多操作" });
   fireEvent.click(moreTrigger);
   const archiveMenuItem = await screen.findByRole("menuitem", { name: "归档公式" });
@@ -350,7 +342,6 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
 
   fireEvent.click(within(archiveDialog).getByRole("button", { name: "确认归档" }));
   await waitFor(() => expect(archiveSpy).toHaveBeenCalledWith("f-alpha"));
-  // 归档后当前视图自动切换到下一条可用公式，且已归档标签页中可查阅该公式的只读状态
   expect(await screen.findByDisplayValue("成交额排名")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: /已归档/ }));
   fireEvent.click(await screen.findByRole("button", { name: /动量主信号/ }));
@@ -410,12 +401,10 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
   render(<FormulasPage />);
   expect(await screen.findByDisplayValue("均线策略")).toBeInTheDocument();
 
-  // 打开新增预设弹窗
   fireEvent.click(screen.getAllByRole("button", { name: "新增预设" })[0]);
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("预设名称"), { target: { value: "短线灵敏" } });
 
-  // 越界参数时底部直接显示原因
   const fastInput = within(dialog).getByLabelText("预设参数 FAST");
   fireEvent.change(fastInput, { target: { value: "999" } });
   expect(within(dialog).getByText("参数「FAST」需在 1–60 范围内")).toBeInTheDocument();
@@ -423,7 +412,6 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
   fireEvent.change(fastInput, { target: { value: "8" } });
   fireEvent.change(within(dialog).getByLabelText("预设参数 SLOW"), { target: { value: "30" } });
 
-  // 第一次保存失败，重试沿用同一 preset_id（PUT 按资源 id 幂等）
   fireEvent.click(within(dialog).getByRole("button", { name: "保存预设" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("数据库写入失败");
   fireEvent.click(within(dialog).getByRole("button", { name: "重试" }));
@@ -432,13 +420,11 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
   expect(presetSaves).toHaveLength(2);
   expect(presetSaves[1].preset_id).toBe(presetSaves[0].preset_id);
 
-  // 预设卡片与试算快捷芯片中均展示新建的预设，并可一键填入试算
   expect((await screen.findAllByText("短线灵敏")).length).toBeGreaterThanOrEqual(2);
   fireEvent.click(screen.getByRole("button", { name: "填入试算" }));
   expect(screen.getByLabelText("试算参数 FAST")).toHaveValue("8");
   expect(screen.getByLabelText("试算参数 SLOW")).toHaveValue("30");
 
-  // 填写证券代码并执行多输出试算
   fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600519" } });
   fireEvent.click(screen.getByRole("button", { name: "试算" }));
 
@@ -454,7 +440,6 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
     }),
   );
 
-  // 删除预设使用 ConfirmDialog，不调用 window.confirm
   fireEvent.click(screen.getByRole("button", { name: "删除预设 短线灵敏" }));
   const delDialog = await screen.findByRole("alertdialog");
   expect(within(delDialog).getByText("删除参数预设「短线灵敏」？")).toBeInTheDocument();
@@ -497,7 +482,6 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存失�
   render(<FormulasPage />);
   expect(await screen.findByDisplayValue("因子校验")).toBeInTheDocument();
 
-  // 打开语法速查浮层，搜索内置函数与切换字段标签
   fireEvent.click(screen.getByRole("button", { name: "语法速查" }));
   expect(await screen.findByText("通达信公式子集速查")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "CROSS" } });
@@ -506,11 +490,9 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存失�
   fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "持仓" } });
   expect(screen.getByText("持仓收益率")).toBeInTheDocument();
 
-  // 触发服务端校验错误（含行列定位）
   fireEvent.click(screen.getByRole("button", { name: "校验" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("第 1 行第 3 列：不支持该函数");
 
-  // 修改名称后保存失败 -> 按同一公式 id 重试成功
   fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "因子校验-已修" } });
   fireEvent.click(screen.getByRole("button", { name: "保存公式" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("数据库写入失败");
@@ -554,18 +536,15 @@ it("语法速查支持点击直接插入编辑器光标，且支持 Ctrl+S 保�
   const editor = (await screen.findByRole("textbox", { name: "公式文本" })) as HTMLTextAreaElement;
   editor.setSelectionRange(editor.value.length, editor.value.length);
 
-  // 打开语法速查并点击 MA 函数直接插入到光标末尾
   fireEvent.click(screen.getByRole("button", { name: "语法速查" }));
   fireEvent.change(await screen.findByLabelText("搜索语法速查"), { target: { value: "MA" } });
   fireEvent.click(screen.getByRole("button", { name: "插入 MA" }));
   expect(editor.value).toBe("均线:MA()");
 
-  // 补齐表达式后按 Ctrl+S 触发保存
   fireEvent.change(editor, { target: { value: "均线:MA(C,5);" } });
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
 
-  // 填写证券代码后按 Ctrl+Enter 触发试算
   fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600000" } });
   fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
   await waitFor(() => expect(trialSpy).toHaveBeenCalledTimes(1));
@@ -644,7 +623,6 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
 
   render(<FormulasPage />);
 
-  // 1. 不依赖 K 线的「板块排除」：试算区隐藏 K 线控件、结果不显示日线/复权/窗口，引用不拼接「· 日线」
   expect(await screen.findByRole("heading", { name: boardFilter.name })).toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: "试算周期" })).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: "试算复权" })).not.toBeInTheDocument();
@@ -658,7 +636,6 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
   expect(await screen.findByText("早盘策略")).toBeInTheDocument();
   expect(screen.queryByText("仅筛选 · 日线")).not.toBeInTheDocument();
 
-  // 2. 混合公式「换手率」：默认全选含「末根换手」显示 K 线控件，取消「末根换手」只留「实时换手」时自动隐藏
   fireEvent.click(screen.getByRole("button", { name: /换手率/ }));
   expect(await screen.findByRole("combobox", { name: "试算周期" })).toBeInTheDocument();
   const outputBar = screen.getByRole("group", { name: "试算输出选择" });
@@ -666,7 +643,6 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
   expect(screen.queryByRole("combobox", { name: "试算周期" })).not.toBeInTheDocument();
   expect(screen.getByText(/当前输出不依赖 K 线/)).toBeInTheDocument();
 
-  // 3. 逐日事件公式「近期龙虎榜」：锁定日线、隐藏复权与含当前开关，结果与引用展示「已收盘日线」
   fireEvent.click(screen.getByRole("button", { name: /近期龙虎榜/ }));
   expect(await screen.findByRole("heading", { name: dragonDef.name })).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "试算周期" })).toBeDisabled();

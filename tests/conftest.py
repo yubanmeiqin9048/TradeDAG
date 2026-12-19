@@ -1,7 +1,3 @@
-"""
-平铺测试共享的工作流夹具，仅在用例显式请求时创建服务。
-"""
-
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -45,9 +41,6 @@ def _build_workflow_setup(
 
 @pytest.fixture
 def workflow_setup() -> Iterator[tuple[WorkflowService, UnitOfWork, Mock, Mock, Mock, Mock, Mock, Mock]]:
-    """
-    提供纯内存 SQLite 工作单元和依赖替身，避免单元测试落盘；测试结束后关闭服务与连接。
-    """
     db = MemoryUnitOfWork()
     bundle = _build_workflow_setup(db)
     try:
@@ -61,9 +54,6 @@ def workflow_setup() -> Iterator[tuple[WorkflowService, UnitOfWork, Mock, Mock, 
 def disk_workflow_setup(
     tmp_path: Path,
 ) -> Iterator[tuple[WorkflowService, WorkbenchDatabase, Mock, Mock, Mock, Mock, Mock, Mock]]:
-    """
-    仅用于验证重开持久化与恢复的独立磁盘数据库夹具。
-    """
     db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
     service, _, sources, market, formulas, ledger, execution, clock = _build_workflow_setup(db)
     try:
@@ -74,9 +64,6 @@ def disk_workflow_setup(
 
 @pytest.fixture
 def local_sessions(monkeypatch: pytest.MonkeyPatch) -> tuple[date, ...]:
-    """
-    用离线快照替换新浪下载，避免日历测试依赖真实网络。
-    """
     from market import calendar
     from tests.xshg_snapshot import SESSIONS
 

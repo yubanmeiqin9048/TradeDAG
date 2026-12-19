@@ -73,6 +73,22 @@ class _BuyLotReplay:
     last_sold_date: date | None = None
 
 
+@dataclass(frozen=True)
+class _OpenValuation:
+    holding_count: int
+    cost: Decimal
+    market_value: Decimal | None
+    unrealized: Decimal | None
+    unrealized_pct: Decimal | None
+    valuation_reason: str | None
+    unit_unrealized: dict[str, Decimal]
+    unit_unrealized_reason: dict[str, str]
+    unit_open_positions: dict[str, int]
+    sec_unrealized: dict[Security, Decimal]
+    sec_unrealized_reason: dict[Security, str]
+    sec_known_obj: dict[tuple[str, str], Security]
+
+
 def _pct(numerator: Decimal, denominator: Decimal) -> Decimal | None:
     if denominator <= _ZERO:
         return None
@@ -92,34 +108,18 @@ def _cutoff_date(today: date, span: OverviewRange) -> date | None:
     return today - timedelta(days=days - 1)
 
 
-def build_overview_analytics(
-    *,
-    units: tuple[Unit, ...],
-    postings: tuple[LedgerPosting, ...],
-    active_lots: tuple[Lot, ...],
-    quotes: dict[Security, Quote],
-    market_error: str | None,
-    today: date,
-    span: OverviewRange,
-) -> OverviewAnalytics:
-    """
-    对活动账本记账记录执行完整 FIFO 重放并按时间范围汇总绩效 KPI、收益曲线、每笔平仓收益、历史买入收益与归因排行。
-    缺失有效现价的未平仓持仓严格保持空值与中文原因，绝不以零替代未知。
+def _allocate_part(total: Decimal, take: int, shares: int, *, final: bool) -> Decimal:
+    if final:
+        return total
+    return (total * take / shares).quantize(_CENT, rounding=ROUND_HALF_UP)
 
-    :param units: 当前环境筛选范围内的未归档交易单元。
-    :param postings: 当前筛选范围内按入账次序排列的全部活动账本成交记账。
-    :param active_lots: 当前筛选范围内仍有剩余份额的持仓批次（含外部分配批次）。
-    :param quotes: 批量读取的证券现价映射。
-    :param market_error: 行情服务不可用时的中文原因。
-    :param today: 北京时间当日交易日。
-    :param span: 统计时间范围（7d、30d、90d 或 all）。
-    :return: 完整的交易数据分析结果。
-    """
-    unit_map = {u.unit_id: u for u in units}
+
+def _replay_fifo(
+    postings: tuple[LedgerPosting, ...], unit_map: dict[str, Unit]
+) -> tuple[list[_BuyLotReplay], list[OverviewClosedTrade]]:
     all_buys: list[_BuyLotReplay] = []
     open_buys_by_key: defaultdict[tuple[str, str | None, str, str], list[_BuyLotReplay]] = defaultdict(list)
     all_closed: list[OverviewClosedTrade] = []
-
     for posting in postings:
         unit = unit_map.get(posting.unit_id)
         if unit is None:
@@ -144,8 +144,6 @@ def build_overview_analytics(
             all_buys.append(replay)
             open_buys_by_key[key].append(replay)
             continue
-
-        # 卖出平仓：净收益以账本入账记录的 cost_removed 为准，并按 FIFO 归因回对应买入批次。
         net_proceeds = posting.amount - posting.fee
         realized_pnl = net_proceeds - posting.cost_removed
         eligible = [b for b in open_buys_by_key[key] if b.remaining_shares > 0 and b.bought_date < posting.trading_date]
@@ -153,10 +151,8 @@ def build_overview_analytics(
         needed = posting.shares
         matched_shares = 0
         allocated_proceeds = _ZERO
-
         total_eligible = sum(b.remaining_shares for b in eligible)
         can_match_all = total_eligible >= needed
-
         for buy in eligible:
             take = min(needed, buy.remaining_shares)
             if take <= 0:
@@ -164,25 +160,15 @@ def build_overview_analytics(
             if earliest_buy is None:
                 earliest_buy = buy.bought_date
             left = buy.remaining_shares - take
-            amt_part = (
-                (buy.remaining_amount * take / buy.remaining_shares).quantize(_CENT, rounding=ROUND_HALF_UP)
-                if left
-                else buy.remaining_amount
-            )
-            fee_part = (
-                (buy.remaining_fee * take / buy.remaining_shares).quantize(_CENT, rounding=ROUND_HALF_UP)
-                if left
-                else buy.remaining_fee
-            )
+            amt_part = _allocate_part(buy.remaining_amount, take, buy.remaining_shares, final=left == 0)
+            fee_part = _allocate_part(buy.remaining_fee, take, buy.remaining_shares, final=left == 0)
             cost_part = amt_part + fee_part
-
             matched_shares += take
             if can_match_all and matched_shares == posting.shares:
                 proceeds_part = net_proceeds - allocated_proceeds
             else:
-                proceeds_part = (net_proceeds * take / posting.shares).quantize(_CENT, rounding=ROUND_HALF_UP)
+                proceeds_part = _allocate_part(net_proceeds, take, posting.shares, final=False)
             allocated_proceeds += proceeds_part
-
             buy.remaining_shares = left
             buy.remaining_amount -= amt_part
             buy.remaining_fee -= fee_part
@@ -192,7 +178,6 @@ def build_overview_analytics(
             needed -= take
             if needed == 0:
                 break
-
         holding_days = max(0, (posting.trading_date - earliest_buy).days) if earliest_buy is not None else None
         all_closed.append(
             OverviewClosedTrade(
@@ -214,81 +199,21 @@ def build_overview_analytics(
                 return_pct=_pct(realized_pnl, posting.cost_removed),
             )
         )
+    return all_buys, all_closed
 
-    cutoff = _cutoff_date(today, span)
-    scoped_postings = [p for p in postings if p.unit_id in unit_map and (cutoff is None or p.trading_date >= cutoff)]
-    scoped_closed = [t for t in all_closed if cutoff is None or t.trading_date >= cutoff]
-    scoped_buys = [b for b in all_buys if cutoff is None or b.bought_date >= cutoff]
 
-    # 1. 当前活跃持仓估值（按单元+证券汇总，含外部分配批次，确保与账户账本持仓口径一致）。
-    lots_by_unit_sec: defaultdict[tuple[str, Security], list[Lot]] = defaultdict(list)
-    for lot in active_lots:
-        if lot.remaining_shares > 0 and lot.position.unit_id in unit_map:
-            lots_by_unit_sec[(lot.position.unit_id, lot.position.security)].append(lot)
-
-    open_holding_count = len(lots_by_unit_sec)
-    open_cost = _ZERO
-    open_mv = _ZERO
-    open_unrealized = _ZERO
-    open_missing_reason: str | None = None
-
-    unit_unrealized: dict[str, Decimal] = defaultdict(lambda: _ZERO)
-    unit_unrealized_reason: dict[str, str] = {}
-    unit_open_positions: dict[str, int] = defaultdict(int)
-    sec_unrealized: dict[Security, Decimal] = defaultdict(lambda: _ZERO)
-    sec_unrealized_reason: dict[Security, str] = {}
-    sec_known_obj: dict[tuple[str, str], Security] = {}
-
-    for (uid, sec), sec_lots in lots_by_unit_sec.items():
-        unit_open_positions[uid] += 1
-        sec_key = (sec.market, sec.code)
-        if sec.name or sec_key not in sec_known_obj:
-            sec_known_obj[sec_key] = sec
-        shares_qty = sum(item.remaining_shares for item in sec_lots)
-        cost_qty = sum((item.remaining_amount + item.remaining_fee for item in sec_lots), _ZERO)
-        open_cost += cost_qty
-        quote = quotes.get(sec)
-        if quote is None or quote.last is None:
-            reason = market_error or "部分持仓缺少有效现价"
-            if open_missing_reason is None:
-                open_missing_reason = reason
-            unit_unrealized_reason.setdefault(uid, reason)
-            sec_unrealized_reason.setdefault(sec, reason)
-        else:
-            mv = quote.last * shares_qty
-            unreal = mv - cost_qty
-            open_mv += mv
-            open_unrealized += unreal
-            unit_unrealized[uid] += unreal
-            sec_unrealized[sec] += unreal
-
-    if open_holding_count == 0:
-        summary_mv: Decimal | None = _ZERO
-        summary_unrealized: Decimal | None = _ZERO
-        summary_unrealized_pct: Decimal | None = None
-    elif open_missing_reason is not None:
-        summary_mv = None
-        summary_unrealized = None
-        summary_unrealized_pct = None
-    else:
-        summary_mv = open_mv
-        summary_unrealized = open_unrealized
-        summary_unrealized_pct = _pct(open_unrealized, open_cost)
-
-    # 2. 每日盈亏与累计收益曲线及最大回撤。
+def _daily_curve(postings: list[LedgerPosting]) -> tuple[tuple[OverviewDailyPnl, ...], Decimal]:
     daily_realized: defaultdict[date, Decimal] = defaultdict(lambda: _ZERO)
     daily_buys: defaultdict[date, int] = defaultdict(int)
     daily_sells: defaultdict[date, int] = defaultdict(int)
     daily_fees: defaultdict[date, Decimal] = defaultdict(lambda: _ZERO)
-
-    for p in scoped_postings:
+    for p in postings:
         daily_fees[p.trading_date] += p.fee
         if p.side == "buy":
             daily_buys[p.trading_date] += 1
         else:
             daily_sells[p.trading_date] += 1
             daily_realized[p.trading_date] += p.amount - p.fee - p.cost_removed
-
     curve: list[OverviewDailyPnl] = []
     cumulative = _ZERO
     peak = _ZERO
@@ -310,8 +235,15 @@ def build_overview_analytics(
                 fees=daily_fees[day],
             )
         )
+    return tuple(curve), max_drawdown
 
-    # 3. 历史买入收益记录（按买入日倒序）。
+
+def _build_buy_views(
+    scoped_buys: list[_BuyLotReplay],
+    quotes: dict[Security, Quote],
+    market_error: str | None,
+    today: date,
+) -> list[OverviewBuyPerformance]:
     buy_views: list[OverviewBuyPerformance] = []
     for buy in reversed(scoped_buys):
         avg_buy_price = (buy.bought_cost / Decimal(buy.bought_shares)).quantize(_COST_QUANT, rounding=ROUND_HALF_UP)
@@ -337,7 +269,6 @@ def build_overview_analytics(
                 unrealized = quote.last * buy.remaining_shares - rem_cost
                 total_pnl = buy.sold_realized_pnl + unrealized
                 reason = None
-
         buy_views.append(
             OverviewBuyPerformance(
                 fill_id=buy.fill_id,
@@ -363,19 +294,95 @@ def build_overview_analytics(
                 valuation_reason=reason,
             )
         )
+    return buy_views
 
-    # 4. 交易绩效 KPI 汇总。
+
+def _value_open_positions(
+    active_lots: tuple[Lot, ...],
+    unit_map: dict[str, Unit],
+    quotes: dict[Security, Quote],
+    market_error: str | None,
+) -> _OpenValuation:
+    lots_by_unit_sec: defaultdict[tuple[str, Security], list[Lot]] = defaultdict(list)
+    for lot in active_lots:
+        if lot.remaining_shares > 0 and lot.position.unit_id in unit_map:
+            lots_by_unit_sec[(lot.position.unit_id, lot.position.security)].append(lot)
+    open_holding_count = len(lots_by_unit_sec)
+    open_cost = _ZERO
+    open_mv = _ZERO
+    open_unrealized = _ZERO
+    open_missing_reason: str | None = None
+    unit_unrealized: dict[str, Decimal] = defaultdict(lambda: _ZERO)
+    unit_unrealized_reason: dict[str, str] = {}
+    unit_open_positions: dict[str, int] = defaultdict(int)
+    sec_unrealized: dict[Security, Decimal] = defaultdict(lambda: _ZERO)
+    sec_unrealized_reason: dict[Security, str] = {}
+    sec_known_obj: dict[tuple[str, str], Security] = {}
+    for (uid, sec), sec_lots in lots_by_unit_sec.items():
+        unit_open_positions[uid] += 1
+        sec_key = (sec.market, sec.code)
+        if sec.name or sec_key not in sec_known_obj:
+            sec_known_obj[sec_key] = sec
+        shares_qty = sum(item.remaining_shares for item in sec_lots)
+        cost_qty = sum((item.remaining_amount + item.remaining_fee for item in sec_lots), _ZERO)
+        open_cost += cost_qty
+        quote = quotes.get(sec)
+        if quote is None or quote.last is None:
+            reason = market_error or "部分持仓缺少有效现价"
+            if open_missing_reason is None:
+                open_missing_reason = reason
+            unit_unrealized_reason.setdefault(uid, reason)
+            sec_unrealized_reason.setdefault(sec, reason)
+        else:
+            mv = quote.last * shares_qty
+            unreal = mv - cost_qty
+            open_mv += mv
+            open_unrealized += unreal
+            unit_unrealized[uid] += unreal
+            sec_unrealized[sec] += unreal
+    if open_holding_count == 0:
+        summary_mv: Decimal | None = _ZERO
+        summary_unrealized: Decimal | None = _ZERO
+        summary_unrealized_pct: Decimal | None = None
+    elif open_missing_reason is not None:
+        summary_mv = None
+        summary_unrealized = None
+        summary_unrealized_pct = None
+    else:
+        summary_mv = open_mv
+        summary_unrealized = open_unrealized
+        summary_unrealized_pct = _pct(open_unrealized, open_cost)
+    return _OpenValuation(
+        open_holding_count,
+        open_cost,
+        summary_mv,
+        summary_unrealized,
+        summary_unrealized_pct,
+        open_missing_reason,
+        unit_unrealized,
+        unit_unrealized_reason,
+        unit_open_positions,
+        sec_unrealized,
+        sec_unrealized_reason,
+        sec_known_obj,
+    )
+
+
+def _build_summary(
+    scoped_postings: list[LedgerPosting],
+    scoped_closed: list[OverviewClosedTrade],
+    open_valuation: _OpenValuation,
+    max_drawdown: Decimal,
+) -> OverviewPerformanceSummary:
     buy_count = sum(1 for p in scoped_postings if p.side == "buy")
     sell_count = len(scoped_closed)
     total_fees = sum((p.fee for p in scoped_postings), _ZERO)
     realized_total = sum((t.realized_pnl for t in scoped_closed), _ZERO)
-
     wins = [t.realized_pnl for t in scoped_closed if t.realized_pnl > _ZERO]
     losses = [t.realized_pnl for t in scoped_closed if t.realized_pnl < _ZERO]
     flat_count = sell_count - len(wins) - len(losses)
     gross_profit = sum(wins, _ZERO)
     gross_loss = abs(sum(losses, _ZERO))
-
     win_rate_pct = _pct(Decimal(len(wins)), Decimal(sell_count)) if sell_count > 0 else None
     avg_trade_pnl = (
         (realized_total / Decimal(sell_count)).quantize(_CENT, rounding=ROUND_HALF_UP) if sell_count > 0 else None
@@ -397,12 +404,11 @@ def build_overview_analytics(
         if valid_days
         else None
     )
-
-    summary = OverviewPerformanceSummary(
+    return OverviewPerformanceSummary(
         realized_pnl=realized_total,
-        unrealized_pnl=summary_unrealized,
-        unrealized_pnl_pct=summary_unrealized_pct,
-        total_pnl=realized_total + summary_unrealized if summary_unrealized is not None else None,
+        unrealized_pnl=open_valuation.unrealized,
+        unrealized_pnl_pct=open_valuation.unrealized_pct,
+        total_pnl=realized_total + open_valuation.unrealized if open_valuation.unrealized is not None else None,
         total_fees=total_fees,
         buy_count=buy_count,
         sell_count=sell_count,
@@ -420,13 +426,19 @@ def build_overview_analytics(
         worst_trade_pnl=worst_trade_pnl,
         max_drawdown=max_drawdown,
         avg_holding_days=avg_holding_days,
-        open_holding_count=open_holding_count,
-        open_cost=open_cost,
-        open_market_value=summary_mv,
-        valuation_reason=open_missing_reason,
+        open_holding_count=open_valuation.holding_count,
+        open_cost=open_valuation.cost,
+        open_market_value=open_valuation.market_value,
+        valuation_reason=open_valuation.valuation_reason,
     )
 
-    # 5. 按交易单元归因排行。
+
+def _build_unit_stats(
+    units: tuple[Unit, ...],
+    scoped_postings: list[LedgerPosting],
+    scoped_closed: list[OverviewClosedTrade],
+    open_valuation: _OpenValuation,
+) -> list[OverviewUnitPerformance]:
     unit_buys: defaultdict[str, int] = defaultdict(int)
     unit_fees: defaultdict[str, Decimal] = defaultdict(lambda: _ZERO)
     unit_closed: defaultdict[str, list[OverviewClosedTrade]] = defaultdict(list)
@@ -436,18 +448,17 @@ def build_overview_analytics(
             unit_buys[p.unit_id] += 1
     for t in scoped_closed:
         unit_closed[t.unit_id].append(t)
-
     unit_views: list[OverviewUnitPerformance] = []
     for unit in units:
         uid = unit.unit_id
         u_closed = unit_closed.get(uid, [])
         u_buys = unit_buys.get(uid, 0)
         u_sells = len(u_closed)
-        u_open = unit_open_positions.get(uid, 0)
+        u_open = open_valuation.unit_open_positions.get(uid, 0)
         u_realized = sum((t.realized_pnl for t in u_closed), _ZERO)
         u_wins = sum(1 for t in u_closed if t.realized_pnl > _ZERO)
-        u_reason = unit_unrealized_reason.get(uid)
-        u_unrealized: Decimal | None = None if u_reason is not None else unit_unrealized.get(uid, _ZERO)
+        u_reason = open_valuation.unit_unrealized_reason.get(uid)
+        u_unrealized: Decimal | None = None if u_reason is not None else open_valuation.unit_unrealized.get(uid, _ZERO)
         u_total: Decimal | None = u_realized + u_unrealized if u_unrealized is not None else None
         unit_views.append(
             OverviewUnitPerformance(
@@ -472,8 +483,15 @@ def build_overview_analytics(
             item.name,
         )
     )
+    return unit_views
 
-    # 6. 按证券标的归因排行。
+
+def _build_security_stats(
+    scoped_postings: list[LedgerPosting],
+    scoped_closed: list[OverviewClosedTrade],
+    open_valuation: _OpenValuation,
+) -> list[OverviewSecurityPerformance]:
+    sec_known_obj = dict(open_valuation.sec_known_obj)
     sec_buys: defaultdict[tuple[str, str], int] = defaultdict(int)
     sec_closed: defaultdict[tuple[str, str], list[OverviewClosedTrade]] = defaultdict(list)
     for p in scoped_postings:
@@ -487,14 +505,12 @@ def build_overview_analytics(
         if t.security.name or sk not in sec_known_obj:
             sec_known_obj[sk] = t.security
         sec_closed[sk].append(t)
-
     sec_unrealized_by_key: defaultdict[tuple[str, str], Decimal] = defaultdict(lambda: _ZERO)
     sec_reason_by_key: dict[tuple[str, str], str] = {}
-    for sec, val in sec_unrealized.items():
+    for sec, val in open_valuation.sec_unrealized.items():
         sec_unrealized_by_key[(sec.market, sec.code)] += val
-    for sec, reason in sec_unrealized_reason.items():
+    for sec, reason in open_valuation.sec_unrealized_reason.items():
         sec_reason_by_key.setdefault((sec.market, sec.code), reason)
-
     sec_views: list[OverviewSecurityPerformance] = []
     for sk, sec_obj in sec_known_obj.items():
         s_closed = sec_closed.get(sk, [])
@@ -525,12 +541,57 @@ def build_overview_analytics(
             item.security.code,
         )
     )
+    return sec_views
+
+
+def build_overview_analytics(
+    *,
+    units: tuple[Unit, ...],
+    postings: tuple[LedgerPosting, ...],
+    active_lots: tuple[Lot, ...],
+    quotes: dict[Security, Quote],
+    market_error: str | None,
+    today: date,
+    span: OverviewRange,
+) -> OverviewAnalytics:
+    """
+    对活动账本记账记录执行完整 FIFO 重放并按时间范围汇总绩效 KPI、收益曲线、每笔平仓收益、历史买入收益与归因排行。
+    缺失有效现价的未平仓持仓严格保持空值与中文原因，绝不以零替代未知。
+
+    :param units: 当前环境筛选范围内的未归档交易单元。
+    :param postings: 当前筛选范围内按入账次序排列的全部活动账本成交记账。
+    :param active_lots: 当前筛选范围内仍有剩余份额的持仓批次（含外部分配批次）。
+    :param quotes: 批量读取的证券现价映射。
+    :param market_error: 行情服务不可用时的中文原因。
+    :param today: 北京时间当日交易日。
+    :param span: 统计时间范围（7d、30d、90d 或 all）。
+    :return: 完整的交易数据分析结果。
+    """
+    unit_map = {u.unit_id: u for u in units}
+    all_buys, all_closed = _replay_fifo(postings, unit_map)
+
+    cutoff = _cutoff_date(today, span)
+    scoped_postings = [p for p in postings if p.unit_id in unit_map and (cutoff is None or p.trading_date >= cutoff)]
+    scoped_closed = [t for t in all_closed if cutoff is None or t.trading_date >= cutoff]
+    scoped_buys = [b for b in all_buys if cutoff is None or b.bought_date >= cutoff]
+
+    open_valuation = _value_open_positions(active_lots, unit_map, quotes, market_error)
+
+    curve, max_drawdown = _daily_curve(scoped_postings)
+
+    buy_views = _build_buy_views(scoped_buys, quotes, market_error, today)
+
+    summary = _build_summary(scoped_postings, scoped_closed, open_valuation, max_drawdown)
+
+    unit_views = _build_unit_stats(units, scoped_postings, scoped_closed, open_valuation)
+
+    sec_views = _build_security_stats(scoped_postings, scoped_closed, open_valuation)
 
     closed_views = tuple(reversed(scoped_closed))
 
     return OverviewAnalytics(
         summary=summary,
-        equity_curve=tuple(curve),
+        equity_curve=curve,
         closed_trades=closed_views,
         buy_records=tuple(buy_views),
         unit_stats=tuple(unit_views),

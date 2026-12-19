@@ -1,7 +1,3 @@
-"""
-通过执行服务验证固定计划等待账户证据；替身仅位于外部终端边界。
-"""
-
 from pathlib import Path
 
 import pytest

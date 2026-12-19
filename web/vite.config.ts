@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 
@@ -5,13 +6,27 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-const backend = process.env.WORKBENCH_API ?? "http://127.0.0.1:8765";
+import { themeBootstrapScript } from "./src/lib/theme";
 
-const isVitest = Boolean(process.env.VITEST);
+const backendOrigin = process.env.WORKBENCH_API ?? "http://127.0.0.1:8765";
+const vitestDisablesCssProcessing = Boolean(process.env.VITEST);
+
+function syncGeneratedThemeBootstrap(): void {
+  const target = path.resolve(__dirname, "public/theme-init.js");
+  const source = themeBootstrapScript();
+  if (!existsSync(target) || readFileSync(target, "utf8") !== source) {
+    writeFileSync(target, source);
+  }
+}
+
+function rewriteOriginForSameOriginBackend(request: { setHeader(name: string, value: string): void }): void {
+  request.setHeader("origin", backendOrigin);
+}
+
+syncGeneratedThemeBootstrap();
 
 export default defineConfig({
-  // Vitest 已关闭 css 解析，测试期间跳过 tailwindcss 插件以降低收集与转换开销。
-  plugins: isVitest ? [react()] : [react(), tailwindcss()],
+  plugins: vitestDisablesCssProcessing ? [react()] : [react(), tailwindcss()],
   base: "/",
   resolve: {
     alias: { "@": path.resolve(__dirname, "src") },
@@ -36,13 +51,10 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": {
-        target: backend,
+        target: backendOrigin,
         changeOrigin: true,
         configure(proxy) {
-          // 后端只接受同源写操作；开发代理改写 Origin 为后端地址。
-          proxy.on("proxyReq", (request) => {
-            request.setHeader("origin", backend);
-          });
+          proxy.on("proxyReq", rewriteOriginForSameOriginBackend);
         },
       },
     },

@@ -1,7 +1,3 @@
-"""
-验证新浪 datelist 解码与本地快照刷新策略；全部离线，不访问真实网络。
-"""
-
 from datetime import date
 from pathlib import Path
 

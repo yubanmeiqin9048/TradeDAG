@@ -296,17 +296,23 @@ class WorkflowCommands:
             )
             return self._new(tx, name, copied)
 
+    def _preflight_expected_revision(self, wid: str, expected_revision_id: str) -> None:
+        with self.uow.read() as tx:
+            _expected(self._require_workflow(tx, wid), expected_revision_id)
+
+    def _revalidate_expected_revision(self, tx: ReadTx, wid: str, expected_revision_id: str) -> Workflow:
+        w = self._require_workflow(tx, wid)
+        _expected(w, expected_revision_id)
+        return w
+
     def save(self, wid: str, expected_revision_id: str, graph: Graph) -> SavedRevision:
         """
         事务内检查预期修订、引用及完整图；保存不影响已开始的轮次。
         """
-        # 来源目录需要外部读取，先在事务外检查；写入时仍重验预期修订。
-        with self.uow.read() as tx:
-            _expected(self._require_workflow(tx, wid), expected_revision_id)
+        self._preflight_expected_revision(wid, expected_revision_id)
         self._validate_sources(wid, graph)
         with self.uow.write() as tx:
-            w = self._require_workflow(tx, wid)
-            _expected(w, expected_revision_id)
+            w = self._revalidate_expected_revision(tx, wid, expected_revision_id)
             if w.archived:
                 raise Rejected(Problem("paused", "归档图不可修改"))
             steps = self._validate(tx, wid, graph)
@@ -382,6 +388,16 @@ class WorkflowCommands:
             self.store.update_workflow(tx, w)
             return self._require_workflow_summary(tx, wid)
 
+    def _invalidate_revoked_run_plans(
+        self,
+        tx: WriteTx,
+        wid: str,
+        reason: str,
+        revoked_run_ids: frozenset[str],
+        environment: TradingEnvironment | None,
+    ) -> None:
+        self.execution.invalidate_unsent(tx, wid, reason, run_ids=revoked_run_ids, environment=environment)
+
     def _revoke_entry(
         self,
         tx: WriteTx,
@@ -391,10 +407,9 @@ class WorkflowCommands:
         *,
         environment: TradingEnvironment | None = None,
     ) -> None:
-        # 已完成计算的轮次也可能还有待确认计划。按原轮身份与目标环境失效，保留同图其他入口及另一环境。
-        run_ids = self.store.revoke_entry_runs(tx, wid, entry_id, environment=environment)
-        if run_ids:
-            self.execution.invalidate_unsent(tx, wid, reason, run_ids=run_ids, environment=environment)
+        revoked_run_ids = self.store.revoke_entry_runs(tx, wid, entry_id, environment=environment)
+        if revoked_run_ids:
+            self._invalidate_revoked_run_plans(tx, wid, reason, revoked_run_ids, environment)
 
     def _interrupt(self, tx: WriteTx, wid: str, entry_id: str | None = None) -> None:
         for run in self.store.list_active_runs(tx, workflow_id=wid, entry_id=entry_id):

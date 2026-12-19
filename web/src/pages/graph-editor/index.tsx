@@ -1,8 +1,3 @@
-/**
- * 节点图编辑器：以当前修订为底稿编辑整份图，嵌在工作流工作室的编辑模式中。
- * 布局为「编辑工具条 → 画布（含左上角悬浮添加节点胶囊）| 检查器 → 校验问题」，与查看模式共用同一画布视觉。
- * 支持本地草稿撤销/重做（Ctrl+Z / Ctrl+Y）、一键 DAG 拓扑自动排版、Delete / Backspace 删除与 Ctrl+S 保存修订。
- */
 import {
   ArrowLeft,
   Check,
@@ -124,6 +119,44 @@ function structureOf(g: Graph): string {
   });
 }
 
+const PASTE_OVERLAP_TOLERANCE = 16;
+const PASTE_OVERLAP_STEP = 24;
+const PASTE_OVERLAP_MAX_STEPS = 20;
+
+function pasteAnchorWorld(
+  canvas: CanvasHandle | null,
+  targetWorld?: { x: number; y: number },
+): { x: number; y: number } {
+  if (targetWorld) return targetWorld;
+  const pointer = canvas?.getPointerWorldPos();
+  if (pointer) return pointer;
+  const center = canvas?.getViewportCenter() ?? { x: 248, y: 48 };
+  return { x: center.x + NODE_W / 2, y: center.y + NODE_H / 2 };
+}
+
+function avoidPasteOverlap(
+  existing: readonly DraftNode[],
+  pasted: readonly DraftNode[],
+  offset: { dx: number; dy: number },
+): { dx: number; dy: number } {
+  let { dx, dy } = offset;
+  const overlapsExisting = (ox: number, oy: number) =>
+    pasted.some((cn) =>
+      existing.some(
+        (en) =>
+          Math.abs(en.x - (cn.x + ox)) < PASTE_OVERLAP_TOLERANCE &&
+          Math.abs(en.y - (cn.y + oy)) < PASTE_OVERLAP_TOLERANCE,
+      ),
+    );
+  let steps = 0;
+  while (overlapsExisting(dx, dy) && steps < PASTE_OVERLAP_MAX_STEPS) {
+    dx += PASTE_OVERLAP_STEP;
+    dy += PASTE_OVERLAP_STEP;
+    steps += 1;
+  }
+  return { dx, dy };
+}
+
 function CanvasMenu({ x, y, label, onClose, children, className }: {
   x: number;
   y: number;
@@ -184,6 +217,10 @@ export function GraphEditor({
   const [revId, setRevId] = useState(revision.revision_id);
   const [savedImpact, setSavedImpact] = useState<EntryImpact[]>();
   const structure = useMemo(() => structureOf(graph), [graph]);
+  const structuralSnapshot = useMemo(
+    () => ({ fingerprint: structure, graph: graphRef.current }),
+    [structure],
+  );
   const [baseline, setBaseline] = useState(() => JSON.stringify(base));
   const [baseStructure, setBaseStructure] = useState(() => structureOf(base));
 
@@ -191,10 +228,9 @@ export function GraphEditor({
     () =>
       api.revisionImpact(wf.workflow_id, {
         expected_revision_id: revId,
-        graph: graphRef.current,
+        graph: structuralSnapshot.graph,
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [wf.workflow_id, revId, structure],
+    [wf.workflow_id, revId, structuralSnapshot],
   );
 
   const canvasRef = useRef<CanvasHandle>(null);
@@ -226,7 +262,7 @@ export function GraphEditor({
   const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), [], { topics: ["formulas"] });
 
   const overlay = useMemo(() => {
-    const g = graphRef.current;
+    const g = structuralSnapshot.graph;
     const entries = g.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id);
     const reachable = reachableNodes(g, entries);
     const statuses = new Map<string, Overlay>();
@@ -234,8 +270,7 @@ export function GraphEditor({
       if (!reachable.has(node.node_id)) statuses.set(node.node_id, { label: "未参与运行", tone: "mute", quiet: true });
     }
     return statuses;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [structure]);
+  }, [structuralSnapshot]);
 
   const check = useAction(api.validateGraph);
   const save = useAction(api.saveRevision);
@@ -247,10 +282,14 @@ export function GraphEditor({
     formulas: formulaDefinitions ?? [],
   };
   const kindName = (kind: string) => nodeTypes.find((t) => t.kind === kind)?.name ?? kind;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const issues = useMemo(() => validate(graphRef.current, formulaDefinitions), [structure, formulaDefinitions]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const warnings = useMemo(() => diagnoseGraph(graphRef.current, formulaDefinitions), [structure, formulaDefinitions]);
+  const issues = useMemo(
+    () => validate(structuralSnapshot.graph, formulaDefinitions),
+    [structuralSnapshot, formulaDefinitions],
+  );
+  const warnings = useMemo(
+    () => diagnoseGraph(structuralSnapshot.graph, formulaDefinitions),
+    [structuralSnapshot, formulaDefinitions],
+  );
   const problem = (save.error ?? check.error)?.problem;
   const flagged = new Set(
     [
@@ -428,14 +467,7 @@ export function GraphEditor({
     const current = graphRef.current;
     clip.pasteCount += 1;
 
-    // 优先粘贴到显式位置（右键）或当前光标所在的画布世界坐标；光标不在画布内时退回到视口中心。
-    const anchor =
-      targetWorld ??
-      canvasRef.current?.getPointerWorldPos() ??
-      (() => {
-        const c = canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
-        return { x: c.x + NODE_W / 2, y: c.y + NODE_H / 2 };
-      })();
+    const anchor = pasteAnchorWorld(canvasRef.current, targetWorld);
 
     const minX = Math.min(...clip.nodes.map((n) => n.x));
     const maxX = Math.max(...clip.nodes.map((n) => n.x + NODE_W));
@@ -444,22 +476,10 @@ export function GraphEditor({
     const boxCenterX = (minX + maxX) / 2;
     const boxCenterY = (minY + maxY) / 2;
 
-    let dx = anchor.x - boxCenterX;
-    let dy = anchor.y - boxCenterY;
-
-    // 连续在同一位置粘贴时，若与现有节点几乎完全重合则自动向右下错位避让。
-    const overlapsExisting = (ox: number, oy: number) =>
-      clip.nodes.some((cn) =>
-        current.nodes.some(
-          (en) => Math.abs(en.x - (cn.x + ox)) < 16 && Math.abs(en.y - (cn.y + oy)) < 16,
-        ),
-      );
-    let guard = 0;
-    while (overlapsExisting(dx, dy) && guard < 20) {
-      dx += 24;
-      dy += 24;
-      guard++;
-    }
+    const { dx, dy } = avoidPasteOverlap(current.nodes, clip.nodes, {
+      dx: anchor.x - boxCenterX,
+      dy: anchor.y - boxCenterY,
+    });
 
     const synthetic: Graph = {
       nodes: [...current.nodes, ...clip.nodes.map((n) => ({ ...n, node_id: `__clip_${n.node_id}` }))],

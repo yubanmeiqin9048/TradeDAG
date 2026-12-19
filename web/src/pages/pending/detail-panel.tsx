@@ -1,6 +1,3 @@
-/**
- * 待处理详情面板：固定计划确认/取消、结果未知原单查询、需补证据原单原地补录与撤单、失败轮次跳转。
- */
 import { ArrowUpRight, Check, ChevronRight, Lock, ShieldAlert, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 

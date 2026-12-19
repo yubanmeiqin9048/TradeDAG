@@ -1,6 +1,3 @@
-/**
- * 右侧宽屏抽屉：把未分配资产归属到目标交易单元（支持一键带入未分配现金与未分配持仓，固定预览后确认）。
- */
 import { Check, Plus, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 

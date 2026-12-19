@@ -1,7 +1,3 @@
-"""
-插件发现与配置规则直接验证服务；保留 HTTP 装配和重启接线检查。
-"""
-
 from pathlib import Path
 
 import pytest
@@ -98,9 +94,6 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> Non
     ],
 )
 def test_broken_source_is_isolated_without_leaking_import_error(tmp_path: Path, change: str) -> None:
-    """
-    导入和声明错误只禁用对应插件，公开视图不泄漏导入异常。
-    """
     directory = source_plugin(tmp_path, change)
     db = WorkbenchDatabase.initialize(tmp_path / "data")
     settings = Settings(db)

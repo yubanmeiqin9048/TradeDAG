@@ -127,6 +127,12 @@ def _valid(value: Decimal | None) -> bool:
     return value is not None and value.is_finite() and value > 0 and value % CENT == 0
 
 
+def _offset_reference_price(reference: Decimal | None, offset_pct: Decimal) -> Decimal | None:
+    if reference is None or not _valid(reference) or not offset_pct.is_finite():
+        return None
+    return (reference * (1 + offset_pct / 100)).quantize(CENT, ROUND_HALF_UP)
+
+
 def price_at(
     security: Security, rule: TradeRule, quote: Quote, facts: SecurityFacts, now: datetime
 ) -> tuple[Decimal, tuple[str, ...]]:
@@ -172,13 +178,7 @@ def price_at(
     elif pricing.mode == "fixed":
         price = pricing.price
     else:
-        ref = getattr(quote, pricing.mode)
-        # 百分比偏移仍须落在 0.01 元价位，否则合法参考价会因价格步长被拒。
-        price = (
-            (ref * (1 + pricing.offset_pct / 100)).quantize(CENT, ROUND_HALF_UP)
-            if _valid(ref) and pricing.offset_pct.is_finite()
-            else None
-        )
+        price = _offset_reference_price(getattr(quote, pricing.mode), pricing.offset_pct)
     lo, hi = quote.lower_limit, quote.upper_limit
     if (
         price is None

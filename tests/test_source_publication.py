@@ -1,7 +1,3 @@
-"""
-用实际宿主来源发布服务、内存替身读取和隔离 SQLite 验证共享发布进度，不依赖任何具体外部来源协议。
-"""
-
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -34,10 +30,6 @@ STRATEGIES = (
 
 
 class FakeSourceReader:
-    """
-    内存选股来源读取替身，按测试回调返回单次原始观测。
-    """
-
     def __init__(
         self,
         handler: Callable[[str, date, datetime, tuple[ObservedMember, ...]], SourceObservation],
@@ -697,7 +689,6 @@ def test_external_source_wait_keeps_database_available_and_runs_outside_transact
     def blocking_read(
         _strategy: str, _day: date, _deadline: datetime, _observed: tuple[ObservedMember, ...]
     ) -> SourceObservation:
-        # 若外部读取位于数据库事务内，同线程再开只读事务会立刻触发 TransactionError。
         with uow.read() as rtx:
             assert store.get_publication(rtx, (PLUGIN_ID, "ctx-wait", START.date().isoformat(), "alpha")) is None
         same_thread_tx_ok.set()
@@ -725,7 +716,6 @@ def test_external_source_wait_keeps_database_available_and_runs_outside_transact
             try:
                 assert entered.wait(timeout=5.0)
                 assert same_thread_tx_ok.is_set()
-                # 外部读取阻塞期间，同一数据库的并发读、写事务均须保持完全可用。
                 with uow.write() as wtx:
                     store.save_publication(wtx, other_key, other_pub)
                 with uow.read() as rtx:
@@ -812,7 +802,6 @@ def test_duplicate_securities_and_empty_pending_do_not_increase_first_seen_batch
     assert complete.status == "ready"
     assert complete.members == securities("000001", "000002", "000003")
     assert [security.name for security in complete.members] == ["新名", "补充名称", None]
-    # 重复证券、空响应与重复读取均不增加首次观测批数，最终仍只观察到 t0 一个先前批次。
     assert seen_observed[1] == (
         ObservedMember(Security("SZ", "000001"), t0),
         ObservedMember(Security("SZ", "000002"), t0),

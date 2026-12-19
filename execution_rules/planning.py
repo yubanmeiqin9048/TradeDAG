@@ -13,17 +13,24 @@ from uuid import uuid4
 from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
-from contracts.ledger import Ledger, TradingEnvironment
+from contracts.ledger import Ledger, Position, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import SubmissionPermissions, WorkflowGate
 from storage.execution import ExecutionStore, PlanningDecision
 
 from .rules import buy_quantity, phase_end, price_at, sell_quantity
 
-# 超期失效的统一原因；列表筛选与界面展示复用，避免各处文案不一致。
 EXPIRED_REASON = "固定计划已过期"
 PLANNED_REASON = "已规划"
 type ConflictScope = tuple[Literal["live"]] | tuple[Literal["simulated"], str]
+
+
+def _opposite_side(side: Side) -> Side:
+    return "buy" if side == "sell" else "sell"
+
+
+def _conflict_scope(unit_id: str, environment: TradingEnvironment | None) -> ConflictScope:
+    return ("live",) if environment == "live" else ("simulated", unit_id)
 
 
 class Planner:
@@ -51,8 +58,7 @@ class Planner:
             clock,
         )
         self.store = store or ExecutionStore()
-        # 同一账户的批次逐个规划；并发到达的先后没有业务含义，冲突裁决由写事务保证原子。
-        self._planning = Lock()
+        self._account_plan_lock = Lock()
 
     def _market_inputs(self, security: Security, deadline: datetime) -> tuple[Quote, SecurityFacts]:
         if self.market.trading_day(self.clock.now().astimezone(BEIJING).date()) != "open":
@@ -108,20 +114,19 @@ class Planner:
         def scope_of(unit_id: str, environment: TradingEnvironment | None = None) -> ConflictScope:
             u = units.get(unit_id)
             env = u.environment if u is not None else (environment or "live")
-            return ("live",) if env == "live" else ("simulated", unit_id)
+            return _conflict_scope(unit_id, env)
 
-        # 同向按交易单元定位，反向按冲突范围定位（实盘共享真实账户，各虚拟单元独立）；保存本次裁决看到的具体身份。
-        by_position: dict[tuple[PositionKey, Side], tuple[str | None, str | None]] = {}
-        by_scope_security: dict[tuple[ConflictScope, Security, Side], tuple[str | None, str | None]] = {}
+        same_side_blockers: dict[tuple[PositionKey, Side], tuple[str | None, str | None]] = {}
+        scope_side_blockers: dict[tuple[ConflictScope, Security, Side], tuple[str | None, str | None]] = {}
         for p in self.store.list_unsent_plans(tx):
-            by_position[p.position, p.side] = p.plan_id, None
-            by_scope_security.setdefault(
+            same_side_blockers[p.position, p.side] = p.plan_id, None
+            scope_side_blockers.setdefault(
                 (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), (p.plan_id, None)
             )
         for order in self.store.list_unreconciled_orders(tx):
             p = self.store.get_plan(tx, order.plan_id)
-            by_position[p.position, p.side] = None, order.order_id
-            by_scope_security.setdefault(
+            same_side_blockers[p.position, p.side] = None, order.order_id
+            scope_side_blockers.setdefault(
                 (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), (None, order.order_id)
             )
         scope_holdings: Counter[tuple[ConflictScope, Security]] = Counter()
@@ -136,8 +141,8 @@ class Planner:
             if side == "buy" and (scope, pos.security) in sells_by_scope:
                 self._record_decision(tx, batch, sources, "本批含同证券卖出意图")
                 continue
-            same = by_position.get((pos, side))
-            blocker = same or by_scope_security.get((scope, pos.security, "buy" if side == "sell" else "sell"))
+            same = same_side_blockers.get((pos, side))
+            blocker = same or scope_side_blockers.get((scope, pos.security, _opposite_side(side)))
             if blocker:
                 plan_id, order_id = blocker
                 direction = "同向" if same else "反向"
@@ -186,10 +191,7 @@ class Planner:
                         budget, price, sec, lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt)
                     )
                 else:
-                    shares = positions[pos].sellable_shares if pos in positions else 0
-                    # 零股例外按冲突范围总量判断（实盘按实盘账户归属，虚拟单元按本单元持仓）。
-                    if not sell_quantity(shares, scope_holdings[scope, sec], sec):
-                        shares = 0
+                    shares = self._scope_limited_sell_shares(pos, positions, scope_holdings, scope, sec)
                 if not shares:
                     raise Rejected(Problem("insufficient_assets", "无合法可申报数量"))
                 amount = price * shares
@@ -227,6 +229,17 @@ class Planner:
                 reason = exc.problem.message
             self._record_decision(tx, batch, sources, reason)
         return tuple(plans)
+
+    @staticmethod
+    def _scope_limited_sell_shares(
+        pos: PositionKey,
+        positions: dict[PositionKey, Position],
+        scope_holdings: Counter[tuple[ConflictScope, Security]],
+        scope: ConflictScope,
+        security: Security,
+    ) -> int:
+        shares = positions[pos].sellable_shares if pos in positions else 0
+        return shares if sell_quantity(shares, scope_holdings[scope, security], security) else 0
 
     def _record_decision(
         self,

@@ -1,9 +1,3 @@
-/**
- * 待处理页列出需要用户确认或核对的事项。
- * - 做减法：移除底部「最近轮次 + 单元资金」仪表盘拼盘、移除空队列右栏重复的 6 项服务状态表与受限浮层；
- *   将 4 张高大 KPI 卡与独立「最近失效计划」折叠卡压缩为单行紧凑筛选条，把视口空间全部还给待处理队列。
- * - 做加法：支持键盘 `↑ / ↓` 快速切换队列项与 `Escape` 退出筛选/详情、带驻留确认手感的刷新按钮、以及半屏（<= 1024px）自动侧滑详情抽屉。
- */
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -66,6 +60,10 @@ import {
 
 const PENDING_CHANGES = { topics: ["plans", "orders", "runs", "account", "workflows"] } as const;
 const PLAN_CHANGES = { topics: ["plans"] } as const;
+const PENDING_OVERVIEW_STRIP_CLASS =
+  "grid flex-none grid-cols-2 divide-y divide-border-soft border-b border-border-soft bg-inset/75 sm:grid-cols-4 sm:divide-x sm:divide-y-0";
+const PENDING_ADAPTIVE_FILTER_BAR_CLASS =
+  "flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft px-4 py-2 sm:px-5";
 
 interface FilterChipSpec {
   id: QueueFilter;
@@ -74,6 +72,42 @@ interface FilterChipSpec {
   tone?: Tone;
   icon?: LucideIcon;
   extra?: ReactNode;
+}
+
+function nextQueueItemAfter(
+  candidates: readonly Item[],
+  doneId: string,
+  now: number,
+): Item | undefined {
+  const pool = candidates.filter((item) => item.id !== doneId);
+  const nextPlan = pool
+    .filter(
+      (item): item is PlanItem =>
+        "plan" in item && item.kind === "pending" && secondsLeft(item.plan.deadline, now) > 0,
+    )
+    .sort((a, b) => a.plan.deadline.localeCompare(b.plan.deadline) || a.id.localeCompare(b.id))[0];
+  return (
+    nextPlan ??
+    pool.find((item) => item.kind === "unknown") ??
+    pool.find((item) => item.kind === "run") ??
+    pool.find((item) => item.kind === "evidence")
+  );
+}
+
+function queueRowForTarget(
+  target: Element | null,
+  queueBody: HTMLElement | null,
+): HTMLTableRowElement | null {
+  const row = target?.closest("tr");
+  return row && queueBody?.contains(row) ? (row as HTMLTableRowElement) : null;
+}
+
+function isPageBodyTarget(target: Element | null): boolean {
+  return target === document.body || target === document.documentElement;
+}
+
+function hasOpenModalDialog(): boolean {
+  return Boolean(document.querySelector('[role="alertdialog"], [role="dialog"]'));
 }
 
 export function PendingPage() {
@@ -125,13 +159,16 @@ export function PendingPage() {
     (r) => beijingDay(r.started_at) === beijingDay(new Date(now).toISOString()),
   );
 
-  // 仅查阅队列外的计划（深链或刚离开分页的选中项）时单独读取详情，避免常规列表重复拉取。
   const listedPlans = [...plans, ...waiting, ...expired];
-  const inOverview = selection ? listedPlans.some((p) => p.plan_id === selection.id) : false;
-  const shouldTrack = Boolean(selection && (selection.plan || selection.id === planId) && !inOverview);
+  const selectedPlanListed = selection
+    ? listedPlans.some((plan) => plan.plan_id === selection.id)
+    : false;
+  const shouldFetchSelectedPlanDetail = Boolean(
+    selection && (selection.plan || selection.id === planId) && !selectedPlanListed,
+  );
   const tracked = usePoll<Plan | undefined>(
-    (s) => (shouldTrack && selection ? api.plan(selection.id, s) : Promise.resolve(undefined)),
-    [selection?.id, shouldTrack],
+    (s) => (shouldFetchSelectedPlanDetail && selection ? api.plan(selection.id, s) : Promise.resolve(undefined)),
+    [selection?.id, shouldFetchSelectedPlanDetail],
     PLAN_CHANGES,
   );
 
@@ -234,22 +271,10 @@ export function PendingPage() {
   };
 
   /** 处理完一项后选中下一项：优先未到期的待确认计划（截止最早，同刻按计划号），其次结果未知、失败轮次、需补证据。只选中，不聚焦确认按钮。 */
-  const advanceFrom = (doneId: string, result?: Plan) => {
-    const pool = (filter === "invalid" ? items : visibleItems).filter((i) => i.id !== doneId);
-    const nextPlan = pool
-      .filter((i): i is PlanItem => "plan" in i && i.kind === "pending" && secondsLeft(i.plan.deadline, now) > 0)
-      .sort((a, b) => a.plan.deadline.localeCompare(b.plan.deadline) || a.id.localeCompare(b.id))[0];
-    const next: Item | undefined =
-      nextPlan ??
-      pool.find((i) => i.kind === "unknown") ??
-      pool.find((i) => i.kind === "run") ??
-      pool.find((i) => i.kind === "evidence");
-    if (next) {
-      setSelection(next);
-    } else if (result) {
-      // 没有下一项时停在刚处理的这一项，继续显示最终状态与失效原因。
-      setSnapshot(result);
-    }
+  const advanceFrom = (doneId: string, handledPlan?: Plan) => {
+    const next = nextQueueItemAfter(filter === "invalid" ? items : visibleItems, doneId, now);
+    if (next) setSelection(next);
+    else if (handledPlan) setSnapshot(handledPlan);
   };
 
   const refreshAll = () =>
@@ -260,16 +285,14 @@ export function PendingPage() {
     if (compact) setCompactOpen(true);
   };
 
-  // 快捷键只响应页面空白处或队列内的按键，其他控件自行处理方向键与 Escape。
   const queueBody = useRef<HTMLTableSectionElement>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const target = event.target instanceof Element ? event.target : document.activeElement;
-      const row = target?.closest("tr");
-      const focusedRow = row && queueBody.current?.contains(row) ? row : null;
-      if (!focusedRow && target !== document.body && target !== document.documentElement) return;
-      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      const focusedRow = queueRowForTarget(target, queueBody.current);
+      if (!focusedRow && !isPageBodyTarget(target)) return;
+      if (hasOpenModalDialog()) return;
 
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (visibleItems.length === 0) return;
@@ -405,12 +428,13 @@ export function PendingPage() {
     ? apiCounts.running_workflows
     : workflowList.filter((w) => !w.archived && !w.paused).length;
   const attentionTotal = counts.unknown + counts.evidence + counts.run;
+  const showDockedDetailPane = !compact && showDetailPane;
+  const showCompactDetailSheet = compact && showDetailPane;
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-background">
       <section aria-label="待处理队列" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* 细线分隔的一体化盘中概览带：待确认、未知异常、策略调度与单元现金同屏可扫 */}
-        <div className="grid flex-none grid-cols-2 divide-y divide-border-soft border-b border-border-soft bg-inset/75 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className={PENDING_OVERVIEW_STRIP_CLASS}>
           <div className="px-4 py-3 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>待确认计划</span>
@@ -542,8 +566,7 @@ export function PendingPage() {
           </div>
         )}
 
-        {/* 自适应筛选条：空间充裕时单行并排，右侧详情展开或窄屏时自动折行，避免截断或遮挡筛选按钮 */}
-        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft px-4 py-2 sm:px-5">
+        <div className={PENDING_ADAPTIVE_FILTER_BAR_CLASS}>
           <EnvironmentFilterControl
             value={envFilter}
             size="compact"
@@ -777,8 +800,7 @@ export function PendingPage() {
         </div>
       </section>
 
-      {/* 宽屏票据式执行详情：柔和井位底托起微浮票据卡 */}
-      {!compact && showDetailPane && (
+      {showDockedDetailPane && (
         <aside className="flex h-full w-[424px] flex-none flex-col border-l border-border-soft bg-inset p-4">
           <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {detailContent}
@@ -786,9 +808,8 @@ export function PendingPage() {
         </aside>
       )}
 
-      {/* 半屏并排自适应：<= 1024px 时以侧滑抽屉打开详情，避免横向滚动截断确认按钮 */}
-      {compact && (
-        <Sheet open={compactOpen && showDetailPane} onOpenChange={setCompactOpen}>
+      {showCompactDetailSheet && (
+        <Sheet open={compactOpen} onOpenChange={setCompactOpen}>
           <SheetContent className="flex w-[min(420px,92vw)] flex-col p-0">
             <SheetHeader className="sr-only">
               <SheetTitle>待处理详情</SheetTitle>

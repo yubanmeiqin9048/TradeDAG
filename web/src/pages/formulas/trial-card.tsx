@@ -1,6 +1,3 @@
-/**
- * 交互式试算工坊：对命名输出或仅筛选条件试算，可套用预设或用 Ctrl+Enter 触发。
- */
 import { Check, FlaskConical, Play } from "lucide-react";
 import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
 

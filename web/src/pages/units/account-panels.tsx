@@ -1,8 +1,3 @@
-/**
- * 账户级子视图：
- * 1. 未分配资产与人工成交归属（`#/units/unassigned`）
- * 2. A 股交易费用规则与实时精确试算（`#/units/fee-rule`）
- */
 import {
   AlertTriangle,
   ArrowDownToLine,

@@ -1,7 +1,3 @@
-"""
-选股来源多选能力宿主装配与 HTTP API 端到端测试（接缝 1）。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable

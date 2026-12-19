@@ -1,7 +1,3 @@
-"""
-验证内置通达信公式的数值口径、依赖采集及初始化写库；不连接外部服务。
-"""
-
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
@@ -380,7 +376,6 @@ def test_below_ma_deviation_compares_live_price_against_last_window_ma():
         assert next(
             iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D(price)))).values())
         ) == pytest.approx(expected_pct)
-    # 比较实际现价和选定窗口末根均线，不把已完成 K 线收盘当作现价。
     assert inputs.history.bars[-1].close == 12
 
 

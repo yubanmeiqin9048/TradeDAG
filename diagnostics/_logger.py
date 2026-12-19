@@ -15,6 +15,8 @@ from pathlib import PurePath
 from threading import Lock
 from time import time_ns
 from traceback import walk_tb
+from types import TracebackType
+from typing import Self
 
 type Record = dict[str, object]
 type Sink = Callable[[Record], None]
@@ -85,6 +87,19 @@ def _exception(exc: BaseException) -> Record:
     return result
 
 
+class _DiagnosticOutputBoundary:
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> bool:
+        return exc is not None and isinstance(exc, Exception)
+
+
 class _Logger:
     @contextmanager
     def bind(self, **fields: object) -> Generator[None]:
@@ -147,7 +162,7 @@ class _Logger:
         sink = _sink
         if sink is None and level not in ("WARNING", "ERROR"):
             return
-        try:
+        with _DiagnosticOutputBoundary():
             if type(event) is not str or not _NAME.fullmatch(event):
                 return
             module = sys._getframe(2).f_globals.get("__name__", "unknown")
@@ -164,8 +179,6 @@ class _Logger:
             else:
                 severity = logging.ERROR if level == "ERROR" else logging.WARNING
                 logging.getLogger("tradedag").log(severity, "%s", record)
-        except Exception:  # noqa: BLE001  诊断字段或宿主输出异常不得改变业务结果。
-            return
 
 
 logger = _Logger()

@@ -1,7 +1,3 @@
-"""
-账户核对存储、核对基准与账户资源查询的契约与行为测试。
-"""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -103,7 +99,6 @@ def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_top
         with pytest.raises(TransactionError):
             store.latest_account(rtx)
 
-        # 初始状态：活动覆盖起点与滚动推算基准分别建模且均为空。
         with uow.read() as tx:
             assert store.latest_account(tx) is None
             assert store.get_baseline(tx) is None
@@ -111,7 +106,6 @@ def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_top
             assert store.list_blockers(tx) == ()
             assert store.get_coverage(tx) == CollectionCoverage(None, None, None, None)
 
-        # 写入快照与滚动推算基准仅触发 account 主题；不改写活动覆盖表 wb_collection。
         with uow.write() as tx:
             store.insert_account(tx, snap)
             store.save_baseline(tx, baseline, D("10000.00"), snap.holdings, ())
@@ -128,7 +122,6 @@ def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_top
             assert record.cash_at_read == D("10000.00")
             assert store.get_coverage(tx) == CollectionCoverage(None, None, None, None)
 
-        # 写入活动覆盖进度、核对结果与阻断触发 account + status 主题；原值覆写不重复发通知。
         rec = _reconciliation(snap)
         blocker = AccountResourceIssue("cash", None, "现金证据暂不可用")
         with uow.write() as tx:
@@ -144,7 +137,6 @@ def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_top
         assert published == [("account", "status")]
         published.clear()
 
-        # 重复写相同值不发误报通知；SAVEPOINT 回滚同时撤销数据与通知。
         with uow.write() as tx:
             store.save_reconciliation(tx, rec)
             with pytest.raises(ValueError), tx.savepoint("revert_blocker"):
@@ -159,7 +151,6 @@ def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_top
             assert cov.checked_at == NOW + timedelta(seconds=2)
             assert cov.reason is None
 
-        # 已见活动证据独立记录且不触发 account/status 主题。
         fill = ExternalFill(
             ExternalOrderRef("acct-1", NOW.date(), "0001"),
             NOW.date(),
@@ -194,19 +185,16 @@ def test_replace_blockers_with_identical_set_emits_zero_notifications() -> None:
         assert published == [("account", "status")]
         published.clear()
 
-        # 以不同顺序重新保存完全相同的阻断集合，不得触发任何 account/status 通知。
         with uow.write() as tx:
             store.replace_blockers(tx, (sec_issue, cash_issue))
         assert published == []
 
-        # 变更原因或删减条目时正常发布通知。
         updated = AccountResourceIssue("cash", None, "新的现金阻断原因")
         with uow.write() as tx:
             store.replace_blockers(tx, (updated, sec_issue))
         assert published == [("account", "status")]
         published.clear()
 
-        # 清空后再以空集替换同样不发虚假通知。
         with uow.write() as tx:
             store.replace_blockers(tx, ())
         assert published == [("account", "status")]
@@ -287,11 +275,9 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
     ledger = WorkbenchLedger(db, cast(MarketData, clock), clock)
     account = AccountService(db, ledger, clock)
 
-    # AccountService 只承接保存读取与资源推算，不持有完整核对回调钩子。
     assert not hasattr(account, "reconcile_account")
     assert not hasattr(account, "require_account_allocation")
 
-    # 尚未保存快照或基准时的保存读取：明确报告缺失或无基准，且不触发外部核对。
     with pytest.raises(Rejected, match="尚无账户快照"):
         account.latest_account()
     assert account.latest_reconciliation() is None
@@ -300,7 +286,6 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         assert empty.baseline is None and empty.available_cash is None and empty.holdings == ()
         assert empty.issues == (AccountResourceIssue("all", None, "尚无账户核对基准"),)
 
-    # 写入实测快照、建立外部基准与滚动推算基准，并核验快照时间与核对时间区分保留。
     snap_time = NOW - timedelta(seconds=10)
     check_time = NOW
     snap = _snapshot(
@@ -343,7 +328,6 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         )
         ledger.commit_allocation(tx, preview.allocation_id, assets, "snap-base", day=NOW.date())
 
-    # 预占一笔买单与一笔卖单，验证本原单排除与他单扣减。
     buy_plan = Plan(
         "p-buy",
         "b1",
@@ -392,27 +376,22 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         assert holdings_by_sec[STOCK].sellable_shares == 100
         assert holdings_by_sec[stock_b].sellable_shares == 200
 
-        # 排除买单自身占用：可用现金还原为 10000，卖单占用仍被扣除。
         res_excl_buy = account.account_resources(tx, exclude_order_id="ord-buy")
         assert res_excl_buy.available_cash == D("10000.00")
         assert {h.security: h for h in res_excl_buy.holdings}[STOCK].sellable_shares == 100
 
-        # 排除卖单自身占用：STOCK 可卖量还原为 300，买单资金占用仍被扣除。
         res_excl_sell = account.account_resources(tx, exclude_order_id="ord-sell")
         assert res_excl_sell.available_cash == D("6994.00")
         assert {h.security: h for h in res_excl_sell.holdings}[STOCK].sellable_shares == 300
 
-        # ledger.check_reserved_submission 接收账户推算结果，不反向依赖账户模块。
         assert ledger.check_reserved_submission(tx, "ord-buy", buy_plan, res_excl_buy) == res_excl_buy
         assert ledger.check_reserved_submission(tx, "ord-sell", sell_plan, res_excl_sell) == res_excl_sell
 
-        # 计划资源展示在同一事务内组合单元账本与账户推算资源。
         pr = account.plan_resources(tx, buy_plan)
         assert pr.account_baseline == baseline
         assert pr.account_available_cash == D("6994.00")
         assert pr.unit_available_cash == D("994.00")
 
-    # 局部阻断：现金阻断仅清空 available_cash；局部证券阻断仅清空该证券份额；saved_basis 仍展示保存数值与问题。
     with db.write() as tx:
         account.replace_blockers(
             tx,
@@ -439,7 +418,6 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
     assert "现金亏空待恢复" in unassigned.differences
     assert "持仓差额" in unassigned.differences
 
-    # 快照已含逐单冻结且被保存为新基准时，exclude_order_id 同样还原该原单冻结而不重复扣减。
     with db.write() as tx:
         account.replace_blockers(tx, ())
         from storage.account_state import resource_revision
@@ -470,7 +448,6 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
             STOCK
         ].sellable_shares == 300
 
-    # 资源版本失配、快照时间倒退与同身份不同内容均被拒绝；重开后基准与阻断完整保留。
     with pytest.raises(Rejected, match="资源变化"), db.write() as tx:
         account.save_reconciled_account(
             tx, replace(frozen_snap, account_snapshot_id="stale-rev", resource_revision=999)
@@ -482,7 +459,6 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
     with pytest.raises(Rejected, match="不同事实"), db.write() as tx:
         account.save_reconciled_account(tx, replace(frozen_snap, available_cash=D("1.00")))
 
-    # 次日未核对：保留保存基准并报告“等待当日账户核对”，重开后依然保留。
     clock.at = NOW + timedelta(days=1)
     reopened_db = replace(WorkbenchDatabase.open(db.directory), synchronous="OFF")
     reopened_ledger = WorkbenchLedger(reopened_db, cast(MarketData, clock), clock)
@@ -495,7 +471,9 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         assert any(issue.scope == "all" and issue.reason == "等待当日账户核对" for issue in next_day.issues)
 
 
-def test_permit_send_excludes_own_reservation_through_account_service_and_rejects_blocker(tmp_path: Path) -> None:
+def test_permit_send_excludes_own_reservation_through_account_service_and_rejects_blocker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from account import AccountCollection, AccountReadiness, AccountService
     from app.orchestration import WorkbenchOrchestrator
     from contracts.execution import Batch
@@ -522,7 +500,7 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
         ref = ExternalOrderRef("test", request.order_date, f"{seq:04d}")
         return replace(result, reference=ref)
 
-    control.send = send_with_unique_contract  # type: ignore[method-assign]
+    monkeypatch.setattr(control, "send", send_with_unique_contract)
     terminal = WorkbenchTerminal(
         scene.db,
         scene.clock,
@@ -568,7 +546,6 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     )
     orchestrator.confirm_allocation(preview.allocation_id)
 
-    # 买单恰好耗尽全部 2005 元可用资金；permit_send 必须排除本原单预占才能放行。
     buy_intent = replace(
         scene.intent("600002", "buy_node", 0, side="buy"),
         position=replace(scene.intent("600002", "buy_node", 0, side="buy").position, unit_id=unit.unit_id),
@@ -579,7 +556,6 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     assert buy_order.external_order_id is not None
     assert len(control.commands) == 1
 
-    # 卖单恰好耗尽全部 200 股可卖量；permit_send 同样排除本原单卖量预占并放行。
     sell_intent = replace(
         scene.intent("600001", "sell_node", 0, side="sell"),
         position=replace(scene.intent("600001", "sell_node", 0, side="sell").position, unit_id=unit.unit_id),
@@ -590,7 +566,6 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     assert sell_order.external_order_id is not None
     assert len(control.commands) == 2
 
-    # 注入局部证券阻断后，对受影响原单复查 permit_send 必须严格拒绝，不受影响的买单复查仍通过。
     with scene.db.write() as tx:
         account.upsert_blocker(tx, AccountResourceIssue("security", Security("SH", "600001"), "持仓核对异常"))
     with pytest.raises(Rejected):
@@ -625,7 +600,6 @@ def test_account_http_endpoints_saved_reads_blockers_plan_resources_and_reopen_b
         assert refreshed["complete"]
         reads_after_refresh = len(terminal_reads)
 
-        # 生成一笔买单计划但不确认；所有账户与计划资源 GET 均仅使用保存结果，零终端读取。
         scene.run(*scene.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
         (plan,) = scene.call("GET", "plans")["items"]
         scene.clock.at += timedelta(seconds=15)
@@ -649,7 +623,6 @@ def test_account_http_endpoints_saved_reads_blockers_plan_resources_and_reopen_b
         assert D(plan_res["account_available_cash"]) == D(60000)
         assert D(plan_res["unit_available_cash"]) == D(4000)
 
-        # 确认计划产生买单预占后，推算资源立刻与账本预占组合扣减，但实测快照保持原采集结果不变。
         order = scene.call("POST", f"plans/{plan['plan_id']}/confirm")
         assert order["external_order_id"] is not None
         after_order = scene.call("GET", "account/resources")
@@ -658,7 +631,6 @@ def test_account_http_endpoints_saved_reads_blockers_plan_resources_and_reopen_b
         assert scene.call("GET", "account") == snap
         assert len(terminal_reads) == reads_after_refresh
 
-        # 触发局部持仓不一致阻断：现金与另一证券仍可用，仅受影响证券在推算资源中置空；未分配仍保留保存基准及问题。
         scene.window.available_cash = D(60000)
         scene.window.holdings = (position_fact("000002", "SZ", 100, 100),)
         failed = scene.call("POST", "account/refresh")
@@ -674,7 +646,6 @@ def test_account_http_endpoints_saved_reads_blockers_plan_resources_and_reopen_b
         assert blocked_unassigned["differences"]
         assert blocked_unassigned["holdings"][0]["shares"] == 200
 
-    # 重开隔离库后保存基准与核对记录完整保留，普通读取仍不触发采集。
     with scene.open(plugin_available=False):
         reopened_snap = scene.call("GET", "account")
         reopened_res = scene.call("GET", "account/resources")

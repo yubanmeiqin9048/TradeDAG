@@ -1,8 +1,3 @@
-/**
- * 应用外壳（瑞士清算白纸体系）：
- * - 侧栏按「执行 / 策略 / 资产」分组平铺高频一级导航，设置固定在底部。半屏时可折叠为 56px 宽的图标栏。
- * - 右侧为微浮圆角纯白内嵌画布，顶栏内嵌当前工作区子切页、交易时段徽标、全站唯一「运行与实时连接诊断」胶囊与北京时间。
- */
 import {
   Activity,
   AlertTriangle,
@@ -477,12 +472,6 @@ export function Shell({
   );
 }
 
-/**
- * 全站唯一的运行状态与实时连接胶囊：
- * - 正常时仅展示一颗安静的「实时 · 运行正常」胶囊，不在顶栏平铺多项服务标签；
- * - 剔除与左侧交易时段徽标重复的 `calendar` 项；
- * - 显性展示 SSE 实时事件流状态，支持断线一键重连。
- */
 function SystemPulse({
   status,
   route,
@@ -566,7 +555,6 @@ function SystemPulse({
             />
           </header>
 
-          {/* SSE 实时推送通道状态 */}
           <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-card px-3.5 py-2 text-2xs">
             <div className="flex min-w-0 items-center gap-1.5">
               {live.connected ? (

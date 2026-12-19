@@ -7,11 +7,17 @@ from datetime import date
 from decimal import Decimal
 
 from contracts.common import BEIJING, Clock, PositionKey, Security
-from contracts.ledger import AccountSnapshot, Lot, Position, Reservation
+from contracts.ledger import AccountFreeze, AccountSnapshot, Lot, Position, Reservation
 from contracts.runtime import ReadTx
 from storage.portfolio import PortfolioStore
 
 ZERO = Decimal(0)
+
+
+def _reservation_overage(reservation: Reservation, freeze: AccountFreeze | None) -> tuple[Decimal, int]:
+    if freeze is None:
+        return ZERO, 0
+    return max(ZERO, reservation.cash - freeze.cash), max(0, reservation.shares - freeze.shares)
 
 
 class Book:
@@ -68,13 +74,12 @@ class Book:
         return tuple(result)
 
     def _resources(self, tx: ReadTx, account: AccountSnapshot) -> tuple[Decimal, dict[Security, int]]:
-        # 快照只由终端适配层在采集边界校验一次；这里只用逐原单冻结抵扣本地预占。
         freezes = {f.order_id: f for f in account.order_freezes}
         cash = account.available_cash if account.available_cash is not None else ZERO
         shares = {h.security: h.sellable_shares for h in account.holdings}
         for r in self.active_reservations(tx):
-            freeze = freezes.get(r.order_id)
-            cash -= max(ZERO, r.cash - (freeze.cash if freeze else ZERO))
+            overage_cash, overage_shares = _reservation_overage(r, freezes.get(r.order_id))
+            cash -= overage_cash
             security = r.position.security
-            shares[security] = shares.get(security, 0) - max(0, r.shares - (freeze.shares if freeze else 0))
+            shares[security] = shares.get(security, 0) - overage_shares
         return max(ZERO, cash), {s: max(0, q) for s, q in shares.items()}

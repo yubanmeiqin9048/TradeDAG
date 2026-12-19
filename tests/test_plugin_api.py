@@ -1,7 +1,3 @@
-"""
-通用插件公开契约 `app.plugin_api` 与终端能力 v1 接口测试。
-"""
-
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path

@@ -1,10 +1,3 @@
-"""
-按节点计算与按出口原子交付测试（#244）：
-覆盖多消费者复用不重复请求外部依据、全部出口（含未连接与零命中）原子发布、
-正常空输入/零命中交付成功空集、部分成员算完后公共故障阻断且不伪装为空集，
-以及离线多出口替身与写入事务中途失败的原子回滚。
-"""
-
 from __future__ import annotations
 
 from datetime import timedelta
@@ -81,11 +74,6 @@ def _make_quote(security: Security, price: int, at) -> Quote:
 
 
 class _MultiPortRound(Round):
-    """
-    离线多出口测试替身：为指定节点提供 3 个输出端口（high / low / unconnected），
-    并在同一轮内通过真实 Round.drive 与 WorkflowStore 验证原子发布、空集消费与公共故障隔离。
-    """
-
     def __init__(
         self,
         *args,
@@ -117,7 +105,6 @@ def _setup_multi_port_round(workflow_setup, *, members: tuple[Security, ...], ro
     wf = Workflow(
         wf_id, "多出口替身测试", rev_id, paused=False, live_authorized=False, simulated_authorized=False, archived=False
     )
-    # 持久化最小合法修订壳；真实多出口拓扑由 Step 显式注入给 Round 驱动。
     entry_node = Node("entry", 0, 0, True, TriggerNode("trigger", "入口", ManualSchedule("manual")))
     src_node = Node("src", 10, 0, True, SourceNode("source", "niulai", "s"))
     router_node = Node("router", 20, 0, True, TakeNode("take", 10))
@@ -228,12 +215,6 @@ def _setup_multi_port_round(workflow_setup, *, members: tuple[Security, ...], ro
 
 
 def test_multi_port_node_computes_once_publishes_all_ports_and_handles_zero_hit_without_waiting(workflow_setup) -> None:
-    """
-    验证离线多出口替身：
-    - 节点每轮只计算一次；
-    - high（被 3 处下游复用）、low（零命中空集）、unconnected（未连接）在同一事务原子发布；
-    - 零命中出口交付成功空集，下游直接基于空集执行完成而不等待激活。
-    """
     compute_calls = 0
 
     def route(members: tuple[Member, ...], evidence: Evidence) -> NodeExecution:
@@ -269,7 +250,6 @@ def test_multi_port_node_computes_once_publishes_all_ports_and_handles_zero_hit_
         ("unconnected", "succeeded", 1),
     ]
 
-    # 按 (run_id, node_id, port_id) 唯一定位全部出口（含零命中与未连接出口）。
     assert svc.port_result(run.run_id, "router", "high").total == 2
     assert svc.port_result(run.run_id, "router", "low").status == "succeeded"
     assert svc.port_result(run.run_id, "router", "low").total == 0
@@ -278,13 +258,11 @@ def test_multi_port_node_computes_once_publishes_all_ports_and_handles_zero_hit_
     assert svc.port_members(run.run_id, "router", "low").items == ()
     assert [m.subject for m in svc.port_members(run.run_id, "router", "unconnected").items] == [SEC_C]
 
-    # 多出口节点按 result_id 查询成员时必须明确指定 port_id，不可混淆。
     with pytest.raises(Rejected) as missing_port:
         svc.members(router_res.result_id)
     assert missing_port.value.problem.code == "invalid"
     assert [m.subject for m in svc.members(router_res.result_id, port_id="unconnected").items] == [SEC_C]
 
-    # 下游多个消费者消费同一出口与零命中空集出口，均成功且无悬挂等待。
     assert [m.subject for m in svc.port_members(run.run_id, "high_a", "out").items] == [SEC, SEC_B]
     assert [m.subject for m in svc.port_members(run.run_id, "high_b", "out").items] == [SEC]
     assert results["low_consumer"].status == "succeeded" and results["low_consumer"].total == 0
@@ -294,9 +272,6 @@ def test_multi_port_node_computes_once_publishes_all_ports_and_handles_zero_hit_
 
 
 def test_multi_port_node_normal_empty_input_publishes_succeeded_empty_sets(workflow_setup) -> None:
-    """
-    正常空输入时，全部输出端口交付成功空集，下游继续基于空集计算完成。
-    """
 
     def route(members: tuple[Member, ...], evidence: Evidence) -> NodeExecution:
         assert members == ()
@@ -335,12 +310,6 @@ def test_multi_port_public_failure_after_partial_calculation_publishes_zero_cons
     error_code: Literal["read_failed", "timeout", "expired"],
     expected_status: str,
 ) -> None:
-    """
-    部分成员已完成分流计算后发生公共故障：
-    - 没有任何出口发布任何可消费的部分结果；
-    - 全部出口（含未连接出口）一起标记失败状态，不将失败伪装为成功空集；
-    - 所有下游全部受阻，不基于空集继续计算。
-    """
     computed_high: list[Member] = []
     computed_low: list[Member] = []
 
@@ -361,7 +330,6 @@ def test_multi_port_public_failure_after_partial_calculation_publishes_zero_cons
     )
     runner.drive()
 
-    # 确实已有部分成员计算完成，但任何出口都不允许暴露这些部分结果。
     assert len(computed_high) == 1 and len(computed_low) == 1
     results = {item.node_id: item for item in svc.results(run.run_id).items}
     router_res = results["router"]
@@ -379,7 +347,6 @@ def test_multi_port_public_failure_after_partial_calculation_publishes_zero_cons
         assert port_res.status == expected_status and port_res.total == 0
         assert svc.port_members(run.run_id, "router", port_id).items == ()
 
-    # 所有下游全部受阻，不把失败当成空集继续计算。
     for downstream_id in ("high_a", "high_b", "low_consumer", "merged"):
         assert results[downstream_id].status == "blocked"
         assert svc.port_members(run.run_id, downstream_id, "out").items == ()
@@ -420,9 +387,6 @@ def test_unexpected_calculation_failure_keeps_input_and_hides_exception_text(wor
 
 
 def test_multi_port_mid_publish_write_failure_rolls_back_all_ports_atomically(workflow_setup) -> None:
-    """
-    写入第二个出口成员时发生持久化异常：整个单事务回滚，第一个出口已写入的成员也不得残留。
-    """
 
     def route(members: tuple[Member, ...], evidence: Evidence) -> NodeExecution:
         return NodeExecution(
@@ -527,9 +491,6 @@ def test_busy_publish_reuses_calculation_and_records_persistent_lock(workflow_se
 
 
 def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_requests(workflow_setup) -> None:
-    """
-    同一输出端口连接多个下游消费者时，上游节点仅计算一次，不增加选股来源、行情与公式求值次数。
-    """
     svc, _, sources, market, formulas, _, _, clock = workflow_setup
     now = clock.now()
     sources.candidates.side_effect = None
@@ -590,10 +551,6 @@ def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_req
 
 
 def test_http_port_endpoints_address_multi_port_results_and_unconnected_ports(workflow_setup) -> None:
-    """
-    HTTP 接口按 `(run_id, node_id, port_id)` 及 `results/{result_id}/members?port_id=...`
-    准确区分多出口节点各路成员（含零命中与未连接出口），未指定 port_id 时拒绝。
-    """
     from fastapi.testclient import TestClient
 
     from api.http import create_http_shell

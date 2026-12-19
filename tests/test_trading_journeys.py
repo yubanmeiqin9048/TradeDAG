@@ -1,7 +1,3 @@
-"""
-工作台离线主线。只在 HTTP、SDK 原生响应、窗口控件和时钟边界替换外部世界。
-"""
-
 import asyncio
 import json
 import sqlite3
@@ -169,6 +165,9 @@ class OfflineMarketCapability(MarketCapability):
 
 
 class Scene:
+    def _create_market_capability(self) -> OfflineMarketCapability:
+        return OfflineMarketCapability(self.clock)
+
     def __init__(self, path):
         self.path = path
         self.scheduler_wake = Event()
@@ -181,7 +180,7 @@ class Scene:
                 super().__init__(config, context, control=window)
 
         self.plugin: type[OfflinePlugin] = ScenePlugin
-        self.market_capability = OfflineMarketCapability(self.clock)
+        self.market_capability = self._create_market_capability()
         market_capability = self.market_capability
 
         class SceneMarketPlugin(Plugin):
@@ -350,15 +349,9 @@ class Scene:
             yield self
 
     def wake_scheduler(self) -> None:
-        """
-        推进模拟时钟后主动唤醒宿主调度线程，减少测试等待 0.25s 周期。
-        """
         self.scheduler_wake.set()
 
     def advance(self, at: datetime, *, timeout: float = 8.0) -> None:
-        """
-        固定模拟时刻，等待调度完成该时刻的检查；异步业务结果仍须单独核实。
-        """
         assert at.utcoffset() is not None
         self.clock.at = at
         deadline = monotonic() + timeout
@@ -452,18 +445,12 @@ class Scene:
         return w["workflow_id"], rev["revision_id"]
 
     def run(self, w: str, rev: str, wait: bool = True, *, entry: str = "entry", advance_clock: bool = True) -> str:
-        """
-        启动指定入口；等待完成时可固定模拟钟，避免实际耗时跨过业务截止点。
-        """
         rid = self.call("POST", f"workflows/{w}/entries/{entry}/runs", {"revision_id": rev})["run_id"]
         if wait:
             self.wait_run(rid, advance_clock=advance_clock)
         return rid
 
     def wait_run(self, rid: str, expected_status: str = "succeeded", *, advance_clock: bool = True) -> None:
-        """
-        等待后台轮次时默认按真实耗时推进模拟钟，使来源重试可达；精确截止断言可固定当前时刻。
-        """
         previous = monotonic()
         end = previous + 15
         while (r := self.call("GET", f"runs/{rid}"))["status"] == "running" and monotonic() < end:
@@ -584,9 +571,6 @@ def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path,
 
 
 async def _wait_sse_topics(stream: AsyncIterator[str], expected: set[str], *, timeout: float = 3.0) -> set[str]:
-    """
-    在总超时内持续消费 SSE 变更帧，忽略心跳与并发到达的无关后台主题，直到收齐期望主题集合。
-    """
     collected: set[str] = set()
     async with asyncio.timeout(timeout):
         while not expected <= collected:
@@ -827,7 +811,6 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
         url = "plans/" + plan["plan_id"]
         s.clock.at += timedelta(seconds=6)
         started, resume = Event(), Event()
-        # 报价阶段可阻止预占；终端准备阶段可在原生发送点前撤销许可。
         if send_first:
             boundary, attribute = s.window, "send"
         else:
@@ -1294,9 +1277,6 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
 
 
 def test_conflicting_fill_api_returns_invalid_without_changing_assets(tmp_path: Path) -> None:
-    """
-    保留一条 HTTP 冲突映射和回滚接线检查；金额及顺序组合在服务层验证。
-    """
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
         s.auction_codes = ["000001"]
@@ -1394,7 +1374,6 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         def confirm(plan):
             return s.http.post("plans/" + plan["plan_id"] + "/confirm", headers={"Idempotency-Key": "race"})
 
-        # 在隔离库强制真实 SQLite 写入失败，只通过 API 与窗口记录观察回滚结果。
         with sqlite3.connect(s.path / DATABASE_NAME) as conn:
             conn.execute(
                 "CREATE TRIGGER reject_reservation AFTER INSERT ON wb_reservation BEGIN SELECT RAISE(ABORT,'offline failure'); END"

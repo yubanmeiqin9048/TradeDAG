@@ -1,7 +1,3 @@
-"""
-通过新库、可控时钟和外部合同替身验证同批计划与原单；不连接真实账户。
-"""
-
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
@@ -104,17 +100,11 @@ class Market(MarketData):
     def quote_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, Quote | Problem]:
-        """
-        提供与单证券相同的固定报价。
-        """
         return {security: self.quote(security, deadline) for security in securities}
 
     def facts_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, SecurityFacts | Problem]:
-        """
-        提供与单证券相同的辅助事实。
-        """
         return {security: self.facts(security, deadline) for security in securities}
 
 
@@ -251,7 +241,6 @@ class Scene:
             self.db = MemoryUnitOfWork()
         self.clock, self.books, self.gate = Clock(), Books(record_events=not persistent), Gate()
         self.terminal, self.market = Terminal(self.clock, self.db), Market(self.clock)
-        # 此场景专注执行规则，账户已完成统一核对；完整采集行为由统一采集和宿主旅程覆盖。
         self.execution = WorkbenchExecution(
             self.db,
             self.gate,

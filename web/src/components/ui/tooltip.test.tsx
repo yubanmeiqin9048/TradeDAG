@@ -31,7 +31,6 @@ it("鼠标点击后切出窗口再切回不会因恢复焦点重新弹出气泡�
   fireEvent.focus(button);
   expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
-  // 之后的键盘导航仍应正常显示气泡。
   fireEvent.blur(button);
   fireEvent.keyDown(window, { key: "Tab" });
   act(() => button.focus());

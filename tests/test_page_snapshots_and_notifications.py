@@ -1,7 +1,3 @@
-"""
-待处理页、执行状态页与账户页的一致快照查询、明确到期写阶段与提交后通知可见性测试。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +11,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any, cast
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -33,9 +30,6 @@ from tests.test_trading_journeys import BASE, Scene, _wait_sse_topics, source, t
 
 @contextmanager
 def _open_quiet_scene(scene: Scene, *, change_feed: ChangeFeed | None = None):
-    """
-    以长周期后台间隔打开真实工作台，确保精确校验 HTTP 请求线程的事务序列与静默通知窗口时不受后台轮询干扰。
-    """
     scene.scheduler_wake.clear()
     with (
         open_workbench(
@@ -58,9 +52,6 @@ def _open_quiet_scene(scene: Scene, *, change_feed: ChangeFeed | None = None):
 
 
 def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry(tmp_path: Path) -> None:
-    """
-    验证待处理聚合保留既有序号与条数限制，且到期计划先在显式写阶段落盘后再进入单一只读快照，不触发外部采集。
-    """
     scene = Scene(tmp_path / "pending_order")
     scene.auction_codes = ["000001"]
     terminal_account_reads: list[datetime] = []
@@ -80,7 +71,6 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
         unit = s.setup_unit("排序限额单元", 6000)
         wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
 
-        # 依次生成并取消 7 条失效计划（大于 INVALID_LIMIT=6），验证倒序与 6 条上限。
         cancelled_ids: list[str] = []
         for _ in range(INVALID_LIMIT + 1):
             s.clock.at += timedelta(seconds=2)
@@ -89,7 +79,6 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
             s.call("POST", f"plans/{pending_item['plan_id']}/cancel")
             cancelled_ids.append(pending_item["plan_id"])
 
-        # 再生成两条不同证券、不同截止时间的待确认计划（morning_star -> 000002；auction_long -> 000001），验证升序排列。
         wid_other, rev_other = s.graph({"source": source("morning_star"), "buy": trade(unit)}, [("source", "buy")])
         s.clock.at += timedelta(seconds=2)
         s.run(wid_other, rev_other)
@@ -98,7 +87,6 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
 
         reads_before_queries = len(terminal_account_reads)
 
-        # 追踪事务序列，确认未到期时不开启写事务；到期时写阶段先于只读快照执行，绝无读内嵌套写。
         tx_events: list[str] = []
         real_uow = app.state.execution.uow
         trace_request = ContextVar("trace_request", default=False)
@@ -143,10 +131,8 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
             assert pending_plans[0]["deadline"] < pending_plans[1]["deadline"]
             assert [u["unit_id"] for u in overview["units"]] == [unit]
             assert {w["workflow_id"] for w in overview["workflows"]} == {wid, wid_other}
-            # 未到期时：expire_due_plans 只读检查 + pending_overview 单次只读快照，零写事务。
             assert tx_events == ["read_enter", "read_exit", "read_enter", "read_exit"]
 
-            # 推进时钟令最早一条待确认计划到期，但不让第二条到期。
             first_plan_id = pending_plans[0]["plan_id"]
             second_plan_id = pending_plans[1]["plan_id"]
             s.clock.at = datetime.fromisoformat(pending_plans[0]["deadline"])
@@ -166,7 +152,6 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
             assert [p["plan_id"] for p in after_first_expiry["pending_plans"]] == [second_plan_id]
             assert after_first_expiry["invalid_plans"][0]["plan_id"] == first_plan_id
             assert after_first_expiry["invalid_plans"][0]["reason"] == "固定计划已过期"
-            # 明确顺序：预检 read -> 到期落盘 write（已完全退出）-> 单次只读聚合 read。
             assert tx_events == [
                 "read_enter",
                 "read_exit",
@@ -176,7 +161,6 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
                 "read_exit",
             ]
 
-            # 推进时钟令第二条计划到期，验证 GET /plans/{plan_id} 同样在读事务外独立完成到期写阶段。
             s.clock.at = datetime.fromisoformat(pending_plans[1]["deadline"])
             tx_events.clear()
             expired_single = traced_get(f"plans/{second_plan_id}")
@@ -188,9 +172,6 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
 
 
 def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(tmp_path: Path) -> None:
-    """
-    验证待处理页在并发写事务（撤权并同时失效未发计划）进行期间共享同一只读事务句柄与快照，不返回撕裂视图。
-    """
     scene = Scene(tmp_path / "pending_snapshot")
     scene.auction_codes = ["000001"]
     with scene.open() as s:
@@ -247,7 +228,6 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
             with ThreadPoolExecutor(max_workers=2) as pool:
                 reader_future = pool.submit(s.call, "GET", "pending")
                 assert reader_entered_snapshot.wait(timeout=3)
-                # 读快照已持有（pending_plans 已读完）；并发线程发起整图撤权并确定性执行至写事务提交前。
                 writer_future = pool.submit(
                     s.call, "PUT", f"workflows/{wid}/authorization", {"environment": "live", "authorized": False}
                 )
@@ -262,7 +242,6 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
             workflows.workflows_in_tx = orig_workflows_in_tx
             execution.invalidate_unsent = orig_invalidate_unsent
 
-        # 全部参与方共享同一个 ReadTx 句柄，快照呈现一致的变更前状态（不出现“计划仍待确认但工作流已撤权”的撕裂）。
         assert set(seen_tx_ids) == {"execution", "runs", "ledger", "workflows"}
         assert len(set(seen_tx_ids.values())) == 1
         assert [p["plan_id"] for p in snapshot["pending_plans"]] == [plan["plan_id"]]
@@ -270,7 +249,6 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
         assert [w["live_authorized"] for w in snapshot["workflows"] if w["workflow_id"] == wid] == [True]
         assert updated_wf["live_authorized"] is False
 
-        # 并发写提交后，下一次待处理聚合同时看到撤权与计划失效。
         after = s.call("GET", "pending")
         assert after["pending_plans"] == []
         assert [p["plan_id"] for p in after["invalid_plans"]] == [plan["plan_id"]]
@@ -278,9 +256,6 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
 
 
 def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurrent_mutation(tmp_path: Path) -> None:
-    """
-    验证计划资源与未分配资产在并发资金/预占变动期间共享同一只读事务句柄与快照，不返回撕裂视图且不触发外部采集。
-    """
     scene = Scene(tmp_path / "account_snapshot")
     scene.auction_codes = ["000001"]
     scene.window.holdings = (position_fact("000002", "SZ", 200, 200),)
@@ -313,7 +288,6 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         account = app.state.account
         ledger = app.state.ledger
 
-        # 场景 1：GET /plans/{plan_id}/resources 共享单一 ReadTx，与并发 confirm_plan 不产生撕裂。
         plan_tx_ids: dict[str, int] = {}
         pr_entered = Event()
         pr_writer_mutated = Event()
@@ -367,7 +341,6 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         assert Decimal(pr_after["account_available_cash"]) == Decimal(60000) - expected_reserve
         assert len(terminal_account_reads) == reads_after_refresh
 
-        # 场景 2：GET /account/unassigned 共享单一 ReadTx，与并发 return-cash 不产生未分配现金撕裂。
         unassigned_tx_ids: dict[str, int] = {}
         ua_entered = Event()
         ua_writer_mutated = Event()
@@ -422,14 +395,10 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
 
 
 def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) -> None:
-    """
-    通过公开通知流（ChangeFeed/SSE）与业务 HTTP 查询验证 7 类主题的提交后可见性。
-    """
     scene = Scene(tmp_path / "notify_topics")
     scene.auction_codes = ["000001"]
     feed = ChangeFeed()
     with scene.open(change_feed=feed) as s:
-        # 先预置费用规则、账户刷新与初始单元，让后台初始状态变更稳定下来。
         base_unit = s.setup_unit("基准单元", 6000)
 
         async def verify_all_topics() -> None:
@@ -437,7 +406,6 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
             try:
                 assert await anext(stream) == ": connected\n\n"
 
-                # 1. account 主题：创建交易单元，收到通知后立刻通过 GET /units 读到新单元。
                 created_unit = s.call(
                     "POST",
                     "units",
@@ -446,7 +414,6 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
                 await _wait_sse_topics(stream, {"account"})
                 assert any(u["unit_id"] == created_unit["unit_id"] for u in s.call("GET", "units")["items"])
 
-                # 2. formulas 主题：保存自定义公式，收到通知后立刻通过 GET /formulas/{id} 读到新公式。
                 formula_body = {
                     "formula_id": "notify_score",
                     "name": "通知测试公式",
@@ -458,12 +425,10 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
                 await _wait_sse_topics(stream, {"formulas"})
                 assert s.call("GET", "formulas/notify_score")["name"] == "通知测试公式"
 
-                # 3. workflows 主题：创建并保存工作流，收到通知后立刻通过 GET /workflows/{id} 读到已授权图。
                 wid, rev = s.graph({"source": source("auction_long"), "buy": trade(base_unit)}, [("source", "buy")])
                 await _wait_sse_topics(stream, {"workflows"})
                 assert s.call("GET", f"workflows/{wid}")["live_authorized"] is True
 
-                # 4. runs + plans 主题：执行工作流产出计划，收到通知后立刻通过 GET /pending 读到轮次与待确认计划。
                 run_id = s.run(wid, rev)
                 await _wait_sse_topics(stream, {"runs", "plans"})
                 pending = s.call("GET", "pending")
@@ -471,14 +436,12 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
                 assert len(pending["pending_plans"]) == 1
                 plan_id = pending["pending_plans"][0]["plan_id"]
 
-                # 5. orders + plans + account 主题：确认计划生成原单与预占，收到通知后立刻从 HTTP 读到新状态。
                 order = s.call("POST", f"plans/{plan_id}/confirm")
                 await _wait_sse_topics(stream, {"orders", "plans", "account"})
                 assert s.call("GET", f"orders/{order['order_id']}")["plan_id"] == plan_id
                 assert s.call("GET", f"plans/{plan_id}")["status"] == "submitted"
                 assert Decimal(s.call("GET", "account/resources")["available_cash"]) < Decimal(60000)
 
-                # 6. status 主题：刷新服务状态，收到通知后立刻通过 GET /status 读到服务状态列表。
                 s.call("POST", "status/refresh")
                 await _wait_sse_topics(stream, {"status"})
                 assert s.call("GET", "status")
@@ -489,9 +452,6 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
 
 
 def test_noop_writes_full_rollbacks_and_savepoint_rollbacks_emit_zero_notifications(tmp_path: Path) -> None:
-    """
-    验证无变化写入、整体事务回滚与 SAVEPOINT 局部回滚均不会通过公开通知流发出虚假变更通知。
-    """
     scene = Scene(tmp_path / "notify_silence")
     scene.auction_codes = ["000001"]
     feed = ChangeFeed()
@@ -501,7 +461,6 @@ def test_noop_writes_full_rollbacks_and_savepoint_rollbacks_emit_zero_notificati
         fee_rule = s.call("GET", "account/fee-rule")
         wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
 
-        # 先准备一条已取消计划（测试重复取消无变化）以及一条已完全成交核清的原单（测试 SAVEPOINT 回滚）。
         s.run(wid, rev)
         (cancel_plan,) = s.call("GET", "plans?status=pending")["items"]
         cancelled_id = cancel_plan["plan_id"]
@@ -558,13 +517,11 @@ def test_noop_writes_full_rollbacks_and_savepoint_rollbacks_emit_zero_notificati
                     frame = await asyncio.wait_for(anext(stream), timeout=2)
                     assert frame == ": heartbeat\n\n", f"不应发出虚假变更通知，实际收到：{frame!r}"
 
-                # 1. 无变化写入：重复保存相同费用规则、重复取消已取消计划、无到期项时查询 pending。
                 assert s.call("PUT", "account/fee-rule", fee_rule) == fee_rule
                 assert s.call("POST", f"plans/{cancelled_id}/cancel")["status"] == "invalid"
                 assert s.call("GET", "pending")["pending_plans"] == []
                 await assert_silent()
 
-                # 2. 整体回滚：超额转回单元现金（409）与向已核清原单提交冲突手工证据（422）。
                 overdraw = s.http.post(
                     f"units/{unit}/return-cash",
                     headers={"Idempotency-Key": "overdraw-1"},
@@ -593,7 +550,6 @@ def test_noop_writes_full_rollbacks_and_savepoint_rollbacks_emit_zero_notificati
                 assert s.call("GET", f"orders/{oid}/evidence") == evidence_before
                 await assert_silent()
 
-                # 3. SAVEPOINT 局部回滚：已核清原单在采集观察中收到冲突成交证据，回滚 terminal_observation 保存点。
                 conflicting_collection_evidence = OrderEvidence(
                     evidence_id="sp-conflict-1",
                     order_id=oid,
@@ -628,10 +584,9 @@ def test_noop_writes_full_rollbacks_and_savepoint_rollbacks_emit_zero_notificati
         asyncio.run(verify_zero_spurious_notifications())
 
 
-def test_pending_overview_exposes_authorized_plans_unknown_and_evidence_orders(tmp_path: Path) -> None:
-    """
-    验证待处理聚合通过执行业务查询接口完整返回已授权待发计划、发送结果未知原单与待补证据原单，并与原单汇总计数一致。
-    """
+def test_pending_overview_exposes_authorized_plans_unknown_and_evidence_orders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene = Scene(tmp_path / "pending_queues")
     scene.auction_codes = ["000001"]
     fail_send = False
@@ -643,7 +598,7 @@ def test_pending_overview_exposes_authorized_plans_unknown_and_evidence_orders(t
             raise TimeoutError("回报超时")
         return orig_send(request, gate)
 
-    scene.window.send = controlled_send  # type: ignore[method-assign]
+    monkeypatch.setattr(scene.window, "send", controlled_send)
     with _open_quiet_scene(scene) as s:
         app = cast(FastAPI, s.http.app)
         exec_store = ExecutionStore()
@@ -661,7 +616,6 @@ def test_pending_overview_exposes_authorized_plans_unknown_and_evidence_orders(t
             [("source", "buy")],
         )
 
-        # 1. 构造跟踪中且发送结果未知（tracking + possibly_sent）的原单，验证 unknown_orders 与 order_summary.possibly_sent。
         s.run(wid_a, rev_a, advance_clock=False)
         (plan_a,) = s.call("GET", f"plans?unit_id={unit_a}&status=pending")["items"]
         tracking_order = s.call("POST", f"plans/{plan_a['plan_id']}/confirm")
@@ -670,14 +624,12 @@ def test_pending_overview_exposes_authorized_plans_unknown_and_evidence_orders(t
             saved_order = exec_store.get_order(tx, tracking_order["order_id"])
             exec_store.save_order(tx, replace(saved_order, send_state="possibly_sent"))
 
-        # 2. 发送回报超时，原单进入 needs_evidence，应出现在 evidence_orders 与 order_summary.needs_evidence。
         fail_send = True
         s.run(wid_b, rev_b, advance_clock=False)
         (plan_b,) = s.call("GET", f"plans?unit_id={unit_b}&status=pending")["items"]
         evidence_order = s.call("POST", f"plans/{plan_b['plan_id']}/confirm")
         assert evidence_order["reconciliation"] == "needs_evidence"
 
-        # 3. 构造两条不同截止时间的已授权待发计划，验证 authorized_plans 按 deadline 升序返回。
         app.state.execution.notify_authorized_plans = None
         s.run(wid_c1, rev_c1, advance_clock=False)
         s.clock.at += timedelta(seconds=1)

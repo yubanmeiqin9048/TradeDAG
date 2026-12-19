@@ -1,7 +1,3 @@
-"""
-通过官方工作台 HTTP 接口验证主动账户核对。
-"""
-
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -787,9 +783,6 @@ def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(
 
     class RefreshFuture(Future[AccountReconciliation]):
         def result(self, timeout: float | None = None) -> AccountReconciliation:
-            """
-            后续请求已选中共享轮次时通知测试线程，等待和结果仍由真实 Future 处理。
-            """
             follower_joined.set()
             return super().result(timeout)
 

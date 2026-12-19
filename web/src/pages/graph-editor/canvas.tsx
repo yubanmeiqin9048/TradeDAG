@@ -176,6 +176,16 @@ const AUTOPAN_EDGE = 48;
 const AUTOPAN_MAX_SPEED = 14;
 const MINIMAP_W = 168;
 const MINIMAP_H = 104;
+const TOP_QUICK_ADD_CLEARANCE = 44;
+const BOTTOM_CANVAS_CONTROLS_CLEARANCE = 44;
+const GRID_FINE_SPACING = 22;
+const GRID_COARSE_SPACING = 44;
+const GRID_ZOOM_THRESHOLD = 0.5;
+const GRID_FINE_DOT_RADIUS = 0.95;
+const GRID_COARSE_DOT_RADIUS = 0.8;
+const NODE_HEADER_STYLE = { height: NODE_HEADER_H } as const;
+const CANVAS_BOTTOM_RIGHT_CONTROLS_CLASS = "absolute right-3 bottom-3 z-10 flex flex-col items-end gap-2";
+const CANVAS_ZOOM_BAR_CLASS = "flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-control";
 
 export type Selection =
   | { node: string; portId?: string }
@@ -204,39 +214,29 @@ export function normalizeNodeSelection(ids: Iterable<string>): Selection {
   return { nodes: unique };
 }
 
-/**
- * 运行态只读画布的防遮盖排版补偿：
- * 条件分流节点在运行结果视图下会展开全部出口（含「其他」「不可计算」）并加宽以展示统计，
- * 直接按编辑态坐标渲染会遮挡下方或右侧邻近节点。
- * 本函数仅对受展开影响的行列执行单调平移（保持同排/同列对齐），不修改图数据本身。
- */
-export function resolveOverlayLayout(
-  nodes: readonly DraftNode[],
-  edges: readonly Edge[],
-  overlay?: Map<string, Overlay>,
-): DraftNode[] {
-  if (!overlay || nodes.length < 2) return nodes as DraftNode[];
-  const items = nodes.map((n) => {
-    const hasRunPorts = Boolean(overlay.get(n.node_id)?.ports);
-    const w = nodeWidth(n, hasRunPorts);
-    const h = nodeHeight(n, edges, hasRunPorts);
-    const dw = w - nodeWidth(n, false);
-    const dh = h - nodeHeight(n, edges, false);
-    return { node: n, origX: n.x, origY: n.y, x: n.x, y: n.y, w, h, dw, dh };
-  });
-  if (!items.some((it) => it.dw > 0 || it.dh > 0)) return nodes as DraftNode[];
+interface OverlayLayoutBox {
+  node: DraftNode;
+  origX: number;
+  origY: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  widthDelta: number;
+  heightDelta: number;
+}
 
-  // 1. 横向加宽避让：先推开右侧紧邻节点，避免后续纵向扫描将右侧列误判为水平重叠。
+function shiftRightOfWidenedOverlays(items: OverlayLayoutBox[]): void {
   const byX = [...items].sort((a, b) => a.origX - b.origX || a.origY - b.origY);
   for (let i = 0; i < byX.length; i++) {
     const left = byX[i]!;
-    if (left.dw <= 0) continue;
+    if (left.widthDelta <= 0) continue;
     for (let j = i + 1; j < byX.length; j++) {
       const right = byX[j]!;
       if (right.origX <= left.origX + RUN_ALIGN_TOL) continue;
-      const yOverlap = left.y < right.y + right.h && right.y < left.y + left.h;
+      const yOverlap = left.y < right.y + right.height && right.y < left.y + left.height;
       if (!yOverlap) continue;
-      const neededX = left.x + left.w + RUN_MIN_X_GAP;
+      const neededX = left.x + left.width + RUN_MIN_X_GAP;
       if (neededX > right.x) {
         const dx = neededX - right.x;
         const threshold = right.origX - RUN_ALIGN_TOL;
@@ -246,18 +246,19 @@ export function resolveOverlayLayout(
       }
     }
   }
+}
 
-  // 2. 纵向展开避让：将下方整排（含同排对齐节点及更下方所有节点）统一下移，保持水平连线平直。
+function shiftDownOfTallerOverlays(items: OverlayLayoutBox[]): void {
   const byY = [...items].sort((a, b) => a.origY - b.origY || a.origX - b.origX);
   for (let i = 0; i < byY.length; i++) {
     const upper = byY[i]!;
-    if (upper.dh <= 0) continue;
+    if (upper.heightDelta <= 0) continue;
     for (let j = i + 1; j < byY.length; j++) {
       const lower = byY[j]!;
       if (lower.origY <= upper.origY + RUN_ALIGN_TOL) continue;
-      const xOverlap = upper.x < lower.x + lower.w && lower.x < upper.x + upper.w;
+      const xOverlap = upper.x < lower.x + lower.width && lower.x < upper.x + upper.width;
       if (!xOverlap) continue;
-      const neededY = upper.y + upper.h + RUN_MIN_Y_GAP;
+      const neededY = upper.y + upper.height + RUN_MIN_Y_GAP;
       if (neededY > lower.y) {
         const dy = neededY - lower.y;
         const threshold = lower.origY - RUN_ALIGN_TOL;
@@ -267,6 +268,26 @@ export function resolveOverlayLayout(
       }
     }
   }
+}
+
+export function resolveOverlayLayout(
+  nodes: readonly DraftNode[],
+  edges: readonly Edge[],
+  overlay?: Map<string, Overlay>,
+): DraftNode[] {
+  if (!overlay || nodes.length < 2) return nodes as DraftNode[];
+  const items: OverlayLayoutBox[] = nodes.map((n) => {
+    const hasRunPorts = Boolean(overlay.get(n.node_id)?.ports);
+    const width = nodeWidth(n, hasRunPorts);
+    const height = nodeHeight(n, edges, hasRunPorts);
+    const widthDelta = width - nodeWidth(n, false);
+    const heightDelta = height - nodeHeight(n, edges, false);
+    return { node: n, origX: n.x, origY: n.y, x: n.x, y: n.y, width, height, widthDelta, heightDelta };
+  });
+  if (!items.some((it) => it.widthDelta > 0 || it.heightDelta > 0)) return nodes as DraftNode[];
+
+  shiftRightOfWidenedOverlays(items);
+  shiftDownOfTallerOverlays(items);
 
   let changed = false;
   const out = items.map((it) => {
@@ -352,6 +373,55 @@ const snap = (v: number) => Math.round(v / GRID) * GRID;
 const clampZoom = (z: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100));
 
+function isSpaceKeyEvent(event: KeyboardEvent): boolean {
+  return event.code === "Space";
+}
+
+function isCanvasPanGesture(button: number, spacePanHeld: boolean): boolean {
+  return button === 1 || (button === 0 && spacePanHeld);
+}
+
+function nodeDefersPointerToCanvasPan(button: number, spacePanHeld: boolean): boolean {
+  return spacePanHeld || button === 1;
+}
+
+function worldLayerStyle(camera: Camera) {
+  return {
+    transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
+    transformOrigin: "0 0",
+  } as const;
+}
+
+function gridPatternForCamera(camera: Camera) {
+  const coarsen = camera.zoom < GRID_ZOOM_THRESHOLD;
+  const step = (coarsen ? GRID_COARSE_SPACING : GRID_FINE_SPACING) * camera.zoom;
+  return {
+    step,
+    offsetX: ((camera.x % step) + step) % step,
+    offsetY: ((camera.y % step) + step) % step,
+    dotRadius: coarsen ? GRID_COARSE_DOT_RADIUS : GRID_FINE_DOT_RADIUS,
+  };
+}
+
+function isPointerInAutoPanEdge(lx: number, ly: number, width: number, height: number): boolean {
+  return (
+    lx < AUTOPAN_EDGE ||
+    lx > width - AUTOPAN_EDGE ||
+    ly < AUTOPAN_EDGE ||
+    ly > height - AUTOPAN_EDGE
+  );
+}
+
+function autoPanVelocity(lx: number, ly: number, width: number, height: number) {
+  let vx = 0;
+  let vy = 0;
+  if (lx < AUTOPAN_EDGE) vx = ((AUTOPAN_EDGE - lx) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+  else if (lx > width - AUTOPAN_EDGE) vx = -((lx - (width - AUTOPAN_EDGE)) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+  if (ly < AUTOPAN_EDGE) vy = ((AUTOPAN_EDGE - ly) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+  else if (ly > height - AUTOPAN_EDGE) vy = -((ly - (height - AUTOPAN_EDGE)) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+  return { vx, vy };
+}
+
 const NEUTRAL = "bg-inset text-muted-foreground";
 const ENTRY_TONE = "bg-muted text-foreground";
 
@@ -405,6 +475,28 @@ function isUnconfiguredSummary(text: string): boolean {
 function isEditableTarget(el: EventTarget | null): boolean {
   const t = el as HTMLElement | null;
   return Boolean(t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable));
+}
+
+interface NodeDragState {
+  anchorId: string;
+  portId?: string;
+  shiftKey: boolean;
+  startWorldX: number;
+  startWorldY: number;
+  cx: number;
+  cy: number;
+  dx: number;
+  dy: number;
+  origins: Map<string, { x: number; y: number }>;
+  moved: boolean;
+}
+
+function applyDragPreview(nodes: readonly DraftNode[], drag: NodeDragState | undefined): DraftNode[] {
+  if (!drag?.moved) return nodes as DraftNode[];
+  return nodes.map((n) => {
+    const orig = drag.origins.get(n.node_id);
+    return orig ? { ...n, x: orig.x + drag.dx, y: orig.y + drag.dy } : n;
+  });
 }
 
 export interface CanvasProps {
@@ -494,25 +586,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   cameraRef.current = camera;
 
   const [view, setView] = useState({ w: 0, h: 0 });
-  const [spaceDown, setSpaceDown] = useState(false);
+  const [spacePanHeld, setSpacePanHeld] = useState(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [hoveredDeleteEdgeId, setHoveredDeleteEdgeId] = useState<string | null>(null);
 
-  const [drag, setDrag] = useState<{
-    anchorId: string;
-    portId?: string;
-    shiftKey: boolean;
-    startWorldX: number;
-    startWorldY: number;
-    cx: number;
-    cy: number;
-    dx: number;
-    dy: number;
-    origins: Map<string, { x: number; y: number }>;
-    moved: boolean;
-  }>();
+  const [drag, setDrag] = useState<NodeDragState>();
   const [editingRule, setEditingRule] = useState<{
     nodeId: string;
     portId: string;
@@ -636,14 +716,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     const boxH =
       Math.max(...list.map((n) => n.y + nodeHeight(n, graphRef.current.edges, Boolean(ov?.get(n.node_id)?.ports)))) -
       minY;
-    // 顶部为左上快切条预留安全区，底部为右下缩放控制条预留安全区，避免适应视口时贴边遮挡节点。
-    const topInset = 44;
-    const bottomInset = 44;
-    const availH = Math.max(120, vh - topInset - bottomInset);
+    const availH = Math.max(120, vh - TOP_QUICK_ADD_CLEARANCE - BOTTOM_CANVAS_CONTROLS_CLEARANCE);
     const ratio = Math.min(vw / (boxW + 2 * MARGIN), availH / (boxH + 2 * MARGIN));
     const z = Math.min(1, Math.max(MIN_ZOOM, Math.floor(ratio * 100) / 100));
     const x = Math.round((vw - boxW * z) / 2 - minX * z);
-    const y = Math.round(topInset + (availH - boxH * z) / 2 - minY * z);
+    const y = Math.round(TOP_QUICK_ADD_CLEARANCE + (availH - boxH * z) / 2 - minY * z);
     const next: Camera = { x, y, zoom: z };
     cameraRef.current = next;
     setCamera(next);
@@ -707,12 +784,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     [clientToWorld, fit, focusNode, view.h, view.w, zoomAt],
   );
 
-  // 打开时适应整张图并居中；运行态展开条件分流出口后，若用户尚未手动缩放则自动重新适应。
-  useEffect(() => {
+  const refitUnlessUserZoomed = useCallback(() => {
     if (!manualZoom.current) fit();
-  }, [expandedOverlayCount, fit]);
+  }, [fit]);
 
-  // 外层尺寸变化时：只读模式自动重新适应；编辑模式只记录新视口尺寸，不打断当前视野。
+  useEffect(() => {
+    refitUnlessUserZoomed();
+  }, [expandedOverlayCount, refitUnlessUserZoomed]);
+
   useEffect(() => {
     const el = viewportRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -721,7 +800,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       const h = el.clientHeight;
       if (!w || !h || (w === lastSize.current.w && h === lastSize.current.h)) return;
       lastSize.current = { w, h };
-      if (readOnly && !manualZoom.current) fit();
+      const shouldAutoFitReadOnlyView = readOnly && !manualZoom.current;
+      if (shouldAutoFitReadOnlyView) fit();
       else setView({ w, h });
     });
     observer.observe(el);
@@ -742,18 +822,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoomAt]);
 
-  // Space 按住进入全局抓手平移模式。
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === "Space" && !e.repeat && !isEditableTarget(e.target)) {
+      if (isSpaceKeyEvent(e) && !e.repeat && !isEditableTarget(e.target)) {
         e.preventDefault();
-        setSpaceDown(true);
+        setSpacePanHeld(true);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space") setSpaceDown(false);
+      if (isSpaceKeyEvent(e)) setSpacePanHeld(false);
     };
-    const onBlur = () => setSpaceDown(false);
+    const onBlur = () => setSpacePanHeld(false);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
@@ -764,21 +843,19 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     };
   }, []);
 
-  // 拖拽节点、拉连线或框选时，指针靠近视口边缘自动平滑平移（Auto-pan）。
-  // 仅当指针实际处于边缘区内时才持续调度下一帧，避免中间区域空转。
-  const autoPanRafRef = useRef<number>(0);
-  const autoPanActiveRef = useRef(false);
-  autoPanActiveRef.current = Boolean((drag && drag.moved) || link || (marquee && marquee.moved));
+  const autoPanFrameRef = useRef<number>(0);
+  const autoPanGestureActiveRef = useRef(false);
+  autoPanGestureActiveRef.current = Boolean((drag && drag.moved) || link || (marquee && marquee.moved));
 
   const stopAutoPan = useCallback(() => {
-    if (autoPanRafRef.current) {
-      cancelAnimationFrame(autoPanRafRef.current);
-      autoPanRafRef.current = 0;
+    if (autoPanFrameRef.current) {
+      cancelAnimationFrame(autoPanFrameRef.current);
+      autoPanFrameRef.current = 0;
     }
   }, []);
 
   const scheduleAutoPan = useCallback(() => {
-    if (autoPanRafRef.current || !autoPanActiveRef.current) return;
+    if (autoPanFrameRef.current || !autoPanGestureActiveRef.current) return;
     const el = viewportRef.current;
     const ptr = pointerPosRef.current;
     if (!el || !ptr) return;
@@ -786,28 +863,18 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     if (!r.width || !r.height) return;
     const lx = ptr.clientX - r.left;
     const ly = ptr.clientY - r.top;
-    const inEdge =
-      lx < AUTOPAN_EDGE ||
-      lx > r.width - AUTOPAN_EDGE ||
-      ly < AUTOPAN_EDGE ||
-      ly > r.height - AUTOPAN_EDGE;
-    if (!inEdge) return;
+    if (!isPointerInAutoPanEdge(lx, ly, r.width, r.height)) return;
 
     const tick = () => {
-      autoPanRafRef.current = 0;
-      if (!autoPanActiveRef.current) return;
+      autoPanFrameRef.current = 0;
+      if (!autoPanGestureActiveRef.current) return;
       const box = viewportRef.current;
       const p = pointerPosRef.current;
       if (!box || !p) return;
       const rect = box.getBoundingClientRect();
       const px = p.clientX - rect.left;
       const py = p.clientY - rect.top;
-      let vx = 0;
-      let vy = 0;
-      if (px < AUTOPAN_EDGE) vx = ((AUTOPAN_EDGE - px) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
-      else if (px > rect.width - AUTOPAN_EDGE) vx = -((px - (rect.width - AUTOPAN_EDGE)) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
-      if (py < AUTOPAN_EDGE) vy = ((AUTOPAN_EDGE - py) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
-      else if (py > rect.height - AUTOPAN_EDGE) vy = -((py - (rect.height - AUTOPAN_EDGE)) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+      const { vx, vy } = autoPanVelocity(px, py, rect.width, rect.height);
       if (vx === 0 && vy === 0) return;
 
       const prev = cameraRef.current;
@@ -822,24 +889,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       );
       setLink((l) => (l ? { ...l, x: world.x, y: world.y } : l));
       setMarquee((m) => (m ? { ...m, x2: world.x, y2: world.y } : m));
-      autoPanRafRef.current = requestAnimationFrame(tick);
+      autoPanFrameRef.current = requestAnimationFrame(tick);
     };
-    autoPanRafRef.current = requestAnimationFrame(tick);
+    autoPanFrameRef.current = requestAnimationFrame(tick);
   }, [clientToWorld]);
 
   useEffect(() => stopAutoPan, [stopAutoPan]);
 
-  // 拖动期间在画布内本地覆写被拖节点坐标，松手时再统一提交给父组件。
-  const nodes = layoutNodes.map((n) => {
-    if (drag && drag.moved) {
-      const orig = drag.origins.get(n.node_id);
-      if (orig) return { ...n, x: orig.x + drag.dx, y: orig.y + drag.dy };
-    }
-    return n;
-  });
+  const nodes = applyDragPreview(layoutNodes, drag);
   const byId = new Map(nodes.map((n) => [n.node_id, n]));
 
-  const commitDrag = (d: NonNullable<typeof drag>) => {
+  const commitDraggedNodes = (d: NonNullable<typeof drag>) => {
     const moves: Array<{ id: string; x: number; y: number }> = [];
     for (const [id, orig] of d.origins) {
       const nx = orig.x + d.dx;
@@ -895,7 +955,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       }
     }
     if (drag) {
-      if (drag.moved) commitDrag(drag);
+      if (drag.moved) commitDraggedNodes(drag);
       else if (drag.portId && !drag.shiftKey) onSelect?.({ node: drag.anchorId, portId: drag.portId });
       else toggleNodeSelect(drag.anchorId, drag.shiftKey);
     }
@@ -921,7 +981,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   };
 
   const cancelPointer = () => {
-    if (drag && drag.moved) commitDrag(drag);
+    if (drag && drag.moved) commitDraggedNodes(drag);
     setDrag(undefined);
     setPress(undefined);
     setLink(undefined);
@@ -931,11 +991,23 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     stopAutoPan();
   };
 
-  // 动态无限点阵网格：随相机同步平移与缩放，缩放过小时自动增大网格步距防视觉噪点。
-  const gridStep = (camera.zoom < 0.5 ? 44 : 22) * camera.zoom;
-  const gridOffsetX = ((camera.x % gridStep) + gridStep) % gridStep;
-  const gridOffsetY = ((camera.y % gridStep) + gridStep) % gridStep;
-  const dotRadius = camera.zoom < 0.5 ? 0.8 : 0.95;
+  const { step: gridStep, offsetX: gridOffsetX, offsetY: gridOffsetY, dotRadius } = gridPatternForCamera(camera);
+
+  const beginCanvasPan = (event: PointerEvent, clearOnClick: boolean) => {
+    setPan({
+      cx: event.clientX,
+      cy: event.clientY,
+      camX: cameraRef.current.x,
+      camY: cameraRef.current.y,
+      clearOnClick,
+      moved: false,
+    });
+  };
+
+  const beginAdditiveMarqueeSelection = (event: PointerEvent) => {
+    const p = clientToWorld(event.clientX, event.clientY);
+    setMarquee({ x1: p.x, y1: p.y, x2: p.x, y2: p.y, additive: true, moved: false });
+  };
 
   const handleDragOver = (e: DragEvent) => {
     if (!onDropNodeKind) return;
@@ -1032,8 +1104,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       }}
       className={cn(
         "relative h-full min-h-0 w-full overflow-hidden bg-inset select-none",
-        (pan?.moved || (spaceDown && pan)) && "cursor-grabbing",
-        spaceDown && !pan && "cursor-grab",
+        (pan?.moved || (spacePanHeld && pan)) && "cursor-grabbing",
+        spacePanHeld && !pan && "cursor-grab",
         marquee && "cursor-crosshair",
         dropActive && "ring-2 ring-inset ring-primary/40",
       )}
@@ -1045,34 +1117,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       onPointerDown={(e) => {
         if ((e.target as HTMLElement).closest("[data-canvas-ui]")) return;
         pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
-        // 中键或 Space+左键：在任意位置（含节点上方）直接拖动画布。
-        if (e.button === 1 || (e.button === 0 && spaceDown)) {
+        if (isCanvasPanGesture(e.button, spacePanHeld)) {
           e.preventDefault();
-          setPan({
-            cx: e.clientX,
-            cy: e.clientY,
-            camX: cameraRef.current.x,
-            camY: cameraRef.current.y,
-            clearOnClick: false,
-            moved: false,
-          });
+          beginCanvasPan(e, false);
           return;
         }
         if (e.button && e.button !== 0) return;
-        // 编辑模式下 Shift + 空白处拖拽进入框选。
         if (e.shiftKey && canMove) {
-          const p = clientToWorld(e.clientX, e.clientY);
-          setMarquee({ x1: p.x, y1: p.y, x2: p.x, y2: p.y, additive: true, moved: false });
+          beginAdditiveMarqueeSelection(e);
           return;
         }
-        setPan({
-          cx: e.clientX,
-          cy: e.clientY,
-          camX: cameraRef.current.x,
-          camY: cameraRef.current.y,
-          clearOnClick: true,
-          moved: false,
-        });
+        beginCanvasPan(e, true);
       }}
       onPointerMove={(e) => {
         pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
@@ -1136,12 +1191,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       }}
       onPointerCancel={cancelPointer}
     >
-      {/* 世界坐标层：单一 GPU 合成 transform，支持任意正负坐标的无限画布 */}
       <div
-        style={{
-          transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
-          transformOrigin: "0 0",
-        }}
+        style={worldLayerStyle(camera)}
         className="pointer-events-none absolute top-0 left-0 h-0 w-0"
       >
         <svg
@@ -1210,7 +1261,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                     setHoveredEdgeId((cur) => (cur === e.edge_id ? null : cur));
                   }}
                   onPointerDown={(ev) => {
-                    if (spaceDown || ev.button === 1) return;
+                    if (nodeDefersPointerToCanvasPan(ev.button, spacePanHeld)) return;
                     ev.stopPropagation();
                     if ((!ev.button || ev.button === 0) && onSelect) {
                       setPress({
@@ -1320,7 +1371,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id, formulas).ok),
           );
           const startNodePointer = (e: PointerEvent, portId?: string) => {
-            if (spaceDown || e.button === 1) return;
+            if (nodeDefersPointerToCanvasPan(e.button, spacePanHeld)) return;
             e.stopPropagation();
             if (e.button && e.button !== 0) return;
             pointerPosRef.current = { clientX: e.clientX ?? 0, clientY: e.clientY ?? 0 };
@@ -1390,9 +1441,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               style={{ left: n.x, top: n.y, width: w, height: h }}
               className={cn(
                 "group/node pointer-events-auto absolute flex touch-none flex-col items-stretch rounded-[12px] border border-border/90 bg-card shadow-node transition-[border-color,box-shadow,opacity] select-none",
-                nodeSelectable && !spaceDown && "cursor-pointer hover:border-input hover:shadow-node-hover",
-                canMove && !spaceDown && "cursor-grab active:cursor-grabbing",
-                spaceDown && "cursor-grab",
+                nodeSelectable && !spacePanHeld && "cursor-pointer hover:border-input hover:shadow-node-hover",
+                canMove && !spacePanHeld && "cursor-grab active:cursor-grabbing",
+                spacePanHeld && "cursor-grab",
                 !n.enabled && "border-dashed opacity-55",
                 muted && !pathActive && "border-border-soft opacity-50 shadow-none",
                 pathDimmed && "opacity-35",
@@ -1455,7 +1506,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       validDrop && "scale-125 border-primary bg-primary",
                     )}
                     onPointerDown={(e) => {
-                      if (!onConnect || spaceDown || (e.button && e.button !== 0)) return;
+                      if (!onConnect || spacePanHeld || (e.button && e.button !== 0)) return;
                       e.stopPropagation();
                       pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
                       const p = clientToWorld(e.clientX, e.clientY);
@@ -1479,9 +1530,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   />
                 );
               })}
-              {/* 外白卡承托顶栏（32px，单行对齐无硬切横线）：清晰图标与节点类型名，下方由内嵌同心柔舱承载参数与分支 */}
               <div
-                style={{ height: NODE_HEADER_H }}
+                style={NODE_HEADER_STYLE}
                 className="flex flex-none items-center gap-2 px-2.5"
               >
                 <KindIcon
@@ -2000,7 +2050,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                             isConnected ? "border-muted-foreground/75" : "border-input",
                           )}
                           onPointerDown={(e) => {
-                            if (spaceDown || (e.button && e.button !== 0)) return;
+                            if (spacePanHeld || (e.button && e.button !== 0)) return;
                             e.stopPropagation();
                             pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
                             const p = clientToWorld(e.clientX, e.clientY);
@@ -2119,10 +2169,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         </div>
       )}
 
-      {/* 右下角：可折叠小地图 + 缩放与适应工具条 */}
       <div
         data-canvas-ui
-        className="absolute right-3 bottom-3 z-10 flex flex-col items-end gap-2"
+        className={CANVAS_BOTTOM_RIGHT_CONTROLS_CLASS}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {showMinimap && graph.nodes.length > 0 && (
@@ -2148,7 +2197,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             }}
           />
         )}
-        <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-control">
+        <div className={CANVAS_ZOOM_BAR_CLASS}>
           <Tip content="缩小（滚轮向下）">
             <button
               type="button"

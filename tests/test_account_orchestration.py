@@ -1,7 +1,3 @@
-"""
-通过账户模块、外层编排与装配公共入口验证无回调完整核对、分阶段提交与并发隔离。
-"""
-
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -97,10 +93,9 @@ def _seed_run(uow, now: datetime, workflow_id: str, run_id: str) -> None:
         )
 
 
-def test_account_module_replaces_execution_collection_without_callback_attributes(tmp_path: Path) -> None:
-    """
-    账户采集与核对完全归属 account 模块，且 AccountService 与 WorkbenchExecution 不暴露任何核对回调钩子。
-    """
+def test_account_module_replaces_execution_collection_without_callback_attributes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene = Scene(tmp_path / "assembled")
     control = Control(scene.clock)
     terminal = WorkbenchTerminal(
@@ -135,7 +130,6 @@ def test_account_module_replaces_execution_collection_without_callback_attribute
     )
     confirmed = wb.orchestrator.confirm_allocation(preview.allocation_id)
     assert confirmed.status == "confirmed"
-    # 重复确认幂等返回且不再触发终端核对。
     reconcile_calls = 0
     orig_reconcile = wb.collection.reconcile
 
@@ -144,7 +138,7 @@ def test_account_module_replaces_execution_collection_without_callback_attribute
         reconcile_calls += 1
         return orig_reconcile()
 
-    wb.collection.reconcile = count_reconcile  # type: ignore[method-assign]
+    monkeypatch.setattr(wb.collection, "reconcile", count_reconcile)
     assert wb.orchestrator.confirm_allocation(preview.allocation_id) == confirmed
     assert reconcile_calls == 0
     assert AccountDifference is not None
@@ -154,10 +148,6 @@ def test_account_module_replaces_execution_collection_without_callback_attribute
 
 
 def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_attribution(tmp_path: Path) -> None:
-    """
-    完整核对第一阶段逐原单独立提交；第二阶段遇到持仓差额或现金亏空失败并回滚人工归属与基准时，
-    前段已确认原单、成交入账与预占释放必须完整保留，不得撤销。
-    """
     scene = Scene(tmp_path / "staged")
     control = Control(scene.clock)
     control.available_cash = D("10000.00")
@@ -182,7 +172,6 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
     )
     wb.orchestrator.confirm_allocation(preview.allocation_id)
 
-    # 先通过外层编排发出本地原单（200 股 @ 10 元 + 5 元费 = 2005 元预占）。
     _seed_run(scene.db, scene.clock.now(), "w", "r")
 
     intent = replace(
@@ -194,7 +183,6 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
     assert order.external_order_id is not None
     assert order.reconciliation == "tracking"
 
-    # 下一秒：本地原单已全部成交，同时出现一笔外部人工买入但账户持仓多出一只无法解释的证券导致第二阶段失败。
     scene.clock.at += timedelta(seconds=2)
     day = scene.clock.now().date()
     day_str = day.strftime("%Y%m%d")
@@ -236,7 +224,6 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
         ),
     )
     control.available_cash = D("6990.00")
-    # 故意加入未解释的 600003 持仓触发第二阶段 AccountDifference 回滚。
     control.holdings = (
         position_fact("600001", "SH", plan.shares, 0),
         position_fact("600002", "SH", 100, 0),
@@ -249,7 +236,6 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
     assert not failed.complete
     assert failed.checks.holdings.state == "failed"
 
-    # 第一阶段已确认原单、成交入账与预占消耗完整保留。
     confirmed_order = wb.execution.get_order(order.order_id)
     assert confirmed_order.reconciliation == "reconciled"
     assert confirmed_order.termination == "filled"
@@ -259,7 +245,6 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
         assert wb.ledger.get_unit(tx, unit.unit_id).reserved_cash == D(0)
         assert wb.ledger.positions(tx, (unit.unit_id,))[0].shares == plan.shares
         assert wb.ledger.reservations(tx, (unit.unit_id,))[0].status == "consumed"
-        # 第二阶段人工成交归属与基准更新均已原子回滚。
         assert wb.ledger.external_trades(tx) == ()
         assert wb.account.account_resources(tx).baseline == old_baseline
         blockers = wb.account.list_blockers(tx)
@@ -267,10 +252,6 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
 
 
 def test_external_capture_wait_allows_concurrent_local_writes_and_rejects_stale_overwrite(tmp_path: Path) -> None:
-    """
-    外部终端采集挂起期间不占用数据库事务，并发本地写操作可立即完成；
-    资源版本变化后旧采集结果被拒绝，不能覆盖更新后的账本或推算基准。
-    """
     scene = Scene(tmp_path / "concurrency")
     control = Control(scene.clock)
     control.available_cash = D("10000.00")
@@ -325,7 +306,6 @@ def test_external_capture_wait_allows_concurrent_local_writes_and_rejects_stale_
     worker.start()
     try:
         assert capture_entered.wait(5)
-        # 外部终端采集挂起期间，并发本地写事务可立即执行（不阻塞于数据库锁）。
         updated = wb.ledger.return_unit_cash(unit.unit_id, D("500.00"))
         assert updated.cash == D("3500.00")
     finally:
@@ -341,11 +321,9 @@ def test_external_capture_wait_allows_concurrent_local_writes_and_rejects_stale_
         assert wb.account.account_resources(tx).baseline == old_baseline
 
 
-def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_holding_locks() -> None:
-    """
-    外层编排在释放事务与采集锁后处理资源拒单补查、按需核对（保持原计划 deadline）与授权重试，
-    且确认发送或直接观察遇到资源拒单时不持锁重入。
-    """
+def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_holding_locks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     uow = MemoryUnitOfWork()
     try:
         fake_clock = FakeClock()
@@ -367,7 +345,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
                 )
             return result
 
-        control.send = custom_send  # type: ignore[method-assign]
+        monkeypatch.setattr(control, "send", custom_send)
         terminal = WorkbenchTerminal(
             uow,
             fake_clock,
@@ -391,16 +369,14 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
         orig_check_resources = wb.collection.check_resources
 
         def spy_check_resources(plan, deadline: datetime) -> None:
-            # 确认未持有采集锁且未处于活动数据库事务内。
             lock_free_checks.append(not wb.collection._lock.locked())
             seen_deadlines.append(deadline)
             with uow.read() as _probe_tx:
                 pass
             orig_check_resources(plan, deadline)
 
-        wb.collection.check_resources = spy_check_resources  # type: ignore[method-assign]
+        monkeypatch.setattr(wb.collection, "check_resources", spy_check_resources)
 
-        # 1. confirm_plan 收到终端资源拒单后，在事务与锁外执行完整资源核对并标记已核对。
         rule = TradeRule(1, Pricing("ask", 1))
         intent1 = Intent(
             "i1",
@@ -421,7 +397,6 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
         with uow.read() as tx:
             assert wb.execution.pending_resource_rejections_in_tx(tx) == ()
 
-        # 2. 账户存在可重试现金阻断时，confirm_plan 触发按需核对并严格保留固定计划原 deadline。
         lock_free_checks.clear()
         seen_deadlines.clear()
         with uow.write() as tx:
@@ -453,9 +428,6 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
 def test_query_order_records_blocker_and_pending_rejection_without_synchronous_full_capture(
     tmp_path: Path, fault: str | None
 ) -> None:
-    """
-    直接查询单笔原单得到终端资源拒单时，只记录阻断与待核对拒单，不同步触发完整账户采集。
-    """
     db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
     fake_clock = FakeClock()
     market = Market(fake_clock)
@@ -471,7 +443,6 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
             with super().write() as tx:
                 yield tx
             if replace_blocker:
-                # 在提交与调用方收到回执之间，用真实核对替换同范围的拒单阻断。
                 control.available_cash = D("2000.00")
                 assert not wb.orchestrator.refresh_account().complete
 
@@ -581,7 +552,6 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
             with pytest.raises(AccountRefreshNeeded):
                 wb.collection.require_submission(tx, plan)
 
-    # 后续后台重试路径才在锁外执行该待核对资源拒单的完整账户核对。
     if fault != "replace":
         wb.orchestrator.retry_authorized_plans()
         assert reconciliations == 1
@@ -591,9 +561,6 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
 
 @pytest.mark.parametrize("manual_fill", [False, True], ids=["rejection-only", "with-manual-fill"])
 def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidence(manual_fill: bool) -> None:
-    """
-    资源拒单补查超时后保留待核对状态；同轮另有外部人工成交时仍须执行完整核对。
-    """
     uow = MemoryUnitOfWork()
     try:
         fake_clock = FakeClock()
@@ -651,7 +618,6 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
         order = wb.orchestrator.confirm_plan(plan.plan_id)
         assert order.external_order_id is not None
 
-        # 推进时钟使原单跟踪到期。
         fake_clock.at += timedelta(seconds=3)
         day = fake_clock.now().date()
         day_str = day.strftime("%Y%m%d")
@@ -750,10 +716,9 @@ def test_full_refresh_reports_only_committed_cash_sync(tmp_path: Path, fault: st
         assert wb.account.latest_account() == result.snapshot
 
 
-def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt() -> None:
-    """
-    reconcile_order 落盘资源拒单与阻断后若提交回执丢失，恢复后仍识别可重试阻断并执行拒单核对。
-    """
+def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from contracts.execution import OrderEvidence, Plan
 
     uow = MemoryUnitOfWork()
@@ -794,7 +759,6 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt() ->
         order = wb.orchestrator.confirm_plan(plan.plan_id)
         assert order.external_order_id is not None
 
-        # 注入提交后回执丢失，同时观察拒单补查开始前的重试状态。
         resolve_calls: list[str] = []
         retryable_before_resolve: list[bool] = []
         orig_resolve = wb.collection.resolve_resource_rejection
@@ -810,7 +774,7 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt() ->
                     retryable_before_resolve.append(False)
             return orig_resolve(order_id, plan)
 
-        wb.collection.resolve_resource_rejection = spy_resolve  # type: ignore[method-assign]
+        monkeypatch.setattr(wb.collection, "resolve_resource_rejection", spy_resolve)
         faulty_uow = cast(UnitOfWork, FaultyDriver(uow, "after"))
         wb.orchestrator.uow = faulty_uow
         wb.execution.uow = faulty_uow

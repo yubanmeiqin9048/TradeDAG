@@ -1,7 +1,3 @@
-"""
-验证并发工作流的请求合并、独立期限与跨轮纯历史公式复用。
-"""
-
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta

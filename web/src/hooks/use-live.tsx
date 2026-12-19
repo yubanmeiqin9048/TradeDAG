@@ -92,6 +92,19 @@ function defaultLocks(): LiveLockManager | undefined {
   return navigator.locks as unknown as LiveLockManager;
 }
 
+function postLiveMessageIgnoringClosedChannel(
+  bus: LiveChannel | undefined,
+  message: LiveMessage,
+): void {
+  if (!bus) return;
+  try {
+    bus.postMessage(message);
+  } catch {
+  }
+}
+
+function ignoreAbortedLockRequest(): void {}
+
 export function LiveProvider({
   children,
   source,
@@ -143,20 +156,15 @@ export function LiveProvider({
     let retry: ReturnType<typeof setTimeout> | undefined;
     let releaseLeader: (() => void) | undefined;
 
-    // 仅传入自定义 source（如单元测试）时不启用全局跨标签页锁，避免并行用例互相阻塞。
-    const useShared = channel !== undefined || locks !== undefined || source === undefined;
-    const createChannel = useShared ? (channel ?? defaultChannelFactory()) : undefined;
-    const lockManager = useShared ? (locks ?? defaultLocks()) : undefined;
+    const customSourceOnly = source !== undefined && channel === undefined && locks === undefined;
+    const shareAcrossTabs = !customSourceOnly;
+    const createChannel = shareAcrossTabs ? (channel ?? defaultChannelFactory()) : undefined;
+    const lockManager = shareAcrossTabs ? (locks ?? defaultLocks()) : undefined;
     const bus = createChannel && lockManager ? createChannel(CHANNEL_NAME) : undefined;
     const lockAbort = new AbortController();
 
     function broadcast(message: LiveMessage) {
-      if (!bus) return;
-      try {
-        bus.postMessage(message);
-      } catch {
-        // 通道已关闭时忽略广播失败。
-      }
+      postLiveMessageIgnoringClosedChannel(bus, message);
     }
 
     function scheduleRetry() {
@@ -274,9 +282,7 @@ export function LiveProvider({
               connect();
             }),
         )
-        .catch(() => {
-          // 组件卸载取消等锁时忽略 AbortError。
-        });
+        .catch(ignoreAbortedLockRequest);
     } else {
       isLeader = true;
       connect();

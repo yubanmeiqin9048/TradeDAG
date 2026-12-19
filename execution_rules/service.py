@@ -11,6 +11,7 @@ from threading import Lock
 from typing import Literal, Protocol
 from uuid import uuid4
 
+from contracts.boundaries import capture_untrusted
 from contracts.common import BEIJING, Clock, Problem, Rejected
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.execution import (
@@ -148,7 +149,7 @@ class WorkbenchExecution(Planner):
         固定完整批次后唤醒原单工作线程。入口轮次无需等待自动计划发送或受理。
         每轮由调度生成新批次身份且只规划一次，不支持同一批次重放。
         """
-        with self._planning:
+        with self._account_plan_lock:
             plans = self._plan(batch)
         logger.info(
             "batch.planned",
@@ -687,6 +688,11 @@ class WorkbenchExecution(Planner):
                 return self.store.get_plan(tx, plan_id)
         return p
 
+    def _invalidate_unsent_plan(self, tx: WriteTx, plan: Plan, reason: str) -> Plan:
+        updated = replace(plan, status="invalid", reason=reason)
+        self.store.save_plan(tx, updated)
+        return updated
+
     def cancel_plan(self, plan_id: str) -> Plan:
         """
         取消指定未发计划。已取消的计划按原身份返回相同结果；若发送已取得原单，拒绝时返回原单进度。
@@ -700,11 +706,9 @@ class WorkbenchExecution(Planner):
                 raise Rejected(PlanCancellationConflict("blocked", "预览计划未获提交授权，无需取消"))
             if plan.status in ("pending", "authorized"):
                 reason = EXPIRED_REASON if self.clock.now() >= plan.deadline else CANCELLED_REASON
-                plan = replace(plan, status="invalid", reason=reason)
-                self.store.save_plan(tx, plan)
-            if plan.status == "invalid" and plan.reason == CANCELLED_REASON:
-                return plan
-        # 即使取消被拒绝，也先提交刚刚确认的到期事实。
+                plan = self._invalidate_unsent_plan(tx, plan, reason)
+        if plan.status == "invalid" and plan.reason == CANCELLED_REASON:
+            return plan
         raise Rejected(PlanCancellationConflict("expired", plan.reason or "固定计划已失效"))
 
     def get_order(self, order_id: str) -> Order:
@@ -744,12 +748,10 @@ class WorkbenchExecution(Planner):
         price, _ = price_at(sec, p.rule, *data, now)
         if price != p.limit_price:
             raise Rejected(Problem("blocked", "定价依据已变更，不能修改原计划限价"))
-        # 现金、名额、归属、T+1、冻结及差异由同事务 Ledger.reserve 核验。
-        # 只有零股申报例外依赖账户全部余额，是执行规则而非账本规则。
-        self._require_quantity(p, account)
+        self._require_execution_quantity_rule(p, account)
 
     @staticmethod
-    def _require_quantity(p: Plan, account: AccountResources) -> None:
+    def _require_execution_quantity_rule(p: Plan, account: AccountResources) -> None:
         sec = p.position.security
         if p.side == "buy":
             minimum, step, maximum = quantity_rule(sec)
@@ -1028,12 +1030,16 @@ class WorkbenchExecution(Planner):
         raise error from exc
 
     def _send_staged_order(self, order_id: str, plan: Plan) -> OrderEvidence | None:
-        try:
-            return self.terminal.send(order_id, plan, plan.deadline)
         # 第三方发送可能抛任意异常，原单已持久化，只查不重发。
-        except Exception:  # noqa: BLE001
-            logger.exception("order.send_unknown")
-            return None
+        outcome = capture_untrusted(
+            lambda: self.terminal.send(order_id, plan, plan.deadline),
+            on_failure=lambda _: logger.exception("order.send_unknown"),
+            catch_system_exit=False,
+        )
+        return outcome.value
+
+    def _reserve_live_submission(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> None:
+        self.ledger.reserve(tx, order_id, plan, account)
 
     def _stage(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan, bool]:
         staged = False
@@ -1062,7 +1068,7 @@ class WorkbenchExecution(Planner):
                     "needs_evidence",
                     environment="live",
                 )
-                self.ledger.reserve(tx, order.order_id, p, account)
+                self._reserve_live_submission(tx, order.order_id, p, account)
                 self.store.save_order(tx, order)
                 self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
                 self.store.save_plan(tx, replace(p, status="submitted", reason=None))
@@ -1098,7 +1104,7 @@ class WorkbenchExecution(Planner):
                 phase_end(now, plan.rule)
                 account = self.submission_resources(tx, exclude_order_id=order_id)
                 account = self.ledger.check_reserved_submission(tx, order_id, plan, account)
-                self._require_quantity(plan, account)
+                self._require_execution_quantity_rule(plan, account)
         except DatabaseError as exc:
             raise Rejected(Problem("read_failed", "发送许可已失效，未发送")) from exc
 
@@ -1302,23 +1308,26 @@ class WorkbenchExecution(Planner):
         return ResourceRejectionDemand(result.order_id, plan)
 
     def _query_terminal_or_unknown(self, order: Order, end: datetime) -> OrderEvidence:
-        try:
-            return self.terminal.query(order, end)
-        # 查询驱动异常不能作为拒单或撤余证据，保留有来源和日期的未知观察。
-        except Exception:  # noqa: BLE001
-            _, day = self.origin(order.order_id)
-            return OrderEvidence(
-                uuid4().hex,
-                order.order_id,
-                order.external_order_id,
-                self.clock.now(),
-                day,
-                "原单查询未能取得终端证据",
-                "unknown",
-                None,
-                None,
-                (),
-            )
+        outcome = capture_untrusted(
+            lambda: self.terminal.query(order, end),
+            catch_system_exit=False,
+        )
+        if outcome.failure is None:
+            assert outcome.value is not None
+            return outcome.value
+        _, day = self.origin(order.order_id)
+        return OrderEvidence(
+            uuid4().hex,
+            order.order_id,
+            order.external_order_id,
+            self.clock.now(),
+            day,
+            "原单查询未能取得终端证据",
+            "unknown",
+            None,
+            None,
+            (),
+        )
 
     def _fetch_query_evidence(self, order: Order, deadline: datetime, *, manual: bool) -> OrderEvidence:
         if not manual:
@@ -1444,13 +1453,15 @@ class WorkbenchExecution(Planner):
             return order
         apply_result = reconcile or self.reconcile_order
         try:
-            try:
-                evidence: OrderEvidence | None = self.terminal.cancel(order, now + timedelta(seconds=5))
-                denied = False
-            # 明确拒绝的是本次撤单，不是原单。其他驱动错误不能证明撤单结果。
-            except Exception as exc:  # noqa: BLE001
-                evidence = None
-                denied = isinstance(exc, Rejected) and exc.problem.code in ("unsupported", "blocked")
+            cancel_outcome = capture_untrusted(
+                lambda: self.terminal.cancel(order, now + timedelta(seconds=5)),
+                catch_system_exit=False,
+            )
+            evidence: OrderEvidence | None = cancel_outcome.value
+            denied = isinstance(cancel_outcome.failure, Rejected) and cancel_outcome.failure.problem.code in (
+                "unsupported",
+                "blocked",
+            )
             if evidence is None:
                 with self.uow.write() as tx:
                     current = self.store.get_order(tx, order_id)

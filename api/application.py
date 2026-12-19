@@ -46,6 +46,15 @@ from scheduler.service import WorkflowService
 from storage.backups import Backups
 
 
+class _CachedOpenAPIApp(FastAPI):
+    template_schema: dict[str, Any]
+
+    def openapi(self) -> dict[str, Any]:
+        if self.openapi_schema is None:
+            self.openapi_schema = copy.deepcopy(self.template_schema)
+        return self.openapi_schema
+
+
 @cache
 def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
     """
@@ -98,7 +107,7 @@ def create_app(
     绑定当前实例依赖到 `app.state` 并挂载预热后的业务路由；依赖仅在请求到达时读取。
     """
     api_routes, template_schema = _shared_template()
-    app = create_http_shell(port)
+    app = create_http_shell(port, app_cls=_CachedOpenAPIApp)
     app.state.workflows = workflows
     app.state.formulas = formulas
     app.state.ledger = ledger
@@ -122,12 +131,8 @@ def create_app(
     )
     app.router.routes.extend(api_routes)
 
-    def cached_openapi() -> dict[str, Any]:
-        if app.openapi_schema is None:
-            app.openapi_schema = copy.deepcopy(template_schema)
-        return app.openapi_schema
-
-    app.openapi = cached_openapi  # type: ignore[method-assign]
+    if isinstance(app, _CachedOpenAPIApp):
+        app.template_schema = template_schema
     return app
 
 

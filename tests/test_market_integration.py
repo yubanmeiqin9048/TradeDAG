@@ -1,7 +1,3 @@
-"""
-以离线内存行情能力替身与本地 XSHG 日历验证宿主行情服务、公式试算与执行定价边界语义。
-"""
-
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal

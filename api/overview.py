@@ -11,6 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 
 from api.forms import OverviewCounts, WorkbenchOverview
+from contracts.boundaries import capture_untrusted
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.data import MarketData, Quote
 from contracts.ledger import TradingEnvironment
@@ -62,12 +63,16 @@ def _fetch_quotes(
     """
     if not securities:
         return {}, None
-    try:
-        raw = market.quote_many(securities, now + _QUOTE_TIMEOUT, fields=("last",))
-    except Rejected as exc:
-        return {}, exc.problem.message or "行情服务暂不可用"
-    except Exception:  # noqa: BLE001  只读分析隔离行情异常，未知估值以空值与中文原因呈现。
+    outcome = capture_untrusted(
+        lambda: market.quote_many(securities, now + _QUOTE_TIMEOUT, fields=("last",)),
+        catch_system_exit=False,
+    )
+    if outcome.failure is not None:
+        if isinstance(outcome.failure, Rejected):
+            return {}, outcome.failure.problem.message or "行情服务暂不可用"
         return {}, "行情读取暂不可用"
+    raw = outcome.value
+    assert raw is not None
     quotes: dict[Security, Quote] = {}
     for security, entry in raw.items():
         if isinstance(entry, Quote):

@@ -7,10 +7,11 @@ const INTEGER_FORMAT: Intl.NumberFormatOptions = {
   maximumFractionDigits: 0,
 };
 
+const DOUBLE_ROUND_TRIP_SIGNIFICANT_DIGITS = 17;
+
 const DECIMAL_FORMAT: Intl.NumberFormatOptions = {
   useGrouping: false,
-  // 按有效数字保留 double 往返精度，避免小阈值被固定小数位舍成零。
-  maximumSignificantDigits: 17,
+  maximumSignificantDigits: DOUBLE_ROUND_TRIP_SIGNIFICANT_DIGITS,
 };
 
 interface NumberInputProps {

@@ -1,6 +1,3 @@
-/**
- * 交易单元详情、单元新建/修改配置弹窗与未预占现金转回弹窗。
- */
 import {
   Archive,
   ArrowDownToLine,

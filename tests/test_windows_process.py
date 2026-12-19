@@ -1,7 +1,3 @@
-"""
-隔离 Windows 进程使用正式入口和真实套接字；只发本机管理请求。
-"""
-
 import os
 import socket
 import subprocess
@@ -56,7 +52,6 @@ uvicorn.Server.run = run_with_stop
 sys.exit(main())
 """
     output_path = tmp_path / "server.log"
-    # 子进程持续写文件，避免未消费的 PIPE 写满后阻塞服务；失败时保留诊断日志。
     with output_path.open("wb") as output:
         process = subprocess.Popen(
             [sys.executable, "-c", harness, *args],
@@ -110,7 +105,6 @@ sys.exit(main())
                 lines = events.iter_lines()
                 assert next(lines) == ": connected"
                 assert next(lines) == ""
-                # 客户端保持订阅时，正式入口仍要正常回收 HTTP、后台线程和数据锁，事件流随服务停止正常结束。
                 process.communicate(b"stop\n", timeout=12)
                 assert process.returncode == 0, output_path.read_text(encoding="utf-8", errors="replace")
                 remaining = list(lines)

@@ -1,7 +1,3 @@
-"""
-宿主终端受管会话的发送闸门、期限、迟到回报和排空关闭契约；阻塞替身代表不可中断的外部调用。
-"""
-
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal

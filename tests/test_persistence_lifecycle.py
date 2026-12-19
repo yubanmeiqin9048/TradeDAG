@@ -1,8 +1,3 @@
-"""
-持久化生命周期与格式校验验收测试：覆盖完整多域状态初始化、正常重开、当前格式备份与隔离恢复，
-以及不兼容格式、结构篡改、身份失配与损坏文件的明确拒绝（不修改源文件、不回退为空账户）。
-"""
-
 from __future__ import annotations
 
 import json
@@ -68,7 +63,6 @@ def _mutate_corrupted_unused_table_page(directory: Path) -> None:
         (root_page,) = conn.execute("SELECT rootpage FROM sqlite_schema WHERE name='source_publications'").fetchone()
     assert root_page > 1
     with path.open("r+b") as file:
-        # 损坏业务表的页类型字节，保留数据库头、目录、身份与种子行。
         file.seek((root_page - 1) * page_size)
         file.write(b"\x00")
 
@@ -82,7 +76,6 @@ def _mutate_missing_database(directory: Path) -> None:
 
 
 def _mutate_tampered_table_definition(directory: Path) -> None:
-    # 篡改无触发器且无额外索引的 source_publications 表列定义，验证仅凭表名校验无法蒙混过关。
     with sqlite3.connect(directory / DATABASE_NAME) as conn:
         conn.execute("DROP TABLE source_publications")
         conn.execute("CREATE TABLE source_publications(id TEXT PRIMARY KEY, data TEXT)")
@@ -131,10 +124,6 @@ def _mutate_missing_change_topic_seed(directory: Path) -> None:
 def test_incompatible_tampered_mismatched_or_corrupted_directory_is_rejected_without_fallback(
     tmp_path: Path, case_name: str, mutator: Callable[[Path], None]
 ) -> None:
-    """
-    验证不兼容格式、身份失配、结构篡改、损坏文件和核心种子缺失在数据库与工作台正式入口均明确报 FormatError，
-    不修改任何源文件，也不回退为空账户重新初始化。
-    """
     case_dir = tmp_path / case_name
     WorkbenchDatabase.initialize(case_dir)
     mutator(case_dir)
@@ -199,11 +188,6 @@ def _capture_workbench_state(scene: Scene, directory: Path, *, formula_id: str, 
 
 
 def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(tmp_path: Path) -> None:
-    """
-    通过正式工作台入口验证：空目录初始化 -> 全业务域写入（公式/预设、工作流/轮次、来源快照、单元/现金/批次/预占/
-    外部成交、计划/原单/成交/证据、账户快照/基准/覆盖/阻断）-> 正常重开 -> 当前格式备份、校验与隔离恢复。
-    """
-    # Scene 构造仅借用离线插件类与模拟时钟，目标运行目录 live 保持严格空目录由 open_workbench 初始化。
     bootstrap_dir = tmp_path / "bootstrap"
     scene = Scene(bootstrap_dir)
     live_dir = tmp_path / "live"
@@ -214,7 +198,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
     day_str = day.strftime("%Y%m%d")
     scene.window.holdings = (position_fact("600001", "SH", 300, 300),)
 
-    # 1. 空目录正式启动并配置插件与能力选择，随后重开使插件生效并写入全部持久化域状态。
     with scene.open(live_dir) as s:
         assert s.call("GET", "units")["total"] == 0
         assert s.call("GET", "workflows")["total"] == 0
@@ -234,7 +217,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
         s.call("PUT", "plugins/capabilities/market", {"plugin_id": "offline_market"})
 
     with scene.open(live_dir) as s:
-        # 公式与预设
         s.call(
             "PUT",
             "formulas/life_factor",
@@ -258,7 +240,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
             },
         )
 
-        # 账本费用规则、单元与已确认归属（现金 + 批次）
         unit_id = s.setup_unit(
             "持久化单元",
             "20000",
@@ -273,7 +254,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
             ],
         )
 
-        # 推进模拟钟并产生一笔外部人工成交，验证外部成交与滚动基准持久化。
         s.clock.at += timedelta(seconds=10)
         s.window.fills += (
             replace(
@@ -297,7 +277,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
         assert reconciled["complete"] is True
         assert len(s.call("GET", "account/external-trades")["items"]) == 1
 
-        # 工作流 + 来源发布 + 运行 + 计划 + 原单 + 部分成交 + 剩余预占
         workflow_id, revision_id = s.graph(
             {
                 "src": source("half_past_ten"),
@@ -316,7 +295,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
         contract = order["external_order_id"]
         assert contract is not None
 
-        # 终端回报一笔部分成交，使原单、成交、证据、记账批次和剩余活跃预占同时持久化。
         s.window.orders += (
             order_fact(
                 "000002",
@@ -349,7 +327,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
         assert queried["filled_shares"] == 100
         assert queried["reconciliation"] == "tracking"
 
-        # 触发一次资产不匹配刷新，持久化采集阻断，同时保留原单与历史核对快照。
         s.clock.at += timedelta(seconds=10)
         s.window.holdings = (
             position_fact("600001", "SH", 400, 300),
@@ -366,7 +343,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
         assert live_state["evidence"]
         assert live_state["reservations"]
 
-        # 2. 在运行中现场创建当前格式备份、校验并隔离恢复到全新空目录。
         backup = s.call("POST", "backups")
         backup_id = backup["backup_id"]
         verified = s.call("POST", f"backups/{backup_id}/verify")
@@ -384,11 +360,9 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
     assert live_disk_state["publications"]
     assert live_disk_state["blockers"]
 
-    # 恢复目录在首次启动前即可通过身份与结构校验，且账户快照/基准/覆盖/阻断及来源快照与原现场完全一致。
     restored_disk_state = _capture_disk_account_and_source_state(restored_dir)
     assert restored_disk_state == live_disk_state
 
-    # 3. 正常重开同一目录：身份一致、全业务域持久化状态完整保留。
     with scene.open(live_dir) as reopened:
         reopened_state = _capture_workbench_state(reopened, live_dir, formula_id="life_factor", order_id=order_id)
         assert reopened_state == live_state
@@ -396,7 +370,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
     backup_folder = live_dir / "backups" / backup_id
     backup_files_before = _snapshot_files(backup_folder)
 
-    # 4. 从隔离恢复目录正式启动工作台：身份、结构与全业务域状态与原现场完全一致，源备份字节不变。
     with scene.open(restored_dir) as restored_scene:
         restored_state = _capture_workbench_state(
             restored_scene, restored_dir, formula_id="life_factor", order_id=order_id

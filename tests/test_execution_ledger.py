@@ -1,7 +1,3 @@
-"""
-在同一隔离库装配真实 P05/P06，通过管理服务及公开读取边界核对现金、批次、费用与占用。
-"""
-
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
@@ -26,9 +22,6 @@ from tests.test_ledger import allocate, confirm_allocation_fixture, reconcile_fi
 def test_final_amount_constrains_partial_details_across_reports(
     tmp_path: Path, side: Side, detail_amount: int, final_first: bool
 ) -> None:
-    """
-    直接核对跨凭证的累计与逐笔金额；冲突不能改变原单、账本、占用或已存凭证。
-    """
     scene = Scene(tmp_path / "db")
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     account = AccountService(scene.db, ledger, scene.clock)

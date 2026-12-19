@@ -1,7 +1,3 @@
-"""
-工作台数据测试共用模拟时钟、样例证券与策略目录路由验证；不连接外部服务。
-"""
-
 from datetime import date, datetime, timedelta, timezone
 
 import pytest

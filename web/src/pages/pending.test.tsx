@@ -265,7 +265,6 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
   expect(await detail.findByText(/等待有效账户证据，不能重复确认/)).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ })).not.toBeInTheDocument();
 
-  // 切换到「最近失效」筛选胶囊查阅失效计划
   fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
   const toolbar = screen.getByRole("toolbar", { name: "队列分类筛选" });
   expect(toolbar.className).toContain("flex-wrap");
@@ -323,7 +322,6 @@ it.each(["pending", "authorized"] as const)(
     expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
     queue.unmount();
 
-    // 筛选条件已写入 URL，重新挂载后直接恢复「最近失效」视图，无需再点一次（再点会把它关掉）。
     expect(window.location.hash).toContain("filter=invalid");
     renderPending();
     expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
@@ -384,7 +382,6 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   fireEvent.keyDown(window, { key: "ArrowDown", ctrlKey: true });
   expect(firstRow).toHaveAttribute("aria-current", "true");
 
-  // 键盘 ArrowDown 切换到第二行（结果未知原单）
   fireEvent.keyDown(window, { key: "ArrowDown" });
   const detail = within(await screen.findByRole("complementary"));
   expect(await detail.findByText(/原单可能已发送/)).toBeInTheDocument();
@@ -403,7 +400,6 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   await waitFor(() => expect(queryOrder).toHaveBeenCalledWith(expect.any(String), UNKNOWN_ORDER.order_id));
   expect(await detail.findByText(/最新查询结果：已收到终端回报 · 券商编号 9901/)).toBeInTheDocument();
 
-  // 点击筛选胶囊再点击可取消筛选
   fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
   fireEvent.keyDown(toolbar.getByRole("button", { name: /结果未知/ }), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("row", { name: /600000/ })).not.toBeInTheDocument());
@@ -579,12 +575,9 @@ it("盘中执行页支持全部/实盘/模拟筛选、使用后端全范围统�
 
   renderPending();
 
-  // 全范围统计使用 backend counts（18 条最近失效，而非截断后的 1 条）。
   expect(await screen.findByRole("button", { name: /最近失效\s*18/ })).toBeInTheDocument();
-  // 全部筛选下活跃现金只统计实盘现金 50,000.00，不与模拟 120,000.00 混算。
   expect(screen.getByText("¥ 50,000.00")).toBeInTheDocument();
 
-  // 切换到「模拟」筛选，请求 /pending?environment=simulated，隐藏实盘计划且不提示终端受限。
   const filterGroup = screen.getByRole("group", { name: "交易类型筛选" });
   fireEvent.click(within(filterGroup).getByRole("button", { name: "模拟" }));
 
@@ -596,7 +589,6 @@ it("盘中执行页支持全部/实盘/模拟筛选、使用后端全范围统�
   expect(screen.getByText("¥ 120,000.00")).toBeInTheDocument();
   expect(screen.queryByText(/运行条件受限/)).not.toBeInTheDocument();
 
-  // 确认区明确写明模拟买入、单元、证券、限价、数量与预估费用，且身份链含模拟周期。
   const detail = within(await screen.findByRole("complementary"));
   const summary = detail.getByTestId("confirm-summary");
   expect(summary).toHaveTextContent("模拟买入");
@@ -616,7 +608,6 @@ it("选中计划后用 replace 写入 URL，不新增历史条目", async () => 
   renderPending();
   const detail = within(await screen.findByRole("complementary"));
   await detail.findByRole("button", { name: /确认(实盘|模拟)(买入|卖出)/ });
-  // URL 只记录用户主动选中的项，默认展示的第一项不写入。
   fireEvent.click(screen.getByRole("button", { name: /查看计划/ }));
   await waitFor(() => expect(window.location.hash).toContain("#/pending/plans/near-plan"));
   expect(window.history.length).toBe(before);

@@ -1,7 +1,3 @@
-"""
-通过插件管理器、执行和账本服务验证当前配置恢复、未知委托与预占保留。
-"""
-
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -63,9 +59,6 @@ def _services(
 
 @pytest.fixture
 def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
-    """
-    仅创建插件、执行和账本所需数据，不加载 Web、工作流或行情 SDK。
-    """
     scene = Scene(tmp_path / "db", persistent=True)
     assert isinstance(scene.db, WorkbenchDatabase)
     settings = Settings(scene.db)
@@ -75,9 +68,6 @@ def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
 
 
 def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setup) -> None:
-    """
-    重启后仍核验账户身份，重连不能改写既有交易单元。
-    """
     scene, control = terminal_setup
     with _services(scene, control) as (_, ledger, account, _, _):
         unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))
@@ -100,9 +90,6 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
 
 
 def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin(terminal_setup, monkeypatch) -> None:
-    """
-    已发送但无回报的原单在重连、缺插件和再次打开后仍保留占用，不重发。
-    """
     scene, control = terminal_setup
     with _services(scene, control) as (terminal, ledger, account, execution, collection):
         unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))

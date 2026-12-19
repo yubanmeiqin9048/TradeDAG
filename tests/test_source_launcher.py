@@ -1,7 +1,3 @@
-"""
-从独立工作目录运行 Windows 源码脚本，不使用真实账户或业务目录。
-"""
-
 import json
 import os
 import shutil
@@ -19,9 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _isolated_env(profile: Path) -> dict[str, str]:
-    """
-    为独立子进程构造隔离临时配置目录环境变量，避免读写宿主用户目录。
-    """
     return {
         **os.environ,
         "PYTHONUTF8": "1",
@@ -42,9 +35,6 @@ def test_invalid_argument_is_not_echoed_and_creates_no_data_directory(
 
 
 def test_source_entry_parses_without_runtime_dependencies(tmp_path: Path) -> None:
-    """
-    禁用 site-packages 后，同一入口的单次隔离进程即可探测帮助与非法端口参数，不创建数据目录。
-    """
     cases = (
         (("--help",), 0, "启动 TradeDAG 本机交易工作台"),
         (("--port", "0"), 2, "参数非法"),
@@ -91,9 +81,6 @@ print(json.dumps(results, ensure_ascii=False))
 
 
 def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_path: Path) -> None:
-    """
-    使用空虚拟环境验证脚本不预先导入业务依赖，保留入口错误并转发参数和退出码。
-    """
     source = tmp_path / "source checkout"
     source.mkdir()
     launcher = source / "start-tradedag.cmd"
@@ -144,9 +131,6 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
 
 
 def test_source_launcher_keeps_failure_visible_until_input(tmp_path: Path) -> None:
-    """
-    缺少虚拟环境时保留错误并等待按键，确认后仍返回原失败码。
-    """
     launcher = tmp_path / "start-tradedag.cmd"
     shutil.copyfile(ROOT / launcher.name, launcher)
     output = tmp_path / "launcher.log"

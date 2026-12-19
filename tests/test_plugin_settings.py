@@ -1,7 +1,3 @@
-"""
-插件配置与能力选择在 workbench.json 中的持久化与格式校验测试。
-"""
-
 import json
 from pathlib import Path
 from typing import Any

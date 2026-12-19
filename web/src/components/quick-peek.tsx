@@ -1,9 +1,3 @@
-/**
- * 全站通用右侧速览抽屉（Quick-Peek Drawer）：
- * - 默认承接「计划 / 原单 / 交易单元」的轻查与高频原地处置，不中断当前底页上下文；
- * - 抽屉右上角统一提供「在完整页面打开」深链（自动附带 `from=` 来源返回参数）；
- * - 若未挂载 Provider（如独立单测），`useQuickPeek()` 安全降级为空操作，由 `PeekButton` 退回普通链接。
- */
 import { ArrowUpRight, Layers, Receipt, RefreshCw, Search, ShieldAlert, Wallet } from "lucide-react";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 

@@ -1,7 +1,3 @@
-"""
-通过工作台公开接口验证虚拟交易单元、模拟资金和各次模拟周期的隔离。
-"""
-
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date

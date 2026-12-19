@@ -1,7 +1,3 @@
-"""
-通过正式工作台 HTTP 装配验证账户核对的生命周期与准入。
-"""
-
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -160,7 +156,6 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
             sleep(0.005)
         else:
             raise AssertionError("跨日核对失败未落盘")
-        # 后台状态在本轮完成后更新，此时下次核对时间已经登记。
         failed_at = datetime.fromisoformat(failed["checked_at"])
         assert failed_at.tzinfo is not None
         available = True

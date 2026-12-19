@@ -1,7 +1,3 @@
-"""
-通过正式 HTTP 装配验证未决原单共用账户活动采集。
-"""
-
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -446,7 +442,6 @@ def test_recovery_tracks_original_before_full_basis_without_losing_overlap(tmp_p
             lambda: s.call("GET", f"reservations?order_id={order['order_id']}")["items"][0]["status"] == "released"
         )
         assert len(s.activity_ranges) >= 2 and set(s.activity_ranges) == {(friday, monday)}
-        # 原单已经由活动跟踪终结；启动资产失败的区间仍要从星期五重叠补齐。
         scene.assets_missing = False
         recovered = s.call("POST", "account/refresh")
         assert recovered["complete"] and recovered["covered_through"] == monday.isoformat()

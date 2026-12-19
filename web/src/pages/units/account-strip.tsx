@@ -1,7 +1,3 @@
-/**
- * 账户概览条：将原先平铺无主次的 7 列重组为「交易决策口径（本地推算）」与「终端实测基准」两组，
- * 清晰区分推算可用资源与终端快照采集时点，并提供带加载手感的「刷新账户」完整核对入口。
- */
 import { ArrowUpRight, ChevronDown, Info, RefreshCw } from "lucide-react";
 
 import { api } from "@/api/resources";
@@ -32,6 +28,9 @@ import {
   type Unassigned,
 } from "./shared";
 
+const PROJECTION_GROUP_LABEL = "交易决策口径（本地推算）";
+const TERMINAL_SNAPSHOT_GROUP_LABEL = "终端实测快照";
+
 const RESOURCE_ISSUE_SCOPES = {
   all: "全部资源",
   cash: "现金",
@@ -61,33 +60,43 @@ export function AccountStrip({
   const reconciliation = usePoll((signal) => api.accountReconciliation(signal), [], ACCOUNT_CHANGES);
   const resources = usePoll((signal) => api.accountResources(signal), [], ACCOUNT_CHANGES);
   const latestCheck = reconciliation.data;
-  const projected = resources.data;
-  const basis = projected?.baseline;
-  const cashSync = projected?.cash_sync ?? latestCheck?.cash_sync ?? null;
+  const projectedResources = resources.data;
+  const projectionBasis = projectedResources?.baseline;
+  const cashSync = projectedResources?.cash_sync ?? latestCheck?.cash_sync ?? null;
   const hasCashSyncDelta = cashSync !== null && isNonZeroDecimal(cashSync.delta);
   const largeCashSyncDelta = hasCashSyncDelta && isLargeCashSyncDelta(cashSync.delta);
-  const a = account.data;
-  const u = unassigned.data;
+  const accountSnapshot = account.data;
+  const unassignedAssets = unassigned.data;
   const missing =
     account.error && account.error.problem.code !== "not_found" ? account.error.problem.message : "尚无账户快照";
-  const hasUnassignedCash = isPositiveDecimal(u?.cash);
-  const hasUnassignedHoldings = (u?.holdings.length ?? 0) > 0;
+  const hasUnassignedCash = isPositiveDecimal(unassignedAssets?.cash);
+  const hasUnassignedHoldings = (unassignedAssets?.holdings.length ?? 0) > 0;
   const projectedHoldingsUnknown =
-    projected?.issues.some((issue) => issue.scope === "all" || issue.scope === "holdings") ?? false;
+    projectedResources?.issues.some((issue) => issue.scope === "all" || issue.scope === "holdings") ?? false;
   const projectedHoldingsCount =
-    projected && !projectedHoldingsUnknown ? String(projected.holdings.length) : undefined;
+    projectedResources && !projectedHoldingsUnknown ? String(projectedResources.holdings.length) : undefined;
+
+  const refreshAccountAndReconcile = async () => {
+    const snapshot = await refresh.run();
+    if (!snapshot) return;
+    void account.refresh();
+    void unassigned.refresh();
+    void reconciliation.refresh();
+    void resources.refresh();
+    onRefreshed();
+    reportReconciliation(snapshot);
+  };
 
   return (
     <Card className="flex-none overflow-hidden">
       <div className="grid grid-cols-1 divide-y divide-border-soft xl:grid-cols-[1.15fr_1.35fr] xl:divide-x xl:divide-y-0">
-        {/* 第一组：交易决策口径（本地推算与未分配池） */}
         <div className="flex flex-col">
           <div className="flex items-center justify-between border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
-            <span className="font-semibold text-body">交易决策口径（本地推算）</span>
-            {basis ? (
+            <span className="font-semibold text-body">{PROJECTION_GROUP_LABEL}</span>
+            {projectionBasis ? (
               <span className="inline-flex items-center gap-1 text-faint">
-                <span>覆盖至 {basis.covered_through}</span>
-                <ProjectionBasisPopover basis={basis} />
+                <span>覆盖至 {projectionBasis.covered_through}</span>
+                <ProjectionBasisPopover basis={projectionBasis} />
               </span>
             ) : (
               <span className="text-faint">等待首次完整核对基准</span>
@@ -96,39 +105,39 @@ export function AccountStrip({
           <div className="grid flex-1 grid-cols-2 sm:grid-cols-4 [&>*]:px-3.5 [&>*]:py-2.5 [&>*+*]:border-l [&>*+*]:border-border-soft">
             <Figure
               label="推算可用现金"
-              value={yuan(projected?.available_cash)}
-              unit={projected?.available_cash != null ? "元" : undefined}
-              loading={resources.loading && !projected}
+              value={yuan(projectedResources?.available_cash)}
+              unit={projectedResources?.available_cash != null ? "元" : undefined}
+              loading={resources.loading && !projectedResources}
             />
             <Popover>
               <PopoverTrigger
-                disabled={!projected}
+                disabled={!projectedResources}
                 aria-label="查看账户推算持仓"
                 className="group flex min-w-0 cursor-pointer flex-col justify-start text-left transition-colors hover:bg-overlay/[.025] disabled:cursor-default disabled:hover:bg-transparent"
               >
                 <Figure
                   label="推算持仓"
                   labelAside={
-                    projected && (
+                    projectedResources && (
                       <ChevronDown className="size-3 flex-none text-faint transition-colors group-hover:text-foreground" />
                     )
                   }
                   value={projectedHoldingsCount ?? "—"}
                   unit={projectedHoldingsCount != null ? "只" : undefined}
-                  loading={resources.loading && !projected}
+                  loading={resources.loading && !projectedResources}
                 />
               </PopoverTrigger>
-              {projected && (
+              {projectedResources && (
                 <PopoverContent align="start" className="w-80 p-3.5 text-2xs">
                   <div className="flex items-center justify-between gap-2 pb-2">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-semibold text-foreground">账户推算持仓</span>
-                      {!projectedHoldingsUnknown && <CountBadge value={projected.holdings.length} />}
+                      {!projectedHoldingsUnknown && <CountBadge value={projectedResources.holdings.length} />}
                     </div>
                     <span className="text-2xs text-faint">本地费用规则</span>
                   </div>
                   <div className="max-h-64 overflow-y-auto border-t border-border-soft pt-2">
-                    {projected.holdings.length ? (
+                    {projectedResources.holdings.length ? (
                       <table className="w-full text-right">
                         <thead>
                           <tr className="text-2xs font-medium text-faint">
@@ -138,7 +147,7 @@ export function AccountStrip({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border-soft">
-                          {projected.holdings.map((holding) => (
+                          {projectedResources.holdings.map((holding) => (
                             <tr key={`${holding.security.market}${holding.security.code}`}>
                               <td className="py-1.5 text-left">
                                 <SecurityLabel security={holding.security} />
@@ -159,10 +168,10 @@ export function AccountStrip({
                       <p className="py-2 text-faint">当前无持仓</p>
                     )}
                   </div>
-                  {basis && (
+                  {projectionBasis && (
                     <p className="mt-2 border-t border-border-soft pt-2 text-2xs text-faint">
-                      基准实测 {beijingDateTime(basis.snapshot_received_at)} · 覆盖 {basis.covered_from} 至{" "}
-                      {basis.covered_through}
+                      基准实测 {beijingDateTime(projectionBasis.snapshot_received_at)} · 覆盖 {projectionBasis.covered_from} 至{" "}
+                      {projectionBasis.covered_through}
                     </p>
                   )}
                 </PopoverContent>
@@ -178,9 +187,9 @@ export function AccountStrip({
             >
               <Figure
                 label="未分配现金"
-                value={u ? yuan(u.cash) : "—"}
-                unit={u ? "元" : undefined}
-                loading={unassigned.loading && !u}
+                value={unassignedAssets ? yuan(unassignedAssets.cash) : "—"}
+                unit={unassignedAssets ? "元" : undefined}
+                loading={unassigned.loading && !unassignedAssets}
                 emphasis={hasUnassignedCash ? "info" : undefined}
               />
             </button>
@@ -194,24 +203,23 @@ export function AccountStrip({
             >
               <Figure
                 label="未分配持仓"
-                value={u ? String(u.holdings.length) : "—"}
-                unit={u ? "只" : undefined}
-                loading={unassigned.loading && !u}
+                value={unassignedAssets ? String(unassignedAssets.holdings.length) : "—"}
+                unit={unassignedAssets ? "只" : undefined}
+                loading={unassigned.loading && !unassignedAssets}
                 emphasis={hasUnassignedHoldings ? "info" : undefined}
               />
             </button>
           </div>
         </div>
 
-        {/* 第二组：终端实测快照与主动核对 */}
         <div className="flex flex-col">
           <div className="flex items-center justify-between border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
-            <span className="font-semibold text-body">终端实测快照</span>
+            <span className="font-semibold text-body">{TERMINAL_SNAPSHOT_GROUP_LABEL}</span>
             <span className="inline-flex items-center gap-1 text-faint">
-              {a ? (
+              {accountSnapshot ? (
                 <>
-                  <span>采集于 {beijingDateTime(a.received_at)}</span>
-                  <SnapshotPopover snapshot={a} />
+                  <span>采集于 {beijingDateTime(accountSnapshot.received_at)}</span>
+                  <SnapshotPopover snapshot={accountSnapshot} />
                 </>
               ) : account.loading ? (
                 <Skeleton className="h-3.5 w-28" />
@@ -224,21 +232,21 @@ export function AccountStrip({
             <div className="grid min-w-0 flex-1 grid-cols-3 [&>*]:px-3 [&>*]:py-2.5 sm:[&>*]:px-3.5 [&>*+*]:border-l [&>*+*]:border-border-soft">
               <Figure
                 label="实测可用现金"
-                value={a ? yuan(a.available_cash) : "—"}
-                unit={a ? "元" : undefined}
-                loading={account.loading && !a}
+                value={accountSnapshot ? yuan(accountSnapshot.available_cash) : "—"}
+                unit={accountSnapshot ? "元" : undefined}
+                loading={account.loading && !accountSnapshot}
               />
               <Figure
                 label="实测冻结现金"
-                value={a ? yuan(a.frozen_cash) : "—"}
-                unit={a ? "元" : undefined}
-                loading={account.loading && !a}
+                value={accountSnapshot ? yuan(accountSnapshot.frozen_cash) : "—"}
+                unit={accountSnapshot ? "元" : undefined}
+                loading={account.loading && !accountSnapshot}
               />
               <Figure
                 label="实测持仓"
-                value={a ? String(a.holdings.length) : "—"}
-                unit={a ? "只" : undefined}
-                loading={account.loading && !a}
+                value={accountSnapshot ? String(accountSnapshot.holdings.length) : "—"}
+                unit={accountSnapshot ? "只" : undefined}
+                loading={account.loading && !accountSnapshot}
               />
             </div>
 
@@ -249,17 +257,7 @@ export function AccountStrip({
                   variant="secondary"
                   pending={refresh.pending}
                   pendingText="采集中…"
-                  onClick={async () => {
-                    const snap = await refresh.run();
-                    if (snap) {
-                      void account.refresh();
-                      void unassigned.refresh();
-                      void reconciliation.refresh();
-                      void resources.refresh();
-                      onRefreshed();
-                      reportReconciliation(snap);
-                    }
-                  }}
+                  onClick={() => void refreshAccountAndReconcile()}
                 >
                   {!refresh.pending && <RefreshCw />}
                   刷新账户
@@ -272,11 +270,11 @@ export function AccountStrip({
 
       {refresh.error && <ErrorBanner error={refresh.error} className="mx-3.5 my-2.5" />}
 
-      {!!projected?.issues.length && (
+      {!!projectedResources?.issues.length && (
         <Banner tone="warn" variant="strip" className="border-t border-b-0 px-4 py-2">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="font-medium text-foreground">本地推算受限</span>
-            <span className="text-body">{projected.issues.map(formatResourceIssue).join("；")}</span>
+            <span className="text-body">{projectedResources.issues.map(formatResourceIssue).join("；")}</span>
           </div>
         </Banner>
       )}
@@ -318,7 +316,7 @@ export function AccountStrip({
         </Banner>
       )}
 
-      {!!u?.differences.length && (
+      {!!unassignedAssets?.differences.length && (
         <Banner
           tone="warn"
           variant="strip"
@@ -338,7 +336,7 @@ export function AccountStrip({
           }
         >
           <span className="font-medium text-foreground">待核对差异 · 受影响交易不得继续：</span>
-          <span className="text-body">{u.differences.join("；")}</span>
+          <span className="text-body">{unassignedAssets.differences.join("；")}</span>
         </Banner>
       )}
     </Card>

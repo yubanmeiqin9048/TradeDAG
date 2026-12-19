@@ -1,7 +1,3 @@
-"""
-防止工作台 HTTP 接口散落到业务模块或被下层反向引用。
-"""
-
 import ast
 from pathlib import Path
 

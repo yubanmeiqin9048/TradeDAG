@@ -1,7 +1,3 @@
-/**
- * 终端接入会话内嵌条：直接嵌在插件页「终端接入」能力与当前终端插件内，
- * 彻底终结原先「去插件页配参数 → 去插件页选能力 → 去系统页点连接」的多处折返跑。
- */
 import { Plug } from "lucide-react";
 
 import { api, type CapabilitySummaryView } from "@/api/resources";
@@ -15,6 +11,12 @@ import { beijingDateTime, beijingTime } from "@/lib/format";
 import { SERVICE_STATE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
+function blockingGuidanceFor(capability: CapabilitySummaryView): string | null {
+  if (capability.restart_required) return "终端选择或配置已保存，请重启工作台后再连接";
+  if (capability.plugin_state !== "available") return "请先选用并配置兼容终端插件后重启工作台";
+  return null;
+}
+
 export function TerminalSessionBar({
   capability,
   onConnected,
@@ -25,12 +27,7 @@ export function TerminalSessionBar({
   const connect = useAction(api.connectTerminal);
   const sessionReady = capability.plugin_state === "available";
   const canConnect = !capability.restart_required && sessionReady && !connect.pending;
-
-  const guidance = capability.restart_required
-    ? "终端选择或配置已保存，请重启工作台后再连接"
-    : !sessionReady
-      ? "请先选用并配置兼容终端插件后重启工作台"
-      : null;
+  const blockingGuidance = blockingGuidanceFor(capability);
 
   return (
     <div className="flex flex-col gap-2 rounded-lg bg-inset/60 px-3 py-2">
@@ -50,9 +47,9 @@ export function TerminalSessionBar({
               </Tip>
             )}
           </div>
-          {guidance && (
+          {blockingGuidance && (
             <p className={cn("text-2xs leading-relaxed", capability.restart_required ? "text-body" : "text-muted-foreground")}>
-              {guidance}
+              {blockingGuidance}
             </p>
           )}
         </div>

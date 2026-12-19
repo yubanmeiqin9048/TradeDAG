@@ -24,6 +24,7 @@ from app.plugin_api.market import MARKET_CAPABILITY_ID, MarketCapability
 from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager
+from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.common import Clock, Rejected
 from contracts.workbench import ServiceStatus
 from diagnostics import logger
@@ -76,6 +77,28 @@ def _build_source_entries(plugin_manager: PluginManager) -> tuple[SourcePluginEn
             )
         )
     return tuple(entries)
+
+
+def _is_database_busy(exc: OperationalError) -> bool:
+    return (getattr(exc, "sqlite_errorcode", 0) & 255) in (SQLITE_BUSY, SQLITE_LOCKED)
+
+
+def _worker_failure_status(
+    worker: str, previous_state: str, failure: UntrustedFailure
+) -> tuple[Literal["limited", "failed"], str]:
+    if isinstance(failure, Rejected):
+        if previous_state != "limited":
+            logger.warning("worker.rejected", worker=worker, error_code=failure.problem.code)
+        return "limited", "本次动作被拒绝，下周期重新核对"
+    if isinstance(failure, OperationalError):
+        if _is_database_busy(failure):
+            if previous_state != "limited":
+                logger.warning("worker.busy", worker=worker)
+            return "limited", "数据库暂时被锁，下周期读取最新状态"
+        logger.exception("worker.failed", worker=worker)
+        return "failed", "数据库异常，后台任务已停止，请检查现场"
+    logger.exception("worker.failed", worker=worker)
+    return "failed", "后台任务异常停止，请检查现场"
 
 
 @contextmanager
@@ -202,26 +225,20 @@ def open_workbench(
                     return
                 state, reason = "available", None
                 checked_at = None
-                try:
+                failure_status: tuple[str, str] | None = None
+
+                def record_failure(failure: UntrustedFailure) -> None:
+                    nonlocal failure_status
+                    failure_status = _worker_failure_status(name, workers[name].state, failure)
+
+                with UntrustedBoundary(on_failure=record_failure, catch_system_exit=False) as boundary:
                     outcome = action()
                     checked_at = outcome if isinstance(outcome, datetime) else None
                     if outcome == "idle":
                         state, reason = "idle", "暂无核对任务"
-                except Rejected as exc:
-                    if workers[name].state != "limited":
-                        logger.warning("worker.rejected", worker=name, error_code=exc.problem.code)
-                    state, reason = "limited", "本次动作被拒绝，下周期重新核对"
-                except OperationalError as exc:
-                    if (getattr(exc, "sqlite_errorcode", 0) & 255) in (SQLITE_BUSY, SQLITE_LOCKED):
-                        if workers[name].state != "limited":
-                            logger.warning("worker.busy", worker=name)
-                        state, reason = "limited", "数据库暂时被锁，下周期读取最新状态"
-                    else:
-                        logger.exception("worker.failed", worker=name)
-                        state, reason = "failed", "数据库异常，后台任务已停止，请检查现场"
-                except Exception:  # noqa: BLE001  后台边界公开故障并停止，不重试不明异常或回显账户信息。
-                    logger.exception("worker.failed", worker=name)
-                    state, reason = "failed", "后台任务异常停止，请检查现场"
+                if boundary.failure is not None:
+                    assert failure_status is not None
+                    state, reason = failure_status
                 next_status = ServiceStatus(
                     service=name,
                     state=state,

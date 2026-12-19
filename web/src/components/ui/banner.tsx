@@ -10,7 +10,6 @@ import { cn } from "@/lib/utils";
 export type BannerTone = "info" | "warn" | "fail" | "ok" | "mute";
 
 const TONE_CLASS: Record<BannerTone, string> = {
-  // 状态色只落在图标上，底色、边框与文字保持中性（参考 Linear）。
   info: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-info",
   warn: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-warn",
   fail: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-destructive",

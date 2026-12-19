@@ -1,7 +1,3 @@
-"""
-验证诊断出口的并发隔离、故障降级、轮转与退出排空。
-"""
-
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

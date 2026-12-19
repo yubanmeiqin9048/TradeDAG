@@ -1,7 +1,3 @@
-"""
-资产归属、账本记账与预占的类型化存储与服务行为测试。
-"""
-
 from __future__ import annotations
 
 import sqlite3
@@ -155,11 +151,9 @@ def test_ledger_exposes_same_tx_account_and_execution_facts() -> None:
             assert ledger.active_reservations(tx, exclude_order_id="ord-sell") == ()
             assert ledger.latest_cash_sync(tx) is None
 
-            # 发送前复查显式传入由账户模块推算并排除本原单占用的资源，不触发嵌套事务也不反向依赖账户模块。
             explicit_account = account.account_resources(tx, exclude_order_id="ord-sell")
             assert ledger.check_reserved_submission(tx, "ord-sell", p, explicit_account) == explicit_account
 
-        # 通过 replace_unit_differences 在同一写事务内独立更新单元差异。
         shortfall_snap = replace(
             facts.snapshot, account_snapshot_id="s-short", holdings=(AccountHolding(STOCK, 150, 150),)
         )
@@ -204,7 +198,6 @@ def test_fault_injection_rolls_back_fill_settlement_and_allocation_without_notif
             confirm_allocation_fixture(account, preview.allocation_id)
         store.fail_confirm = False
 
-        # confirm_allocation 内 reconcile_fixture 可能提交过账户快照，但归属本身的写入必须全部回滚。
         with uow.read() as tx:
             assert ledger.get_unit(tx, uid).cash == D(0)
             saved = store.get_allocation(tx, preview.allocation_id)
@@ -259,8 +252,6 @@ def test_external_fill_duplicate_and_cash_shortfall_rollback_revert_cash_lots_re
         published.clear()
 
         manual_buy = _manual_fill("m-001", "ef-1", "buy", 100, D(1000))
-        # 模拟核对后段：先预同步未分配现金（4000 归零）并入账外部人工成交（单元扣至 4995），
-        # 随后实测总现金 4500 仍低于已归属单元现金 4995 触发现金亏空，回滚整笔事务。
         shortfall_snapshot = replace(
             facts.snapshot,
             account_snapshot_id="s-shortfall",
@@ -285,7 +276,6 @@ def test_external_fill_duplicate_and_cash_shortfall_rollback_revert_cash_lots_re
             assert total_cash == D(10000)
             assert holdings[STOCK].shares == 300
 
-        # 正常入账后，重复同一外部成交身份必须被去重拒绝并回滚，不能重复扣款或加股。
         with uow.write() as tx:
             ledger.apply_external_fill(tx, manual_buy)
             rev_after_first = resource_revision(tx)
@@ -301,7 +291,6 @@ def test_external_fill_duplicate_and_cash_shortfall_rollback_revert_cash_lots_re
             assert len(ledger.external_trades(tx)) == 1
             assert store.get_external_cash(tx) == D(2995)
 
-        # SAVEPOINT 回滚同样完整撤销外部成交、现金变化、资源版本与通知，同时保留保存点外合法提交。
         manual_sell = _manual_fill("m-002", "ef-2", "sell", 100, D(1000))
         with uow.write() as tx:
             with pytest.raises(ValueError), tx.savepoint("revert_external_sell"):
@@ -332,7 +321,6 @@ def test_noop_writes_do_not_bump_revision_or_emit_spurious_notifications() -> No
             rev = resource_revision(tx)
         published.clear()
 
-        # 同值编辑单元、同值保存费用规则、重复释放预占、零差额 sync(record_zero=False) 均不应发通知或推进版本。
         zero_snap = replace(facts.snapshot, account_snapshot_id="s-zero", available_cash=D(10000), frozen_cash=D(0))
         ledger.edit_unit(uid, CONFIG)
         ledger.set_fee_rule(RULE)
@@ -365,12 +353,10 @@ def test_replace_unit_differences_with_identical_set_emits_zero_notifications() 
         assert published == [("account",)]
         published.clear()
 
-        # 以不同顺序及重复项重写完全相同的单元差异集合，不得触发任何 account 通知。
         with uow.write() as tx:
             store.replace_unit_differences(tx, {"u2": (diff_sec,), "u1": (diff_sec, diff_cash, diff_sec)})
         assert published == []
 
-        # 实际移除或变更差异时正常发布通知。
         with uow.write() as tx:
             store.replace_unit_differences(tx, {"u1": (diff_cash,)})
         assert published == [("account",)]

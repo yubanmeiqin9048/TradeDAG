@@ -123,11 +123,6 @@ export function EntryImpactPreview({ load }: { load: () => Promise<EntryImpact[]
   );
 }
 
-/**
- * 零位移入口影响胶囊（Popover）：内嵌在固定高度工具条内展示影响摘要，
- * 点击按需浮层查看各入口明细，避免编辑期间插入横条造成画布与检查器上下跳动。
- * 连续编辑时保留上一次成功预览直到新结果到达，防止闪烁。
- */
 export function EntryImpactPopover({
   load,
   savedEntries,

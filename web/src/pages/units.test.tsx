@@ -333,10 +333,8 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
     }),
   );
 
-  // 切页由顶栏承载，页面按路由直接渲染交易费率视图。
   render(<UnitsPage embedded tab="fee-rule" />);
 
-  // 费率读取返回后 FeeCard 会按数据重新挂载，先等表单稳定再断言标题。
   await screen.findByLabelText(/佣金费率/);
   expect(screen.getByRole("heading", { name: "A 股交易费用" })).toBeInTheDocument();
   expect(screen.getByText(/对本账户所有实盘交易单元生效/)).toBeInTheDocument();
@@ -344,10 +342,8 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
   expect(screen.getByText(/仅卖出/)).toBeInTheDocument();
   expect(screen.getAllByText(/买卖双向/)).toHaveLength(2);
 
-  // 默认 5 万元试算：买入 12.50 + 0.50 = 13.00，卖出 12.50 + 0.50 + 25.00 = 38.00
   expect(screen.getByText("13.00 元")).toBeInTheDocument();
   expect(screen.getByText("38.00 元")).toBeInTheDocument();
-  // 切换至 1 万元触发最低佣金 5 元：买入 5.10，卖出 10.10
   fireEvent.click(screen.getByRole("button", { name: "1 万元" }));
   expect(screen.getByText("5.10 元")).toBeInTheDocument();
   expect(screen.getByText("10.10 元")).toBeInTheDocument();
@@ -438,7 +434,6 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
 
   render(<UnitsPage />);
 
-  // 空状态点击新建打开 Dialog
   fireEvent.click(await screen.findByRole("button", { name: "新建" }));
   const createDialog = within(await screen.findByRole("dialog"));
   fireEvent.click(createDialog.getByRole("radio", { name: /实盘/ }));
@@ -452,7 +447,6 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动" })).toBeInTheDocument();
 
-  // 点击修改配置打开编辑 Dialog
   fireEvent.click(screen.getByRole("button", { name: "修改配置" }));
   const editDialog = within(await screen.findByRole("dialog"));
   fireEvent.change(editDialog.getByLabelText("单元名称"), { target: { value: "趋势轮动二期" } });
@@ -463,7 +457,6 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动二期" })).toBeInTheDocument();
 
-  // 通过更多菜单触发归档 ConfirmDialog
   const moreBtn = screen.getByRole("button", { name: "更多单元操作" });
   fireEvent.click(moreBtn);
   fireEvent.click(await screen.findByRole("menuitem", { name: /归档交易单元/ }));
@@ -606,15 +599,12 @@ it("顶部账户概览展示待核对差异、快照详情浮层并支持刷新�
 
   expect(await screen.findByText(/SH600519 账面持仓少于终端快照 100 股/)).toBeInTheDocument();
 
-  // 打开快照详情 Popover 查看资源版本
   fireEvent.click(screen.getByRole("button", { name: "查看账户快照详情" }));
   expect(await screen.findByText("#12")).toBeInTheDocument();
 
-  // 刷新账户快照
   fireEvent.click(screen.getByRole("button", { name: /刷新账户/ }));
   await waitFor(() => expect(refreshedCount).toBe(1));
 
-  // 通过差异条快捷按钮跳转到未分配资产视图
   fireEvent.click(screen.getByRole("button", { name: "查看未分配资产" }));
   expect(await screen.findByRole("heading", { name: /人工成交归属/ })).toBeInTheDocument();
 });
@@ -779,14 +769,12 @@ it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持�
   await waitFor(() => expect(seenEnvParams).toContain("simulated"));
   expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
 
-  // 历史周期支持直接按 cycle_id 跳转委托页、成交页及原单详情（并附带来源返回参数）。
   const orderCycleLinks = await screen.findAllByRole("link", { name: "查看本周期委托" });
   expect(orderCycleLinks.some((el) => el.getAttribute("href")?.startsWith("/#/execution?unit_id=sim&cycle_id=first"))).toBe(true);
   const fillCycleLinks = screen.getAllByRole("link", { name: "查看本周期成交" });
   expect(fillCycleLinks.some((el) => el.getAttribute("href")?.startsWith("/#/fills?unit_id=sim&cycle_id=first"))).toBe(true);
   expect(screen.getByRole("link", { name: "原单详情" }).getAttribute("href")).toMatch(/^\/#\/execution\/orders\/ord-hist-01/);
 
-  // 重新挂载后仍保留「模拟」筛选条件（跨页/重开持久化）。
   firstView.unmount();
   render(<UnitsPage embedded />);
   expect(await screen.findByRole("button", { name: "模拟" })).toHaveAttribute("aria-pressed", "true");

@@ -44,6 +44,11 @@ from .schema import ResourceTrigger, SchemaComponent
 from .tx import _read_conn, _write_conn
 
 _ZERO = Decimal(0)
+_DIFFERENCE_EMPTY_MARKET = ""
+_DIFFERENCE_EMPTY_CODE = ""
+_RESOURCE_TRIGGER_LIVE_POSTING = "(SELECT cycle_id FROM wb_reservation WHERE order_id=NEW.order_id) IS NULL"
+_RESOURCE_TRIGGER_LIVE_RESERVATION_STATUS = "NEW.cycle_id IS NULL AND NEW.status != OLD.status"
+_RESOURCE_TRIGGER_ALLOCATION_STATUS = "NEW.status != OLD.status"
 _UNIT_CONFIG = TypeAdapter(UnitConfig)
 _FEE_RULE = TypeAdapter(FeeRule)
 _FILL = TypeAdapter(Fill)
@@ -56,6 +61,39 @@ _EXTERNAL_ALLOCATIONS = TypeAdapter(tuple[ExternalAllocation, ...])
 
 def _external_order_key(reference: ExternalOrderRef) -> str:
     return _EXTERNAL_ORDER_REF.dump_json(reference).decode()
+
+
+def _difference_security(market: str, code: str, name: str | None) -> Security | None:
+    return Security(cast(Literal["SH", "SZ"], market), code, name) if market else None
+
+
+def _difference_row(unit_id: str, blocker: UnitBlocker) -> tuple[str, str, str, str, str | None]:
+    security = blocker.security
+    return (
+        unit_id,
+        blocker.code,
+        security.market if security else _DIFFERENCE_EMPTY_MARKET,
+        security.code if security else _DIFFERENCE_EMPTY_CODE,
+        security.name if security else None,
+    )
+
+
+def _allocation_values(view: AllocationView) -> tuple[str, str, str, str]:
+    return (
+        view.allocation_id,
+        view.allocation.model_dump_json(),
+        view.snapshot_received_at.isoformat(),
+        view.status,
+    )
+
+
+def _allocation_view(allocation_id: str, body: str, snapshot_received_at: str, status: str) -> AllocationView:
+    return AllocationView(
+        allocation_id=allocation_id,
+        allocation=Allocation.model_validate_json(body),
+        snapshot_received_at=datetime.fromisoformat(snapshot_received_at),
+        status=cast(Literal["preview", "confirmed"], status),
+    )
 
 
 @dataclass(frozen=True)
@@ -168,11 +206,9 @@ def install_portfolio_tables(conn: Connection) -> None:
             fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES wb_reservation(order_id),
             evidence TEXT NOT NULL, fee TEXT NOT NULL, cost_removed TEXT NOT NULL)""",
         "CREATE TABLE wb_fee_rule (id INTEGER PRIMARY KEY CHECK(id=1), rule TEXT NOT NULL)",
-        # 现金差异的 market/security_code 为空串，便于与持仓差异共用主键。
         """CREATE TABLE wb_difference (
             unit_id TEXT NOT NULL REFERENCES wb_unit(id), reason_code TEXT NOT NULL, market TEXT NOT NULL,
             security_code TEXT NOT NULL, name TEXT, PRIMARY KEY(unit_id,reason_code,market,security_code))""",
-        # snapshot_received_at 直接落盘，消除对账户域 wb_account 表的跨表 JOIN 与外键耦合。
         """CREATE TABLE wb_allocation (
             id TEXT PRIMARY KEY, body TEXT NOT NULL, snapshot_received_at TEXT NOT NULL,
             status TEXT NOT NULL, confirmed_snapshot TEXT)""",
@@ -206,12 +242,9 @@ PORTFOLIO_SCHEMA = SchemaComponent(
     indexes=("wb_current_cycle",),
     install=install_portfolio_tables,
     resource_triggers=(
-        ResourceTrigger(
-            "wb_posting", "INSERT", "(SELECT cycle_id FROM wb_reservation WHERE order_id=NEW.order_id) IS NULL"
-        ),
-        # 部分成交由 wb_posting 插入推进；新增预占由最新账本扣减，存量预占只在消耗或释放时推进。
-        ResourceTrigger("wb_reservation", "UPDATE", "NEW.cycle_id IS NULL AND NEW.status != OLD.status"),
-        ResourceTrigger("wb_allocation", "UPDATE", "NEW.status != OLD.status"),
+        ResourceTrigger("wb_posting", "INSERT", _RESOURCE_TRIGGER_LIVE_POSTING),
+        ResourceTrigger("wb_reservation", "UPDATE", _RESOURCE_TRIGGER_LIVE_RESERVATION_STATUS),
+        ResourceTrigger("wb_allocation", "UPDATE", _RESOURCE_TRIGGER_ALLOCATION_STATUS),
     ),
     change_rules=(
         ChangeRule("wb_cycle", ("unit_id", "started", "initial_cash", "paused", "ended", "closing_cash"), ("account",)),
@@ -790,9 +823,7 @@ class PortfolioStore:
             "SELECT unit_id,reason_code,market,security_code,name FROM wb_difference ORDER BY reason_code,market,security_code"
         ):
             grouped[uid].append(
-                difference_blocker(
-                    cast(DifferenceCode, code), Security(market, security_code, name) if market else None
-                )
+                difference_blocker(cast(DifferenceCode, code), _difference_security(market, security_code, name))
             )
         return {uid: tuple(items) for uid, items in grouped.items()}
 
@@ -804,17 +835,7 @@ class PortfolioStore:
         :param differences: 最新核对得到的 unit_id 到差异列表映射。
         """
         conn = _write_conn(tx)
-        incoming = {
-            (
-                uid,
-                b.code,
-                b.security.market if b.security else "",
-                b.security.code if b.security else "",
-                b.security.name if b.security else None,
-            )
-            for uid, blockers in differences.items()
-            for b in blockers
-        }
+        incoming = {_difference_row(uid, b) for uid, blockers in differences.items() for b in blockers}
         existing = set(conn.execute("SELECT unit_id,reason_code,market,security_code,name FROM wb_difference"))
         if incoming == existing:
             return
@@ -837,12 +858,7 @@ class PortfolioStore:
         """
         _write_conn(tx).execute(
             "INSERT INTO wb_allocation(id,body,snapshot_received_at,status,confirmed_snapshot) VALUES(?,?,?,?,NULL)",
-            (
-                view.allocation_id,
-                view.allocation.model_dump_json(),
-                view.snapshot_received_at.isoformat(),
-                view.status,
-            ),
+            _allocation_values(view),
         )
 
     def get_allocation(self, tx: ReadTx, allocation_id: str) -> AllocationView | None:
@@ -863,12 +879,7 @@ class PortfolioStore:
         )
         if row is None:
             return None
-        return AllocationView(
-            allocation_id=allocation_id,
-            allocation=Allocation.model_validate_json(row[0]),
-            snapshot_received_at=datetime.fromisoformat(row[1]),
-            status=row[2],
-        )
+        return _allocation_view(allocation_id, row[0], row[1], row[2])
 
     def apply_allocation_confirmation(
         self,

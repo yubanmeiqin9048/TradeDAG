@@ -1,7 +1,3 @@
-"""
-通过管理路由验证分页、固定计划确认与原单核对，真实执行模块只连接合同替身。
-"""
-
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal

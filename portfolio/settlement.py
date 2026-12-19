@@ -19,6 +19,12 @@ from .book import ZERO, Book
 CENT = Decimal("0.01")
 
 
+def _proportional_lot_cost(total: Decimal, take: int, shares: int, remaining: int) -> Decimal:
+    if remaining == 0:
+        return total
+    return (total * take / shares).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
 class Settlement(Book):
     """
     核算使用原单固定规则，不因账户设置后续编辑而变化。
@@ -87,17 +93,8 @@ class Settlement(Book):
             if not take:
                 break
             left = lot.remaining_shares - take
-            # 分摊累计到分，最后一份带走该批次全部余数，不留下无股成本。
-            amount = (
-                (lot.remaining_amount * take / lot.remaining_shares).quantize(CENT, rounding=ROUND_HALF_UP)
-                if left
-                else lot.remaining_amount
-            )
-            fee = (
-                (lot.remaining_fee * take / lot.remaining_shares).quantize(CENT, rounding=ROUND_HALF_UP)
-                if left
-                else lot.remaining_fee
-            )
+            amount = _proportional_lot_cost(lot.remaining_amount, take, lot.remaining_shares, left)
+            fee = _proportional_lot_cost(lot.remaining_fee, take, lot.remaining_shares, left)
             updates.append(LotConsumption(lot.lot_id, left, lot.remaining_amount - amount, lot.remaining_fee - fee))
             needed -= take
             removed += amount + fee

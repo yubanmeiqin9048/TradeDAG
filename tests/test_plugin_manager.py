@@ -1,7 +1,3 @@
-"""
-通用插件管理器与能力注册中心测试（接缝 2）。
-"""
-
 from __future__ import annotations
 
 import json

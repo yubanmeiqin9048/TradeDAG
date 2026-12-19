@@ -1,7 +1,3 @@
-"""
-验证缺数据隔离后的集合语义、持久化查询和公共失败边界。
-"""
-
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -162,8 +158,6 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     run = svc.trigger(wid, "entry", revision, "difference")
     _finished(svc, run.run_id)
     states = {n.node_id: n for n in svc.results(run.run_id).items}
-    # 首次分流中 SEC 明确不满足进入「其他」，BAD 不可计算留在 skipped；
-    # 第二次分流仅收到 BAD（不可计算）仍发布全部出口；差集保留确定存在的 SEC，不把未知的 BAD 当不存在。
     assert states["first"].status == "partial" and states["first"].total == 1 and states["first"].skipped_total == 1
     assert [(p.port_id, p.total, p.skipped_total) for p in states["first"].ports] == [
         ("rule-1", 0, 1),
@@ -187,7 +181,6 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     assert skipped["total"] == 1
     assert skipped["items"][0]["problem"]["message"] == "缺少现价"
     assert skipped["items"][0]["problem"]["node_id"] == "first"
-    # 重新从持久化存储读取仍保留原因。
     persisted = svc.members(states["first"].result_id, port_id="rule-1", skipped=True)
     assert persisted.total == 1
     problem = persisted.items[0].problem
@@ -493,7 +486,6 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
         Rejected(Problem("history_short", "历史 K 线不足 60 根", subject=sec))
     )
 
-    # 前 5 份持有 >= 5 天进规则出口，中间 3 份持有 < 5 天进「其他」出口，后 2 份持有天数本身缺失再次进不可计算。
     def ledger_context(tx, pos: PositionKey, as_of, last, need_held_days=True):
         idx = int(pos.security.code[-2:])
         if idx >= 8:
@@ -557,7 +549,6 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
 
-    # 10 份持仓全部缺少 MA60：r_ma60 仍发布全部出口，普通与兜底 0 命中但保留 10 条未知归属，不可计算出口交付 10 份及原因。
     assert states["r_ma60"].status == "partial"
     assert states["r_ma60"].total == 0 and states["r_ma60"].skipped_total == 10
     assert [(p.port_id, p.status, p.total, p.skipped_total) for p in states["r_ma60"].ports] == [
@@ -570,7 +561,6 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
     assert all(m.problem is not None and m.problem.code == "history_short" for m in inc_members)
     assert all(m.trade_restricted is True for m in inc_members)
 
-    # 下游按持有交易日数重判：5 份明确满足 + 3 份明确进兜底均恢复交易资格；2 份再次不可计算仍留在未连接的不可计算出口且可查原因。
     assert [(p.port_id, p.status, p.total, p.skipped_total) for p in states["r_held"].ports] == [
         ("rule-1", "partial", 5, 2),
         ("other", "partial", 3, 2),
@@ -582,7 +572,6 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
     assert all(m.trade_restricted is False for m in svc.port_members(run.run_id, "r_held", "rule-1").items)
     assert all(m.trade_restricted is False for m in svc.port_members(run.run_id, "r_held", "other").items)
 
-    # 仅 5 + 3 = 8 份明确重判持仓生成卖出意图，后 2 份再次未知不生成意图。
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
     sold_by_node = {
@@ -591,7 +580,6 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
     assert sold_by_node["sell_match"] == [p.position for p in positions[:5]]
     assert sold_by_node["sell_other"] == [p.position for p in positions[5:8]]
 
-    # 排序节点非空输入全员不可计算仍阻断下游（ADR-0005）。
     assert states["sort_ma60"].status == "not_computable" and states["sort_ma60"].skipped_total == 10
     assert states["after_sort"].status == "blocked"
 
@@ -616,7 +604,6 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
     market.history.side_effect = lambda sec, spec, as_of, deadline: (_ for _ in ()).throw(
         Rejected(Problem("history_short", "历史 K 线不足 60 根", subject=sec))
     )
-    # 独立正常路径：只有 p0 满足持有天数 >= 5；p1、p2 不满足。
     ledger.context.side_effect = lambda tx, pos, as_of, last, need_held_days=True: PositionContext(
         pos, Decimal(10), now.date() - timedelta(days=10), 10 if pos == p0 else 1, None
     )
@@ -662,7 +649,6 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
         ),
         match_mode="exclusive",
     )
-    # 混合并集：正常路径（p0）与 不可计算->纯常量（p0, p1, p2）合并到卖出节点。
     graph = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1",))),
@@ -687,7 +673,6 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
 
-    # 纯常量出口不能解除受限；p0 因有独立正常路径保留交易资格，p1、p2 被运行时复核拦截。
     const_members = svc.port_members(run.run_id, "r_const", "rule-1").items
     assert len(const_members) == 3 and all(m.trade_restricted is True for m in const_members)
     assert states["sell"].status == "partial" and states["sell"].total == 1 and states["sell"].skipped_total == 2
@@ -855,10 +840,6 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
 
 
 def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(workflow_setup) -> None:
-    """
-    上游分流不可计算的成员仅随带在下游规则出口的 skipped 中以支撑三态集合运算，
-    不得从下游嵌套分流的「不可计算」出口被当作已通过上游规则的成员放行并借替代判断绕过上游条件。
-    """
     svc, _, market, formulas, ledger, execution, clock, positions = _position_setup(workflow_setup, 2)
     now = clock.now()
     p_ok, p_bad = positions[0].position, positions[1].position
@@ -963,8 +944,6 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
     run = svc.trigger(wid, "entry", rev, "nested-incomp-no-leak")
     _finished(svc, run.run_id)
 
-    # p_ok 通过 r1 但在 r2 不可计算：进入 r2.incomputable 并在 r3 经持有天数重判卖出；
-    # p_bad 在 r1 就已不可计算（未确认通过 r1.rule-1），只能留在 r2.incomputable 的 skipped 中，不经 r3 卖出。
     assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable").items] == [p_ok]
     assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable", skipped=True).items] == [p_bad]
     trace = svc.member_trace(run.run_id, p_bad)
@@ -975,10 +954,6 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
 
 
 def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersection(workflow_setup) -> None:
-    """
-    截取或集合运算在当前仅有未知成员时应交付 partial 而非 not_computable，
-    以免阻断下游并集保留独立正常路径，或阻断下游交集利用确定排除分支消去未知成员。
-    """
     svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     c_other = Security("SH", "600002")
     unit = Unit("u1", UnitConfig("主单元", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
@@ -1037,8 +1012,6 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
             Edge("e3", "r1", "other", "u_with_other", "in", "data"),
             Edge("e4", "take_empty_unknown", "out", "i_definitive_exclude", "in", "data"),
             Edge("e5", "s2", "out", "i_definitive_exclude", "in", "data"),
-            # diff_all_unknown: minuend 只有 BAD（通过 take 截取不到有效成员）无法单独构造，改用 r1.other 与 s1 交集?
-            # 用 s1 \ r1.other 的交集：先测 s1 \ r1.rule-1 与 s2 并集；另加 r1.rule-1 \ s2（全未知）与 s2 并集。
             Edge("e6", "take_empty_unknown", "out", "diff_all_unknown", "minuend", "data"),
             Edge("e7", "s2", "out", "diff_all_unknown", "subtrahend", "data"),
             Edge("e8", "diff_all_unknown", "out", "u_after_diff", "in", "data"),
@@ -1056,10 +1029,8 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
     assert states["u_with_other"].status == "partial"
     assert [m.subject for m in svc.members(states["u_with_other"].result_id).items] == [SEC]
     assert [m.subject for m in svc.members(states["u_with_other"].result_id, skipped=True).items] == [BAD]
-    # 交集另一分支 s2 确定不包含 BAD，也不包含 r1.rule-1 中任何成员 -> 确定排除，得到成功空集。
     assert states["i_definitive_exclude"].status == "succeeded"
     assert states["i_definitive_exclude"].total == 0 and states["i_definitive_exclude"].skipped_total == 0
-    # 全未知差集不阻断下游并集，s2 中的正常成员 c_other 正常生成买入意图，BAD 不生成意图。
     assert states["diff_all_unknown"].status == "partial"
     assert states["u_after_diff"].status == "partial"
     assert [m.subject for m in svc.members(states["u_after_diff"].result_id).items] == [c_other]
@@ -1069,9 +1040,6 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
 
 
 def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_trade_intent(workflow_setup) -> None:
-    """
-    差集减数存在未知成员时，保留被减数持仓元数据与减数未知原因，不把未知当作不存在，不生成交易意图。
-    """
     svc, _, _, formulas, ledger, execution, _clock, _ = _position_setup(workflow_setup, 0)
     p1 = PositionKey("u1", Security("SH", "600001"))
     p2 = PositionKey("u1", Security("SH", "600002"))
@@ -1134,9 +1102,6 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
 
 
 def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and_shares() -> None:
-    """
-    差集被减数有效而减数未知时，保留被减数的来源标识与持仓股数，同时记录减数未知原因。
-    """
     pos = PositionKey("u1", SEC)
     minuend = Member(PositionKey("u1", replace(SEC, name="浦发")), ("src-a",), {}, (), None, None, None, 200)
     sub_unknown = Member(
@@ -1153,10 +1118,6 @@ def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and
 
 @pytest.mark.parametrize("independent", [False, True])
 def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(workflow_setup, independent) -> None:
-    """
-    同一条件分流的不同出口可接入同一集合运算（并集/交集/差集 minuend 与 subtrahend），
-    并支持同一出口多连、任意无环嵌套与空输入/零命中空集汇合（无隐式合并或成对约束）。
-    """
     from contracts.sources import Strategy
     from contracts.workflows import BuyNode, SourceNode
 
@@ -1204,7 +1165,6 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
     )
     if independent:
         r1 = replace(r1, match_mode="independent")
-    # 嵌套分流 r2 对 tier-20 要求 >= 50（零命中，产生成功空集）
     r2_nested = RouteNode(
         "route",
         (
@@ -1235,18 +1195,15 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             _n("r1", r1),
             _n("r2", r2_nested),
             _n("r_empty", r_empty),
-            # 同一分流节点 r1 的两个不同出口连到同一并集/交集/差集
             _n("u_same", SetNode("set", "union")),
             _n("i_same", SetNode("set", "intersection")),
             _n("d_same", SetNode("set", "difference")),
-            # 零命中嵌套出口 + 空来源出口 + 非空出口汇合
             _n("u_with_empties", SetNode("set", "union")),
             _n("buy", BuyNode("buy", ("u1",), buy_rule)),
         ),
         (
             Edge("e0", "src_main", "out", "r1", "in", "data"),
             Edge("e1", "src_empty", "out", "r_empty", "in", "data"),
-            # r1.tier-20 多连：到 r2、u_same、i_same、d_same(minuend)
             Edge("e2", "r1", "tier-20", "r2", "in", "data"),
             Edge("e3", "r1", "tier-20", "u_same", "in", "data"),
             Edge("e4", "r1", "tier-10", "u_same", "in", "data"),
@@ -1254,7 +1211,6 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             Edge("e6", "r1", "tier-10", "i_same", "in", "data"),
             Edge("e7", "r1", "tier-20", "d_same", "minuend", "data"),
             Edge("e8", "r1", "tier-10", "d_same", "subtrahend", "data"),
-            # 空集汇合（r2.ultra 零命中 + r_empty.hit 空输入 + u_same 非空）
             Edge("e9", "r2", "ultra", "u_with_empties", "in", "data"),
             Edge("e10", "r_empty", "hit", "u_with_empties", "in", "data"),
             Edge("e11", "u_same", "out", "u_with_empties", "in", "data"),
@@ -1278,12 +1234,10 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
     assert [m.subject for m in svc.members(states["u_same"].result_id).items] == [s_a, s_b]
     assert [m.subject for m in svc.members(states["i_same"].result_id).items] == ([s_a] if independent else [])
     assert [m.subject for m in svc.members(states["d_same"].result_id).items] == ([] if independent else [s_a])
-    # 嵌套零命中出口与空来源出口均交付成功空集且可查，并集不悬挂等待
     assert svc.port_members(run.run_id, "r2", "ultra").items == ()
     assert [m.subject for m in svc.port_members(run.run_id, "r2", "other").items] == [s_a]
     assert svc.port_members(run.run_id, "r_empty", "hit").items == ()
     assert [m.subject for m in svc.members(states["u_with_empties"].result_id).items] == [s_a, s_b]
-    # 扇出 4 个下游不重复计算 r1：全轮同快照求值仅按 3 只唯一成员各求值一次（缓存复用）
     assert eval_calls == 3
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
@@ -1291,10 +1245,6 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
 
 
 def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserved(workflow_setup) -> None:
-    """
-    同一持仓经多路并集汇合按 PositionKey 去重且不增量；
-    同一证券在不同交易单元的持仓各自按实际上下文独立分流与汇合，互不覆盖。
-    """
     svc, _, _, formulas, ledger, execution, clock, _ = _position_setup(workflow_setup, 0)
     now = clock.now()
     u1 = Unit("u1", UnitConfig("单元一", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
@@ -1314,7 +1264,6 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
     formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
     formulas.evaluate.side_effect = evaluate
 
-    # u1 持有 10 天（两条路径均命中），u2 持有 2 天（仅进入第二条路径的「其他」出口）
     ledger.context.side_effect = lambda tx, pos, as_of, last, need_held_days=True: PositionContext(
         pos,
         Decimal(10) if pos == p_u1 else Decimal(20),
@@ -1355,7 +1304,6 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
             _n("pos", PositionsNode("positions", ("u1", "u2"))),
             _n("r_long", r_long),
             _n("r_mid", r_mid),
-            # p_u1 同时从 r_long.r-long 和 r_mid.r-mid 两条路径汇合；p_u2 从 r_mid.other 汇合
             _n("u_merge", SetNode("set", "union")),
             _n("sell", SellNode("sell", sell_rule)),
         ),
@@ -1374,10 +1322,8 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
 
-    # u1 仅命中 r-long / r-mid；u2 仅命中 other，各自独立按原单元判断
     assert [m.subject for m in svc.port_members(run.run_id, "r_long", "r-long").items] == [p_u1]
     assert [m.subject for m in svc.port_members(run.run_id, "r_long", "other").items] == [p_u2]
-    # 并集后 p_u1 去重且 shares 仍为 100（不翻倍成 200）；p_u2 独立保留且 shares 为 300
     merged = svc.members(states["u_merge"].result_id).items
     assert [(m.subject, m.shares) for m in merged] == [(p_u1, 100), (p_u2, 300)]
     execution.plan_batch.assert_called_once()
@@ -1386,10 +1332,6 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
 
 
 def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_restriction(workflow_setup) -> None:
-    """
-    1. 未知成员不占 TakeNode 有效截取名额，有效成员正常取满前 count 个，未知成员留在 skipped 不交易；
-    2. 交集包含混合路径时，仅同时具备独立正常路径的成员保留交易资格，受限成员仍被运行时复核拦截。
-    """
     svc, _, market, formulas, ledger, execution, clock, positions = _position_setup(workflow_setup, 4)
     now = clock.now()
     p0, p1, p2, _p3 = (p.position for p in positions)
@@ -1407,7 +1349,6 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
     formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
     formulas.evaluate.side_effect = evaluate
 
-    # p0 缺历史（不可计算）；p1, p2, p3 有效
     def fake_history(sec, spec, as_of, deadline):
         if sec == p0.security:
             raise Rejected(Problem("history_short", "缺 K 线", subject=sec))
@@ -1428,7 +1369,6 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
         return History(sec, spec, Stamp(f"h-{sec.code}", now, None, now.date(), "行情"), bars)
 
     market.history.side_effect = fake_history
-    # 独立正常路径：只有 p1 满足持有 >= 5 天；p0 仅从 r_ma.incomputable -> r_const 路径进入混合并集
     ledger.context.side_effect = lambda tx, pos, as_of, last, need_held_days=True: PositionContext(
         pos, Decimal(10), now.date() - timedelta(days=10), 10 if pos == p1 else 1, None
     )
@@ -1488,10 +1428,8 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
         ),
         (
             Edge("e0", "pos", "out", "r_ma", "in", "data"),
-            # 路径 A：r_ma.rule-1（有效 [p1, p2, p3] + 未知 [p0]）-> take(2) -> sell_take
             Edge("e1", "r_ma", "rule-1", "take2", "in", "data"),
             Edge("e2", "take2", "out", "sell_take", "in", "data"),
-            # 路径 B：混合并集 (r_held.rule-1[p1正常] ∪ r_ma.incomputable->r_const[p0受限]) 与 pos 求交集 -> sell_inter
             Edge("e3", "pos", "out", "r_held", "in", "data"),
             Edge("e4", "r_ma", "incomputable", "r_const", "in", "data"),
             Edge("e5", "r_held", "rule-1", "u_mixed", "in", "data"),
@@ -1507,10 +1445,8 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
 
-    # take2 有效名额取满前 2 个有效成员 [p1, p2]，未知的 p0 不占名额且保留在 skipped 中
     assert [m.subject for m in svc.members(states["take2"].result_id).items] == [p1, p2]
     assert [m.subject for m in svc.members(states["take2"].result_id, skipped=True).items] == [p0]
-    # 交集 i_mixed 含 p1(正常) 与 p0(受限)，sell_inter 仅放行 p1、拦截受限的 p0
     inter_members = svc.members(states["i_mixed"].result_id).items
     assert [(m.subject, m.trade_restricted) for m in inter_members] == [(p0, True), (p1, False)]
     assert states["sell_inter"].status == "partial"

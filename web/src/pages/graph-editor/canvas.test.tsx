@@ -27,7 +27,6 @@ it("只读画布按外层容器尺寸适应，滚动区因滚动条变化不会�
   });
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (cb(0), 0));
   HTMLElement.prototype.scrollTo = vi.fn();
-  // 外层容器固定 800×400；滚动区模拟滚动条时有时无，可用宽高来回变化。
   let scrollbar = false;
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
     if (this.classList.contains("overflow-auto")) return scrollbar ? 785 : 800;
@@ -69,7 +68,6 @@ it("编辑画布允许将节点拖入居中偏移后的上半区，且仅在松�
     left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => {},
   });
 
-  // 初始 600px 高视口将节点居中在约 y=272px，向上拖 200px 应能移到画布上半区（负图坐标）且拖动中不触发 onMove。
   const node = screen.getByText("策略A");
   fireEvent.pointerDown(node, { button: 0, clientX: 350, clientY: 280 });
   fireEvent.pointerMove(scroller, { clientX: 350, clientY: 180 });
@@ -94,7 +92,6 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
     edges: [],
   } as unknown as Graph;
 
-  // 只读运行画布：pointerDown 不选中，pointerUp 才触发 onSelect
   const onSelectReadOnly = vi.fn();
   const runView = render(
     <Canvas
@@ -112,7 +109,6 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
   expect(onSelectReadOnly).toHaveBeenCalledWith({ node: "a" });
   runView.unmount();
 
-  // 编辑画布：拖动节点只提交 onMove，不触发 onSelect；原地点击则在 pointerUp 才触发 onSelect
   const onSelectEdit = vi.fn();
   const onMove = vi.fn();
   const { container } = render(
@@ -131,7 +127,6 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
   });
   const editNode = screen.getByText("可拖节点");
 
-  // 拖动超过阈值 -> 只触发 onMove，不弹检查器
   fireEvent.pointerDown(editNode, { button: 0, clientX: 350, clientY: 280 });
   expect(onSelectEdit).not.toHaveBeenCalled();
   fireEvent.pointerMove(scroller, { clientX: 350, clientY: 220 });
@@ -139,7 +134,6 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
   expect(onMove).toHaveBeenCalledTimes(1);
   expect(onSelectEdit).not.toHaveBeenCalled();
 
-  // 原地点击 -> pointerDown 不触发，pointerUp 才触发 onSelect
   fireEvent.pointerDown(editNode, { button: 0, clientX: 350, clientY: 220 });
   expect(onSelectEdit).not.toHaveBeenCalled();
   fireEvent.pointerUp(editNode, { button: 0, clientX: 350, clientY: 220 });
@@ -193,11 +187,9 @@ it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线�
     left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => {},
   });
 
-  // 滚轮直接放大
   fireEvent.wheel(viewport, { deltaY: -100, clientX: 400, clientY: 300 });
   expect(screen.getByRole("button", { name: "恢复 100%" }).textContent).toBe("110%");
 
-  // 多选状态下拖动其中一个节点，松手时一次性提交两个节点的新坐标
   const nodeA = screen.getByText("起点A");
   fireEvent.pointerDown(nodeA, { button: 0, clientX: 200, clientY: 200 });
   fireEvent.pointerMove(viewport, { clientX: 288, clientY: 244 });
@@ -205,7 +197,6 @@ it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线�
   expect(onMoveNodes).toHaveBeenCalledTimes(1);
   expect(onMoveNodes.mock.calls[0][0]).toHaveLength(2);
 
-  // 从端口拖线到空白处松手触发 onDropLink
   const port = screen.getAllByLabelText("拖到下游节点建立数据连线")[0]!;
   fireEvent.pointerDown(port, { button: 0, clientX: 200, clientY: 200 });
   fireEvent.pointerMove(viewport, { clientX: 380, clientY: 220 });
@@ -213,12 +204,10 @@ it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线�
   expect(onDropLink).toHaveBeenCalledTimes(1);
   expect(onDropLink.mock.calls[0][0]).toBe("a");
 
-  // 点击节点右侧「+」按钮触发 onQuickAddFrom
   fireEvent.click(screen.getByRole("button", { name: "在「source」右侧追加下游节点" }));
   expect(onQuickAddFrom).toHaveBeenCalledTimes(1);
   expect(onQuickAddFrom.mock.calls[0][0]).toBe("a");
 
-  // 小地图可切换展开/隐藏
   expect(screen.queryByLabelText("画布小地图")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "显示小地图" }));
   expect(screen.getByLabelText("画布小地图")).toBeInTheDocument();
@@ -259,7 +248,6 @@ it("差集节点渲染被减数与减数独立输入端口，并按具体端口�
   expect(screen.getByText("被减数")).toBeInTheDocument();
   expect(screen.getByText("减数")).toBeInTheDocument();
 
-  // 先接减数，再接被减数，回调精确传递源/目标端口身份。
   fireEvent.pointerDown(srcBOut, { button: 0, clientX: 170, clientY: 140 });
   fireEvent.pointerUp(subtrahendPort, { button: 0, clientX: 260, clientY: 88 });
   expect(onConnect).toHaveBeenLastCalledWith("src-b", "out", "diff", "subtrahend");
@@ -342,7 +330,6 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
   const height2 = Number.parseFloat(card.style.height);
   expect(height2).toBeGreaterThan(100);
 
-  // 每路展示序号、名称与独立接线点，条件摘要收敛至悬停提示（data-rule-summary），兜底固定在底部
   const rows = [...card.querySelectorAll("[data-route-row]")].map((el) => el.getAttribute("data-route-row"));
   expect(rows).toEqual(["tier-20", "tier-10", "other"]);
   expect(screen.getByText("1")).toBeInTheDocument();
@@ -356,20 +343,17 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
   expect(container.querySelector("[data-port-node='rt'][data-port-id='tier-10']")).toBeTruthy();
   expect(container.querySelector("[data-port-node='rt'][data-port-id='other']")).toBeTruthy();
 
-  // 点击第二路出口行，触发 onSelect({ node: "rt", portId: "tier-10" })
   const row2 = card.querySelector("[data-route-row='tier-10']") as HTMLElement;
   fireEvent.pointerDown(row2, { button: 0, clientX: 200, clientY: 160 });
   fireEvent.pointerUp(row2, { button: 0, clientX: 200, clientY: 160 });
   expect(onSelect).toHaveBeenLastCalledWith({ node: "rt", portId: "tier-10" });
 
-  // 双击第一路规则名进入行内改名，按 Enter 提交
   fireEvent.doubleClick(screen.getByText("高收益"));
   const renameInput = screen.getByRole("textbox", { name: "重命名规则" });
   fireEvent.change(renameInput, { target: { value: "核心止盈" } });
   fireEvent.keyDown(renameInput, { key: "Enter" });
   expect(onRenameRouteRule).toHaveBeenCalledWith("rt", "tier-20", "核心止盈");
 
-  // 拖动第二路手柄到第一路，触发 onReorderRouteRules("rt", 1, 0)
   const dragHandle2 = card.querySelector("[data-rule-drag-handle='tier-10']") as HTMLElement;
   const row1 = card.querySelector("[data-route-row='tier-20']") as HTMLElement;
   fireEvent.dragStart(dragHandle2);
@@ -377,11 +361,9 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
   fireEvent.drop(row1);
   expect(onReorderRouteRules).toHaveBeenCalledWith("rt", 1, 0);
 
-  // 点击画布卡片头部「+」快捷新增规则
   fireEvent.click(screen.getByRole("button", { name: "添加分流规则" }));
   expect(onAddRouteRule).toHaveBeenCalledWith("rt");
 
-  // 增加第三路规则后卡片高度动态增大
   const threeRulesGraph: Graph = {
     ...twoRulesGraph,
     nodes: [
@@ -424,7 +406,6 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
   const height3 = Number.parseFloat((container.querySelector("[data-canvas-node='rt']") as HTMLElement).style.height);
   expect(height3).toBeGreaterThan(height2);
 
-  // 隐藏未连接的「其他」出口后，画布不渲染 other 行且卡片高度收缩；已连接时不可隐藏
   const hiddenUnconnected: Graph = {
     ...twoRulesGraph,
     nodes: [
@@ -545,7 +526,6 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
     />,
   );
 
-  // 四条多端口连线各自渲染为独立 SVG 曲线且路径几何互不重合
   const edgeIds = ["e-u1", "e-u2", "e-d1", "e-d2"];
   const paths = edgeIds.map((id) => {
     const group = container.querySelector(`[data-edge-id='${id}']`) as SVGGElement | null;
@@ -554,13 +534,11 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
   });
   expect(new Set(paths).size).toBe(4);
 
-  // 点击同一对节点间的不同连线可分别独立选中
   const gU2 = container.querySelector("[data-edge-id='e-u2']") as SVGGElement;
   fireEvent.pointerDown(gU2, { button: 0, clientX: 350, clientY: 160 });
   fireEvent.pointerUp(gU2, { button: 0, clientX: 350, clientY: 160 });
   expect(onSelect).toHaveBeenLastCalledWith({ edge: "e-u2" });
 
-  // 从分流 other 输出端口继续拖到差集 subtrahend 输入端口，按具体端口身份回调 onConnect
   const subPort = container.querySelector("[data-port-node='diff'][data-port-id='subtrahend']") as HTMLElement;
   const otherPort = container.querySelector("[data-port-node='rt'][data-port-id='other']") as HTMLElement;
   fireEvent.pointerDown(otherPort, { button: 0, clientX: 320, clientY: 230 });
@@ -706,7 +684,6 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
     />,
   );
 
-  // 1) 输入数、出口数量与占比、异常标识均可见，且 show_incomputable=false 时运行画布仍展示不可计算行
   const rtCard = container.querySelector("[data-canvas-node='rt']") as HTMLElement;
   expect(rtCard.textContent).toContain("输入 4");
   expect(rtCard.querySelector("[data-abnormal-badge='true']")).not.toBeNull();
@@ -726,7 +703,6 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
   expect(incRow.textContent).toContain("1");
   expect(incRow.textContent).toContain("25%");
 
-  // 2) 零命中行与未连接行均支持点击下钻对应出口
   fireEvent.pointerDown(zeroRow, { button: 0, clientX: 280, clientY: 160 });
   fireEvent.pointerUp(zeroRow, { button: 0, clientX: 280, clientY: 160 });
   expect(onSelect).toHaveBeenLastCalledWith({ node: "rt", portId: "r_zero" });
@@ -735,13 +711,11 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
   fireEvent.pointerUp(unconnRow, { button: 0, clientX: 280, clientY: 200 });
   expect(onSelect).toHaveBeenLastCalledWith({ node: "rt", portId: "r_unconn" });
 
-  // 3) 空输入节点显示输入 0，不出现 NaN% 或 Infinity%
   const emptyCard = container.querySelector("[data-canvas-node='rt_empty']") as HTMLElement;
   expect(emptyCard.textContent).toContain("输入 0");
   expect(emptyCard.textContent).not.toContain("NaN");
   expect(emptyCard.textContent).not.toContain("Infinity");
 
-  // 4) 成员路径高亮：经过节点、出口与连线高亮，未经过节点与连线降权
   expect(rtCard.getAttribute("data-path-active")).toBe("true");
   expect(r1Row.getAttribute("data-port-path-active")).toBe("true");
   expect(emptyCard.getAttribute("data-path-dimmed")).toBe("true");
@@ -777,7 +751,6 @@ it("普通节点与单规则条件分流共享统一高度与主端口基线，�
           ],
         },
       },
-      // 模拟旧布局 224px 步长下的紧凑间距（rt 宽 196，距 tk 仅 28px）
       { node_id: "tk", x: 448, y: 100, enabled: true, config: { kind: "take", count: 2 } },
     ],
     edges: [
@@ -801,7 +774,6 @@ it("普通节点与单规则条件分流共享统一高度与主端口基线，�
   expect(srcCard.style.height).toBe(rtCard.style.height);
   expect(rtCard.style.height).toBe(tkCard.style.height);
 
-  // 同行节点的输入、首路规则输出与下游输入端口共线，主链路连线完全水平无折弯，且控制点不越界回钩
   for (const edgeId of ["e1", "e2"]) {
     const path = container.querySelector(`[data-edge-id='${edgeId}'] path:last-of-type`)?.getAttribute("d") ?? "";
     const match = path.match(/^M([\d.-]+),([\d.-]+) C([\d.-]+),([\d.-]+) ([\d.-]+),([\d.-]+) ([\d.-]+),([\d.-]+)$/);
@@ -830,7 +802,6 @@ it("编辑画布悬停或选中连线在中点展示快捷删除按钮并支持�
     ],
   };
 
-  // 只读模式（无 onDeleteEdge）：即使悬停或传入边选中也不渲染快捷删除按钮
   const ro = render(
     <Canvas
       graph={graph}
@@ -842,7 +813,6 @@ it("编辑画布悬停或选中连线在中点展示快捷删除按钮并支持�
   expect(ro.container.querySelector("[data-edge-delete='e1']")).toBeNull();
   ro.unmount();
 
-  // 编辑模式：默认不展示删除按钮，悬停连线后在中点展示，移入按钮不闪烁，点击回调 onDeleteEdge
   const { container, rerender } = render(
     <Canvas
       graph={graph}
@@ -861,26 +831,22 @@ it("编辑画布悬停或选中连线在中点展示快捷删除按钮并支持�
   const delBtn = container.querySelector("[data-edge-delete='e1']") as HTMLButtonElement;
   expect(delBtn).not.toBeNull();
 
-  // 鼠标从连线移入删除按钮时按钮不消失，并且连线高亮为危险色
   fireEvent.mouseLeave(edgeGroup, { relatedTarget: delBtn });
   fireEvent.mouseEnter(delBtn);
   expect(container.querySelector("[data-edge-delete='e1']")).not.toBeNull();
   expect(edgeGroup.querySelector("path:last-of-type")?.getAttribute("class")).toContain("stroke-destructive");
 
-  // 点击快捷删除按钮触发 onDeleteEdge，且不触发画布选中变更
   fireEvent.pointerDown(delBtn, { button: 0 });
   fireEvent.click(delBtn);
   expect(onDeleteEdge).toHaveBeenCalledWith("e1");
   expect(onSelect).not.toHaveBeenCalled();
 
-  // 右键连线触发 kind="edge" 上下文菜单而非空白画布菜单
   fireEvent.contextMenu(edgeGroup, { clientX: 240, clientY: 130 });
   expect(onSelect).toHaveBeenLastCalledWith({ edge: "e1" });
   expect(onContextMenu).toHaveBeenLastCalledWith(
     expect.objectContaining({ kind: "edge", edgeId: "e1", clientX: 240, clientY: 130 }),
   );
 
-  // 选中态下无需悬停也持续展示快捷删除按钮
   rerender(
     <Canvas
       graph={graph}
@@ -951,7 +917,6 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
     ["rt3", { tone: "ok", label: "已分流", count: "2", ports: makePorts() }],
   ]);
 
-  // 无 overlay 时不改动任何坐标
   expect(resolveOverlayLayout(graph.nodes, graph.edges)).toBe(graph.nodes);
 
   const resolved = resolveOverlayLayout(graph.nodes, graph.edges, overlay);
@@ -966,13 +931,10 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
   const rtRunH = nodeHeight(rt1, graph.edges, true);
   const rtRunW = nodeWidth(rt1, true);
 
-  // 纵向：相邻展开分流节点之间留足间距（不遮挡下方卡片与上方结果徽标）
   expect(rt2.y).toBeGreaterThanOrEqual(rt1.y + rtRunH + 36);
   expect(rt3.y).toBeGreaterThanOrEqual(rt2.y + rtRunH + 36);
-  // 同排上游节点随分流节点同步下移，保持水平对齐
   expect(tk2.y).toBe(rt2.y);
   expect(tk3.y).toBe(rt3.y);
-  // 横向：加宽后的条件分流推开紧邻右侧的买入节点，且保持同排对齐
   expect(buy1.x).toBeGreaterThanOrEqual(rt1.x + rtRunW + 36);
   expect(buy1.y).toBe(rt1.y);
 });

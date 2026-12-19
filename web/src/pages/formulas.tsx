@@ -1,9 +1,3 @@
-/**
- * 公式库工作区：
- * - 左栏公式分类与搜索列表（带驻留反馈的 `RefreshButton` 与未保存切换保护）；
- * - 右栏公式文本编辑器（支持从「语法速查」点击直接插入光标）、参数与输出识别、多输出试算、预设与引用；
- * - 支持 `Ctrl+S` 快捷保存、`Ctrl+Enter` 快捷运行试算。
- */
 import {
   Archive,
   CheckCircle2,
@@ -571,6 +565,10 @@ export function FormulasPage() {
   );
 }
 
+function draftForFilterOnlyView(draft: Definition, filterOnly: boolean): Definition {
+  return filterOnly && draft.outputs.length > 0 ? { ...draft, outputs: [] } : draft;
+}
+
 function FormulaDetail({
   def,
   isNew,
@@ -585,15 +583,14 @@ function FormulaDetail({
   onDirtyChange: (dirty: boolean) => void;
   onCopy: () => void;
   onCancelNew: () => void;
-  onSaved: (d: Definition) => void;
+  onSaved: (effectiveDraft: Definition) => void;
   onArchived: () => void;
 }) {
   const builtin = isBuiltin(def);
   const readOnly = !isNew && (builtin || !!def.archived);
   const [draft, setDraft] = useState(def);
   const [filterOnly, setFilterOnly] = useState(def.outputs.length === 0);
-  // 保留编辑中的命名输出配置，取消「仅筛选」时仍可沿用原来的输出名和类型。
-  const d = filterOnly && draft.outputs.length > 0 ? { ...draft, outputs: [] } : draft;
+  const effectiveDraft = draftForFilterOnlyView(draft, filterOnly);
   const [validated, setValidated] = useState<string>();
   const [receipt, setReceipt] = useState<{ draft: string; entries: EntryImpact[] }>();
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
@@ -606,11 +603,11 @@ function FormulaDetail({
   const preview = useCallback(() => api.formulaImpact(def.formula_id), [def.formula_id]);
   const { ref: presetsRef, visible: presetsVisible } = useVisibleOnce<HTMLElement>();
   const { ref: trialPresetsRef, visible: trialPresetsVisible } = useVisibleOnce<HTMLDivElement>();
-  // 试算快捷预设与预设卡片共享一次读取，任一入口可见时即可启用。
+  const presetsVisibleInAnyEntry = presetsVisible || trialPresetsVisible;
   const presets = usePoll(
     (s) => api.presets(def.formula_id, { limit: 100 }, s),
     [def.formula_id],
-    { enabled: !isNew && (presetsVisible || trialPresetsVisible), topics: ["formulas"] },
+    { enabled: !isNew && presetsVisibleInAnyEntry, topics: ["formulas"] },
   );
   const remembered = useRef({ params: new Map<string, Param>(), outs: new Map<string, Out>() });
   const save = useAction(api.saveFormula);
@@ -621,23 +618,23 @@ function FormulaDetail({
   const problem = commandError?.problem;
   const textProblem = problem && !problem.parameter && !problem.field ? problem : null;
 
-  const analysis = useMemo(() => analyzeFormula(d.text), [d.text]);
+  const analysis = useMemo(() => analyzeFormula(effectiveDraft.text), [effectiveDraft.text]);
   const outputIssue = filterOnly && !analysis.filterExpression
     ? "仅筛选公式须以一个未命名表达式结尾，其前只能使用 := 赋值"
-    : !filterOnly && !d.outputs.some((o) => o.name.trim())
+    : !filterOnly && !effectiveDraft.outputs.some((o) => o.name.trim())
       ? "至少需要一个输出：写成 名称:表达式; 或末尾未命名表达式"
       : null;
-  const snapshot = JSON.stringify(d);
+  const snapshot = JSON.stringify(effectiveDraft);
   const savedDraft = receipt?.draft === snapshot;
   const dirty = !savedDraft && (isNew || snapshot !== JSON.stringify(def));
-  const invalidReason = validationReason(d, outputIssue);
+  const invalidReason = validationReason(effectiveDraft, outputIssue);
   const complete = invalidReason === null;
 
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
 
-  const lineCount = d.text.split("\n").length;
+  const lineCount = effectiveDraft.text.split("\n").length;
 
   const resetValidation = () => {
     setValidated(undefined);
@@ -650,18 +647,18 @@ function FormulaDetail({
   const setFilterMode = (next: boolean) => {
     setFilterOnly(next);
     if (next) resetValidation();
-    else set({ outputs: syncOutputs(d.text, draft.outputs, remembered.current.outs) });
+    else set({ outputs: syncOutputs(effectiveDraft.text, draft.outputs, remembered.current.outs) });
   };
   const setParam = (i: number, patch: Partial<Param>) =>
-    set({ parameters: d.parameters.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
+    set({ parameters: effectiveDraft.parameters.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   const setOut = (i: number, patch: Partial<Out>) =>
-    set({ outputs: d.outputs.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
+    set({ outputs: effectiveDraft.outputs.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
 
   const executeSave = async () => {
     if (readOnly || !complete || !dirty || save.pending) return;
     validate.reset();
     setLastCommand("save");
-    const saved = await save.run(d);
+    const saved = await save.run(effectiveDraft);
     if (saved) {
       setReceipt({ draft: snapshot, entries: saved.affected_entries });
       toast.success("已保存公式", saved.definition.name);
@@ -685,8 +682,8 @@ function FormulaDetail({
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
-  const signalCount = d.outputs.filter((o) => o.kind === "signal").length;
-  const numberCount = d.outputs.length - signalCount;
+  const signalCount = effectiveDraft.outputs.filter((o) => o.kind === "signal").length;
+  const numberCount = effectiveDraft.outputs.length - signalCount;
   const presetsList = presets.data?.items ?? [];
 
   const handleApplyPresetToTrial = (preset: Preset) => {
@@ -707,13 +704,13 @@ function FormulaDetail({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {readOnly ? (
-                    <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">{d.name}</h2>
+                    <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">{effectiveDraft.name}</h2>
                   ) : (
                     <Input
                       aria-label="公式名称"
                       className="h-9 max-w-md text-[15px] font-semibold"
                       placeholder="公式名称，如 行情技术 · 放量"
-                      value={d.name}
+                      value={effectiveDraft.name}
                       onChange={(e) => set({ name: e.target.value })}
                     />
                   )}
@@ -752,19 +749,19 @@ function FormulaDetail({
 
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-2xs text-faint">
                   <CopyableId
-                    value={d.formula_id}
+                    value={effectiveDraft.formula_id}
                     label="公式编号"
-                    display={isBuiltin(d) ? d.formula_id : shortId(d.formula_id, "F-")}
+                    display={isBuiltin(effectiveDraft) ? effectiveDraft.formula_id : shortId(effectiveDraft.formula_id, "F-")}
                   />
                   <span>·</span>
-                  <span className="font-mono">{d.parameters.length} 个参数</span>
+                  <span className="font-mono">{effectiveDraft.parameters.length} 个参数</span>
                   <span>·</span>
                   {filterOnly ? (
                     <span>仅筛选公式</span>
                   ) : (
                     <span className="font-mono">
-                      {d.outputs.length} 个输出
-                      {d.outputs.length > 0 && (
+                      {effectiveDraft.outputs.length} 个输出
+                      {effectiveDraft.outputs.length > 0 && (
                         <span className="ml-1 text-muted-foreground">
                           （{numberCount > 0 ? `数值 ${numberCount}` : ""}
                           {numberCount > 0 && signalCount > 0 ? " / " : ""}
@@ -827,11 +824,11 @@ function FormulaDetail({
               </div>
               <FormulaEditor
                 editorRef={editorRef}
-                value={d.text}
+                value={effectiveDraft.text}
                 onChange={(text) =>
                   set({
                     text,
-                    parameters: syncParameters(text, d.parameters, remembered.current.params),
+                    parameters: syncParameters(text, effectiveDraft.parameters, remembered.current.params),
                     ...(filterOnly ? {} : { outputs: syncOutputs(text, draft.outputs, remembered.current.outs) }),
                   })
                 }
@@ -846,11 +843,11 @@ function FormulaDetail({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <SectionLabel>参数</SectionLabel>
-                    <span className="font-mono text-2xs text-faint tabular-nums">{d.parameters.length}</span>
+                    <span className="font-mono text-2xs text-faint tabular-nums">{effectiveDraft.parameters.length}</span>
                   </div>
                   <span className="text-2xs text-faint">由文本自动识别</span>
                 </div>
-                {d.parameters.length ? (
+                {effectiveDraft.parameters.length ? (
                   <div className="mt-2 border-t border-border-soft">
                     <div className="grid grid-cols-[minmax(90px,1fr)_64px_68px_68px_68px] items-center gap-x-2">
                       <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft py-1.5 text-2xs font-medium text-faint">
@@ -860,7 +857,7 @@ function FormulaDetail({
                         <span className="text-right">最小</span>
                         <span className="text-right">最大</span>
                       </div>
-                      {d.parameters.map((p, i) => {
+                      {effectiveDraft.parameters.map((p, i) => {
                         const outOfRange = p.minimum > p.default || p.default > p.maximum;
                         return (
                           <div
@@ -892,7 +889,7 @@ function FormulaDetail({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <SectionLabel>{filterOnly ? "筛选条件" : "输出"}</SectionLabel>
-                    {!filterOnly && <span className="font-mono text-2xs text-faint tabular-nums">{d.outputs.length}</span>}
+                    {!filterOnly && <span className="font-mono text-2xs text-faint tabular-nums">{effectiveDraft.outputs.length}</span>}
                   </div>
                   {readOnly ? (
                     !filterOnly && <span className="text-2xs text-faint">由文本自动识别</span>
@@ -907,7 +904,7 @@ function FormulaDetail({
                   <p className="mt-2 text-2xs text-muted-foreground">
                     末尾未命名表达式须返回 0 或 1；为 1 时通过筛选，不能用于排序。
                   </p>
-                ) : d.outputs.length ? (
+                ) : effectiveDraft.outputs.length ? (
                   <div className="mt-2 border-t border-border-soft">
                     <div className="grid grid-cols-[minmax(90px,1fr)_76px_74px] items-center gap-x-2">
                       <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft py-1.5 text-2xs font-medium text-faint">
@@ -915,7 +912,7 @@ function FormulaDetail({
                         <span>类型</span>
                         <span className="text-right">用途</span>
                       </div>
-                      {d.outputs.map((o, i) => (
+                      {effectiveDraft.outputs.map((o, i) => (
                         <div
                           key={o.name.toUpperCase()}
                           className="col-span-full grid grid-cols-subgrid items-center border-b border-border-soft py-1 last:border-b-0"
@@ -935,7 +932,7 @@ function FormulaDetail({
           </Card>
 
           <TrialCard
-            def={d}
+            def={effectiveDraft}
             outputIssue={outputIssue}
             presets={presetsList}
             presetsRef={isNew ? undefined : trialPresetsRef}
@@ -1014,10 +1011,10 @@ function FormulaDetail({
                   pendingText="校验中…"
                   onClick={async () => {
                     setLastCommand("validate");
-                    const r = await validate.run(d);
+                    const r = await validate.run(effectiveDraft);
                     if (r?.valid) {
                       setValidated(snapshot);
-                      toast.success("校验通过", d.name.trim() || "公式定义有效");
+                      toast.success("校验通过", effectiveDraft.name.trim() || "公式定义有效");
                     }
                   }}
                 >

@@ -11,9 +11,6 @@ from socket import socket
 from sqlite3 import Error as SQLiteError
 from typing import NoReturn
 
-from contracts.errors import StorageUnavailable
-from storage.database import FormatError
-
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
@@ -32,11 +29,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not 1 <= args.port <= 65535:
         parser.error("端口不合法")
 
-    # 帮助与非法参数不加载服务、行情 SDK 和交易日历依赖。
     import uvicorn
 
     from app.events import ChangeFeed
     from app.host import open_workbench
+    from contracts.errors import StorageUnavailable
+    from storage.database import FormatError
 
     feed = ChangeFeed()
 

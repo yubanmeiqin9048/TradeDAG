@@ -90,7 +90,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     const cfg = tierConfig();
     expect(ruleSummary(cfg.rules[0]!, FORMULAS)).toBe("持仓收益率(10) · 收益率 ≥ 20");
 
-    // 非自定义规则修改阈值后自动更新名称
     const edited0 = {
       ...cfg.rules[0]!,
       condition: {
@@ -109,7 +108,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     const synced0 = syncRuleAutoName([edited0, cfg.rules[1]!], 0, FORMULAS);
     expect(synced0[0]!.name).toBe("持仓收益率(10) · 收益率 ≥ 30");
 
-    // 若自动生成名与同节点另一条规则冲突，自动去重编号
     const sameAsCustom = syncRuleAutoName(
       [
         edited0,
@@ -120,7 +118,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     );
     expect(sameAsCustom[0]!.name).toBe("持仓收益率(10) · 收益率 ≥ 30 (2)");
 
-    // 自定义名称（custom_name=true）修改条件后不被覆盖
     const edited1 = {
       ...cfg.rules[1]!,
       condition: {
@@ -164,7 +161,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(next.rules[1]!.name).not.toBe(next.rules[0]!.name);
     expect(next.rules[1]!.condition).toEqual(next.rules[0]!.condition);
 
-    // 修改副本的参数与阈值不影响原规则（深拷贝）
     const copyCond = next.rules[1]!.condition.items[0]!;
     if (copyCond.kind === "formula") {
       copyCond.use.parameters.N = 99;
@@ -203,10 +199,8 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(impact.edges.map((e) => e.edge_id)).toEqual(["e1"]);
     expect(impact.downstreamNodeIds).toEqual(["t1"]);
 
-    // 兜底不可删
     expect(removeRouteRule(g, "rt", ROUTE_OTHER_PORT_ID)).toBeNull();
 
-    // 删除已连接规则：仅删除 tier-20 与 e1，保留下游节点 t1 与其余规则/连线
     const afterDelete = removeRouteRule(g, "rt", "tier-20");
     expect(afterDelete).not.toBeNull();
     expect(afterDelete!.nodes.map((n) => n.node_id)).toEqual(["src", "rt", "t1", "t2"]);
@@ -214,7 +208,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(rtAfter.rules.map((r) => r.port_id)).toEqual(["tier-10"]);
     expect(afterDelete!.edges.map((e) => e.edge_id)).toEqual(["e0", "e2"]);
 
-    // 仅剩最后一条普通规则时拒绝删除
     expect(removeRouteRule(afterDelete!, "rt", "tier-10")).toBeNull();
   });
 
@@ -356,7 +349,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
       },
     });
 
-    // 1. 至少 10% 在至少 20% 之前 -> 定位被遮蔽规则 r20，并指出先前规则 r10
     const shadowed = diagnoseRouteRules([geRule("r10", "至少10%", 10), geRule("r20", "至少20%", 20)], "exclusive");
     expect(shadowed).toHaveLength(1);
     expect(shadowed[0]).toMatchObject({
@@ -372,10 +364,8 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(independent.map((warning) => warning.kind)).toEqual(["duplicate"]);
     expect(independent[0]!.message).not.toContain("不会命中");
 
-    // 调序为 至少20% 在 至少10% 之前 -> 警告清空
     expect(diagnoseRouteRules([geRule("r20", "至少20%", 20), geRule("r10", "至少10%", 10)], "exclusive")).toEqual([]);
 
-    // 2. 重复规则（FormulaCondition 与等价 CompareCondition）
     const dup = diagnoseRouteRules([
       geRule("r1", "首路", 10),
       {
@@ -398,7 +388,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(dup).toHaveLength(1);
     expect(dup[0]).toMatchObject({ kind: "duplicate", port_id: "r2", related_port_id: "r1" });
 
-    // 3. 简单区间矛盾（>=20 AND <=10）
     const contra = diagnoseRouteRules([
       {
         port_id: "c1",
@@ -425,7 +414,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(contra).toHaveLength(1);
     expect(contra[0]).toMatchObject({ kind: "contradiction", port_id: "c1" });
 
-    // 4. 防误报：不同参数 MA(5) vs MA(20)、不同输入周期、因子间比较均不报遮蔽或矛盾
     expect(
       diagnoseRouteRules([
         {

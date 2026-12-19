@@ -39,7 +39,6 @@ async function parse<T>(response: Response): Promise<T> {
     }
   }
   if (!response.ok) {
-    // 非 Problem 正文（如代理错误）按读取失败表达，不臆造业务原因。
     const problem: Problem = isProblem(body)
       ? body
       : { code: response.status >= 500 ? "read_failed" : "invalid", message: `请求失败（HTTP ${response.status}）` };

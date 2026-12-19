@@ -4,7 +4,7 @@
 
 import math
 import operator
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from itertools import repeat
 from typing import overload
@@ -34,6 +34,36 @@ BINARY: dict[str, Callable[[float, float], float]] = {
     "/": operator.truediv,
     "=": operator.eq,
 }
+
+
+_ROLLING_OPS = frozenset({"MA", "COUNT", "HHV", "LLV", "STD"})
+_MEMBER_FAILURE_CODES = frozenset({"missing_input", "expired", "history_short", "warmup_short"})
+_HISTORY_VOLUME_FIELD = "volume_shares"
+_CROSS_OP = "CROSS"
+
+
+def _first_invalid_preferring_missing(cells: Sequence[Cell]) -> Problem | None:
+    problems = [cell for cell in cells if isinstance(cell, Problem)]
+    if not problems:
+        return None
+    return next((problem for problem in problems if problem.code == "missing_input"), problems[0])
+
+
+def _calculation_bars(bars: tuple[Bar, ...], plans: Mapping[str | None, Selection]) -> tuple[Bar, ...]:
+    required = max(plan.deps.minimum_bars for plan in plans.values())
+    return bars[-required:] if required else ()
+
+
+def _history_field_column(field: str, bars: tuple[Bar, ...], where: Problem) -> tuple[list[Cell], bool]:
+    divisor = 100 if field == _HISTORY_VOLUME_FIELD else 1
+    column: list[Cell] = [
+        float(v) / divisor if (v := getattr(bar, field)) is not None and math.isfinite(v) else where for bar in bars
+    ]
+    return column, any(isinstance(v, Problem) for v in column)
+
+
+def _select_validation_failure(problems: list[Problem]) -> Problem:
+    return next((problem for problem in problems if problem.code not in _MEMBER_FAILURE_CODES), problems[0])
 
 
 UNARY: dict[str, Callable[[float], float]] = {
@@ -69,23 +99,10 @@ class _Constant(Sequence[Cell]):
         return self.value
 
 
-def _invalid(cells: Sequence[Cell]) -> Problem | None:
-    # 缺行情字段是依赖读取失败，不能被同一子表达式的除零遮盖，再由外层 IF 忽略。
-    first = None
-    for cell in cells:
-        if isinstance(cell, Problem):
-            if cell.code == "missing_input":
-                return cell
-            first = first or cell
-    return first
-
-
 def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem) -> list[Cell]:
     op = node.op
     first = args[0]
-    if op in {"MA", "COUNT", "HHV", "LLV", "STD"} or (
-        op == "SUM" and node.args[1].value is not None and node.args[1].value > 0
-    ):
+    if op in _ROLLING_OPS or (op == "SUM" and node.args[1].value is not None and node.args[1].value > 0):
         return rolling(op, first, int(node.args[1].value or 0), where)
     if op == "LONGCROSS":
         return longcross(first, args[1], int(node.args[2].value or 0), where)
@@ -105,12 +122,11 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
     warmup = replace(where, code="warmup_short", message="尚无完整前置窗口")
     zero = replace(where, code="division_by_zero", message="除数为零")
     overflow = replace(where, code="overflow", message="双精度结果不是有限值")
-    # 运算分派放在序列循环外；正常数值直接计算，不为每格构造 row 和 numbers。
     if op in BINARY:
         operation = BINARY[op]
         for left, right in zip(first, args[1], strict=True):
             if isinstance(left, Problem) or isinstance(right, Problem):
-                result.append(_invalid((left, right)) or where)
+                result.append(_first_invalid_preferring_missing((left, right)) or where)
                 continue
             try:
                 value = float(operation(left, right))
@@ -170,7 +186,7 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
             current = row[0]
             previous = result[-1] if result else 0.0
             if isinstance(previous, Problem):
-                value = _invalid((previous, current)) or previous
+                value = _first_invalid_preferring_missing((previous, current)) or previous
             elif isinstance(current, Problem):
                 value = 0.0 if first_valid is None and current.code == "warmup_short" else current
             else:
@@ -181,14 +197,14 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
             current, period = row
             if not (not seeded and isinstance(current, Problem) and current.code == "warmup_short"):
                 seeded = True
-                invalid = _invalid((total, current))
+                invalid = _first_invalid_preferring_missing((total, current))
                 total = invalid if invalid else sum(v for v in (total, current) if isinstance(v, float))
                 if isinstance(total, float) and not math.isfinite(total):
                     total = overflow
             if isinstance(period, Problem):
-                value = _invalid(row) or period
+                value = _first_invalid_preferring_missing(row) or period
             elif not period.is_integer() or period < 0:
-                value = _invalid(row) or replace(
+                value = _first_invalid_preferring_missing(row) or replace(
                     where, code="invalid", message="SUM 周期必须是非负整数", parameter=node.args[1].token.text
                 )
             elif period == 0:
@@ -196,24 +212,25 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
             else:
                 n = int(period)
                 values = first[i + 1 - n : i + 1] if i + 1 >= n else [*first[: i + 1], warmup]
-                value = _invalid(values) or sum(v for v in values if isinstance(v, float))
+                value = _first_invalid_preferring_missing(values) or sum(v for v in values if isinstance(v, float))
         elif op == "BETWEEN":
-            invalid = _invalid(row)
+            invalid = _first_invalid_preferring_missing(row)
             if invalid:
                 value = invalid
             else:
                 current, lower, upper = [v for v in row if isinstance(v, float)]
                 value = float(min(lower, upper) <= current <= max(lower, upper))
-        else:
-            # 解析器只产出已实现的运算，剩余的只有 CROSS。
+        elif op == _CROSS_OP:
             values = [*row, first[i - 1], args[1][i - 1]] if i else [warmup]
-            invalid = _invalid(values)
+            invalid = _first_invalid_preferring_missing(values)
             if invalid:
                 value = invalid
             else:
                 numbers = [v for v in values if isinstance(v, float)]
                 a, b, prev_a, prev_b = numbers
                 value = float(a > b and prev_a <= prev_b)
+        else:
+            raise AssertionError(f"unsupported formula op: {op}")
         result.append(overflow if isinstance(value, float) and not math.isfinite(value) else value)
     return result
 
@@ -235,7 +252,6 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
         if current is None:
             raise Rejected(location)
         problems = {p.field: p for p in current.problems if p.field in plan.deps.current_fields}
-        # 先检查所选输出的来源失败，避免被其他缺字段、历史不足或 IF 分支降级为成员跳过。
         todo = [root] if problems else []
         seen = set()
         while todo:
@@ -323,13 +339,9 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
         if selected_bars:
             bars = selected_bars
     if problems:
-        # 后选输出的公共来源失败不能被先选输出的单股缺数据掩盖。
-        member_failures = {"missing_input", "expired", "history_short", "warmup_short"}
-        raise Rejected(next((p for p in problems if p.code not in member_failures), problems[0]))
+        raise Rejected(_select_validation_failure(problems))
     security = inputs.subject.security if isinstance(inputs.subject, PositionKey) else inputs.subject
-    # 先验证完整输入，再裁剪纯有限窗口的计算范围；递推与累计依赖仍保留全部 W 根。
-    required = max(plan.deps.minimum_bars for plan in plans.values())
-    bars = bars[-required:] if required else ()
+    bars = _calculation_bars(bars, plans)
     width = len(bars) or 1
     memo: dict[Expr, Sequence[Cell]] = {}
     fields: dict[str, tuple[Sequence[Cell], bool]] = {}
@@ -390,15 +402,10 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
         elif node.op in HISTORY:
             field = HISTORY[node.op]
             if field not in fields:
-                divisor = 100 if field == "volume_shares" else 1
-                column: Sequence[Cell] = [
-                    float(v) / divisor if (v := getattr(bar, field)) is not None and math.isfinite(v) else where
-                    for bar in bars
-                ]
-                fields[field] = column, any(isinstance(v, Problem) for v in column)
-            column, has_missing = fields[field]
-            # 正常列直接共享；错误列重新绑定表达式位置，避免别名改变错误行列。
-            values = [where if isinstance(v, Problem) else v for v in column] if has_missing else column
+                column, has_problems = _history_field_column(field, bars, where)
+                fields[field] = column, has_problems
+            column, has_problems = fields[field]
+            values = [where if isinstance(v, Problem) else v for v in column] if has_problems else column
         elif node.op in FACTS:
             field = FACTS[node.op]
             facts = inputs.facts

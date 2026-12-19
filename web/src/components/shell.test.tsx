@@ -89,7 +89,6 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
   fireEvent.click(pulseBtn);
 
   const diag = within(await screen.findByRole("region", { name: "运行状态与实时连接诊断" }));
-  // 打开诊断浮层时不自动聚焦「重读」按钮，避免其 Tooltip 气泡直接弹出
   expect(diag.getByRole("button", { name: "重读" })).not.toHaveFocus();
   expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   expect(diag.getByText(/事件流未建连/)).toBeInTheDocument();
@@ -97,10 +96,8 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
   expect(diag.getByText("插件已启动，但最近外部读取失败")).toBeInTheDocument();
   expect(diag.queryByText("日历")).not.toBeInTheDocument();
   expect(diag.getAllByRole("link", { name: /前往插件与接入/ })[0]).toHaveAttribute("href", "/#/plugins");
-  // 当前已在交易单元页，不重复展示前往账户核对链接
   expect(diag.queryByRole("link", { name: /前往账户核对/ })).not.toBeInTheDocument();
 
-  // SSE 连上且服务恢复正常后，顶栏切换为安静的「实时 · 运行正常」
   vi.mocked(api.status).mockResolvedValue(HEALTHY_STATUS);
   FakeEventSource.instances[0]?.emit("open");
   fireEvent.click(diag.getByRole("button", { name: "重读" }));

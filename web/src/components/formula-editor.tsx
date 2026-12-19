@@ -13,6 +13,7 @@ import {
   useState,
   type ChangeEvent,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
@@ -45,11 +46,10 @@ export interface FormulaEditorHandle {
   focus: () => void;
 }
 
-// 行高与 leading-5 一致；高度按行数伸缩，超过上限后在框内滚动。
 const LINE_HEIGHT = 20;
 const PADDING_Y = 16;
-const MIN_ROWS = 3;
-const MAX_ROWS = 16;
+const MIN_VISIBLE_LINES = 3;
+const MAX_VISIBLE_LINES = 16;
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
 const LAYER = "absolute inset-0 m-0 whitespace-pre px-3 py-2 font-mono text-xs leading-5 tracking-normal [tab-size:4]";
@@ -122,6 +122,48 @@ function renderTokens(tokens: Token[], markers: Marker[], decorate: (token: Toke
   return nodes;
 }
 
+function editorHeightForLines(lineCount: number): number {
+  return Math.min(Math.max(lineCount, MIN_VISIBLE_LINES), MAX_VISIBLE_LINES) * LINE_HEIGHT + PADDING_Y;
+}
+
+function completionPopupPosition(marker: HTMLElement, editor: HTMLTextAreaElement) {
+  return {
+    top: marker.offsetTop - editor.scrollTop + LINE_HEIGHT,
+    left: Math.max(marker.offsetLeft - editor.scrollLeft - 6, 0),
+  };
+}
+
+function problemLineScrollTop(editor: HTMLTextAreaElement, line: number): number {
+  return Math.max(0, (line - 1) * LINE_HEIGHT - editor.clientHeight / 2);
+}
+
+function completionTriggerForEdit(
+  previousText: string,
+  nextText: string,
+  caret: number,
+): "open" | "close" | "preserve" {
+  const insertedWordCharacter =
+    nextText.length > previousText.length && WORD_CHAR.test(nextText[caret - 1] ?? "");
+  if (insertedWordCharacter) return "open";
+  return nextText.length >= previousText.length ? "close" : "preserve";
+}
+
+function completionInsertion(item: Completion, value: string, caret: number, from: number) {
+  const reuseExistingCallParen = item.kind === "function" && value[caret] === "(";
+  const insert = reuseExistingCallParen ? item.label : item.insert;
+  const target = from + insert.length + (reuseExistingCallParen ? 1 : item.caretOffset);
+  return { insert, target };
+}
+
+function currentProblemForText(
+  problem: FormulaProblem | null | undefined,
+  located: { problem: FormulaProblem; text: string } | null,
+  text: string,
+): FormulaProblem | null {
+  if (!problem?.line || located?.problem !== problem || located.text !== text) return null;
+  return problem;
+}
+
 /**
  * 受控公式编辑器；参数与输出由文本推导，不需要调用方传入。
  *
@@ -147,8 +189,8 @@ export function FormulaEditor({
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
-  const anchorRef = useRef<HTMLSpanElement>(null);
-  const caretAnchorRef = useRef<HTMLSpanElement>(null);
+  const completionAnchorRef = useRef<HTMLSpanElement>(null);
+  const completionPopupAnchorRef = useRef<HTMLSpanElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const suppressOpen = useRef(false);
   const id = useId();
@@ -157,16 +199,16 @@ export function FormulaEditor({
 
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
-  const [popup, setPopup] = useState<{ forced: boolean } | null>(null);
+  const [completionPopup, setCompletionPopup] = useState<{ forced: boolean } | null>(null);
   const [active, setActive] = useState(0);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
-  const [popupPos, setPopupPos] = useState<{ top: number; left: number } | null>(null);
-  const [anchor, setAnchor] = useState<{ problem: FormulaProblem; text: string } | null>(null);
+  const [completionPopupPos, setCompletionPopupPos] = useState<{ top: number; left: number } | null>(null);
+  const [problemAnchor, setProblemAnchor] = useState<{ problem: FormulaProblem; text: string } | null>(null);
 
   const analysis = useMemo(() => analyzeFormula(value), [value]);
   const { diagnostics } = analysis;
-  const context = popup && !readOnly ? completionContext(analysis, value, caret) : null;
-  const items: Completion[] = context && popup ? completionsFor(analysis, context, popup.forced) : [];
+  const context = completionPopup && !readOnly ? completionContext(analysis, value, caret) : null;
+  const items: Completion[] = context && completionPopup ? completionsFor(analysis, context, completionPopup.forced) : [];
   const showing = focused && items.length > 0;
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
   const activeItem = showing ? items[activeIndex] : undefined;
@@ -178,9 +220,8 @@ export function FormulaEditor({
     [analysis, value],
   );
 
-  // 只在文本仍是出错时的原文时标记，避免编辑后错位。
-  const marked = problem?.line && anchor?.problem === problem && anchor.text === value ? problem : null;
-  const errorOffset = marked?.line ? offsetAt(value, marked.line, marked.column ?? 1) : null;
+  const activeProblem = currentProblemForText(problem, problemAnchor, value);
+  const errorOffset = activeProblem?.line ? offsetAt(value, activeProblem.line, activeProblem.column ?? 1) : null;
   const errorToken =
     errorOffset === null
       ? undefined
@@ -190,7 +231,7 @@ export function FormulaEditor({
 
   const markers: Marker[] = [];
   if (showing && context) {
-    markers.push({ pos: context.from, node: (key) => <span key={key} ref={anchorRef} className="inline-block w-0" /> });
+    markers.push({ pos: context.from, node: (key) => <span key={key} ref={completionAnchorRef} className="inline-block w-0" /> });
   }
   if (errorOffset !== null && !errorToken) {
     markers.push({
@@ -221,35 +262,33 @@ export function FormulaEditor({
     syncScroll();
   }, [value]);
 
-  // 补全框放在替换起点的下一行，位置取自着色层中的锚点。
   useLayoutEffect(() => {
-    const mark = anchorRef.current;
+    const marker = completionAnchorRef.current;
     const el = areaRef.current;
-    if (!showing || !mark || !el) return;
-    const next = { top: mark.offsetTop - el.scrollTop + LINE_HEIGHT, left: Math.max(mark.offsetLeft - el.scrollLeft - 6, 0) };
-    setPopupPos((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
+    if (!showing || !marker || !el) return;
+    const next = completionPopupPosition(marker, el);
+    setCompletionPopupPos((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
   }, [showing, value, caret, scroll]);
 
   useEffect(() => {
     if (showing) document.getElementById(`${listId}-${activeIndex}`)?.scrollIntoView?.({ block: "nearest" });
   }, [showing, activeIndex, listId]);
 
-  // 每个新问题对象只定位一次；读取 textarea 当前值，不随后续输入重复抢占光标。
   useEffect(() => {
     if (!problem?.line) {
-      setAnchor(null);
+      setProblemAnchor(null);
       return;
     }
     const el = areaRef.current;
-    const text = el?.value ?? value;
-    setAnchor({ problem, text });
+    const currentEditorText = el?.value ?? value;
+    setProblemAnchor({ problem, text: currentEditorText });
     if (!el) return;
-    const offset = offsetAt(text, problem.line, problem.column ?? 1);
+    const offset = offsetAt(currentEditorText, problem.line, problem.column ?? 1);
     el.focus();
     el.setSelectionRange(offset, offset);
     setCaret(offset);
-    setPopup(null);
-    el.scrollTop = Math.max(0, (problem.line - 1) * LINE_HEIGHT - el.clientHeight / 2);
+    setCompletionPopup(null);
+    el.scrollTop = problemLineScrollTop(el, problem.line);
     syncScroll();
   }, [problem]);
 
@@ -266,7 +305,7 @@ export function FormulaEditor({
         const end = el ? el.selectionEnd : value.length;
         const next = value.slice(0, start) + snippet + value.slice(end);
         const target = Math.max(0, Math.min(next.length, start + snippet.length + caretDelta));
-        setPopup(null);
+        setCompletionPopup(null);
         pendingCaret.current = target;
         setCaret(target);
         onChange(next);
@@ -286,10 +325,9 @@ export function FormulaEditor({
     setCaret(pos);
     setActive(0);
     if (!suppressOpen.current) {
-      // 输入单词字符时弹出；删除时保持现状；输入其他字符时关闭。
-      const typedWord = next.length > value.length && WORD_CHAR.test(next[pos - 1] ?? "");
-      if (typedWord) setPopup((prev) => prev ?? { forced: false });
-      else if (next.length >= value.length) setPopup(null);
+      const trigger = completionTriggerForEdit(value, next, pos);
+      if (trigger === "open") setCompletionPopup((prev) => prev ?? { forced: false });
+      else if (trigger === "close") setCompletionPopup(null);
     }
     onChange(next);
   };
@@ -298,11 +336,8 @@ export function FormulaEditor({
     const el = areaRef.current;
     if (!el || !context) return;
     const end = caret;
-    // 光标后已有左括号时只补函数名，并把光标移入括号。
-    const reuseParen = item.kind === "function" && value[end] === "(";
-    const insert = reuseParen ? item.label : item.insert;
-    const target = context.from + insert.length + (reuseParen ? 1 : item.caretOffset);
-    setPopup(null);
+    const { insert, target } = completionInsertion(item, value, end, context.from);
+    setCompletionPopup(null);
     el.focus();
     el.setSelectionRange(context.from, end);
     // 优先走浏览器原生插入以保留撤销栈；不支持时退回受控替换。
@@ -323,13 +358,21 @@ export function FormulaEditor({
     setCaret(target);
   };
 
+  const acceptCompletionWithoutEditorBlur = (
+    event: ReactMouseEvent<HTMLLIElement>,
+    item: Completion,
+  ) => {
+    event.preventDefault();
+    accept(item);
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || readOnly) return;
     if ((event.ctrlKey || event.metaKey) && (event.key === " " || event.code === "Space")) {
       event.preventDefault();
       readCaret();
       setActive(0);
-      setPopup({ forced: true });
+      setCompletionPopup({ forced: true });
       return;
     }
     if (!showing) return;
@@ -353,7 +396,7 @@ export function FormulaEditor({
       case "Escape":
         event.preventDefault();
         event.stopPropagation();
-        setPopup(null);
+        setCompletionPopup(null);
         break;
       case "ArrowLeft":
       case "ArrowRight":
@@ -361,18 +404,18 @@ export function FormulaEditor({
       case "End":
       case "PageUp":
       case "PageDown":
-        setPopup(null);
+        setCompletionPopup(null);
         break;
     }
   };
 
-  const height = Math.min(Math.max(lineCount, MIN_ROWS), MAX_ROWS) * LINE_HEIGHT + PADDING_Y;
+  const height = editorHeightForLines(lineCount);
 
   return (
     <div
       className={cn(
         "mt-1 grid grid-cols-[auto_minmax(0,1fr)] rounded-md border border-input bg-inset focus-within:border-primary",
-        marked && "border-destructive focus-within:border-destructive",
+        activeProblem && "border-destructive focus-within:border-destructive",
       )}
     >
       <div
@@ -386,7 +429,7 @@ export function FormulaEditor({
               className={cn(
                 "h-5 tabular-nums",
                 warnLines.has(index + 1) && "text-body",
-                marked?.line === index + 1 && "font-bold text-fail-fg",
+                activeProblem?.line === index + 1 && "font-bold text-fail-fg",
               )}
             >
               {index + 1}
@@ -417,7 +460,7 @@ export function FormulaEditor({
           aria-autocomplete="list"
           aria-controls={showing ? listId : undefined}
           aria-activedescendant={showing ? `${listId}-${activeIndex}` : undefined}
-          aria-invalid={marked ? true : undefined}
+          aria-invalid={activeProblem ? true : undefined}
           aria-describedby={statusId}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
@@ -425,26 +468,26 @@ export function FormulaEditor({
           onSelect={readCaret}
           onClick={() => {
             readCaret();
-            setPopup(null);
+            setCompletionPopup(null);
           }}
           onScroll={syncScroll}
           onFocus={() => setFocused(true)}
           onBlur={() => {
             setFocused(false);
-            setPopup(null);
+            setCompletionPopup(null);
           }}
         />
-        {popupPos && (
+        {completionPopupPos && (
           <span
-            ref={caretAnchorRef}
+            ref={completionPopupAnchorRef}
             aria-hidden
             className="pointer-events-none absolute size-0"
-            style={{ top: popupPos.top, left: popupPos.left }}
+            style={{ top: completionPopupPos.top, left: completionPopupPos.left }}
           />
         )}
-        <Popover open={showing && !!popupPos} modal={false}>
+        <Popover open={showing && !!completionPopupPos} modal={false}>
           <PopoverContent
-            anchor={caretAnchorRef}
+            anchor={completionPopupAnchorRef}
             side="bottom"
             align="start"
             sideOffset={0}
@@ -460,11 +503,7 @@ export function FormulaEditor({
                   role="option"
                   aria-selected={index === activeIndex}
                   className={cn("flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1", index === activeIndex && "bg-primary/15")}
-                  onMouseDown={(event) => {
-                    // 保持 textarea 焦点，避免 blur 先关闭弹层。
-                    event.preventDefault();
-                    accept(item);
-                  }}
+                  onMouseDown={(event) => acceptCompletionWithoutEditorBlur(event, item)}
                   onMouseEnter={() => setActive(index)}
                 >
                   <span
@@ -485,9 +524,9 @@ export function FormulaEditor({
         id={statusId}
         className="col-span-2 flex min-h-6 items-center justify-between gap-3 rounded-b-md border-t border-border-soft bg-overlay/[.03] px-3 py-0.5 text-2xs text-faint"
       >
-        {marked ? (
+        {activeProblem ? (
           <span role="status" className="truncate font-medium text-fail-fg">
-            第 {marked.line} 行第 {marked.column ?? 1} 列 · {marked.message}
+            第 {activeProblem.line} 行第 {activeProblem.column ?? 1} 列 · {activeProblem.message}
           </span>
         ) : here ? (
           <span className="truncate text-body">{here.message}</span>

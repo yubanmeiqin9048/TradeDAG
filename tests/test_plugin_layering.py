@@ -1,7 +1,3 @@
-"""
-通用插件框架分层约束检查（附属于接缝 2）：使用 AST 静态检查模块依赖与插件装配边界。
-"""
-
 import ast
 import sys
 from pathlib import Path

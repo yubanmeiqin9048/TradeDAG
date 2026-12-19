@@ -1,7 +1,3 @@
-"""
-用终端事实替身验证工作台账户绑定、原单核对与成交入账。
-"""
-
 from dataclasses import asdict, replace
 from decimal import Decimal as D
 from pathlib import Path
@@ -337,9 +333,6 @@ def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, ma
 
 @pytest.mark.parametrize("case", ["sellable_exceeds_total", "duplicate_position", "buy_freeze_with_shares"])
 def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatch, case):
-    """
-    插件持仓与逐单冻结只在终端适配边界校验一次，账本计算不再重验。
-    """
     from datetime import timedelta
 
     scene, control, _ledger, account_svc, *_ = original
@@ -399,7 +392,6 @@ def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(
     partial = ex.reconcile_order(oid, details)
     assert (partial.reconciliation, partial.filled_amount, partial.filled_shares) == ("needs_evidence", 440, 50)
     assert ex.reconcile_order(oid, replace(details, evidence_id="repeat")) == partial
-    # 两笔分别可行，但合并后剩余 50 股不可能以买入限价 10 元成交 520 元。
     with pytest.raises(Rejected):
         ex.reconcile_order(oid, replace(details, evidence_id="bad", fills=(replace(first, fill_id="F2"),)))
     assert ex.get_order(oid) == partial

@@ -162,7 +162,6 @@ describe("推导公式 K 线输入需求", () => {
       usesHistory: false,
       usesDragonBoard: false,
     });
-    // 未被引用的 K 线中间变量不影响所选输出
     expect(formulaInputRequirement("均线:=MA(C,5);\n现价:DYNAINFO(7);", ["现价"])).toEqual({
       mode: "none",
       usesHistory: false,

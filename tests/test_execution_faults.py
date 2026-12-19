@@ -1,7 +1,3 @@
-"""
-隔离新库中注入驱动提交故障；只从服务结果、账本替身和终端发送观察后果。
-"""
-
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -114,9 +110,6 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
 def test_price_and_phase_contract(
     pricing: Pricing, hour: int, minute: int, flags: dict[str, bool], expected: D | None
 ) -> None:
-    """
-    价格与时段边界直接调用规则函数，不初始化执行服务或数据库。
-    """
     clock = Clock()
     clock.at = clock.at.replace(hour=hour, minute=minute, second=45)
     rule = TradeRule(1, pricing, "auto", **flags)
@@ -137,9 +130,6 @@ def test_price_and_phase_contract(
 
 
 def test_auto_plan_applies_price_phase_and_original_lifetime(tmp_path: Path) -> None:
-    """
-    用一条真实计划验证定价、时段及批次期限接线，边界组合由纯规则测试覆盖。
-    """
     scene = Scene(tmp_path / "db")
     rule = TradeRule(1, Pricing("ask", 2), "auto")
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 1, rule),), 17))
@@ -253,9 +243,6 @@ def test_does_not_replace_failed_first_target_or_rebalance(tmp_path: Path):
     ],
 )
 def test_price_at_reports_specific_rejection_reasons(case: str, expected_code: str, expected_message: str) -> None:
-    """
-    定价前前置核验逐项返回明确拒绝原因，避免把停牌、身份缺失与过期混为同一文案。
-    """
     clock = Clock()
     market = Market(clock)
     security = Security("SZ", "003032")

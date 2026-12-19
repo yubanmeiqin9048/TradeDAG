@@ -1,13 +1,3 @@
-/**
- * 工作流工作室：以图为中心，运行预览与图编辑共用单层 48px 顶栏，切换时无缝变形。
- * - 运行模式：主区 100% 全宽展示轻量修订/轮次上下文条 → 全出血画布 → 精简底部管线结果条，
- *   点击画布节点、底栏步骤胶囊或「节点总览」均在右侧统一结果抽屉中查看总览、成员明细与路径追溯；
- *   默认呈现纯净「当前修订」画布（不选轮次），「触发入口」与「轮次记录」收敛为顶栏下拉浮层，
- *   按需展开且随时可取消选中轮次回到当前修订预览。
- * - 编辑模式：单层顶栏切换为编辑态操作条（返回运行 / 撤销重做 / 自动排版 / 后端校验 / 保存为新修订），
- *   主区为无遮挡三栏停靠图编辑器（节点面板 | 画布 | 检查器）。
- * 深链：#/workflows/{workflow_id}/runs/{run_id}、#/workflows/{workflow_id}/edit。
- */
 import {
   AlertTriangle,
   Archive,
@@ -303,6 +293,14 @@ async function loadAllWorkflows(signal: AbortSignal) {
   return { ...first, items };
 }
 
+function resolveEntryLabel(
+  entryNamesById: ReadonlyMap<string, string>,
+  entryId: string,
+): { label: string; resolved: boolean } {
+  const name = entryNamesById.get(entryId);
+  return name ? { label: name, resolved: true } : { label: entryId, resolved: false };
+}
+
 export function WorkflowsPage() {
   const go = useWorkflowNavigation();
   const navigate = useNavigate();
@@ -315,8 +313,7 @@ export function WorkflowsPage() {
   const { status: statusFilter } = useSearch({ from: "/workflows" });
   const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  // 编辑模式下由图编辑器登记，切换工作流前若有未保存修改则通过 AlertDialog 确认。
-  const leaveGuard = useRef<LeaveGuard | null>(null);
+  const editorLeaveGuard = useRef<LeaveGuard | null>(null);
   const all = workflows.data?.items ?? [];
   const runningOnly = statusFilter === "running";
   const list = all.filter((w) => {
@@ -334,12 +331,13 @@ export function WorkflowsPage() {
     if (current?.workflow_id) recordVisit(current.workflow_id);
   }, [current?.workflow_id, recordVisit]);
 
-  const guarded = (proceed: () => void) => {
-    if (leaveGuard.current) leaveGuard.current(proceed);
+  const leaveEditorThen = (proceed: () => void) => {
+    const guard = editorLeaveGuard.current;
+    if (guard) guard(proceed);
     else proceed();
   };
 
-  const handleSelectWorkflow = (w: Workflow) => guarded(() => go(w.workflow_id));
+  const handleSelectWorkflow = (w: Workflow) => leaveEditorThen(() => go(w.workflow_id));
 
   const switcher = (
     <div className="flex min-w-0 items-center gap-2">
@@ -398,7 +396,7 @@ export function WorkflowsPage() {
           editing={link.edit}
           onChanged={workflows.refresh}
           switcher={switcher}
-          leaveGuard={leaveGuard}
+          leaveGuard={editorLeaveGuard}
         />
         {createDialog}
       </>
@@ -446,7 +444,6 @@ export function WorkflowsPage() {
   );
 }
 
-/** 工作室外框：全出血铺满工作区，告别卡片套卡片，给画布最大视野。 */
 function Studio({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-inset">
@@ -496,14 +493,13 @@ function WorkflowFormDialog({
 }) {
   const [name, setName] = useState(initial);
   const save = useAction(action);
+  const resetSave = save.reset;
   useEffect(() => {
     if (open) {
       setName(initial);
-      save.reset();
+      resetSave();
     }
-    // 仅在弹窗打开或初始名变更时重置草稿。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initial]);
+  }, [open, initial, resetSave]);
   const valid = name.trim() !== "" && name.trim() !== initial;
   return (
     <Dialog open={open} onOpenChange={(next) => !save.pending && onOpenChange(next)}>
@@ -589,6 +585,17 @@ function MoreMenu({
   );
 }
 
+function resolveDeepLinkedRun(
+  runId: string | undefined,
+  listedRun: Run | undefined,
+  fetchedRun: Run | undefined,
+  workflowId: string,
+): Run | undefined {
+  if (!runId) return undefined;
+  if (listedRun) return listedRun;
+  return fetchedRun?.run_id === runId && fetchedRun.workflow_id === workflowId ? fetchedRun : undefined;
+}
+
 /** 工作流运行态的单层顶栏：左侧身份与独立状态摘要，右侧运行控制、编辑图入口与侧栏开关。 */
 function WorkflowStudio({
   wf,
@@ -611,11 +618,11 @@ function WorkflowStudio({
   const go = useWorkflowNavigation();
   const id = wf.workflow_id;
   const isEditing = editing && !wf.archived;
+  const runViewPollsEnabled = !isEditing;
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
-  // 编辑器读取自己的目录；运行视图的目录、入口与历史在切回后再补读。
-  const strategies = usePoll((s) => api.strategies(s), [], { enabled: !isEditing });
-  const units = usePoll((s) => api.units({ limit: 200 }, s), [], { enabled: !isEditing, topics: ["account"] });
-  const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { enabled: !isEditing, topics: ["runs"] });
+  const strategies = usePoll((s) => api.strategies(s), [], { enabled: runViewPollsEnabled });
+  const units = usePoll((s) => api.units({ limit: 200 }, s), [], { enabled: runViewPollsEnabled, topics: ["account"] });
+  const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { enabled: runViewPollsEnabled, topics: ["runs"] });
   const action = useAction(api.workflowAction);
   const authorization = useAction(
     async (environment: TradingEnvironment, next: boolean, entry?: EntryOverview) =>
@@ -624,7 +631,7 @@ function WorkflowStudio({
   const entries = usePoll(
     (s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)),
     [id, wf.revision_id],
-    { enabled: !isEditing, topics: ["workflows", "runs"] },
+    { enabled: runViewPollsEnabled, topics: ["workflows", "runs"] },
   );
   const [form, setForm] = useState<"rename" | "copy">();
   const [confirmState, setConfirmState] = useState<
@@ -692,14 +699,11 @@ function WorkflowStudio({
   const selectedRun = usePoll(
     (s) => (runId && !listedRun ? api.run(runId, s) : Promise.resolve(undefined)),
     [runId, listedRun?.run_id],
-    { enabled: !isEditing, topics: ["runs"] },
+    { enabled: runViewPollsEnabled, topics: ["runs"] },
   );
   const fetchedRun = selectedRun.data;
-  // 无深链时默认展示当前修订纯净画布（不选中任何轮次）；仅在指定 runId 深链或主动点选轮次后进入轮次视图。
   const latest = runList[0];
-  const currentRun = runId
-    ? listedRun ?? (fetchedRun?.run_id === runId && fetchedRun.workflow_id === id ? fetchedRun : undefined)
-    : undefined;
+  const currentRun = resolveDeepLinkedRun(runId, listedRun, fetchedRun, id);
   const entryList = entries.data?.items ?? [];
   const skipInspectorEntry = skipInspectorEntryId
     ? entryList.find((e) => e.entry_id === skipInspectorEntryId)
@@ -733,8 +737,7 @@ function WorkflowStudio({
     : ([entries.error ? "读取失败" : "读取中…", "mute"] as const);
   const canChangeSubmission = permissionKnown && !authorization.pending;
   const confirmAuth = typeof confirmState === "object" ? confirmState : undefined;
-  // 轮次列表用入口名称代替内部身份；已从当前修订删除的入口回退显示原身份。
-  const entryNames = new Map(entries.data?.items.map((e) => [e.entry_id, e.name]));
+  const entryNamesById = new Map(entries.data?.items.map((e) => [e.entry_id, e.name]));
   const shownRuns = entryFilter ? runList.filter((r) => r.entry_id === entryFilter) : runList;
   const hasEntryFilter = (entries.data?.total ?? 0) > 1 || Boolean(entryFilter);
   const orphanFilter = entryFilter && !entryList.some((e) => e.entry_id === entryFilter) ? entryFilter : undefined;
@@ -1129,7 +1132,7 @@ function WorkflowStudio({
       shownRuns={shownRuns}
       currentRun={currentRun}
       runId={runId}
-      entryNames={entryNames}
+      entryNames={entryNamesById}
       entryFilter={entryFilter}
       hasEntryFilter={hasEntryFilter}
       orphanFilter={orphanFilter}
@@ -1325,10 +1328,6 @@ function SkipHistory({
   );
 }
 
-/**
- * 工作流工作室统一右侧检视栏：将「触发入口（含内联跳过记录）」与「轮次记录」收拢到单一互斥面板中，
- * 宽屏与画布并排停靠、半屏切换为右侧覆盖抽屉，彻底消除顶栏 Popover 嵌套 Sheet 的层级割裂。
- */
 function StudioInspectorContent({
   tab,
   onTabChange,
@@ -1676,7 +1675,6 @@ function StudioInspectorContent({
   );
 }
 
-/** 单个触发入口行：紧凑发丝分隔排布，状态点 + 名称 + 立即运行居首行，调度信息次行，提交许可与暂停/恢复收口末行。 */
 function EntryRow({
   wf,
   entry,
@@ -1891,7 +1889,6 @@ function EntryRow({
   );
 }
 
-/** 画布上方的上下文条：柔和井位底色与顶栏和画布形成清晰层级，不压挡任何节点；空间不足时自动换行。 */
 function ContextStrip({ children }: { children: ReactNode }) {
   return (
     <div className="@container flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-soft bg-inset px-3 py-1.5 sm:px-4">
@@ -2232,6 +2229,14 @@ function evaluationMeasurementText(
   return null;
 }
 
+function measurementForEvaluatedCondition(
+  status: ConditionEvaluation["status"] | "not_evaluated",
+  measurement: ComparisonMeasurement | null | undefined,
+  isSignal: boolean,
+): string | null {
+  return status === "not_evaluated" ? null : formatMeasurement(measurement, isSignal);
+}
+
 const EVAL_STATUS_LABEL = {
   matched: "满足",
   not_matched: "不满足",
@@ -2319,10 +2324,11 @@ function ConditionEvalTree({
           <div className="flex flex-col gap-0.5 border-l border-border-soft pl-2.5 text-[10.5px]">
             {outNames.map((out) => {
               const outStatus = evalNode?.outputs?.[out] ?? "not_evaluated";
-              const meas =
-                outStatus !== "not_evaluated"
-                  ? formatMeasurement(evalNode?.output_measurements?.[out], isSignalDefOutput(def, out))
-                  : null;
+              const meas = measurementForEvaluatedCondition(
+                outStatus,
+                evalNode?.output_measurements?.[out],
+                isSignalDefOutput(def, out),
+              );
               return (
                 <div key={out} className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
                   <span className="font-mono text-body">{out}</span>
@@ -2346,12 +2352,12 @@ function ConditionEvalTree({
     );
   }
 
-  // compare 条件：未求值时绝不展示虚构实测值
   const label = conditionLabel(node, snaps);
-  const meas =
-    status !== "not_evaluated"
-      ? formatMeasurement(evalNode?.measurement, isSignalSnapOperand(node.left, snaps))
-      : null;
+  const meas = measurementForEvaluatedCondition(
+    status,
+    evalNode?.measurement,
+    isSignalSnapOperand(node.left, snaps),
+  );
   return (
     <div
       className={cn(
@@ -2792,13 +2798,12 @@ function RunList({
             <span className="font-mono font-normal">{g.runs.length}</span>
           </h3>
           <ul className="relative p-1.5">
-            {/* 竖向时间轴导轨 */}
             <span aria-hidden className="pointer-events-none absolute top-4 bottom-4 left-[17px] w-px bg-border-soft" />
             {g.runs.map((r) => {
               const [label, tone] = RUN_STATUS[r.status];
               const on = r.run_id === currentId;
               const current = r.revision_id === revisionId;
-              const name = entryNames.get(r.entry_id);
+              const entryLabel = resolveEntryLabel(entryNames, r.entry_id);
               const calmStatus = r.status === "succeeded";
               return (
                 <li key={r.run_id} className="relative">
@@ -2828,8 +2833,8 @@ function RunList({
                           <span className="font-mono text-2xs text-faint tabular-nums">{duration(r)}</span>
                         </span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-2xs">
-                          <span className={cn("truncate", name ? "text-muted-foreground" : "font-mono text-faint")}>
-                            {name ?? r.entry_id}
+                          <span className={cn("truncate", entryLabel.resolved ? "text-muted-foreground" : "font-mono text-faint")}>
+                            {entryLabel.label}
                           </span>
                           {!current && (
                             <span className="flex-none font-mono text-2xs text-faint">
@@ -2965,6 +2970,31 @@ function skipLabel(skip: NodeSkip, catalog: NodeCatalog) {
   return `${unitLabel(skip.position.unit_id, catalog)}（${ENVIRONMENT_LABEL[skip.environment]}）· ${securityText(skip.position)} · 跳过 · ${skip.reason}`;
 }
 
+type RunDrawerState =
+  | { mode: "closed" }
+  | { mode: "overview"; filter: "all" | "attention" }
+  | { mode: "node"; resultId: string; portId?: string };
+
+function nodeResultsForRun(results: readonly NodeResult[], runId: string): Map<string, NodeResult> {
+  return new Map(
+    results.filter((r) => r.run_id === runId).map((r) => [r.node_id, r]),
+  );
+}
+
+function frozenSnapshotIdsForResults(results: readonly NodeResult[]): string[] {
+  return Array.from(new Set(results.flatMap((r) => r.snapshot_ids ?? [])));
+}
+
+function overlayLabelForResult(
+  result: NodeResult,
+  tradeResultCompleted: boolean,
+  count: string | undefined,
+  defaultLabel: string,
+): string | undefined {
+  if (tradeResultCompleted) return "意图已计算";
+  return result.status === "succeeded" && count ? undefined : defaultLabel;
+}
+
 export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, onClearRun }: RunViewProps & { graph: Revision["graph"] }) {
   const go = useWorkflowNavigation();
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
@@ -3004,25 +3034,21 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     }
     return { plansByNode, skipsByNode };
   }, [run.run_id, hasTrades, run.status], { topics: ["plans", "runs"] });
-  // 严格按 run_id 过滤轮次结果，防止入口切换期间旧轮次数据串入新轮次。
-  const byNode = new Map(
-    (results.data?.items ?? []).filter((r) => r.run_id === run.run_id).map((r) => [r.node_id, r]),
-  );
+  const byNode = nodeResultsForRun(results.data?.items ?? [], run.run_id);
   const list = run.node_ids.flatMap(id => byNode.get(id) ?? []);
-  // 收集本轮所有节点冻结的公式快照，确保画布与条件追溯按历史原快照展示而非当前活公式。
-  const runSnapshotIds = useMemo(
-    () => Array.from(new Set(list.flatMap((r) => r.snapshot_ids ?? []))),
+  const frozenSnapshotIds = useMemo(
+    () => frozenSnapshotIdsForResults(list),
     [list.map((r) => `${r.result_id}:${(r.snapshot_ids ?? []).join(",")}`).join("|")],
   );
   const runSnapshotsPoll = usePoll(
     async (s) => {
-      if (!runSnapshotIds.length) return [] as FormulaSnapshot[];
-      const settled = await Promise.allSettled(runSnapshotIds.map((id) => api.snapshot(id, s)));
+      if (!frozenSnapshotIds.length) return [] as FormulaSnapshot[];
+      const settled = await Promise.allSettled(frozenSnapshotIds.map((id) => api.snapshot(id, s)));
       return settled
         .filter((item): item is PromiseFulfilledResult<FormulaSnapshot> => item.status === "fulfilled")
         .map((item) => item.value);
     },
-    [runSnapshotIds.join()],
+    [frozenSnapshotIds.join()],
   );
   const runSnapshots = runSnapshotsPoll.data ?? [];
   const runFormulas = useMemo<Definition[]>(() => {
@@ -3081,12 +3107,8 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       const trade = n.config.kind === "buy" || n.config.kind === "sell";
       const independent = n.config.kind === "route" && n.config.match_mode === "independent";
       const count = known ? resultCountText(n.config.kind, r, independent ? "不可计算" : undefined) : undefined;
-      // 常规成功节点仅用圆点 + 计数微标表达，避免满屏绿色“成功”贴纸；异常、等待或买卖意图保留文字说明。
-      const showLabel = trade && r.status === "succeeded"
-        ? "意图已计算"
-        : r.status === "succeeded" && count
-          ? undefined
-          : label;
+      const tradeResultCompleted = trade && r.status === "succeeded";
+      const showLabel = overlayLabelForResult(r, tradeResultCompleted, count, label);
       const incompPort = r.ports.find((p) => p.port_id === ROUTE_INCOMPUTABLE_PORT_ID);
       const abnormal = nodeFailed || (incompPort ? incompPort.total > 0 : r.skipped_total > 0);
       let portsOverlay: Record<string, PortStatOverlay> | undefined;
@@ -3110,7 +3132,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       }
       overlay.set(id, {
         label: showLabel,
-        tone: trade && r.status === "succeeded" ? "mute" : tone,
+        tone: tradeResultCompleted ? "mute" : tone,
         count,
         title: r.problem?.message ?? r.submission_problem?.message,
         inputTotal: r.input_total,
@@ -3126,12 +3148,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     return n ? kindName(n.config.kind) : "节点";
   };
   const [label, tone] = RUN_STATUS[run.status];
-  // 统一右侧结果抽屉状态：支持「本轮节点总览」与「单节点成员明细」两种视图无缝切换，彻底去除重复的底部展开表。
-  const [drawerState, setDrawerState] = useState<
-    | { mode: "closed" }
-    | { mode: "overview"; filter: "all" | "attention" }
-    | { mode: "node"; resultId: string; portId?: string }
-  >({ mode: "closed" });
+  const [drawerState, setDrawerState] = useState<RunDrawerState>({ mode: "closed" });
   const [drawerWide, setDrawerWide] = useState(false);
   const [traceExpanded, setTraceExpanded] = useState(false);
   const drawerResultId = drawerState.mode === "node" ? drawerState.resultId : undefined;
@@ -3442,7 +3459,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
         )}
       </section>
 
-      {/* 精简固定高度底栏：仅承担管线漏斗快览与右侧抽屉入口，不再展开底部表格挤压画布。 */}
       <div className="flex h-11 min-w-0 flex-none items-center gap-1.5 overflow-hidden border-t border-border-soft bg-card/95 px-3 sm:gap-2.5 sm:px-4">
         <Tip content="在右侧抽屉查看本轮全部节点状态、执行进度与阻挡项">
           <button
@@ -3606,7 +3622,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
         )}
       </div>
 
-      {/* 统一右侧结果抽屉：集成「本轮节点总览」与「单节点成员明细 + 路径追溯」，支持标准 / 加宽宽度切换。 */}
       <Sheet open={drawerOpen} onOpenChange={(open) => !open && setDrawerState({ mode: "closed" })}>
         <SheetContent
           className={cn(
@@ -4223,6 +4238,28 @@ function memberTabLabel(
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
 }
 
+function mergeSnapshotIds(
+  nodeSnapshotIds: readonly string[] | undefined,
+  memberSnapshotIds: readonly string[],
+): string[] {
+  return Array.from(new Set([...(nodeSnapshotIds ?? []), ...memberSnapshotIds]));
+}
+
+function orderSnapshotIdsNodeFirst(
+  nodeSnapshotIds: readonly string[] | undefined,
+  memberSnapshotIds: readonly string[],
+): string[] {
+  const nodeIds = nodeSnapshotIds ?? [];
+  return [
+    ...nodeIds.filter((id) => memberSnapshotIds.includes(id)),
+    ...memberSnapshotIds.filter((id) => !nodeIds.includes(id)),
+  ];
+}
+
+const MEMBER_TABLE_SCROLL_CLASS = "min-h-[180px] flex-1 overflow-auto";
+const MEMBER_TABLE_HEAD_ROW_CLASS =
+  "text-2xs text-faint [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:h-8 [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border-soft [&>th]:bg-inset [&>th]:px-3 [&>th]:text-right [&>th]:font-medium sm:[&>th]:px-4";
+
 function Members({
   result,
   node,
@@ -4317,13 +4354,10 @@ function Members({
     routeConfig?.rules.find((r) => r.port_id === resolvedPortId) ??
     (routeConfig?.rules.length === 1 ? routeConfig.rules[0] : undefined);
   const sortConfig = node?.config.kind === "sort" ? node.config : undefined;
-  // 合并节点自身快照与成员实际携带的快照，确保条件与输出列名都能解析到真实名称。
-  const snapshotIds = Array.from(
-    new Set([
-      ...(result.snapshot_ids ?? []),
-      ...list.flatMap((m) => Object.keys(m.outputs ?? {})),
-    ]),
+  const memberSnapshotIds = Array.from(
+    new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
   );
+  const snapshotIds = mergeSnapshotIds(result.snapshot_ids, memberSnapshotIds);
   const snaps = usePoll(
     (s) =>
       Promise.all(snapshotIds.map(id => api.snapshot(id, s))),
@@ -4335,14 +4369,7 @@ function Members({
     for (const sn of snaps.data ?? []) byId.set(sn.snapshot_id, sn);
     return [...byId.values()];
   }, [runSnapshots, snaps.data]);
-  const memberSnapshotIds = Array.from(
-    new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
-  );
-  // 排序/筛选节点优先按本节点快照顺序展示输出列，其余上游遗留输出附在后面。
-  const orderedSnapshotIds = [
-    ...(result.snapshot_ids ?? []).filter((id) => memberSnapshotIds.includes(id)),
-    ...memberSnapshotIds.filter((id) => !(result.snapshot_ids ?? []).includes(id)),
-  ];
+  const orderedSnapshotIds = orderSnapshotIdsNodeFirst(result.snapshot_ids, memberSnapshotIds);
   const outputs = orderedSnapshotIds.flatMap((id) => {
     const names = Array.from(new Set(list.flatMap((m) => Object.keys(m.outputs[id] ?? {}))));
     return names.map((name) => ({ id, name }));
@@ -4399,18 +4426,16 @@ function Members({
   const rankHint = scalarHint("rank");
   const scoreHint = scalarHint("score");
 
-  // 按节点类型与本页数据共同决定展示列，既避免无意义空列，又突出当前节点的核心维度。
-  const hasConditions = isRoute ? list.some((m) => m.evaluations.length > 0) : false;
-  const hasRank = list.some((m) => m.rank !== null);
-  const hasScore =
-    sortConfig?.method === "lexicographic"
-      ? false
-      : list.some((m) => m.score !== null);
-  const hasShares = list.some((m) => m.shares !== null);
-  const hasSources =
-    (isSet || nodeKind === "source") &&
-    list.some((m) => m.source_ids.length > (nodeKind === "source" ? 1 : 0));
-  const showSeq = isTrade || nodeKind === "take";
+  const memberColumns = {
+    conditions: isRoute && list.some((m) => m.evaluations.length > 0),
+    rank: list.some((m) => m.rank !== null),
+    score: sortConfig?.method !== "lexicographic" && list.some((m) => m.score !== null),
+    shares: list.some((m) => m.shares !== null),
+    sources:
+      (isSet || nodeKind === "source") &&
+      list.some((m) => m.source_ids.length > (nodeKind === "source" ? 1 : 0)),
+    sequence: isTrade || nodeKind === "take",
+  };
 
   const conditionTitles = activeRouteRule
     ? activeRouteRule.condition.items.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
@@ -4626,22 +4651,21 @@ function Members({
           )}
         </div>
       )}
-      {/* 抽屉内由独立滚动容器同时承接纵横滚动，表头相对自身容器 top-0 吸顶，避免被横向滚动容器压住首行。 */}
       {!traceExpanded && (
-      <div className="min-h-[180px] flex-1 overflow-auto">
+      <div className={MEMBER_TABLE_SCROLL_CLASS}>
         {!!list.length && (
           <table className="w-full border-separate border-spacing-0 text-xs">
             <thead>
-              <tr className="text-2xs text-faint [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:h-8 [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border-soft [&>th]:bg-inset [&>th]:px-3 [&>th]:text-right [&>th]:font-medium sm:[&>th]:px-4">
-                {showSeq && <th className="w-14 !text-left">顺位</th>}
+              <tr className={MEMBER_TABLE_HEAD_ROW_CLASS}>
+                {memberColumns.sequence && <th className="w-14 !text-left">顺位</th>}
                 <th className="!text-left">证券</th>
-                {hasSources && <th className="!text-left">来源策略</th>}
-                {hasConditions && (
+                {memberColumns.sources && <th className="!text-left">来源策略</th>}
+                {memberColumns.conditions && (
                   <th className="!text-center">
                     条件（{activeRouteRule?.condition.combine === "any" ? "任一" : "全部"}）
                   </th>
                 )}
-                {hasRank && (
+                {memberColumns.rank && (
                   <th>
                     <Tip content={rankHint ? `条件：${rankHint}` : undefined}>
                       <span>
@@ -4655,7 +4679,7 @@ function Members({
                     </Tip>
                   </th>
                 )}
-                {hasScore && (
+                {memberColumns.score && (
                   <th>
                     <Tip content={scoreHint ? `条件：${scoreHint}` : undefined}>
                       <span>
@@ -4690,7 +4714,7 @@ function Members({
                     </th>
                   );
                 })}
-                {hasShares && <th>股数</th>}
+                {memberColumns.shares && <th>股数</th>}
                 {hasProblem && <th className="!text-left">原因</th>}
               </tr>
             </thead>
@@ -4711,7 +4735,7 @@ function Members({
                     isTraced && "bg-inset hover:bg-accent",
                   )}
                 >
-                  {showSeq && (
+                  {memberColumns.sequence && (
                     <td className="!text-left font-mono">
                       <RankNumber value={offset + i + 1} />
                     </td>
@@ -4729,14 +4753,14 @@ function Members({
                       )}
                     </button>
                   </td>
-                  {hasSources && (
+                  {memberColumns.sources && (
                     <td className="!text-left text-2xs text-muted-foreground">
                       {m.source_ids.length
                         ? m.source_ids.map((sid) => strategyLabel(sid, catalog)).join("、")
                         : "—"}
                     </td>
                   )}
-                  {hasConditions && (
+                  {memberColumns.conditions && (
                     <td className="!text-center">
                       {m.evaluations.length ? (() => {
                         const activeEval =
@@ -4803,12 +4827,12 @@ function Members({
                       )}
                     </td>
                   )}
-                  {hasRank && (
+                  {memberColumns.rank && (
                     <td className="font-mono">
                       {m.rank === null ? "—" : <RankNumber value={m.rank} muted={!isSort} />}
                     </td>
                   )}
-                  {hasScore && (
+                  {memberColumns.score && (
                     <td className="font-mono font-medium text-foreground">
                       <Tip content={m.score == null ? undefined : String(m.score)}>
                         <span>{num(m.score)}</span>
@@ -4858,7 +4882,7 @@ function Members({
                       </td>
                     );
                   })}
-                  {hasShares && (
+                  {memberColumns.shares && (
                     <td className="font-mono font-medium text-foreground">
                       {m.shares === null ? "—" : shares(m.shares)}
                     </td>
@@ -4930,7 +4954,6 @@ function Members({
   );
 }
 
-/** 名次 / 顺位徽标：主序前 3 名以轻量胶囊突出层次，上游参考原名次保持克制纯数字。 */
 function RankNumber({ value, muted = false }: { value: number; muted?: boolean }) {
   if (muted) {
     return <span className="text-muted-foreground">{value}</span>;

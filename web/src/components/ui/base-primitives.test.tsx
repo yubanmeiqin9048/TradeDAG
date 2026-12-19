@@ -164,7 +164,6 @@ it("ThemeSwitch 基于 Base UI RadioGroup 保持必选单选语义", () => {
   expect(dark).toHaveAttribute("aria-checked", "true");
   expect(dark).not.toHaveAttribute("title");
 
-  // 重复点击当前已选项不触发空值回调
   fireEvent.click(dark);
   expect(onChange).not.toHaveBeenCalled();
 

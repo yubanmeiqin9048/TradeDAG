@@ -1,7 +1,3 @@
-"""
-以内存行情能力替身验证宿主 K 线窗口缓存、复权整窗刷新、进行中五秒 TTL 与跨日刷新语义。
-"""
-
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal

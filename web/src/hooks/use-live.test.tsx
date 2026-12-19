@@ -9,7 +9,6 @@ function wrapper({ children }: { children: ReactNode }) {
   return <LiveProvider source={fakeEventSource}>{children}</LiveProvider>;
 }
 
-/** 模拟同源多标签页共享的 BroadcastChannel 与 Web Locks。 */
 class FakeBus {
   readonly peers = new Set<FakeChannel>();
 
@@ -86,7 +85,6 @@ class FakeLocks implements LiveLockManager {
   }
 }
 
-/** 订阅两个主题并记录回调次数，用于验证按主题过滤和断线重连补读。 */
 function useSubscribed() {
   const live = useLive();
   const [hits, setHits] = useState({ plans: 0, orders: 0 });
@@ -162,7 +160,6 @@ it("多标签页共享唯一 EventSource，主标签关闭后备标签自动接�
   expect(tab1.result.current.hits).toEqual({ plans: 1, orders: 0 });
   expect(tab2.result.current.hits).toEqual({ plans: 1, orders: 0 });
 
-  // 关闭主标签后释放锁，第二个标签页立即接管建立唯一新连接，并在连上后补读。
   tab1.unmount();
   await act(async () => {});
   expect(first.closed).toBe(true);

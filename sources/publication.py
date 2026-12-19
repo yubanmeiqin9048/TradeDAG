@@ -11,6 +11,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from app.plugin_api.sources import ObservedMember, SourceObservation, SourceStrategy
+from contracts.boundaries import UntrustedBoundary, UntrustedFailure, capture_untrusted
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security, market_for
 from contracts.runtime import UnitOfWork
 from contracts.sources import SourceResult, Strategy, StrategyGroup
@@ -108,7 +109,8 @@ class SourcePublicationService:
         :return: 外部策略目录元组。
         :raises Rejected: 插件无法提供目录时抛出脱敏的读取失败。
         """
-        try:
+
+        def read_catalog() -> tuple[Strategy, ...]:
             strategies: list[Strategy] = []
             for item in self._reader.strategies():
                 strategy_id, name = item.strategy_id, item.name
@@ -116,9 +118,15 @@ class SourcePublicationService:
                     raise ValueError("插件策略标识或名称格式无效。")
                 strategies.append(Strategy(self.plugin_id, strategy_id, name))
             return tuple(strategies)
-        except Exception, SystemExit:  # noqa: BLE001  读取插件目录的边界隔离任意插件异常及退出信号并隐藏原始错误。
-            logger.exception("source.catalog_failed", plugin_id=self.plugin_id)
+
+        outcome = capture_untrusted(
+            read_catalog,
+            on_failure=lambda _: logger.exception("source.catalog_failed", plugin_id=self.plugin_id),
+        )
+        if outcome.failure is not None:
             raise Rejected(Problem("read_failed", "读取插件策略目录失败")) from None
+        assert outcome.value is not None
+        return outcome.value
 
     def strategy_groups(self) -> tuple[StrategyGroup, ...]:
         """
@@ -256,48 +264,57 @@ class SourcePublicationService:
         prior_members: tuple[ObservedMember, ...],
         future: Future[tuple[Publication, datetime]],
     ) -> None:
-        try:
-            try:
-                observation = self._reader.read(strategy_id, trading_date, read_deadline, observed=prior_members)
-            except Rejected as exc:
+        reading = True
+
+        def record_failure(failure: UntrustedFailure) -> None:
+            if reading and isinstance(failure, Rejected):
                 logger.warning(
-                    "source.rejected", plugin_id=self.plugin_id, strategy_id=strategy_id, error_code=exc.problem.code
+                    "source.rejected",
+                    plugin_id=self.plugin_id,
+                    strategy_id=strategy_id,
+                    error_code=failure.problem.code,
                 )
+            else:
+                logger.exception("source.failed", plugin_id=self.plugin_id, strategy_id=strategy_id)
+
+        try:
+            with UntrustedBoundary(on_failure=record_failure) as boundary:
+                observation = self._reader.read(strategy_id, trading_date, read_deadline, observed=prior_members)
+                reading = False
+                now = self.clock.now()
+                source_end = min(read_deadline, observation.cutoff) if observation.cutoff is not None else read_deadline
+                source_end = min(source_end, day_end)
+                next_read_at = observation.next_check_at or (now + timedelta(seconds=self._default_retry_seconds))
+                late = now >= source_end or (
+                    observation.received_at is not None and observation.received_at >= source_end
+                )
+                with self._uow.write() as tx:
+                    prior = self._store.get_publication(tx, key) or Publication((), None, now, plugin_id=self.plugin_id)
+                    state, health = self._apply(prior, observation, now, next_read_at, late)
+                    self._store.save_publication(tx, key, state)
+                logger.info(
+                    "source.observed",
+                    plugin_id=self.plugin_id,
+                    strategy_id=strategy_id,
+                    status=observation.status,
+                    snapshot_id=state.snapshot_id,
+                    output_total=len(state.members),
+                    error_code=state.problem.code if state.problem else None,
+                )
+                with self._lock:
+                    if health is not None:
+                        self._observation = (now, health)
+                    self._active = None
+                    future.set_result((state, source_end))
+            if boundary.failure is not None:
+                failure = boundary.failure
                 with self._lock:
                     self._observation = (self.clock.now(), False)
                     self._active = None
-                    future.set_exception(exc)
-                return
-            now = self.clock.now()
-            source_end = min(read_deadline, observation.cutoff) if observation.cutoff is not None else read_deadline
-            source_end = min(source_end, day_end)
-            next_read_at = observation.next_check_at or (now + timedelta(seconds=self._default_retry_seconds))
-            late = now >= source_end or (observation.received_at is not None and observation.received_at >= source_end)
-            with self._uow.write() as tx:
-                prior = self._store.get_publication(tx, key) or Publication((), None, now, plugin_id=self.plugin_id)
-                state, health = self._apply(prior, observation, now, next_read_at, late)
-                self._store.save_publication(tx, key, state)
-            logger.info(
-                "source.observed",
-                plugin_id=self.plugin_id,
-                strategy_id=strategy_id,
-                status=observation.status,
-                snapshot_id=state.snapshot_id,
-                output_total=len(state.members),
-                error_code=state.problem.code if state.problem else None,
-            )
-            with self._lock:
-                if health is not None:
-                    self._observation = (now, health)
-                self._active = None
-                future.set_result((state, source_end))
-        except Exception, SystemExit:  # noqa: BLE001  后台边界隔离存储、读取异常与 SystemExit，脱敏唤醒全部等待方。
-            logger.exception("source.failed", plugin_id=self.plugin_id, strategy_id=strategy_id)
-            with self._lock:
-                self._observation = (self.clock.now(), False)
-                self._active = None
-                if not future.done():
-                    future.set_exception(Rejected(Problem("read_failed", "来源进度无法读取或保存。")))
+                    if reading and isinstance(failure, Rejected):
+                        future.set_exception(failure)
+                    elif not future.done():
+                        future.set_exception(Rejected(Problem("read_failed", "来源进度无法读取或保存。")))
         finally:
             if not future.done():
                 with self._lock:

@@ -331,7 +331,6 @@ it("默认入口落入交易数据分析看板，展示核心绩效 KPI、收益
   expect(await screen.findByRole("heading", { name: "总览" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("aria-current", "page");
 
-  // 1. 核心绩效 5 项 KPI。
   const kpiSection = await screen.findByRole("region", { name: "核心交易绩效" });
   expect(within(kpiSection).getByText("+885.50")).toBeInTheDocument();
   expect(within(kpiSection).getByText("50.00%")).toBeInTheDocument();
@@ -339,7 +338,6 @@ it("默认入口落入交易数据分析看板，展示核心绩效 KPI、收益
   expect(within(kpiSection).getByText("3.56")).toBeInTheDocument();
   expect(within(kpiSection).getByText("5")).toBeInTheDocument();
 
-  // 2. 收益曲线支持切换「每日盈亏」柱图，时间范围支持切换近 30 天。
   const chartSection = screen.getByRole("region", { name: "收益曲线与风险剖析" });
   expect(within(chartSection).getByRole("img", { name: "累计已实现收益曲线" })).toBeInTheDocument();
   fireEvent.click(within(chartSection).getByRole("button", { name: "每日盈亏" }));
@@ -350,7 +348,6 @@ it("默认入口落入交易数据分析看板，展示核心绩效 KPI、收益
     expect(overviewSpy).toHaveBeenCalledWith({ range: "30d" }, expect.any(AbortSignal)),
   );
 
-  // 3. 历史买入收益（默认 Tab）支持筛选「已清仓」并可切换到「每笔平仓收益」与「单元与标的归因」。
   const detailSection = screen.getByRole("region", { name: "交易收益明细分析" });
   expect(within(detailSection).getByText("SZ000002")).toBeInTheDocument();
   expect(within(detailSection).getByText("SZ000001")).toBeInTheDocument();
@@ -558,14 +555,12 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
   renderApp();
   const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
 
-  // 1. 点击单元名称滑出右侧速览抽屉，不离开总览页。
   fireEvent.click(within(detailSection).getAllByRole("button", { name: "实盘主仓" })[0]);
   const peekDialog = await screen.findByRole("dialog");
   expect(within(peekDialog).getByText("实盘主仓")).toBeInTheDocument();
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  // 2. 点击顶部「待确认」脉搏胶囊 -> 跳至盘中执行并展示返回总览条。
   fireEvent.click(screen.getByRole("link", { name: /待确认/ }));
   expect(await screen.findByRole("button", { name: /待确认.*1/ })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("link", { name: /返回 总览/ })).toBeInTheDocument();

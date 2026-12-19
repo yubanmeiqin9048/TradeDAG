@@ -350,7 +350,6 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
     run = svc.trigger(wid, "entry", rev, "all-missing")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
-    # 条件分流即使全员不可计算也发布全部出口（含原因），但下游买入不得生成任何交易意图。
     assert states["route"].status == "partial" and states["route"].skipped_total == 1 and states["route"].total == 0
     assert [(p.port_id, p.status, p.total, p.skipped_total) for p in states["route"].ports] == [
         ("rule-1", "partial", 0, 1),
@@ -360,7 +359,6 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
     assert svc.port_members(run.run_id, "route", "rule-1", skipped=True).items[0].problem.subject == SEC
     assert states["buy"].status == "not_computable"
     execution.plan_batch.assert_not_called()
-    # 排序节点非空输入全部不可计算仍阻断下游。
     assert states["sort"].status == "not_computable" and states["sort"].skipped_total == 1
     assert states["after_sort"].status == "blocked"
 
@@ -369,9 +367,6 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
 def test_common_failure_does_not_deliver_computed_prefix(
     code: Literal["read_failed"],
 ) -> None:
-    """
-    后续成员发生公共失败时，整批计算抛出错误且不改写已传入成员。
-    """
     bad = Security("SZ", "000001")
 
     service = Mock()
@@ -580,7 +575,6 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
     multi_snapshot = next(s for s in snapshots if len(s.use.outputs) == 2)
     assert multi_snapshot.use == selection
     if inner == "any":
-        # combine="any" 时第一个输出「甲」已满足，第二个输出「乙」被短路未求值
         assert member.outputs[multi_snapshot.snapshot_id] == {"甲": 1}
         assert member.evaluations[0].condition.items[0].outputs == {"甲": "matched", "乙": "not_evaluated"}
     else:
@@ -631,7 +625,6 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     run = svc.trigger(wid, "entry", revision, "run")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
-    # 两个输出在首节点各求值一次，下游同轮复用缓存不再调用 evaluate；整条多输出引用仅创建一份快照
     assert svc.formulas.evaluate.call_count == 2
     svc.formulas.snapshot.assert_called_once()
     if fail:
@@ -705,9 +698,6 @@ def test_skipped_member_with_older_quote_does_not_expire_retained_member() -> No
 
 
 def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(workflow_setup):
-    """
-    验证双出口条件分流：满足入规则口、明确不满足入其他口、缺值单独记录原因且不进入任何交易路径。
-    """
     svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     s_hit = Security("SH", "600001")
     s_miss = Security("SH", "600002")
@@ -769,9 +759,6 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
 
 
 def test_route_unconnected_match_port_stops_fallthrough_and_keeps_members(workflow_setup):
-    """
-    验证命中未连接的规则出口后仍停止匹配，不会落入「其他」出口，且未连接出口结果仍可追溯。
-    """
     svc, _, sources, _, formulas, *_, clock = workflow_setup
     s_hit = Security("SH", "600001")
     s_miss = Security("SH", "600002")
@@ -804,9 +791,6 @@ def test_route_unconnected_match_port_stops_fallthrough_and_keeps_members(workfl
 
 
 def test_route_empty_input_delivers_succeeded_empty_ports(workflow_setup):
-    """
-    验证全空输入在所有出口交付成功空集，下游按空集正常完成。
-    """
     svc, _, sources, _, formulas, *_, clock = workflow_setup
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
@@ -842,9 +826,6 @@ def test_route_empty_input_delivers_succeeded_empty_ports(workflow_setup):
 
 
 def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_setup):
-    """
-    验证两个交易单元持有同一证券时，按各自持仓成本与收益上下文独立分流并保留原持仓归属。
-    """
     svc, _, _, market, formulas, ledger, _, clock = workflow_setup
     now = clock.now()
     ledger.units.side_effect = lambda tx, ids: tuple(
@@ -924,9 +905,6 @@ def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_se
 def test_kleene_three_valued_logic_for_groups_and_multi_output(
     workflow_setup, mode, combine, left, right, expected_bucket, expected_status, expected_items
 ):
-    """
-    验证 Kleene 严格三值逻辑在条件组和多输出公式中保持一致：未知本身不短路。
-    """
     from factors import FormulaService
 
     svc, db, sources, _, _, _, _, clock = workflow_setup
@@ -973,7 +951,6 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
             )
         )
         use_m = FormulaUse("f_multi", ("甲", "乙"), {}, USE.inputs)
-        # 外层组使用相反的组合方式，确认多输出组合独立于条件组组合
         outer_combine: Literal["all", "any"] = "any" if combine == "all" else "all"
         config = RouteNode(
             "route",
@@ -1042,9 +1019,6 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
 
 
 def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_setup):
-    """
-    验证多层嵌套条件组与独立的多输出组合方式保存重开一致，且递归遵循同一三值逻辑。
-    """
     from factors import FormulaService
 
     svc, db, sources, _, _, _, _, clock = workflow_setup
@@ -1062,7 +1036,6 @@ def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_s
     formulas.save_formula(Definition("f_backup", "备选", "out:10;", (), (Output("out", "number"),)))
     formulas.save_formula(Definition("f_gate", "门控", "out:8;", (), (Output("out", "number"),)))
 
-    # 顶层 all: [子组 any: [多输出 all(甲=UNKNOWN, 乙=FALSE -> FALSE), 备选(TRUE)] -> TRUE, 门控(TRUE)] -> TRUE
     nested = ConditionGroup(
         "all",
         (
@@ -1116,10 +1089,6 @@ def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_s
 
 
 def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluated(workflow_setup):
-    """
-    验证短路求值按配置顺序延迟采集：FALSE AND 昂贵公式 / TRUE OR 昂贵公式 不为已短路成员请求后项行情或事实数据，
-    并在成员求值记录中明确标为 not_evaluated。
-    """
     from contracts.data import Bar
 
     svc, _, sources, market, formulas, _, _, clock = workflow_setup
@@ -1199,7 +1168,6 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
         for sec in secs
     }
 
-    # 1) 全员短路场景：仅 s_short（cheap=1 < 10 -> FALSE），expensive 零外部请求
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
         "niulai", "s", now.date(), "ready", (s_short,), now, snapshot_id="snap-only-short"
@@ -1236,9 +1204,8 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
     (m_short,) = svc.port_members(run1.run_id, "route", "other").items
     assert m_short.evaluations[0].status == "not_matched"
     assert [it.status for it in m_short.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
-    assert len(m_short.outputs) == 1  # 仅含 cheap 的输出，不含 expensive
+    assert len(m_short.outputs) == 1
 
-    # 2) 部分短路场景：s_short 短路，s_need 进入 expensive；expensive 仅请求 s_need 的数据，不请求 s_short
     sources.candidates.return_value = SourceResult(
         "niulai", "s", now.date(), "ready", (s_short, s_need), now, snapshot_id="snap-mixed"
     )
@@ -1255,7 +1222,6 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
     assert [it.status for it in m_other.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
     assert len(m_other.outputs) == 1
 
-    # 3) TRUE OR expensive 短路：s_need（cheap=20 >= 10 -> TRUE）不请求 expensive 数据
     market.history.reset_mock()
     market.quote_many.reset_mock()
     market.facts_many.reset_mock()
@@ -1296,10 +1262,6 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
 
 
 def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(workflow_setup):
-    """
-    验证高优先级规则整体未知时立即隔离该成员并停止匹配低优先级规则（低优先级规则标记为 not_evaluated 且不拉取数据），
-    其余成员不受影响正常继续匹配；结果查询明确区分 not_evaluated、not_computable、not_matched 与 matched。
-    """
     svc, _, sources, market, formulas, _, _, clock = workflow_setup
     now = clock.now()
     s_unknown = Security("SH", "600001")
@@ -1319,7 +1281,6 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
             if inputs.subject == s_unknown:
                 raise Rejected(Problem("warmup_short", "历史窗口不足"))
             return {"out": 5.0}
-        # r2 若对 s_unknown 求值也会返回 100 满足，但因 r1 未知必须停止评价
         return {"out": 100.0 if inputs.subject in (s_unknown, s_rule2) else 1.0}
 
     formulas.evaluate.side_effect = evaluate
@@ -1378,7 +1339,6 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
     run = svc.trigger(wid, "entry", rev, "high-priority-unknown")
     assert _finished(svc, run.run_id).status == "partial"
 
-    # rule-2 的行情请求不包含已在 rule-1 未知停止的 s_unknown
     assert [call.args[0] for call in market.quote_many.call_args_list] == [(s_rule2, s_other)]
 
     assert svc.port_members(run.run_id, "route", "rule-1").items == ()
@@ -1407,9 +1367,6 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
 
 
 def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow_setup):
-    """
-    验证多输出公式内部同样按输出顺序短路延迟拉取：甲明确为假且组合为 all 时，乙所需的历史与实时行情不被请求。
-    """
     from factors import FormulaService
 
     svc, db, sources, market, _, _, _, clock = workflow_setup
@@ -1470,11 +1427,6 @@ def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow
 
 
 def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fallthrough(disk_workflow_setup):
-    """
-    验收 #246：依次判断收益率至少 20%、至少 10%，25%/15%/5% 分别归入第一、第二、其他；
-    调序后按新优先级命中且原连线随 port_id 保持；首路断线时不回落到第二路；
-    隐藏未连接「其他」出口不改变分流归属，且保存重开完整保留规则顺序、自定义名称与显隐设置。
-    """
     svc, _, _, market, formulas, ledger, _, clock = disk_workflow_setup
     now = clock.now()
     s25 = Security("SH", "600025")
@@ -1492,7 +1444,6 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
         Position(p15, 200, 200, 0, Decimal("10.00")),
         Position(p05, 300, 300, 0, Decimal("10.00")),
     )
-    # 现价分别为 12.5 (+25%)、11.5 (+15%)、10.5 (+5%)
     prices = {s25: Decimal("12.50"), s15: Decimal("11.50"), s05: Decimal("10.50")}
     ledger.context.side_effect = lambda tx, p, d, last, *, need_held_days: PositionContext(
         p,
@@ -1536,7 +1487,6 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
         custom_name=False,
     )
 
-    # 1. 顺序 [>=20%, >=10%]，隐藏未连接的「其他」出口
     g1 = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1",))),
@@ -1551,7 +1501,6 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
         ),
     )
     wid, rev1 = _ready(svc, g1)
-    # 重开核对持久化内容：规则顺序、自定义名称、show_other 与连线端口身份完整保留
     reopened = svc.get_revision(wid, rev1)
     reopened_route = next(n.config for n in reopened.graph.nodes if n.node_id == "route")
     assert isinstance(reopened_route, RouteNode)
@@ -1565,12 +1514,10 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
     assert _finished(svc, run1.run_id).status == "succeeded"
     assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-20").items] == [p25]
     assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-10").items] == [p15]
-    # 即使隐藏「其他」出口，5% 持仓仍归入 other 且可查询
     assert [m.subject for m in svc.port_members(run1.run_id, "route", "other").items] == [p05]
     assert [m.subject for m in svc.port_members(run1.run_id, "take_20", "out").items] == [p25]
     assert [m.subject for m in svc.port_members(run1.run_id, "take_10", "out").items] == [p15]
 
-    # 2. 拖动调序为 [>=10%, >=20%]，保持原有连线（take_20 仍连 tier-20，take_10 仍连 tier-10）
     g2 = Graph(
         (
             reopened.graph.nodes[0],
@@ -1584,14 +1531,12 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
     rev2 = svc.save(wid, rev1, g2).revision_id
     run2 = svc.trigger(wid, "entry", rev2, "multi-tier-reordered")
     assert _finished(svc, run2.run_id).status == "succeeded"
-    # 按新优先级：25% 与 15% 均先命中 tier-10（保留默认代码顺序），tier-20 为空，5% 仍入 other
     assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-10").items] == [p15, p25]
     assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-20").items] == []
     assert [m.subject for m in svc.port_members(run2.run_id, "route", "other").items] == [p05]
     assert [m.subject for m in svc.port_members(run2.run_id, "take_10", "out").items] == [p15, p25]
     assert [m.subject for m in svc.port_members(run2.run_id, "take_20", "out").items] == []
 
-    # 3. 恢复顺序 [>=20%, >=10%] 并断开第一路 tier-20 的连线：25% 仍被 tier-20 截留，不回落到 tier-10
     g3 = Graph(
         (
             reopened.graph.nodes[0],
@@ -1611,10 +1556,6 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
 
 
 def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_snapshot(workflow_setup):
-    """
-    验证同公式不同参数直接比较（如 MA(2) > MA(4)）、动态区间边界（收盘价 ∈ [MA(2), MA(4)]）、
-    右操作数预热不足按三值逻辑隔离为不可计算、保存重开不丢参数，以及后续修改公式不改变历史实测依据。
-    """
     from contracts.data import Bar
     from contracts.formulas import Parameter
     from factors import FormulaService
@@ -1680,7 +1621,6 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
     )
     wid, rev = _ready(svc, graph)
 
-    # 保存重开后两侧不同参数均完整保留
     reopened = svc.get_revision(wid, rev)
     reopened_route = next(n.config for n in reopened.graph.nodes if n.node_id == "route")
     assert isinstance(reopened_route, RouteNode)
@@ -1695,10 +1635,10 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
     s_c = Security("SH", "600003")
     s_d = Security("SH", "600004")
     bars_by_code = {
-        "600001": [10, 11, 12, 14],  # MA2=13.0 > MA4=11.75 -> golden
-        "600002": [16, 14, 12, 12],  # MA2=12.0 <= MA4=13.5, close=12.0 in [12.0, 13.5] -> band
-        "600003": [20, 18, 16, 10],  # MA2=13.0 <= MA4=16.0, close=10.0 not in [13.0, 16.0] -> other
-        "600004": [10, 11, 12],  # MA2=11.5 ok, MA4 warmup_short -> incomputable
+        "600001": [10, 11, 12, 14],
+        "600002": [16, 14, 12, 12],
+        "600003": [20, 18, 16, 10],
+        "600004": [10, 11, 12],
     }
 
     def fake_history(sec, in_spec, as_of, deadline):
@@ -1738,7 +1678,6 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
     assert [m.subject for m in other] == [s_c]
     assert [m.subject for m in incomp] == [s_d]
 
-    # 校验双侧实测值被完整记录，且同公式不同参数不冲突
     assert golden[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(13.0, 11.75, None)
     assert len(golden[0].outputs) == 2
     assert band[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 13.5, None)
@@ -1747,7 +1686,6 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
     assert incomp[0].problem is not None and incomp[0].problem.code == "history_short"
     assert incomp[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(11.5, None, None)
 
-    # 后续修改公式定义，不改变历史轮次快照及实测依据
     formulas.save_formula(replace(ma_def, text="均线:MA(C,N)+100;"))
     result_state = next(r for r in svc.results(run.run_id).items if r.node_id == "route")
     assert len(result_state.snapshot_ids) == 3
@@ -1760,10 +1698,6 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
 
 
 def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup):
-    """
-    验证动态区间在运行期出现下限大于上限时按数学区间返回明确不满足（False），
-    而上限操作数缺值/计算失败时按三值逻辑返回不可计算（不冒充明确不满足）。
-    """
     from factors import FormulaService
 
     svc, db, sources, _, _, _, _, clock = workflow_setup
@@ -1797,7 +1731,6 @@ def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup)
         "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="s-snap"
     )
 
-    # 1. 下限 15 > 上限 10，值 12 明确不满足 -> 进入 other
     g1 = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
@@ -1817,7 +1750,6 @@ def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup)
     assert len(other1) == 1
     assert other1[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 15.0, 10.0)
 
-    # 2. 上限除零 -> 不可计算，不冒充明确不满足
     g2 = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
@@ -1845,9 +1777,6 @@ def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup)
 
 
 def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workflow_setup):
-    """
-    右操作数公式失效引用在保存时被阻止；保存后公式定义损坏导致编译失败时在轮次启动时被阻止。
-    """
     from factors import FormulaService
     from storage.formulas import FormulaStore
 
@@ -1859,7 +1788,6 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
     formulas.save_formula(Definition("f_left", "左", "值:10;", (), (Output("值", "number"),)))
     formulas.save_formula(Definition("f_right", "右", "值:5;", (), (Output("值", "number"),)))
 
-    # 1. 右侧引用不存在的公式在保存时被拒绝
     bad_graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
@@ -1896,7 +1824,6 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
         svc.save(w.workflow_id, w.revision_id, bad_graph)
     assert caught_save.value.problem.code == "not_found"
 
-    # 2. 合法保存后若右侧公式在库中损坏（编译失败），启动轮次时立即拒绝
     good_graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
@@ -1939,10 +1866,6 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
 
 
 def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_setup):
-    """
-    验证运行时常量与常量比较（ConstantOperand vs ConstantOperand）不具备数据依据，
-    不能解除不可计算成员的交易限制；混合并集中同股另一条真实条件路径则保持交易资格。
-    """
     from factors import FormulaService
 
     svc, db, _, market, _, ledger, execution, _ = workflow_setup
@@ -1974,7 +1897,6 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
     ma_use = FormulaUse("f_ma", ("均线",), {}, spec)
     held_use = FormulaUse("f_held", ("天数",), {}, InputSpec("day", "none", False, 1))
 
-    # 主路径全部缺少 MA20 -> incomputable 走纯常量 (10 > 5) 与 正常持有天数路径 并集 -> 卖出
     route_main = RouteNode(
         "route",
         (
@@ -2036,13 +1958,11 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
     run = svc.trigger(wid, "entry", rev, "const-vs-const-runtime")
     _finished(svc, run.run_id)
 
-    # r_const 输出的两个成员仍全部 trade_restricted=True
     const_members = svc.port_members(run.run_id, "r_const", "r1").items
     assert len(const_members) == 2
     assert all(m.trade_restricted for m in const_members)
     assert const_members[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(10.0, 5.0, None)
 
-    # 卖出意图仅包含走正常持有天数路径的 p0；仅靠纯常量通过的 p1 被拦下
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
     assert [it.position for it in intents] == [p0]
@@ -2109,10 +2029,6 @@ def test_independent_route_keeps_unknowns_local_and_traces_all_reasons(workflow_
 
 
 def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_setup):
-    """
-    验证条件分流节点持久化准确的 input_total（含空输入与嵌套分流排除上游未知随带成员）、
-    每成员的 matched_port_id 与 stop_reason，且首个命中或不可计算后的后续规则不记录虚构实测值。
-    """
     from contracts.data import Bar
     from factors import FormulaService
 
@@ -2127,11 +2043,6 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
     close_op = FormulaOperand(FormulaUse("f_close", ("价",), {}, spec), "价")
     ma4_op = FormulaOperand(FormulaUse("f_ma4", ("均",), {}, spec), "均")
 
-    # 4 只股票：
-    # s_hit1: C=25 >= 20 -> 命中 r1 (stop_reason=matched_rule)，r2/r3 未求值
-    # s_hit2: C=15 < 20, C=15 >= 10 -> 命中 r2 (stop_reason=matched_rule)，r3 未求值
-    # s_other: C=5 < 20, C=5 < 10, MA4=5 < 100 -> 落入 other (stop_reason=fallback_other)
-    # s_inc: 仅 2 根K线 -> C=8 < 20, C=8 < 10, MA4 历史不足 -> 命中 r3 不可计算 (stop_reason=incomputable), r4 未求值
     s_hit1 = Security("SH", "600001")
     s_hit2 = Security("SH", "600002")
     s_other = Security("SH", "600003")
@@ -2192,7 +2103,6 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
         match_mode="exclusive",
         show_incomputable=True,
     )
-    # 嵌套分流：接入 r1（1 个有效命中 + 1 个上游未知随带成员）与零命中出口 r3（0 个有效命中 -> 空输入）
     r_nested = RouteNode(
         "route",
         (
@@ -2236,10 +2146,8 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
     assert results["src"].input_total == 4
     assert results["r_main"].input_total == 4
     assert sum(p.total for p in results["r_main"].ports) == 4
-    # 嵌套分流只收到了 1 个有效成员（r1 的 s_hit1），不把上游随带未知 s_inc 计入 input_total
     assert results["r_nested"].input_total == 1
     assert sum(p.total for p in results["r_nested"].ports) == 1
-    # 空输入分流节点 input_total == 0，各出口成功空集（0 有效成员）
     assert results["r_empty"].input_total == 0
     assert all(p.total == 0 for p in results["r_empty"].ports)
 
@@ -2273,10 +2181,6 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
 
 
 def test_member_trace_distinguishes_position_units_and_records_union_and_blocked_hops(workflow_setup):
-    """
-    验证持仓成员按 (market, code, unit_id) 独立反查实际路径，准确追踪并集多路汇合与终端受限拦截节点，
-    且不把无关未经过的分流下游误计入路径。
-    """
     from factors import FormulaService
 
     svc, db, _, _, _, ledger, _, _ = workflow_setup
@@ -2364,7 +2268,6 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
     run = svc.trigger(wid, "entry", rev, "pos-trace-run")
     _finished(svc, run.run_id)
 
-    # p_u1 走 r_days(long) + r_bad(incomputable)->r_const(c1) 汇合 u -> sell 成功交付
     tr1 = svc.member_trace(run.run_id, p_u1)
     assert tr1.subject == p_u1
     assert set(tr1.node_ids) == {"pos", "r_days", "r_bad", "r_const", "u", "sell"}
@@ -2373,11 +2276,9 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
     assert sell_hop1.member_kind == "delivered"
     assert sell_hop1.trade_restricted is False
 
-    # p_u2 在 r_days 落入未连接 other，仅经 r_bad(incomputable)->r_const(c1)->u->sell，在 sell 被受限拦截为 skipped
     tr2 = svc.member_trace(run.run_id, p_u2)
     assert tr2.subject == p_u2
     assert set(tr2.node_ids) == {"pos", "r_days", "r_bad", "r_const", "u", "sell"}
-    # e_d_u 不在 tr2.edge_ids 中，因为 p_u2 在 r_days 走的是 other 而非 long
     assert "e_d_u" not in tr2.edge_ids
     assert set(tr2.edge_ids) == {"e_p1", "e_p2", "e_b_inc", "e_c_u", "e_u_s"}
     days_hop2 = next(h for h in tr2.hops if h.node_id == "r_days")
@@ -2391,12 +2292,6 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
 def test_route_preserves_original_rank_and_score_take_uses_current_position_and_resort_renumbers(
     workflow_setup,
 ) -> None:
-    """
-    验证分流保留相对顺序、原名次与评分：
-    原名次 1、3、5 的集合经 Take(2) 按当前位置截取得到原名次 1、3（不重排）；
-    按原名次 <= 2 分流只得到 1；按评分 >= 30 分流得到 1、3；
-    仅在显式重新排序后才重排名次 1、2、3 并更新 sort_node_id；逐条件排序仅保留名次（score 为 None）。
-    """
     svc, _, sources, _, formulas, _ledger, _execution, clock = workflow_setup
     stocks = tuple(Security("SZ", f"{i:06}") for i in range(1, 6))
     sources.candidates.side_effect = None
@@ -2486,7 +2381,6 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
     assert _finished(svc, run.run_id).status == "succeeded"
     states = {s.node_id: s for s in svc.results(run.run_id).items}
 
-    # sort1 产出：000005(r=1,s=50), 000004(r=2,s=40), 000003(r=3,s=30), 000002(r=4,s=20), 000001(r=5,s=10)
     odd_members = svc.port_members(run.run_id, "route_odd", "odd").items
     assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in odd_members] == [
         ("000005", 1, 50.0, "sort1"),
@@ -2494,14 +2388,12 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
         ("000001", 5, 10.0, "sort1"),
     ]
 
-    # Take(2) 按当前位置截取得到原名次 1、3，保留原名次、评分与 sort_node_id
     taken = svc.members(states["take2"].result_id).items
     assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in taken] == [
         ("000005", 1, 50.0, "sort1"),
         ("000003", 3, 30.0, "sort1"),
     ]
 
-    # 按原名次 <= 2 分流只得到原名次 1；3 与 5 进入「其他」并保持原名次和顺序
     rank_hit = svc.port_members(run.run_id, "route_rank2", "top2").items
     rank_other = svc.port_members(run.run_id, "route_rank2", "other").items
     assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in rank_hit] == [("000005", 1, 50.0, "sort1")]
@@ -2510,14 +2402,12 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
         ("000001", 5, 10.0, "sort1"),
     ]
 
-    # 按原评分 >= 30 分流得到原名次 1、3
     score_hit = svc.port_members(run.run_id, "route_score30", "high_score").items
     assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in score_hit] == [
         ("000005", 1, 50.0, "sort1"),
         ("000003", 3, 30.0, "sort1"),
     ]
 
-    # 显式重新排序才重排名次 1、2、3 并切换 sort_node_id="sort2"，重排后再按 rank <= 2 得到 2 只
     resorted = svc.members(states["sort2"].result_id).items
     assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in resorted] == [
         ("000005", 1, 50.0, "sort2"),
@@ -2530,7 +2420,6 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
         ("000003", 2, "sort2"),
     ]
 
-    # 逐条件排序仅保留名次、不产出评分（score is None），分流与截取同样保留原名次 1、3
     lex_taken = svc.members(states["take_lex2"].result_id).items
     assert [(m.subject.code, m.rank, m.score, m.sort_node_id) for m in lex_taken] == [
         ("000005", 1, None, "sort_lex"),
@@ -2541,10 +2430,6 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
 def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_order_or_completion_time(
     workflow_setup,
 ) -> None:
-    """
-    集合运算后清零名次与评分并按默认键输出，不得按接线顺序、分流规则优先级或上游完成时间恢复交易优先级；
-    显式重新排序后才按新排名次序生成买入意图顺序。
-    """
     svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     s_high = Security("SZ", "000005")
     s_low = Security("SZ", "000001")
@@ -2620,12 +2505,10 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
     e_high = Edge("e_h", "route", "r_high", "union", "in", "data")
     e_low = Edge("e_l", "route", "r_low", "union", "in", "data")
 
-    # 1. 交换连线次序、交换分流规则优先级，均按默认键输出，不把高优先级规则或首条连线暗定为买入顺序
     assert run_variant((high_rule, low_rule), (e_high, e_low), resort=False) == ["000001", "000005"]
     assert run_variant((high_rule, low_rule), (e_low, e_high), resort=False) == ["000001", "000005"]
     assert run_variant((low_rule, high_rule), (e_low, e_high), resort=False) == ["000001", "000005"]
 
-    # 2. 两条上游分支不同完成时间（src_h 首次 pending、src_l 先完成、src_h 后完成）汇合后仍按默认键输出
     execution.plan_batch.reset_mock()
     calls = {"high": 0}
     completed: list[str] = []
@@ -2666,14 +2549,10 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
         "000005",
     ]
 
-    # 3. 集合运算后显式重新排序 -> 买入意图按新排序顺序（000005 优先于 000001）生成
     assert run_variant((high_rule, low_rule), (e_high, e_low), resort=True) == ["000005", "000001"]
 
 
 def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(workflow_setup) -> None:
-    """
-    ADR-0005：排序节点在非空输入全员不可计算时置为 not_computable，持续阻断下游条件分流、截取与买入节点。
-    """
     svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     stocks = tuple(Security("SZ", f"{i:06}") for i in range(1, 4))
     sources.candidates.side_effect = None
@@ -2731,14 +2610,6 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
 def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_unit_and_short_circuit_isolation(
     workflow_setup,
 ):
-    """
-    验证同轮复用与严格隔离：
-    1. 同轮跨规则、跨分流节点与排序节点（含多输出与单输出交集）复用历史、报价、事实、持仓上下文与因子输出；
-    2. 同股不同交易单元（u1 与 u2）各自隔离持仓上下文与公式求值，不串用成本/收益，但共享同证券行情；
-    3. 已缓存因子在短路分支（False AND cached_factor）中仍记为 not_evaluated，不回填实测值；
-    4. 下游节点复用输入时仍保留完整输入依据 Stamp；
-    5. 不同轮次不跨轮复用任何输入或因子结果。
-    """
     svc, _, _, market, formulas, ledger, _, clock = workflow_setup
     now = clock.now()
     sec_a = Security("SH", "600000")
@@ -2868,10 +2739,6 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
     combo_single = FormulaUse("f_combo", ("ma",), {"N": 5.0}, spec10)
     pos_use = FormulaUse("f_pos", ("ret",), {}, InputSpec("day", "none", False, 1))
 
-    # r1：
-    # - 规则1 要求 ma >= 100（实测 20 -> 明确不满足，但已把 ma 写入同轮缓存）
-    # - 规则2 要求 ma >= 10 AND ret >= 15%（u1 收益 25% 命中；u2 收益 4.17% 不命中）
-    # - 规则3 要求 1 > 2 AND ma >= 0（常量首项为否立即短路；u2 的第二项虽已缓存，但必须记为 not_evaluated 且无 measurement）
     r1 = RouteNode(
         "route",
         (
@@ -2917,7 +2784,6 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
         ),
         match_mode="exclusive",
     )
-    # r2：复核同一因子 ma 与同一持仓因子 ret
     r2 = RouteNode(
         "route",
         (
@@ -2935,7 +2801,6 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
         ),
         match_mode="exclusive",
     )
-    # sort：按同一因子 combo_single.ma 排序
     sort_node = SortNode("sort", "single", (SortTerm(combo_single, "descending", 1.0),))
 
     graph = Graph(
@@ -2953,19 +2818,13 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
     )
     wid, rev = _ready(svc, graph)
 
-    # 第一轮：验证跨规则、跨分流节点与排序节点完全复用输入与因子值
     run1 = svc.trigger(wid, "entry", rev, "reuse-run-1")
     assert _finished(svc, run1.run_id).status == "succeeded"
 
-    # 1. 行情、历史、事实各仅请求 1 次（跨 u1/u2、跨规则、跨 r1/r2/sort）
     assert len(history_calls) == 1
     assert len(quote_calls) == 1
     assert len(facts_calls) == 1
-    # 2. 持仓上下文按交易单元严格隔离：u1 与 u2 各读 1 次，r2 复用 u1 的上下文不再重读
     assert [p for p, _, _ in context_calls] == [p_u1, p_u2]
-    # 3. 因子求值：f_combo(ma) 对 p_u1 与 p_u2 各算 1 次，r1_mid / r2 / sort 全部命中缓存；
-    #    f_pos(ret) 对 p_u1 与 p_u2 各算 1 次，r2 复用 p_u1 不再重算；
-    #    r1_high 中 ma>=100 已短路，sig 不会被多余计算。
     assert eval_calls == [
         ("f_combo", ("ma",), p_u1, 5.0),
         ("f_combo", ("ma",), p_u2, 5.0),
@@ -2973,7 +2832,6 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
         ("f_pos", ("ret",), p_u2, None),
     ]
 
-    # 4. 归属与短路记录正确：u1 命中 r1_mid -> r2_ok -> sort；u2 落入 r1.other，且 r1_short 的第二项记为 not_evaluated 不回填缓存值
     assert [m.subject for m in svc.port_members(run1.run_id, "r1", "r1_mid").items] == [p_u1]
     assert [m.subject for m in svc.port_members(run1.run_id, "r2", "r2_ok").items] == [p_u1]
     assert [m.subject for m in svc.port_members(run1.run_id, "sort", "out").items] == [p_u1]
@@ -2986,7 +2844,6 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
     assert short_rule_eval.condition.items[1].status == "not_evaluated"
     assert short_rule_eval.condition.items[1].measurement is None
 
-    # 5. 下游 r2 与 sort 复用缓存输入时，仍保留对应采集依据 Stamp
     results_by_node = {r.node_id: r for r in svc.results(run1.run_id).items}
     r1_stamps = {s.input_id for s in results_by_node["r1"].inputs}
     r2_stamps = {s.input_id for s in results_by_node["r2"].inputs}
@@ -2995,7 +2852,6 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
     assert "q-1-600000" in r1_stamps and "q-1-600000" in r2_stamps and "q-1-600000" in sort_stamps
     assert "f-1-600000" in r1_stamps and "f-1-600000" in r2_stamps and "f-1-600000" in sort_stamps
 
-    # 第二轮：不跨轮复用（历史、报价、事实、持仓上下文、公式求值均重新执行）
     run2 = svc.trigger(wid, "entry", rev, "reuse-run-2")
     assert _finished(svc, run2.run_id).status == "succeeded"
     assert len(history_calls) == 2
@@ -3006,9 +2862,6 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
 
 
 def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identical_results(workflow_setup):
-    """
-    验证同轮缓存对不同参数、不同输入规范与不同数据证据严格隔离，且开启复用与不复用时归属和输出完全一致。
-    """
     svc, _, sources, market, formulas, _, _, clock = workflow_setup
     now = clock.now()
     s1 = Security("SH", "600000")
@@ -3048,8 +2901,6 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         n_param = float(snap.use.parameters["N"])
         window = snap.use.inputs.window
         eval_calls.append((n_param, window, inputs.subject))
-        # s1: N=5 w=10 -> 15, N=20 w=10 -> 25, N=5 w=20 -> 35
-        # s2: 对应均减 10
         offset = 0.0 if inputs.subject == s1 else -10.0
         return {"ma": n_param + window + offset}
 
@@ -3087,12 +2938,9 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
     run = svc.trigger(wid, "entry", rev, "isolation-params-specs")
     assert _finished(svc, run.run_id).status == "succeeded"
 
-    # s1 全部满足入 r_hit；s2 第一项 5+10-10=5 < 10 短路入 other
     assert [m.subject for m in svc.port_members(run.run_id, "r1", "r_hit").items] == [s1]
     assert [m.subject for m in svc.port_members(run.run_id, "r1", "other").items] == [s2]
-    # 历史按 (sec, spec) 隔离：spec10 对 s1/s2 各 1 次，spec20 仅对未短路的 s1 请求 1 次（共 3 次）
     assert history_calls == [(s1, spec10), (s2, spec10), (s1, spec20)]
-    # 因子按 (params, spec) 隔离：use_n5_w10 与 use_n20_w10 共享 spec10 历史但各自求值，use_n5_w20 独立求值
     assert eval_calls == [
         (5.0, 10, s1),
         (5.0, 10, s2),
@@ -3100,7 +2948,6 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         (5.0, 20, s1),
     ]
 
-    # 额外直接验证：不同数据依据（不同 history input_id）即使传入同一缓存也不串用
     snap = FormulaSnapshot(
         "snap-1", "run-x", Definition("ma", "均线", "ma:1;", (), (Output("ma", "number"),)), use_n5_w10
     )
@@ -3150,7 +2997,6 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
     assert [m.subject for m in out1.by_port["rule-1"]] == [s1]
     assert [m.subject for m in out2.by_port["other"]] == [s1]
 
-    # 验证同一数据依据下，开启同轮 RoundCache 复用与完全不复用时的分流归属、实测记录与排序结果 100% 一致
     def run_pipeline(shared: bool):
         m_svc = Mock()
         m_svc.clock = clock
@@ -3195,16 +3041,11 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
 
 
 def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_lookup() -> None:
-    """
-    同轮内宽字段集合的报价或事实缺失错误不得污染后续窄字段集合的查询，且结果须与无缓存一致；
-    更宽（超集）字段集合则可安全复用既有缺失错误避免重复采集。
-    """
     clock = Clock()
     now = clock.now()
     s1 = Security("SH", "600001")
     spec = InputSpec("day", "none", False, 1)
 
-    # 1. 报价缓存：r1 请求 {last, amount} 失败 -> r2(替代判断) 仅请求 {last} 应成功 -> r3 请求 {last, amount, volume_shares} 应复用失败
     use_q_wide = FormulaUse("q_wide", ("v",), {}, spec)
     use_q_narrow = FormulaUse("q_narrow", ("v",), {}, spec)
     use_q_super = FormulaUse("q_super", ("v",), {}, spec)
@@ -3306,11 +3147,9 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
     assert [m.subject for m in q_r2_c.by_port["rule-1"]] == [s1]
     assert [m.subject for m in q_r3_c.incomputable] == [s1]
     assert (q_r1_c, q_r2_c, q_r3_c) == (q_r1_f, q_r2_f, q_r3_f)
-    # 共享缓存时 r3(超集) 复用 r1 缺失错误，只发生 2 次 quote_many；无缓存时发生 3 次
     assert len(q_calls_c) == 2
     assert len(q_calls_f) == 3
 
-    # 2. 辅助事实缓存：r1 请求 {circulating_shares, total_shares} 失败 -> r2 仅请求 {circulating_shares} 应成功 -> r3 请求超集复用失败
     use_f_wide = FormulaUse("f_wide", ("v",), {}, spec)
     use_f_narrow = FormulaUse("f_narrow", ("v",), {}, spec)
     use_f_super = FormulaUse("f_super", ("v",), {}, spec)

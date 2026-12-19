@@ -14,6 +14,7 @@ from uuid import uuid4
 from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
+    OrderFreeze,
     OrderRequest,
     OrderStatus,
     ReconciliationEvidence,
@@ -28,6 +29,7 @@ from app.plugin_api.terminal import (
 from app.plugin_api.terminal import (
     OrderEvidence as TerminalOrderEvidence,
 )
+from contracts.boundaries import capture_untrusted
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.common import Side as HostSide
 from contracts.execution import Fill, Order, OrderEvidence, Plan
@@ -41,6 +43,9 @@ from .rules import cancellable, phase_end
 from .session import TerminalCall, TerminalQueryResult, TerminalSession
 
 CENT = Decimal("0.01")
+_READ_BUDGET_SECONDS = 120.0
+_ACTION_BUDGET_SECONDS = 5.0
+_MAX_EVIDENCE_AGE_SECONDS = 5.0
 
 type Fact = Literal["not_sent", "terminal_received", "accepted", "rejected", "filled", "remainder_cancelled", "unknown"]
 
@@ -187,7 +192,7 @@ class WorkbenchTerminal:
         store: ExecutionStore | None = None,
     ) -> None:
         self.uow, self.clock = uow, clock
-        self.session: TerminalSession | None = (
+        self._session_instance: TerminalSession | None = (
             session if isinstance(session, TerminalSession) or session is None else TerminalSession(session, clock)
         )
         self.store = store or ExecutionStore()
@@ -195,27 +200,30 @@ class WorkbenchTerminal:
         self.submission_permit: Callable[[str, Plan], None] | None = None
         self.on_dispatch: Callable[[str], None] | None = None
         self.account_identity_failed: Callable[[], None] | None = None
-        # 会话随启动固定、不热替换，账户绑定核验通过一次后在进程内有效。
-        self._bound = False
+        self._account_bound = False
+
+    @property
+    def session(self) -> TerminalSession | None:
+        return self._session_instance
 
     @property
     def available(self) -> bool:
         """
         返回当前启动是否已挂载可用终端会话。
         """
-        return self.session is not None
+        return self._session_instance is not None
 
     def close(self) -> None:
         """
         撤销新调用许可并等待在途终端调用退出；不关闭插件容器。
         """
-        if self.session is not None:
-            self.session.close()
+        if self._session_instance is not None:
+            self._session_instance.close()
 
     def _session(self) -> TerminalSession:
-        if self.session is None:
+        if self._session_instance is None:
             raise Rejected(Problem("read_failed", "终端插件不可用，请检查插件设置并连接"))
-        return self.session
+        return self._session_instance
 
     def _call(
         self,
@@ -226,8 +234,7 @@ class WorkbenchTerminal:
         *,
         read_only: bool = False,
     ) -> TerminalCall:
-        # 历史补采可跨多个日期段；仍以调用方原截止时间为上限，发撤命令保持五秒预算。
-        budget = min(120.0 if read_only else 5.0, (deadline - self.clock.now()).total_seconds())
+        budget = self._call_budget(deadline, read_only=read_only)
         on_dispatch = self.on_dispatch
         return TerminalCall(
             deadline=deadline,
@@ -239,11 +246,15 @@ class WorkbenchTerminal:
             on_dispatch=(lambda: on_dispatch(request_id)) if request_id and on_dispatch is not None else None,
         )
 
+    def _call_budget(self, deadline: datetime, *, read_only: bool) -> float:
+        cap = _READ_BUDGET_SECONDS if read_only else _ACTION_BUDGET_SECONDS
+        return min(cap, (deadline - self.clock.now()).total_seconds())
+
     def _binding(self, *, establish: bool = False) -> None:
         """
         核验会话账户与本库绑定的账户一致；只有账户和活动读取可以在新库上建立绑定。
         """
-        if self._bound:
+        if self._account_bound:
             return
         account_id = self._session().account_id
         if establish:
@@ -254,7 +265,7 @@ class WorkbenchTerminal:
             with self.uow.read() as tx:
                 if self.store.get_bound_account_id(tx) != account_id:
                     raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
-        self._bound = True
+        self._account_bound = True
 
     def _origins(self) -> dict[tuple[date, str], tuple[str, Plan]]:
         with self.uow.read() as tx:
@@ -353,7 +364,7 @@ class WorkbenchTerminal:
         evidence_freezes = evidence.freezes or ()
         if (
             evidence.observed_at.utcoffset() is None
-            or not 0 <= (self.clock.now() - evidence.observed_at).total_seconds() <= 5
+            or not 0 <= (self.clock.now() - evidence.observed_at).total_seconds() <= _MAX_EVIDENCE_AGE_SECONDS
             or evidence.observed_at.astimezone(BEIJING).date() != self.clock.now().astimezone(BEIJING).date()
             or (evidence.available_cash is None) != (evidence.frozen_cash is None)
             or any(
@@ -393,27 +404,11 @@ class WorkbenchTerminal:
             if binding is None or not self._matches(frozen.order, binding[1]):
                 continue
             order_id, plan = binding
-            # 买单只冻结现金、卖单只冻结份额；同一原单只能有一条冻结。
-            if (
-                order_id in freezes
-                or not frozen.cash.is_finite()
-                or frozen.cash < 0
-                or frozen.quantity < 0
-                or (frozen.quantity if plan.side == "buy" else frozen.cash)
-            ):
+            if not self._valid_new_freeze(freezes, order_id, frozen, plan):
                 raise invalid
             freezes[order_id] = AccountFreeze(order_id, frozen.cash, frozen.quantity)
             frozen_shares[plan.position.security] += frozen.quantity
-        if (
-            evidence.frozen_cash is not None
-            and sum((f.cash for f in freezes.values()), Decimal(0)) > evidence.frozen_cash
-        ) or (
-            evidence.positions is not None
-            and any(
-                q > (holdings[s].shares - holdings[s].sellable_shares if s in holdings else 0)
-                for s, q in frozen_shares.items()
-            )
-        ):
+        if not self._freeze_totals_fit(evidence, holdings, freezes, frozen_shares):
             raise invalid
         self._binding(establish=True)
         self.observation = (self.clock.now(), True)
@@ -427,6 +422,33 @@ class WorkbenchTerminal:
             tuple(freezes.values()),
         )
         return snapshot
+
+    @staticmethod
+    def _valid_new_freeze(freezes: dict[str, AccountFreeze], order_id: str, frozen: OrderFreeze, plan: Plan) -> bool:
+        return (
+            order_id not in freezes
+            and frozen.cash.is_finite()
+            and frozen.cash >= 0
+            and frozen.quantity >= 0
+            and (frozen.quantity == 0 if plan.side == "buy" else frozen.cash == 0)
+        )
+
+    @staticmethod
+    def _freeze_totals_fit(
+        evidence: AccountEvidence,
+        holdings: dict[Security, AccountHolding],
+        freezes: dict[str, AccountFreeze],
+        frozen_shares: Counter[Security],
+    ) -> bool:
+        frozen_cash_exceeds = (
+            evidence.frozen_cash is not None
+            and sum((f.cash for f in freezes.values()), Decimal(0)) > evidence.frozen_cash
+        )
+        frozen_shares_exceed = evidence.positions is not None and any(
+            quantity > (holdings[security].shares - holdings[security].sellable_shares if security in holdings else 0)
+            for security, quantity in frozen_shares.items()
+        )
+        return not (frozen_cash_exceeds or frozen_shares_exceed)
 
     @staticmethod
     def _matches(order: TerminalOrderEvidence | CapturedOrder, plan: Plan) -> bool:
@@ -478,17 +500,24 @@ class WorkbenchTerminal:
             end = min(deadline, plan.deadline, phase_end(self.clock.now(), plan.rule))
         except Rejected:
             return self._e(order_id, day, None, "not_sent", "原账户绑定或发送时段未通过，未发送")
-        try:
 
+        def send_order() -> OrderEvidence:
             def permit() -> None:
                 if self.submission_permit is not None:
                     self.submission_permit(order_id, plan)
 
             proof = self._session().send(self._request(plan, day), self._call(end, order_id, permit_send=permit))
             return self._send_evidence(order_id, day, proof)
-        except Exception:  # noqa: BLE001  插件异常不能证明未发送。
-            logger.exception("terminal.send_unknown", order_id=order_id, plan_id=plan.plan_id)
+
+        outcome = capture_untrusted(
+            send_order,
+            on_failure=lambda _: logger.exception("terminal.send_unknown", order_id=order_id, plan_id=plan.plan_id),
+            catch_system_exit=False,
+        )
+        if outcome.failure is not None:
             return self._e(order_id, day, None, "unknown", "未确认终端发送结果")
+        assert outcome.value is not None
+        return outcome.value
 
     def query(self, order: Order, deadline: datetime) -> OrderEvidence:
         """

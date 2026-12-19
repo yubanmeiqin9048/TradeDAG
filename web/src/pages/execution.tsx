@@ -1,9 +1,3 @@
-/**
- * 执行与核对：
- * - 共用全站「全部 / 实盘 / 模拟」筛选并跨页持久化，联动 `GET /orders` 与 `GET /orders/summary` 完整筛选范围计数；
- * - 支持从模拟周期深链按 `unit_id` / `cycle_id` 查看历史或当前周期原单；
- * - 接入统一类型化路由、带驻留确认手感的 `RefreshButton`、原位反馈 `CopyableId` 与半屏自适应布局。
- */
 import { ArrowUpRight, CheckCircle2, ClipboardCheck, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -41,6 +35,14 @@ import {
   type FilterKey,
 } from "./execution/helpers";
 import { OrderDetail } from "./execution/order-detail";
+
+function isListOrPageShortcutTarget(target: Element | null, list: HTMLElement | null): boolean {
+  return Boolean(target && list?.contains(target)) || target === document.body || target === document.documentElement;
+}
+
+function hasOpenModalDialog(): boolean {
+  return Boolean(document.querySelector('[role="alertdialog"], [role="dialog"]'));
+}
 
 export function ExecutionPage() {
   const navigate = useNavigate();
@@ -114,24 +116,27 @@ export function ExecutionPage() {
   const refreshAll = () =>
     Promise.all([orders.reload(), summary.reload(), detail.reload()]).then((results) => results.every(Boolean));
 
-  // 选中项与筛选条件一并写入 URL，并保留单元、周期与环境范围。
+  const filterSearchPreservingScope = (next: FilterKey) => ({
+    ...query,
+    filter: next === "all" ? undefined : next,
+  });
+
   const selectFilter = (next: FilterKey) => {
-    void navigate({ to: "/execution", search: { ...query, filter: next === "all" ? undefined : next }, replace: true });
+    void navigate({ to: "/execution", search: filterSearchPreservingScope(next), replace: true });
   };
 
   const selectOrder = (orderId: string) => {
     void navigate({ to: "/execution/orders/$orderId", params: { orderId }, search: query, replace: true });
   };
 
-  // ↑/↓ 切换原单，Esc 取消选中；只响应页面空白处或列表内的按键，与盘中执行一致。
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const target = event.target instanceof Element ? event.target : document.activeElement;
       const inList = Boolean(target && listRef.current?.contains(target));
-      if (!inList && target !== document.body && target !== document.documentElement) return;
-      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      if (!isListOrPageShortcutTarget(target, listRef.current)) return;
+      if (hasOpenModalDialog()) return;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (visibleList.length === 0) return;
         event.preventDefault();

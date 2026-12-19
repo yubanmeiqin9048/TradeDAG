@@ -64,6 +64,11 @@ class RoundCache:
     boards: dict[date, DragonBoard] = field(default_factory=dict)
 
 
+def _position_subject(subject: Subject) -> PositionKey:
+    assert isinstance(subject, PositionKey)
+    return subject
+
+
 def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
     return tuple(sorted((k, 0.0 if float(v) == 0.0 else float(v)) for k, v in use.parameters.items()))
 
@@ -417,9 +422,8 @@ class _BatchEvaluator:
             if "main_net_inflow" in dep.current_fields and q.flow_stamp is not None:
                 proof.add(q.flow_stamp, self.ttl)
         if dep.position_fields:
-            # 保存图时已拒绝候选路径引用持仓字段，这里的成员必然是持仓。
             p = self._get_context(
-                cast(PositionKey, sub),
+                _position_subject(sub),
                 q.last if q and needs_return else None,
                 "held_days" in dep.position_fields,
                 proof,
@@ -531,22 +535,9 @@ class _BatchEvaluator:
         if self.service.clock.now() >= deadline:
             raise Rejected(Problem("expired", "固定输入在计算前已过期"))
 
-    def run_snapshots(self, rows: list[Member], active: list[FormulaSnapshot]) -> list[Member]:
-        """
-        对当前待判成员按批次拉取所需输入并计算指定公式快照，返回未发生不可计算错误的更新后成员列表。
-        """
-        if not rows:
-            return []
-        if not active:
-            return [self.resolved_member(m) for m in rows if m.subject not in self.skipped]
-
-        for snap in active:
-            if snap.snapshot_id not in self.dependencies:
-                self.dependencies[snap.snapshot_id] = self._get_dependencies(snap)
-
-        fixed: dict[tuple[str, Subject], FormulaInputs] = {}
-
-        # 历史和辅助事实先固定，实时快照最后合批，避免长历史读取消耗报价有效期。
+    def _acquire_static_batch_inputs(
+        self, rows: list[Member], active: list[FormulaSnapshot], fixed: dict[tuple[str, Subject], FormulaInputs]
+    ) -> None:
         for snap in active:
             dep = self.dependencies[snap.snapshot_id]
             pending = [m for m in rows if m.subject not in self.skipped]
@@ -557,6 +548,9 @@ class _BatchEvaluator:
                 except Rejected as exc:
                     self._reject_member(snap, m, exc)
 
+    def _acquire_live_batch_inputs(
+        self, rows: list[Member], active: list[FormulaSnapshot], fixed: dict[tuple[str, Subject], FormulaInputs]
+    ) -> frozenset[str]:
         active_deps = [self.dependencies[snap.snapshot_id] for snap in active]
         current_fields = tuple(
             sorted(
@@ -575,7 +569,6 @@ class _BatchEvaluator:
             self._fetch_quotes_batch(
                 (m for m in rows if m.subject not in self.skipped), current_fields, quote_snapshot.use.formula_id
             )
-
         for snap in active:
             dep = self.dependencies[snap.snapshot_id]
             for m in rows:
@@ -587,6 +580,24 @@ class _BatchEvaluator:
                     )
                 except Rejected as exc:
                     self._reject_member(snap, m, exc)
+        return need_field_set
+
+    def run_snapshots(self, rows: list[Member], active: list[FormulaSnapshot]) -> list[Member]:
+        """
+        对当前待判成员按批次拉取所需输入并计算指定公式快照，返回未发生不可计算错误的更新后成员列表。
+        """
+        if not rows:
+            return []
+        if not active:
+            return [self.resolved_member(m) for m in rows if m.subject not in self.skipped]
+
+        for snap in active:
+            if snap.snapshot_id not in self.dependencies:
+                self.dependencies[snap.snapshot_id] = self._get_dependencies(snap)
+
+        fixed: dict[tuple[str, Subject], FormulaInputs] = {}
+        self._acquire_static_batch_inputs(rows, active, fixed)
+        self._acquire_live_batch_inputs(rows, active, fixed)
 
         result: list[Member] = []
         for m in rows:

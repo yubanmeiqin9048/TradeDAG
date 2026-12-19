@@ -1,7 +1,3 @@
-"""
-账户跨单元冲突、申报上下限、成交证据和北京时间边界的独立示例。
-"""
-
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
@@ -32,9 +28,6 @@ from tests.test_execution import Scene
 def test_legal_limit_quantities_without_splitting(
     code: str, market: Literal["SH", "SZ"], cash: int, expected: int
 ) -> None:
-    """
-    最小量、增量、含费预算和单笔上限直接验证数量规则，不生成计划。
-    """
 
     def quantity() -> int:
         return buy_quantity(
@@ -115,9 +108,6 @@ def test_incomplete_and_conflicting_evidence_does_not_unlock_order(tmp_path: Pat
 
 
 def test_terminal_contradiction_after_release_is_ignored_without_recharging(tmp_path: Path, monkeypatch):
-    """
-    已核清原单的矛盾观察不入账、不保存，也不按单元永久阻断；资产偏差由账户核对处理。
-    """
     s = Scene(tmp_path / "db")
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
     o = s.execution.confirm_plan(p.plan_id)

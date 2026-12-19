@@ -1,9 +1,3 @@
-/**
- * 全局成交记录页（`#/fills`）：
- * - 共用全站「全部 / 实盘 / 模拟」筛选并跨页持久化；
- * - 对接 `GET /api/workbench/fills`，按后端完整筛选范围分页展示成交时间、单元、环境、证券、方向、成交价、股数、金额与费用；
- * - 每条成交可沿原单、固定计划、批次、工作流轮次与模拟周期完整追溯，实盘外部人工成交保持独立在「未分配资产」展示。
- */
 import { ArrowUpRight, Receipt, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 

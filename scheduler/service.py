@@ -10,6 +10,7 @@ from threading import Event, RLock, Thread
 from time import monotonic_ns
 from typing import Literal
 
+from contracts.boundaries import UntrustedBoundary
 from contracts.common import BEIJING, Clock, Problem, Rejected, deadline_after
 from contracts.data import MarketData
 from contracts.execution import Execution
@@ -34,6 +35,8 @@ from scheduler.runner import Round
 from scheduler.schedules import slot_on_day
 from scheduler.store import dump, identity
 from storage.workflows import SchedulableEntry, WorkflowStore
+
+_ADMISSION_SAVEPOINT = "entry_admission"
 
 
 class WorkflowService(WorkflowCommands):
@@ -171,11 +174,14 @@ class WorkflowService(WorkflowCommands):
                 workflow_id=run.workflow_id, run_id=run.run_id, revision_id=run.revision_id, entry_id=run.entry_id
             ):
                 logger.info("run.started")
-                try:
+                with UntrustedBoundary(
+                    on_failure=lambda _: logger.exception(
+                        "run.aborted", duration_ms=(monotonic_ns() - started) // 1_000_000
+                    ),
+                    catch_system_exit=False,
+                ) as boundary:
                     runner.drive()
-                except Exception:  # noqa: BLE001  线程边界隔离推进和终态写入异常。
-                    logger.exception("run.aborted", duration_ms=(monotonic_ns() - started) // 1_000_000)
-                else:
+                if boundary.failure is None:
                     logger.info("run.stopped", duration_ms=(monotonic_ns() - started) // 1_000_000)
         finally:
             with self._lock:
@@ -242,6 +248,28 @@ class WorkflowService(WorkflowCommands):
             for runner in pending:
                 self._start(runner)
 
+    def _try_admit_scheduled_round(
+        self, tx: WriteTx, w: Workflow, entry: SchedulableEntry, scheduled_iso: str, at: datetime, actual: datetime
+    ) -> Round | None:
+        wid, eid = w.workflow_id, entry.entry_id
+        try:
+            with tx.savepoint(_ADMISSION_SAVEPOINT):
+                runner = self._new_round(
+                    tx,
+                    w,
+                    eid,
+                    identity(),
+                    entry.live_authorized,
+                    entry.simulated_authorized,
+                    scheduled_at=at,
+                    accepted_at=actual,
+                )
+                self.store.record_schedule_admission(tx, wid, eid, scheduled_iso, runner.run.run_id)
+        except Rejected as exc:
+            logger.warning("run.rejected", workflow_id=wid, entry_id=eid, error_code=exc.problem.code)
+            return None
+        return runner
+
     def _scheduled_round(self, tx: WriteTx, entry: SchedulableEntry, at: datetime) -> Round | None:
         w = entry.workflow
         wid, eid = w.workflow_id, entry.entry_id
@@ -262,24 +290,7 @@ class WorkflowService(WorkflowCommands):
         elif active_run_id is not None:
             skip = ScheduleSkip(w.revision_id, at, actual, "busy", active_run_id)
         else:
-            # 固定公式和修订按保存校验不会失败；仍局部撤回整轮与检查记录，避免连累同秒其他入口。
-            try:
-                with tx.savepoint("entry_admission"):
-                    runner = self._new_round(
-                        tx,
-                        w,
-                        eid,
-                        identity(),
-                        entry.live_authorized,
-                        entry.simulated_authorized,
-                        scheduled_at=at,
-                        accepted_at=actual,
-                    )
-                    self.store.record_schedule_admission(tx, wid, eid, scheduled_iso, runner.run.run_id)
-            except Rejected as exc:
-                logger.warning("run.rejected", workflow_id=wid, entry_id=eid, error_code=exc.problem.code)
-                return None
-            return runner
+            return self._try_admit_scheduled_round(tx, w, entry, scheduled_iso, at, actual)
         self.store.record_schedule_skip(tx, wid, eid, scheduled_iso, skip)
         logger.info(
             "run.skipped",

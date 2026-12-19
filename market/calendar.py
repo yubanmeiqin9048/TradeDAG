@@ -31,7 +31,8 @@ CACHE_FILE = Path.home() / ".config" / "tradedag" / "xshg_sessions.txt"
 _TIMEOUT_SECONDS = 10
 _RETRY_SECONDS = 3600
 _EPOCH = date(1970, 1, 1)
-_OFFSET_DAYS = 7657  # 1970-01-01 + 7657 天 = 1990-12-19
+_FIRST_SESSION = date(1990, 12, 19)
+_OFFSET_DAYS = (_FIRST_SESSION - _EPOCH).days
 _ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 _DATELIST = re.compile(r'datelist="([^"]+)"')
 _MIN_SESSION = date(1990, 1, 1)
