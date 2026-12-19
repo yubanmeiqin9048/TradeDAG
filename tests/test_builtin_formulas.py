@@ -59,7 +59,7 @@ def prepared(key: str, output: str | None):
     )
     quote = replace(quote, auction_price=D(10), auction_amount=D(100000), main_net_inflow=D(5000), flow_stamp=STAMP)
     facts = SecurityFacts(
-        SECURITY, STAMP, "普通股", True, False, False, D(10000000), D(20000000), STAMP, industry="云服务"
+        replace(SECURITY, name="普通股"), STAMP, True, False, False, D(10000000), D(20000000), STAMP, industry="云服务"
     )
     if key == "dragon-board":
         dates = tuple(NOW.date() - timedelta(days=offset) for offset in reversed(range(10)))
@@ -214,14 +214,14 @@ def test_streak_requires_a_known_start_but_recovers_after_a_known_false():
 @pytest.mark.parametrize("industry,expected", [("云服务", 1), ("云服务商", 0), ("服务", 0)])
 def test_industry_formula_matches_exact_name(industry, expected):
     snapshot, inputs = expression("结果:INBLOCK('HY.云服务');")
-    facts = SecurityFacts(SECURITY, STAMP, None, None, None, None, industry=industry)
+    facts = SecurityFacts(SECURITY, STAMP, None, None, None, industry=industry)
     assert evaluate(snapshot, replace(inputs, facts=facts)) == {"结果": expected}
 
 
 @pytest.mark.parametrize("industry", [None, "", " "])
 def test_missing_industry_is_not_a_negative_match(industry):
     snapshot, inputs = expression("结果:NOT(INBLOCK('HY.云服务'));")
-    facts = SecurityFacts(SECURITY, STAMP, None, None, None, None, industry=industry)
+    facts = SecurityFacts(SECURITY, STAMP, None, None, None, industry=industry)
     with pytest.raises(Rejected) as exc:
         evaluate(snapshot, replace(inputs, facts=facts))
     assert exc.value.problem.field == "industry"
@@ -602,13 +602,14 @@ def test_zero_volume_flat_prices_and_signal_boundaries():
 def test_name_filter_excludes_st_and_delisting_without_outputs(name, allowed):
     snapshot, inputs = prepared("exclude-st", None)
     assert snapshot.definition.outputs == ()
-    assert matches(snapshot, replace(inputs, facts=replace(inputs.facts, name=name))) is allowed
+    facts = replace(inputs.facts, security=replace(SECURITY, name=name))
+    assert matches(snapshot, replace(inputs, facts=facts)) is allowed
 
 
 def test_name_filter_reports_missing_name_instead_of_excluding():
     snapshot, inputs = prepared("exclude-st", None)
     with pytest.raises(Rejected) as caught:
-        matches(snapshot, replace(inputs, facts=replace(inputs.facts, name=None)))
+        matches(snapshot, replace(inputs, facts=replace(inputs.facts, security=SECURITY)))
     assert (caught.value.problem.code, caught.value.problem.field) == ("missing_input", "name")
 
 
@@ -681,7 +682,7 @@ def test_standard_functions_and_constant_capital_semantics():
     with pytest.raises(Rejected):
         evaluate(snapshot, replace(inputs, facts=replace(inputs.facts, circulating_shares=None)))
     snapshot, inputs = expression("结果:CODELIKE('00')+NAMELIKE('ST')+NAMEINCLUDE('退');")
-    facts = SecurityFacts(SECURITY, STAMP, "普通退", True, False, False)
+    facts = SecurityFacts(replace(SECURITY, name="普通退"), STAMP, True, False, False)
     assert next(iter(evaluate(snapshot, replace(inputs, facts=facts)).values())) == 2
 
 

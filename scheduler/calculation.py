@@ -59,7 +59,6 @@ class RoundCache:
         default_factory=dict
     )
     formula_keys: dict[str, tuple[str, tuple[tuple[str, float], ...]]] = field(default_factory=dict)
-    names: dict[Security, str] = field(default_factory=dict)
     limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
     closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = field(default_factory=dict)
     boards: dict[date, DragonBoard] = field(default_factory=dict)
@@ -218,8 +217,6 @@ class _BatchEvaluator:
                 break
         else:
             entries.append((fields, val))
-        if isinstance(val, SecurityFacts) and val.name:
-            self.round_cache.names.setdefault(sec, val.name)
 
     def _lookup_quote(self, sec: Security, need: frozenset[str]) -> Quote | Problem | None:
         for fields, val in self.round_cache.quotes.get(sec, ()):
@@ -432,9 +429,16 @@ class _BatchEvaluator:
                 proof.add(peak_stamp, self.ttl)
         return replace(base, current=q, position=p)
 
-    def resolve_name(self, member: Member) -> str | None:
-        sec = member.subject.security if isinstance(member.subject, PositionKey) else member.subject
-        return member.name or self.round_cache.names.get(sec) or self.service.market.cached_name(sec)
+    def resolved_member(self, member: Member) -> Member:
+        """
+        成员优先保留来源证券，仅在缺名时使用本轮已有的行情事实。
+        """
+        if member.security.name:
+            return member
+        for _, facts in self.round_cache.facts.get(member.security, ()):
+            if isinstance(facts, SecurityFacts) and facts.security.name:
+                return member.with_name(facts.security.name)
+        return member
 
     def evaluate_leaf(
         self, rows: list[Member], snap: FormulaSnapshot, output: str | None = None
@@ -488,9 +492,9 @@ class _BatchEvaluator:
         outcomes: dict[Subject, _LeafResult] = {}
         for m in rows:
             sub = m.subject
-            name = self.resolve_name(m)
+            resolved = self.resolved_member(m)
             if sub in member_problems:
-                outcomes[sub] = _LeafResult(replace(m, name=name), problem=member_problems[sub])
+                outcomes[sub] = _LeafResult(resolved, problem=member_problems[sub])
                 continue
             proof = self.member_evidence[sub]
             self._check_deadline(min(self.evidence.deadline, proof.deadline))
@@ -506,14 +510,12 @@ class _BatchEvaluator:
                             out_key = self._value_cache_key(eval_snap, out_name, sub, i)
                             self.round_cache.values[out_key] = float(out_val)
                 except Rejected as exc:
-                    outcomes[sub] = _LeafResult(
-                        replace(m, name=name), problem=self._classify_eval_error(snap, sub, exc, output)
-                    )
+                    outcomes[sub] = _LeafResult(resolved, problem=self._classify_eval_error(snap, sub, exc, output))
                     continue
             cached = self.round_cache.values[key]
             if output is None:
                 assert isinstance(cached, bool)
-                outcomes[sub] = _LeafResult(replace(m, name=name), value=cached)
+                outcomes[sub] = _LeafResult(resolved, value=cached)
             else:
                 assert not isinstance(cached, bool)
                 num = float(cached)
@@ -521,7 +523,7 @@ class _BatchEvaluator:
                 snap_outputs = dict(next_outputs.get(snap.snapshot_id, {}))
                 snap_outputs[output] = num
                 next_outputs[snap.snapshot_id] = snap_outputs
-                outcomes[sub] = _LeafResult(replace(m, outputs=next_outputs, name=name), value=num)
+                outcomes[sub] = _LeafResult(replace(resolved, outputs=next_outputs), value=num)
         return outcomes
 
     def _check_deadline(self, deadline: datetime) -> None:
@@ -536,7 +538,7 @@ class _BatchEvaluator:
         if not rows:
             return []
         if not active:
-            return [replace(m, name=self.resolve_name(m)) for m in rows if m.subject not in self.skipped]
+            return [self.resolved_member(m) for m in rows if m.subject not in self.skipped]
 
         for snap in active:
             if snap.snapshot_id not in self.dependencies:
@@ -624,7 +626,7 @@ class _BatchEvaluator:
                         out_name: float(self.round_cache.values[k]) for out_name, k in out_keys
                     }
             if m.subject not in self.skipped:
-                result.append(replace(m, outputs=outputs, name=self.resolve_name(m)))
+                result.append(replace(self.resolved_member(m), outputs=outputs))
         return result
 
     def finalize_evidence(self, valid_subjects: Iterable[Subject]) -> None:
@@ -668,7 +670,7 @@ def _evaluate_operand(
     if isinstance(op, ConstantOperand):
         return {
             m.subject: _OperandResult(
-                replace(m, name=evaluator.resolve_name(m)),
+                evaluator.resolved_member(m),
                 value=float(op.value),
                 data_backed=False,
             )
@@ -677,7 +679,7 @@ def _evaluate_operand(
     if isinstance(op, ScalarOperand):
         out: dict[Subject, _OperandResult] = {}
         for m in members:
-            updated = replace(m, name=evaluator.resolve_name(m))
+            updated = evaluator.resolved_member(m)
             val = m.rank if op.value == "rank" else m.score
             if val is None:
                 prob = Problem("missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject)
@@ -1128,9 +1130,7 @@ def calculate_route(
         decision = decisions[sub]
         if independent:
             decision.evaluations.sort(key=lambda evaluation: evaluation_order[evaluation.port_id])
-        cur = replace(
-            decision.member, evaluations=tuple(decision.evaluations), name=evaluator.resolve_name(decision.member)
-        )
+        cur = replace(evaluator.resolved_member(decision.member), evaluations=tuple(decision.evaluations))
         if decision.unknowns:
             final_m = replace(
                 cur,

@@ -2,7 +2,7 @@
 选股来源的策略目录、候选快照与发布等待契约。
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated, Literal, Protocol
 
@@ -14,12 +14,11 @@ from .common import Problem, Security
 @dataclass(frozen=True)
 class ObservedMember:
     """
-    来源累计的一只证券及其最初成功观测时刻；重复读取不改写首次时间。
+    来源累计的一只证券及其最初成功观测时刻；更新证券名称不改写首次时间。
     """
 
     security: Security
     first_seen_at: datetime
-    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -63,7 +62,6 @@ class SourceResult:
     next_check_at: datetime | None = None
     snapshot_id: str | None = None
     problem: Problem | None = None
-    names: dict[Security, str] = field(default_factory=dict)
 
 
 class Sources(Protocol):

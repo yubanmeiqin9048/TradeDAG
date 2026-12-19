@@ -65,12 +65,11 @@ _SEND_STATUS_FACT: dict[SendStatus, Fact] = {
 @dataclass(frozen=True)
 class CapturedOrder:
     """
-    经终端边界转换为宿主表示的外部原单事实；保留原始市场文本用于与本地原计划精确核对。
+    经终端边界转换为宿主表示的外部原单事实；保留终端证券以核对原计划并表达非沪深标的。
     """
 
     reference: ExternalOrderRef
-    market: str
-    code: str
+    security: TerminalSecurity
     side: HostSide
     quantity: int
     limit_price: Decimal
@@ -132,8 +131,7 @@ class ReconciliationCapture:
 def _to_captured_order(order: TerminalOrderEvidence) -> CapturedOrder:
     return CapturedOrder(
         reference=order.reference,
-        market=order.security.market,
-        code=order.security.code,
+        security=order.security,
         side=order.side,
         quantity=order.quantity,
         limit_price=order.limit_price,
@@ -152,7 +150,7 @@ def _to_external_fill(fill: TerminalFillEvidence) -> ExternalFill:
         reference=fill.reference,
         fill_date=fill.fill_date,
         fill_id=fill.fill_id,
-        security=Security(market, fill.security.code),
+        security=Security(market, fill.security.code, fill.security.name),
         side=fill.side,
         quantity=fill.quantity,
         amount=fill.amount,
@@ -369,7 +367,7 @@ class WorkbenchTerminal:
             market = position.security.market
             if market not in ("SH", "SZ"):
                 raise invalid
-            security = Security(market, position.security.code)
+            security = Security(market, position.security.code, position.security.name)
             if (
                 security in holdings
                 or re.fullmatch(r"[0-9]{6}", security.code) is None
@@ -431,7 +429,7 @@ class WorkbenchTerminal:
         return snapshot
 
     @staticmethod
-    def _matches(order: TerminalOrderEvidence, plan: Plan) -> bool:
+    def _matches(order: TerminalOrderEvidence | CapturedOrder, plan: Plan) -> bool:
         return (
             order.security.market,
             order.security.code,
@@ -447,10 +445,11 @@ class WorkbenchTerminal:
             return record.plan, record.trading_date
 
     def _request(self, plan: Plan, day: date) -> OrderRequest:
+        security = plan.position.security
         return OrderRequest(
             self._session().account_id,
             day,
-            TerminalSecurity(plan.position.security.market, plan.position.security.code),
+            TerminalSecurity(security.market, security.code, security.name),
             plan.side,
             plan.limit_price,
             plan.shares,
@@ -608,24 +607,14 @@ class WorkbenchTerminal:
         ext = order.external_order_id
         ref = ExternalOrderRef(self._session().account_id, day, ext) if ext else None
         original = next((o for o in activity.orders if o.reference == ref), None) if ref is not None else None
-        if original is None or (
-            original.market,
-            original.code,
-            original.side,
-            original.quantity,
-            original.limit_price,
-        ) != (plan.position.security.market, plan.position.security.code, plan.side, plan.shares, plan.limit_price):
+        if original is None or not self._matches(original, plan):
             return self._e(order.order_id, day, ext, "unknown", "未取得与原单完全一致的终端证据")
         try:
             details: list[Fill] = []
             for fill in activity.fills:
                 if fill.reference != ref:
                     continue
-                if (
-                    fill.security.market != original.market
-                    or fill.security.code != original.code
-                    or fill.side != original.side
-                ):
+                if fill.security != plan.position.security or fill.side != original.side:
                     raise ValueError("成交与原单身份不一致")
                 details.append(
                     Fill(

@@ -90,9 +90,8 @@ def _facts(
     evidence = _stamp(clock, source=source)
     fin_stamp = _stamp(clock, source=source) if financial else None
     return SecurityFacts(
-        security=security,
+        security=replace(security, name=name),
         stamp=evidence,
-        name=name,
         ordinary_a_share=ordinary,
         st=st,
         suspended=suspended,
@@ -480,6 +479,7 @@ def test_facts_five_second_and_daily_financial_and_cached_name() -> None:
     assert reader.calls[-1] == ("facts", (STOCK, False))
 
     clock.at += timedelta(days=1)
+    assert service.cached_name(STOCK) is None
     next_day = service.facts(STOCK, clock.at + timedelta(minutes=1), financial=True)
     assert next_day.finance_stamp != fin.finance_stamp
     assert reader.calls[-1] == ("facts", (STOCK, True))
@@ -494,6 +494,51 @@ def test_facts_five_second_and_daily_financial_and_cached_name() -> None:
     stock_cap = capital[STOCK]
     assert isinstance(stock_cap, SecurityFacts) and stock_cap.finance_stamp == next_day.finance_stamp
     assert reader.calls[-1] == ("facts_many", ((other,), ("circulating_shares",)))
+
+
+@pytest.mark.parametrize("prefetch", [(), ("name",), ("total_shares",)])
+def test_batch_facts_merge_observed_name_with_finance_and_reuse_by_identity(prefetch: tuple[str, ...]) -> None:
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+    request = replace(STOCK, name="旧名称")
+    if prefetch:
+        service.facts_many((request,), END, fields=prefetch)
+    fields = ("name", "total_shares")
+    result = service.facts_many((request,), END, fields=fields)[STOCK]
+    assert isinstance(result, SecurityFacts) and result.security.name == "普通股"
+    assert result.total_shares == Decimal(200000)
+    count = len(reader.calls)
+    cached = service.facts_many((STOCK,), END, fields=fields)[request]
+    assert isinstance(cached, SecurityFacts) and cached.security.name == "普通股"
+    assert service.cached_name(request) == "普通股" and len(reader.calls) == count
+    clock.at += timedelta(days=1)
+    assert service.cached_name(request) is None
+
+
+def test_batch_names_survive_eviction_before_delivery() -> None:
+    clock = Clock()
+    service = MarketService(clock, FakeReader(clock))
+    securities = tuple(Security("SZ", f"{index:06d}", name="旧名称") for index in range(1, 2050))
+    result = service.facts_many(securities, END, fields=("name",))
+    assert len(result) == len(securities)
+    assert all(isinstance(entry, SecurityFacts) and entry.security.name == "普通股" for entry in result.values())
+
+
+def test_missing_market_name_never_uses_request_name() -> None:
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+    request = replace(STOCK, name="昔日名称")
+    reader.facts_fn = lambda sec, *args, **kwargs: SecurityFacts(sec, _stamp(clock), None, None, None)
+    reader.facts_many_fn = lambda secs, *args, **kwargs: {
+        sec: SecurityFacts(sec, _stamp(clock), None, None, None) for sec in secs
+    }
+    assert service.facts(request, END).security.name is None
+    for fields in ((), ("name",), ("total_shares", "name")):
+        result = service.facts_many((request,), END, fields=fields)[STOCK]
+        assert isinstance(result, SecurityFacts) and result.security.name is None
+    assert service.cached_name(request) is None
 
 
 def test_history_caching_window_slicing_incremental_delta_and_in_progress_ttl() -> None:
@@ -516,7 +561,7 @@ def test_history_caching_window_slicing_incremental_delta_and_in_progress_ttl() 
         selected = tuple(
             b for b in bars_store if b.end <= as_of or (spec.include_in_progress and b.start <= as_of < b.end)
         )
-        return History(sec, spec, _stamp(clock), selected[-spec.window :])
+        return History(replace(sec, name="今日名称"), spec, _stamp(clock), selected[-spec.window :])
 
     reader.history_fn = read_history
     big = service.history(STOCK, spec_big, clock.at, clock.at + timedelta(minutes=1))
@@ -530,6 +575,7 @@ def test_history_caching_window_slicing_incremental_delta_and_in_progress_ttl() 
     bars_store.append(_bar(clock.at, 5, close=Decimal(14)))
     clock.at += timedelta(minutes=5)
     incremental = service.history(STOCK, spec_big, clock.at, clock.at + timedelta(minutes=1))
+    assert incremental.security.name == "今日名称"
     assert [b.close for b in incremental.bars] == [Decimal(11), Decimal(12), Decimal(13), Decimal(14)]
     assert reader.calls[-1] == ("history", (STOCK, replace(spec_big, window=1), clock.at))
 
@@ -727,9 +773,8 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
         circ = Decimal(120000) if facts_step[0] == 1 else Decimal(125000)
         return {
             sec: SecurityFacts(
-                security=sec,
+                security=replace(sec, name="普通股" if "name" in wanted else None),
                 stamp=_stamp(clock),
-                name="普通股" if "name" in wanted else None,
                 ordinary_a_share=True if "name" in wanted else None,
                 st=None,
                 suspended=None,

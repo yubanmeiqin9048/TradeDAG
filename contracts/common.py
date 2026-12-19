@@ -3,7 +3,7 @@
 所有 datetime 由生产者提供带时区的时点，不以本机时区解释。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal, Protocol
 
@@ -73,6 +73,13 @@ class Security:
 
     market: Literal["SH", "SZ"]
     code: str
+    name: Annotated[str | None, Field(description="证券简称，未知时为空，不参与身份匹配")] = field(
+        default=None, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        if self.name is not None:
+            object.__setattr__(self, "name", self.name.strip() or None)
 
 
 @dataclass(frozen=True)

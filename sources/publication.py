@@ -244,7 +244,6 @@ class SourcePublicationService:
             None if ready else min(state.next_read_at, cutoff),
             state.snapshot_id,
             state.problem,
-            {m.security: m.name for m in state.members if m.name} if ready else {},
         )
 
     def _fetch(
@@ -358,20 +357,16 @@ class SourcePublicationService:
                 False,
             )
         received_at = observation.received_at or now
-        observed: dict[Security, datetime] = (
-            {} if observation.replace else {m.security: m.first_seen_at for m in prior.members}
-        )
-        names: dict[Security, str] = (
-            {} if observation.replace else {m.security: m.name for m in prior.members if m.name}
+        observed: dict[Security, ObservedMember] = (
+            {} if observation.replace else {member.security: member for member in prior.members}
         )
         for security in observation.members:
-            observed.setdefault(security, received_at)
-            if security in observation.names:
-                names[security] = observation.names[security]
-        members = tuple(
-            ObservedMember(sec, at, names.get(sec))
-            for sec, at in sorted(observed.items(), key=lambda item: (item[0].market, item[0].code))
-        )
+            previous = observed.get(security)
+            if previous is None:
+                observed[security] = ObservedMember(security, received_at)
+            elif security.name:
+                observed[security] = replace(previous, security=security)
+        members = tuple(sorted(observed.values(), key=lambda member: (member.security.market, member.security.code)))
         complete = observation.status == "complete"
         return (
             Publication(

@@ -39,6 +39,7 @@ const WAITING: Plan = {
 
 const EXPIRED: Plan = {
   ...WAITING,
+  position: { unit_id: "u1", security: { market: "SH", code: "600000", name: "浦发银行" } },
   plan_id: "expired-plan",
   deadline: "2020-11-30T02:00:00+00:00",
   status: "invalid",
@@ -140,7 +141,6 @@ function mockQueue(
     const failedRuns = allRuns.filter((run) => run.status === "failed");
     const timedOutRuns = allRuns.filter((run) => run.status === "timed_out");
     return {
-      plan_security_names: { [EXPIRED.plan_id]: "浦发银行" },
       pending_plans: pendingPlans,
       authorized_plans: authorizedPlans,
       invalid_plans: invalidPlans,

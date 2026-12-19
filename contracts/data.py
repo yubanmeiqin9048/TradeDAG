@@ -208,13 +208,13 @@ class History:
 @dataclass(frozen=True)
 class SecurityFacts:
     """
-    当前辅助事实；None 为未知，不以空名单证明正常。
+    当前辅助事实；security.name 为当日行情名称，未知时为 None，不沿用请求名称。
+    其他未知字段同样为 None，不以空名单证明正常。
     股本按需读取，单位股；finance_stamp 保留股本和上市日期的独立采集依据。
     """
 
     security: Security
     stamp: Stamp
-    name: str | None
     ordinary_a_share: bool | None
     st: bool | None
     suspended: bool | None
@@ -309,7 +309,7 @@ class MarketData(Protocol):
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts: ...
     def cached_name(self, security: Security) -> str | None:
         """
-        只读本进程已缓存的证券名称，不发起外部读取；未知时返回 None。
+        只读本进程已缓存的当日证券名称，不发起外部读取；未知时返回 None。
         """
         ...
 

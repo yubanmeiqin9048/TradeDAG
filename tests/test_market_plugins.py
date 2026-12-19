@@ -107,9 +107,8 @@ def _make_market_capability(
             now = clock.now()
             evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), raw_source)
             return SecurityFacts(
-                security=security,
+                security=replace(security, name="平安银行"),
                 stamp=evidence,
-                name="平安银行",
                 ordinary_a_share=True,
                 st=False,
                 suspended=False,
@@ -200,7 +199,7 @@ def _make_market_plugin(
 
 
 def _make_source_plugin(codes: list[str]) -> type[Plugin]:
-    members = tuple(Security("SH" if code.startswith(("6", "9")) else "SZ", code) for code in codes)
+    members = tuple(Security("SH" if code.startswith(("6", "9")) else "SZ", code, name="样本") for code in codes)
 
     class _SourceCap(SourcesCapability):
         def __init__(self, clock: Clock) -> None:
@@ -221,7 +220,6 @@ def _make_source_plugin(codes: list[str]) -> type[Plugin]:
             return SourceObservation(
                 "complete",
                 members=members,
-                names={sec: "样本" for sec in members},
                 received_at=self._clock.now(),
             )
 

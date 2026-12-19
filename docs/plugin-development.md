@@ -88,6 +88,8 @@
 
 ## 能力接口契约
 
+证券简称直接随证券传入 `Security(market, code, name)` 或 `TerminalSecurity(market, code, name)`，未知时为 `None`。证券身份仅由市场和六位代码决定；改名不影响去重、归属或原单核验。使用此契约的插件需要同步更新宿主，框架与各能力的主版本不变。
+
 ### 终端接入能力（`terminal` v2）
 
 - 能力标识：`TERMINAL_CAPABILITY_ID = "terminal"`，接口主版本：`2`（单选）。
@@ -107,6 +109,7 @@
 
 #### 事实精度与核对要求
 
+- 持仓、委托、成交通过各自的 `security.name` 返回终端提供的简称。
 - 只读方法（`account`、`activity`、`query` 与可选 `reconciliation`）统一接收 `(..., deadline: datetime, *, stop: StopSignal | None = None)`，错误语义统一使用 `Rejected(Problem(...))`（账户身份失配为 `blocked`、超时为 `timeout`、短时故障为 `read_failed`、能力不支持为 `unsupported`）。
 - 原单身份使用 `ExternalOrderRef`（账户、原委托日与保留前导零的合同号）；未知事实使用 `None`，合法空表或零值表示已核实；资金转入只有日期时不补造午夜。
 - 当前宿主按 [ADR-0010](adr/0010-demand-driven-account-collection.md) 统一通过 `reconciliation` 执行首次基准、重连、定时、主动刷新、按需资源复核与异常恢复；基类提供默认实现依次调用 `activity()` 与 `account()`，需要复用同一表格读取的终端插件可覆盖 `reconciliation()`，现金、持仓或冻结部分失败时保留其他已核验事实。
@@ -118,6 +121,7 @@
 - 插件通过 `Plugin.capability("sources")` 返回 `app.plugin_api.sources.SourcesCapability` 子类实例，只需实现两个方法：
   - `strategies() -> tuple[SourceStrategy, ...]`：返回本插件支持的策略目录（常量/内存目录，不发起网络请求）；宿主统一附加 `plugin_id` 并在工作流与接口中按插件分组展示。
   - `read(strategy_id, trading_date, deadline, *, observed=(), stop=None) -> SourceObservation`：按策略、交易日与截止时刻执行一次外部观测读取。
+- `SourceObservation.members` 中每个 `Security` 直接携带名称。增量观测按市场和代码合并，更新非空名称不计作新增证券。
 - `SourceObservation.status` 必须明确区分三种情形，不得把等待或失败合并成空名单：
   - `"complete"`：本次观测已构成完整发布（允许 `members=()` 表达合法空名单）；
   - `"pending"`：发布尚未完整，给出建议下次检查时刻 `next_check_at` 与可选来源截止 `cutoff`；
@@ -133,7 +137,7 @@
 - 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现 `limit_events`、`quote`、`quote_many`、`facts`、`facts_many`、`history` 读取方法。
 - 插件自行决定分批上限、分页、涨跌停推算、内部串行与重试策略，并在等待/分页前检查协作停止信号 `stop.is_set()`。
 - 返回的 `contracts.data` 标准模型必须严格遵守以下业务口径：
-  - 证券身份与请求完全一致；价格单位为 **元**，数量单位为 **股**；
+  - 证券身份与请求完全一致；`SecurityFacts.security.name` 表示当日行情名称，未知时不能沿用请求中的旧名。价格单位为 **元**，数量单位为 **股**；
   - 缺失字段用 `None` 或 `Problem` 表达，不补零；
   - `limit_events` 只交付截至 `as_of` 已收盘的逐日事件；`complete_days` 仅含能证明全名单完整的日期。未声明完整的日期只能采信明确返回的事件。
   - 可选 `closing_limits(security, days, sessions, as_of, deadline, *, stop)` 补充单只证券的收盘封板状态。`days` 只含未覆盖日期，`sessions` 为原窗口及之前五个交易日（升序）。返回 `LimitEvents` 或 `None`。每个补算的 `sealed` / `unsealed` 对应 `stamp.limit_basis` 中一条 `app.plugin_api.market.LimitBasis`，包括证券、交易日、前一交易日、有效参考价、涨幅限制百分数、涨停价、收盘价和权益调整标志。依据不足时省略该日，不能补造开板次数、封单额或声明全市场覆盖。公共故障按原契约拒绝。

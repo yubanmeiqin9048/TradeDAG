@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { api, type FillRecord, type Unit, type Workflow } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
+import { SecurityLabel, securityText } from "@/components/security-label";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
@@ -90,7 +91,7 @@ export function FillsPage({
     return items.filter((item) => {
       const unitName = unitMap.get(item.position.unit_id)?.config.name ?? item.position.unit_id;
       const wfName = wfMap.get(item.workflow_id)?.name ?? item.workflow_id;
-      const hay = `${item.position.security.market}${item.position.security.code} ${unitName} ${wfName} ${ENVIRONMENT_LABEL[item.environment]} ${SIDE[item.side]} ${item.order_id} ${item.fill_id} ${item.broker_fill_id} ${item.cycle_id ?? ""}`.toLowerCase();
+      const hay = `${securityText(item.position.security)} ${unitName} ${wfName} ${ENVIRONMENT_LABEL[item.environment]} ${SIDE[item.side]} ${item.order_id} ${item.fill_id} ${item.broker_fill_id} ${item.cycle_id ?? ""}`.toLowerCase();
       return hay.includes(keyword);
     });
   }, [items, keyword, unitMap, wfMap]);
@@ -305,7 +306,6 @@ function FillRow({
   unitName: string;
   wfName: string;
 }) {
-  const code = `${record.position.security.market}${record.position.security.code}`;
   const isSimulated = record.environment === "simulated";
   return (
     <tr className="transition-colors hover:bg-overlay/[.02] [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5">
@@ -340,7 +340,7 @@ function FillRow({
       </td>
       <td className="whitespace-nowrap">
         <div className="inline-flex items-center gap-1.5">
-          <span className="font-mono font-semibold text-foreground">{code}</span>
+          <SecurityLabel security={record.position.security} />
           <span
             className={cn(
               "inline-flex h-[18px] items-center rounded border px-1.5 text-2xs font-semibold",

@@ -501,7 +501,8 @@ class MarketService(XshgCalendar):
         fetch_financial = financial and not has_today_finance
 
         def read(reader: MarketCapability, stop: StopSignal) -> SecurityFacts:
-            raw = reader.facts(security, deadline, financial=fetch_financial, stop=stop)
+            identity = Security(security.market, security.code)
+            raw = reader.facts(identity, deadline, financial=fetch_financial, stop=stop)
             return self._normalize_facts(security, raw)
 
         result = self._call(deadline, read)
@@ -523,7 +524,7 @@ class MarketService(XshgCalendar):
         """
         按当日缓存批量读取名称及股本事实；仅向原始读取请求未命中缓存的证券和字段。
         """
-        securities = tuple(dict.fromkeys(securities))
+        securities = tuple(dict.fromkeys(Security(sec.market, sec.code) for sec in securities))
         for security in securities:
             _validate_security(security)
         if not securities:
@@ -541,6 +542,7 @@ class MarketService(XshgCalendar):
         day = self.clock.now().astimezone(BEIJING).date()
 
         result: dict[Security, SecurityFacts | Problem] = {}
+        directory: dict[Security, SecurityFacts] = {}
         need_finance: list[Security] = []
         need_names: list[Security] = []
         for security in securities:
@@ -556,37 +558,20 @@ class MarketService(XshgCalendar):
                 else:
                     need_finance.append(security)
             else:
-                result[security] = SecurityFacts(security, self._local_stamp(), None, None, None, None)
+                result[security] = SecurityFacts(security, self._local_stamp(), None, None, None)
             if need_name or need_industry:
                 named = self._named_facts.get(security)
                 if (
                     named is None
                     or named.stamp.trading_date != day
                     or need_name
-                    and named.name is None
+                    and named.security.name is None
                     or need_industry
                     and named.industry is None
                 ):
                     need_names.append(security)
-
-        if not need_finance and not need_names:
-            if need_name or need_industry:
-                for security in securities:
-                    named = self._named_facts.get(security)
-                    existing = result[security]
-                    if named is not None and isinstance(existing, SecurityFacts):
-                        result[security] = (
-                            replace(
-                                existing,
-                                stamp=named.stamp,
-                                name=named.name,
-                                ordinary_a_share=named.ordinary_a_share,
-                                industry=named.industry,
-                            )
-                            if financial
-                            else named
-                        )
-            return result
+                else:
+                    directory[security] = named
 
         def fetch_batch(
             batch: tuple[Security, ...], batch_fields: tuple[str, ...]
@@ -621,9 +606,8 @@ class MarketService(XshgCalendar):
             for security, entry in fetched.items():
                 if isinstance(entry, SecurityFacts):
                     named_only = SecurityFacts(
-                        security,
+                        entry.security,
                         entry.stamp,
-                        entry.name,
                         entry.ordinary_a_share,
                         None,
                         None,
@@ -647,26 +631,24 @@ class MarketService(XshgCalendar):
                     for security, entry in fetched_names.items():
                         if isinstance(entry, SecurityFacts):
                             self._named_facts.put(security, entry)
+                            directory[security] = entry
                         else:
                             result[security] = entry
 
-        if need_name or need_industry:
-            for security in securities:
-                existing = result.get(security)
-                if isinstance(existing, SecurityFacts):
-                    named = self._named_facts.get(security)
-                    if named is not None:
-                        result[security] = (
-                            replace(
-                                existing,
-                                stamp=named.stamp,
-                                name=named.name,
-                                ordinary_a_share=named.ordinary_a_share,
-                                industry=named.industry,
-                            )
-                            if financial
-                            else named
-                        )
+        for security, named in directory.items():
+            existing = result[security]
+            if isinstance(existing, SecurityFacts):
+                result[security] = (
+                    replace(
+                        existing,
+                        security=named.security,
+                        stamp=named.stamp,
+                        ordinary_a_share=named.ordinary_a_share,
+                        industry=named.industry,
+                    )
+                    if financial
+                    else named
+                )
         return result
 
     def history(
@@ -713,15 +695,15 @@ class MarketService(XshgCalendar):
 
     def cached_name(self, security: Security) -> str | None:
         """
-        只从宿主内存已缓存的辅助事实或当日名称中读取证券名称，不发起外部读取。
+        只从宿主内存已缓存的当日辅助事实中读取证券名称，不发起外部读取。
         """
         day = self.clock.now().astimezone(BEIJING).date()
         named = self._named_facts.get(security)
-        if named is not None and named.stamp.trading_date == day and named.name:
-            return named.name
+        if named is not None and named.stamp.trading_date == day and named.security.name:
+            return named.security.name
         cached = self._facts.get(security)
-        if cached is not None and cached.name:
-            return cached.name
+        if cached is not None and cached.stamp.trading_date == day:
+            return cached.security.name
         return None
 
     @property

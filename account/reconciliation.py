@@ -12,7 +12,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from sqlite3 import DatabaseError
 from threading import Lock
-from typing import Literal, cast
+from typing import Literal
 
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security
 from contracts.execution import Order, OrderEvidence, Plan
@@ -39,7 +39,7 @@ from storage.account_state import resource_revision
 
 from .service import AccountService
 
-type ScopeKey = tuple[str, str, str]
+type ScopeKey = Literal["all", "cash", "holdings"] | Security
 
 
 class AccountDifference(Rejected):
@@ -82,17 +82,16 @@ def _activity_sort_key(item: ExternalFill) -> tuple[datetime, str]:
 
 
 def _issue_key(issue: AccountResourceIssue) -> ScopeKey:
-    return (
-        issue.scope,
-        issue.security.market if issue.security is not None else "",
-        issue.security.code if issue.security is not None else "",
-    )
+    if issue.scope != "security":
+        return issue.scope
+    assert issue.security is not None
+    return issue.security
 
 
 def _make_issue(scope: ScopeKey, reason: str) -> AccountResourceIssue:
-    kind = cast(Literal["all", "cash", "holdings", "security"], scope[0])
-    security = Security(cast(Literal["SH", "SZ"], scope[1]), scope[2]) if kind == "security" else None
-    return AccountResourceIssue(kind, security, reason)
+    if isinstance(scope, Security):
+        return AccountResourceIssue("security", scope, reason)
+    return AccountResourceIssue(scope, None, reason)
 
 
 @dataclass
@@ -373,7 +372,7 @@ class AccountReadiness:
         with self._lock:
             if retryable:
                 self._retryable_blockers.update(blockers)
-            elif ("all", "", "") in blockers:
+            elif "all" in blockers:
                 self._retryable_blockers.clear()
             else:
                 for scope in blockers:
@@ -390,9 +389,8 @@ class AccountReadiness:
         """
         原生操作点核验到错误的账户身份时，立即落盘全局阻断，阻止新委托直到重新完整核对。
         """
-        scope: ScopeKey = ("all", "", "")
         with self.uow.write() as tx:
-            self.store.upsert_blocker(tx, _make_issue(scope, "终端原账户或日期核验失败，等待完整账户核对"))
+            self.store.upsert_blocker(tx, _make_issue("all", "终端原账户或日期核验失败，等待完整账户核对"))
         with self._lock:
             self._retryable_blockers.clear()
 
@@ -459,7 +457,7 @@ class AccountCollection:
         在拒单落盘事务内写入可按需核对的拒单阻断，保留同范围原有的核对阻断。
         """
         security = plan.position.security
-        scope: ScopeKey = ("cash", "", "") if plan.side == "buy" else ("security", security.market, security.code)
+        scope: ScopeKey = "cash" if plan.side == "buy" else security
         self.store.insert_blocker_if_absent(tx, _make_issue(scope, _RESOURCE_REJECTION_REASON))
 
     def reconnect(self) -> AccountReconciliation:
@@ -684,14 +682,7 @@ class AccountCollection:
                     and exc.problem.code in ("read_failed", "timeout", "busy")
                 )
             )
-            scopes: set[ScopeKey] = (
-                {
-                    ("cash", "", ""),
-                    *(("security", f.security.market, f.security.code) for f in self._manual),
-                }
-                if self._manual
-                else {("all", "", "")}
-            )
+            scopes: set[ScopeKey] = {"cash", *(fill.security for fill in self._manual)} if self._manual else {"all"}
             if isinstance(exc, AccountDifference):
                 scopes = exc.scopes | (scopes if self._manual else set())
             saved_result: AccountReconciliation | None = None
@@ -707,14 +698,14 @@ class AccountCollection:
                 self.store.record_collection_reason(tx, reason)
                 if tracking_read_failed:
                     tracking_reason = f"{_TRACKING_READ_FAILURE}{reason}"
-                    if self.store.insert_blocker_if_absent(tx, _make_issue(("all", "", ""), tracking_reason)):
-                        saved_blockers[("all", "", "")] = tracking_reason
+                    if self.store.insert_blocker_if_absent(tx, _make_issue("all", tracking_reason)):
+                        saved_blockers["all"] = tracking_reason
                 elif not isinstance(exc, Rejected) or exc.problem.code != "busy":
                     if (
                         isinstance(exc, AccountDifference)
                         and full is not None
                         and full.cash.state == "verified"
-                        and ("cash", "", "") not in scopes
+                        and "cash" not in scopes
                     ):
                         self.store.delete_blockers_by_scope(tx, "cash")
                     saved_blockers = dict.fromkeys(scopes, reason)
@@ -890,9 +881,7 @@ class AccountCollection:
                     raise Rejected(Problem("blocked", "仍有未知本地原单，不能自动归属外部成交"))
                 if full is not None:
                     if account is None or full.freezes != _VERIFIED:
-                        raise AccountDifference(
-                            {("all", "", "")}, full.freezes.reason or "冻结证据不可用", retryable=True
-                        )
+                        raise AccountDifference({"all"}, full.freezes.reason or "冻结证据不可用", retryable=True)
                     if baseline is None:
                         self._require_asset_reads(full)
                     elif fresh:
@@ -916,7 +905,7 @@ class AccountCollection:
                         occurred_at, _ = _activity_sort_key(item)
                         if occurred_at <= baseline:
                             raise AccountDifference(
-                                {("cash", "", ""), ("security", item.security.market, item.security.code)},
+                                {"cash", item.security},
                                 "出现基准覆盖中未记录的旧成交，须核对基准完整性",
                             )
                     if ordered_fresh:
@@ -931,7 +920,7 @@ class AccountCollection:
                     blockers, retryable_blockers = self._asset_blockers(tx, full, account)
                     if blockers and (fresh or contradicted):
                         if contradicted:
-                            blockers.setdefault(("cash", "", ""), "账户活动与已核清原单矛盾")
+                            blockers.setdefault("cash", "账户活动与已核清原单矛盾")
                         raise AccountDifference(set(blockers), "；".join(dict.fromkeys(blockers.values())))
                 if full is not None and contradicted:
                     raise Rejected(Problem("insufficient_evidence", "账户活动与已核清原单矛盾"))
@@ -991,7 +980,7 @@ class AccountCollection:
         if full is not None:
             self.readiness.set_retryable_blockers({scope: blockers[scope] for scope in retryable_blockers})
         else:
-            self.readiness.discard_retryable_scope(("all", "", ""))
+            self.readiness.discard_retryable_scope("all")
         return tuple(results), result, False, ()
 
     def _measure(
@@ -1048,11 +1037,11 @@ class AccountCollection:
     def _require_asset_reads(
         self, full: _FullRound, *, tx: ReadTx | None = None, account: AccountSnapshot | None = None
     ) -> None:
-        checks: dict[ScopeKey, ReconciliationCheck] = {("cash", "", ""): full.cash, ("holdings", "", ""): full.holdings}
+        checks: dict[ScopeKey, ReconciliationCheck] = {"cash": full.cash, "holdings": full.holdings}
         missing = {scope for scope, check in checks.items() if check.state != "verified"}
         if missing:
             if tx is not None and account is not None and full.holdings == _VERIFIED:
-                missing.update(("security", s.market, s.code) for s in self.account.unconfirmed_holdings(tx, account))
+                missing.update(self.account.unconfirmed_holdings(tx, account))
             reason = "；".join(check.reason for check in checks.values() if check.reason)
             raise AccountDifference(missing, reason, retryable=True)
 
@@ -1072,8 +1061,8 @@ class AccountCollection:
         blockers: dict[ScopeKey, str] = {}
         retryable: set[ScopeKey] = set()
         if full.cash.reason:
-            blockers[("cash", "", "")] = full.cash.reason
-            retryable.add(("cash", "", ""))
+            blockers["cash"] = full.cash.reason
+            retryable.add("cash")
         elif shortfall is not None:
             measured_total, owned_cash = shortfall
             reason = (
@@ -1082,23 +1071,22 @@ class AccountCollection:
             )
             full.cash = _failed(reason)
             full.needs_review = True
-            blockers[("cash", "", "")] = reason
+            blockers["cash"] = reason
         if full.holdings.reason:
-            blockers[("holdings", "", "")] = full.holdings.reason
-            retryable.add(("holdings", "", ""))
+            blockers["holdings"] = full.holdings.reason
+            retryable.add("holdings")
         elif mismatched_securities:
             reason = "账户持仓与成交账本有未解释差额"
             full.holdings = _failed(reason)
             full.needs_review = True
-            blockers.update({("security", s.market, s.code): reason for s in mismatched_securities})
+            blockers.update(dict.fromkeys(mismatched_securities, reason))
         if blockers and holdings_read_ok:
             sellable_dropped = self.account.unconfirmed_holdings(tx, account) - mismatched_securities
             if sellable_dropped:
                 drop_reason = "证券可卖量已低于当前基准，等待完整账户核对"
                 all_retryable = set(blockers) == retryable
                 for security in sellable_dropped:
-                    scope: ScopeKey = ("security", security.market, security.code)
-                    blockers[scope] = drop_reason
+                    blockers[security] = drop_reason
                     if all_retryable:
-                        retryable.add(scope)
+                        retryable.add(security)
         return blockers, retryable

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -90,9 +91,8 @@ class MatchingScene(Scene):
             now = scene_ref.clock.now()
             stamp = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "offline_market")
             return SecurityFacts(
-                security=security,
+                security=replace(security, name="平安银行"),
                 stamp=stamp,
-                name="平安银行",
                 ordinary_a_share=True,
                 st=False,
                 suspended=scene_ref.suspended.get(security, False),

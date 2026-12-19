@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Protocol
@@ -28,10 +28,16 @@ type OrderStatus = Literal["unknown", "accepted", "partially_filled", "filled", 
 class TerminalSecurity:
     """
     外部终端返回的带交易所与前导零的证券身份；允许表达北交所等非沪深标的以免解析中断。
+    名称仅供展示，未知时为 None，不参与身份、去重或发撤单核验。
     """
 
     market: TerminalMarket
     code: str
+    name: str | None = field(default=None, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.name is not None:
+            object.__setattr__(self, "name", self.name.strip() or None)
 
 
 @dataclass(frozen=True)

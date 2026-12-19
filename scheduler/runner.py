@@ -755,7 +755,9 @@ class Round:
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, data.plugin_id))
             source_ref = f"{data.plugin_id}/{c.strategy_id}"
             return tuple(
-                Member(sec, (source_ref,), {}, (), None, None, None, None, name=data.names.get(sec))
+                Member(sec, (source_ref,), {}, (), None, None, None, None).with_name(
+                    sec.name or svc.market.cached_name(sec)
+                )
                 for sec in sorted(set(data.members), key=order_key)
             )
         if isinstance(c, PositionsNode):
@@ -772,8 +774,7 @@ class Round:
                     None,
                     None,
                     p.shares,
-                    name=svc.market.cached_name(p.position.security),
-                )
+                ).with_name(p.position.security.name or svc.market.cached_name(p.position.security))
                 for p in sorted(positions, key=lambda p: order_key(p.position))
             )
         if isinstance(c, SetNode):

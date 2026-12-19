@@ -12,7 +12,7 @@ export type PlanMode = "pending" | "authorized" | "invalid" | "submitted";
 export type QueueFilter = "all" | "pending" | "authorized" | "attention" | "unknown" | "evidence" | "run" | "invalid";
 
 export type Item =
-  | { kind: PlanMode; id: string; plan: Plan; securityName?: string }
+  | { kind: PlanMode; id: string; plan: Plan }
   | { kind: "unknown" | "evidence"; id: string; order: Order }
   | { kind: "run"; id: string; run: Run };
 

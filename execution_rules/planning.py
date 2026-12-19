@@ -72,6 +72,13 @@ class Planner:
                 inputs[sec] = self._market_inputs(sec, end)
             except Rejected as exc:
                 inputs[sec] = exc.problem
+        named_intents = []
+        for intent in batch.intents:
+            data = inputs.get(intent.position.security)
+            if not intent.position.security.name and isinstance(data, tuple) and data[1].security.name:
+                intent = replace(intent, position=replace(intent.position, security=data[1].security))
+            named_intents.append(intent)
+        batch = replace(batch, intents=tuple(named_intents))
         with self.uow.write() as tx:
             perms = self.gate.require_planning(tx, batch.workflow_id, batch.run_id, self.clock.now())
             self.store.save_batch(tx, batch)

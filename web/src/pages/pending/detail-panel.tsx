@@ -5,6 +5,7 @@ import { ArrowUpRight, Check, ChevronRight, Lock, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { api, type Order, type Plan, type Unit } from "@/api/resources";
+import { SecurityLabel, securityText } from "@/components/security-label";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -38,7 +39,6 @@ const RESOURCE_CHANGES = { topics: ["plans", "orders", "account"] } as const;
 
 export function PlanDetail({
   plan,
-  securityName,
   mode: planState,
   now,
   unit,
@@ -48,7 +48,6 @@ export function PlanDetail({
   onDone,
 }: {
   plan: Plan;
-  securityName?: string;
   mode: PlanMode;
   now: number;
   unit: Unit | undefined;
@@ -100,7 +99,7 @@ export function PlanDetail({
     onDone(result);
   };
 
-  const securityCode = `${plan.position.security.market}${plan.position.security.code}`;
+  const securityLabel = <SecurityLabel security={plan.position.security} />;
   const isSimulated = plan.environment === "simulated";
   const envLabel = ENVIRONMENT_LABEL[plan.environment];
   const envTradeLabel = ENVIRONMENT_TRADE_LABEL[plan.environment];
@@ -154,8 +153,7 @@ export function PlanDetail({
 
         <h2 className="mt-3 flex flex-wrap items-center gap-2 text-lg leading-snug font-semibold">
           <SidePill side={plan.side} muted={mode === "invalid"} />
-          {securityName && <span>{securityName}</span>}
-          <span className="font-mono text-[19px] tracking-tight text-foreground">{securityCode}</span>
+          {securityLabel}
         </h2>
         <p className="mt-1 text-2xs text-faint">
           {batch.data ? wfName(batch.data.workflow_id) : "读取批次…"} · {unit?.config.name ?? UNKNOWN} · 截止{" "}
@@ -249,7 +247,7 @@ export function PlanDetail({
           )}
           {available?.account_resource_issues.map((issue) => (
             <Banner key={`${issue.scope}:${issue.security?.code ?? ""}`} tone="warn" variant="inline" className="mt-2">
-              {issue.security ? `${issue.security.market}${issue.security.code}：` : ""}
+              {issue.security ? `${securityText(issue.security)}：` : ""}
               {issue.reason}
             </Banner>
           ))}
@@ -337,7 +335,7 @@ export function PlanDetail({
                   {SIDE[plan.side]}
                 </span>
                 <span>· {unit?.config.name ?? shortId(plan.position.unit_id, "U-")}</span>
-                <span className="font-mono">· {securityCode}</span>
+                <span>· {securityLabel}</span>
               </div>
               <div className="mt-1 font-mono text-muted-foreground">
                 限价 {decimal(plan.limit_price)} 元 × {shares(plan.shares)} 股 · 预估费用 {yuan(plan.estimated_fee)} 元
@@ -412,7 +410,7 @@ export function PlanDetail({
             <dd className="truncate font-mono font-medium text-foreground">{plan.plan_id}</dd>
             <dt className="text-faint">标的与方向</dt>
             <dd className="font-medium text-foreground">
-              {SIDE[plan.side]} <span className="font-mono">{securityCode}</span>
+              {SIDE[plan.side]} {securityLabel}
             </dd>
             <dt className="text-faint">数量与限价</dt>
             <dd className="font-mono font-medium text-foreground">

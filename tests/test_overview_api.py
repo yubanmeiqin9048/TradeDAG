@@ -160,10 +160,13 @@ def test_overview_pure_simulated_tracks_pnl_excluding_adjustments_without_termin
         # 最近成交返回模拟成交，带单元名与类型标识。
         assert overview["fills_total"] == 1
         (fill_view,) = overview["recent_fills"]
+        for item in (batch["intents"][0], plan, pos_api["items"][0], s.call("GET", "fills")["items"][0]):
+            assert item["position"]["security"]["name"] == "样本"
+        assert fill_view["security"] == cycle_api["trades"][0]["security"]
         assert fill_view["unit_id"] == uid
         assert fill_view["unit_name"] == "模拟策略一号"
         assert fill_view["environment"] == "simulated"
-        assert fill_view["security"] == {"market": "SZ", "code": "000001"}
+        assert fill_view["security"] == {"market": "SZ", "code": "000001", "name": "样本"}
         assert fill_view["side"] == "buy"
         assert _d(fill_view["price"]) == Decimal("10.00")
         assert fill_view["shares"] == 1000

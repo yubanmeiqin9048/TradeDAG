@@ -169,7 +169,8 @@ class AccountService:
         )
         for security in projected.keys() | blocked_securities:
             if security in blocked_securities or scopes & {"all", "holdings"}:
-                projected[security] = ProjectedAccountHolding(security, None, None)
+                prior = projected.get(security)
+                projected[security] = ProjectedAccountHolding(prior.security if prior else security, None, None)
         return AccountResources(
             baseline,
             None if scopes & {"all", "cash"} else available,

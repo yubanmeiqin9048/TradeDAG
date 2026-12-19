@@ -28,6 +28,7 @@ import {
   type Workflow,
 } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
+import { SecurityLabel } from "@/components/security-label";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -216,9 +217,8 @@ export function OrderDetail({
               {p ? (
                 <>
                   <span className={p.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>{SIDE[p.side]}</span>
-                  <span className="font-mono text-[16px] text-foreground">
-                    {p.position.security.market}
-                    {p.position.security.code}
+                  <span className="text-[16px] text-foreground">
+                    <SecurityLabel security={p.position.security} />
                   </span>
                   <span className="text-xs font-normal text-muted-foreground">
                     计划 {shares(p.shares)} 股 · 限价 <span className="font-mono text-body">{decimal(p.limit_price)}</span> 元
@@ -546,8 +546,7 @@ export function OrderDetail({
                   >
                     {SIDE[p.side]}
                   </span>
-                  {p.position.security.market}
-                  {p.position.security.code} · 限价 {decimal(p.limit_price)} 元
+                  <SecurityLabel security={p.position.security} /> · 限价 {decimal(p.limit_price)} 元
                 </dd>
               </>
             )}

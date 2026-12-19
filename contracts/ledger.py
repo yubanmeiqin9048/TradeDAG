@@ -55,7 +55,10 @@ def difference_blocker(code: DifferenceCode, security: Security | None = None) -
     elif code == "cash_deficit":
         message = "账户资金少于已归属现金"
     else:
-        message = f"账户持仓少于已归属份额：{security.market}{security.code}" if security else "账户持仓少于已归属份额"
+        message = "账户持仓少于已归属份额"
+        if security:
+            name = f"{security.name} " if security.name else ""
+            message += f"：{name}{security.market}{security.code}"
     return UnitBlocker(code, security, message)
 
 

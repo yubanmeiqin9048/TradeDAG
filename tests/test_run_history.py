@@ -415,6 +415,7 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
 
         # 1) 600009 命中 r_high -> take_high；后续规则未求值且无虚构实测值
         tr_high = s.call("GET", f"runs/{run1['run_id']}/member-trace?market=SH&code=600009")
+        assert tr_high["subject"] == {"market": "SH", "code": "600009", "name": "样本"}
         assert tr_high["revision_id"] == rev1["revision_id"]
         assert tr_high["node_ids"] == ["src", "route_main", "take_high"]
         assert tr_high["edge_ids"] == [e_src["edge_id"], e_high["edge_id"]]

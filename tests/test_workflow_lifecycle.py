@@ -239,8 +239,8 @@ def _batched_source_service(clock, db, calls, members_per_call):
             now = clock.now()
             calls.append(now)
             codes = members_per_call(len(calls))
-            names = {Security(market, code): "样本" for code in codes if (market := market_for(code)) is not None}
-            ordered = tuple(sorted(names, key=lambda sec: (sec.market, sec.code)))
+            securities = {Security(market, code, "样本") for code in codes if (market := market_for(code)) is not None}
+            ordered = tuple(sorted(securities, key=lambda sec: (sec.market, sec.code)))
             publishing = now < window_end
             if publishing:
                 seen = {member.security: member.first_seen_at for member in observed}
@@ -250,7 +250,6 @@ def _batched_source_service(clock, db, calls, members_per_call):
                 return SourceObservation(
                     "complete" if complete else "pending",
                     members=ordered,
-                    names=names,
                     received_at=now,
                     next_check_at=None if complete else now + timedelta(seconds=10),
                     cutoff=window_end,
@@ -259,7 +258,6 @@ def _batched_source_service(clock, db, calls, members_per_call):
             return SourceObservation(
                 "complete",
                 members=ordered,
-                names=names,
                 received_at=now,
                 cutoff=None,
                 replace=True,

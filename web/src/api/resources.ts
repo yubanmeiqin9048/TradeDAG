@@ -75,6 +75,7 @@ export type SaveGraph = S["SaveGraph"];
 export type NodeResult = S["NodeResult"];
 export type PortResult = S["PortResult"];
 export type ResultStatus = S["ResultStatus"];
+export type Subject = S["Subject-Output"];
 export type Member = S["Member"];
 export type MemberTrace = S["MemberTrace"];
 export type MemberTraceHop = S["MemberTraceHop"];
@@ -227,7 +228,7 @@ export const api = {
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
-  memberTrace: (runId: string, subject: Member["subject"], signal?: AbortSignal) => {
+  memberTrace: (runId: string, subject: Subject, signal?: AbortSignal) => {
     const query =
       "security" in subject
         ? { market: subject.security.market, code: subject.security.code, unit_id: subject.unit_id }

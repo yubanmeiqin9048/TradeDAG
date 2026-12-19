@@ -8,9 +8,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Literal
 
-from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected, Subject
+from contracts.common import Clock, EntryImpact, Page, Problem, Rejected, Subject
 from contracts.data import MarketData
-from contracts.execution import Execution, Plan
+from contracts.execution import Execution
 from contracts.formulas import Dependencies, Formulas
 from contracts.ledger import Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
@@ -490,23 +490,6 @@ class WorkflowCommands:
         """
         return self.store.list_runs_slice(tx, status=status, offset=offset, limit=limit)
 
-    def plan_names_in_tx(self, tx: ReadTx, plans: Sequence[Plan], runs: Mapping[str, str]) -> dict[str, str]:
-        """
-        按批次所属轮次与主节点匹配证券名称，缺失时只查本地行情缓存。
-        """
-        nodes = tuple(
-            dict.fromkeys((runs[plan.batch_id], plan.main_node_id) for plan in plans if plan.batch_id in runs)
-        )
-        snapshots = self.store.trade_member_names(tx, nodes)
-        names: dict[str, str] = {}
-        for plan in plans:
-            security = plan.position.security
-            key = (runs.get(plan.batch_id, ""), plan.main_node_id, security)
-            name = snapshots.get(key) or self.market.cached_name(security)
-            if name and name.strip():
-                names[plan.plan_id] = name.strip()
-        return names
-
     def workflow_activity_counts_in_tx(self, tx: ReadTx) -> tuple[int, int]:
         """
         在已有只读事务内统计全部工作流中的未归档数与运行中（未归档且未暂停）数量。
@@ -609,15 +592,6 @@ class WorkflowCommands:
                 raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=node_id, port_id=port_id))
             return port_res
 
-    def _enrich_member_names(self, page: Page[Member]) -> Page[Member]:
-        if all(m.name for m in page.items):
-            return page
-        enriched = []
-        for m in page.items:
-            sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
-            enriched.append(m if m.name else replace(m, name=self.market.cached_name(sec)))
-        return replace(page, items=tuple(enriched))
-
     def port_members(
         self,
         run_id: str,
@@ -653,8 +627,7 @@ class WorkflowCommands:
                 offset=offset,
                 limit=limit,
             )
-            page = Page(items, total, self.clock.now())
-        return self._enrich_member_names(page)
+            return Page(items, total, self.clock.now())
 
     def members(
         self,
@@ -695,8 +668,7 @@ class WorkflowCommands:
             items, total = self.store.list_members_page(
                 tx, result_id, port_id=target_port, kind=kind, offset=offset, limit=limit
             )
-            page = Page(items, total, self.clock.now())
-        return self._enrich_member_names(page)
+            return Page(items, total, self.clock.now())
 
     def member_trace(self, run_id: str, subject: Subject) -> MemberTrace:
         """
@@ -728,7 +700,7 @@ class WorkflowCommands:
         visited_nodes: list[str] = []
         visited_set: set[str] = set()
         hops: list[MemberTraceHop] = []
-        persisted_name: str | None = None
+        persisted_subject: Subject | None = None
 
         for node_id in run.node_ids:
             node = nodes_by_id.get(node_id)
@@ -753,8 +725,8 @@ class WorkflowCommands:
             visited_set.add(node_id)
             for item in chosen_rows:
                 member = item.member
-                if persisted_name is None and member.name:
-                    persisted_name = member.name
+                if persisted_subject is None and member.security.name:
+                    persisted_subject = member.subject
                 if item.kind == "delivered" and item.port_id:
                     delivered_ports.add((node_id, item.port_id))
                 hops.append(
@@ -789,8 +761,7 @@ class WorkflowCommands:
         return MemberTrace(
             run_id=run_id,
             revision_id=run.revision_id,
-            subject=subject,
-            name=persisted_name,
+            subject=persisted_subject or subject,
             node_ids=tuple(visited_nodes),
             edge_ids=edge_ids,
             hops=tuple(hops),

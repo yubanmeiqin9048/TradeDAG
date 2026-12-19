@@ -533,7 +533,13 @@ class WorkbenchLedger(ExternalSettlement):
         :return: 已落盘的 preview 状态 AllocationView。
         """
         self._check_allocation(tx, assets, request, day=day)
-        allocation = request.model_copy(update={"account_snapshot_id": assets.account_snapshot_id})
+        securities = {holding.security: holding.security for holding in assets.holdings}
+        allocation = Allocation(
+            account_snapshot_id=assets.account_snapshot_id,
+            unit_id=request.unit_id,
+            cash=request.cash,
+            lots=tuple(lot.model_copy(update={"security": securities[lot.security]}) for lot in request.lots),
+        )
         result = AllocationView(
             allocation_id=uuid4().hex,
             allocation=allocation,

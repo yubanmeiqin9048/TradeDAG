@@ -5,6 +5,7 @@ import { Check, Plus, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 
 import { api, type AllocationView, type Unit } from "@/api/resources";
+import { SecurityLabel } from "@/components/security-label";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,6 @@ import {
   Field,
   NEW_LOT,
   reportReconciliation,
-  Sec,
   Table,
   type Account,
   type AllocationPreset,
@@ -234,7 +234,7 @@ function AllocationWorkflow({
               <Table
                 head={["证券", "股数", "买入日", "买入金额", "费用"]}
                 rows={view.allocation.lots.map((l) => [
-                  <Sec key="s" m={l.security.market} c={l.security.code} />,
+                  <SecurityLabel key="s" security={l.security} />,
                   <span key="sh" className="font-mono">
                     {shares(l.shares)}
                   </span>,
@@ -380,8 +380,7 @@ function AllocationWorkflow({
                     className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 font-mono text-2xs text-body transition-colors hover:border-primary/40 hover:bg-primary/8 hover:text-foreground"
                   >
                     <Plus className="size-3" />
-                    {h.security.market}
-                    {h.security.code} · {shares(h.shares)} 股
+                    <SecurityLabel security={h.security} /> · {shares(h.shares)} 股
                   </button>
                 ))}
               </div>

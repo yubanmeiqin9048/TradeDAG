@@ -32,7 +32,7 @@ const UNASSIGNED_DATA: Unassigned = {
   account_snapshot_id: "snap-889900",
   snapshot_received_at: NOW,
   cash: "30000.00",
-  holdings: [{ security: { market: "SH", code: "600519" }, shares: 100, sellable_shares: 100, frozen_sell_shares: 0 }],
+  holdings: [{ security: { market: "SH", code: "600519", name: "贵州茅台" }, shares: 100, sellable_shares: 100, frozen_sell_shares: 0 }],
   differences: [],
 };
 
@@ -189,7 +189,7 @@ it("分开展示账户实测与本地推算，普通读取只发出 GET", async 
   const projectedHoldingsBtn = screen.getByRole("button", { name: "查看账户推算持仓" });
   expect(projectedHoldingsBtn).toHaveTextContent("1只");
   fireEvent.click(projectedHoldingsBtn);
-  expect(await screen.findByText("600519")).toBeInTheDocument();
+  expect(await screen.findByRole("cell", { name: "SH600519" })).toBeInTheDocument();
 });
 
 afterEach(() => {
@@ -540,7 +540,7 @@ it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览�
 
   const sheet = within(await screen.findByRole("dialog"));
   fireEvent.click(sheet.getByRole("button", { name: /填入全部未分配现金/ }));
-  fireEvent.click(sheet.getByRole("button", { name: /SH600519/ }));
+  fireEvent.click(sheet.getByRole("button", { name: /贵州茅台 SH600519/ }));
 
   fireEvent.change(sheet.getByLabelText("买入日"), { target: { value: "2026-12-01" } });
   fireEvent.change(sheet.getByLabelText("买入金额"), { target: { value: "150000.00" } });
@@ -548,6 +548,7 @@ it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览�
   fireEvent.click(sheet.getByRole("button", { name: "生成预览" }));
 
   await waitFor(() => expect(previewCalls).toHaveLength(1));
+  expect(previewCalls[0]).toHaveProperty("lots.0.security", { market: "SH", code: "600519" });
   expect(await sheet.findByText("预览 · 待确认")).toBeInTheDocument();
   expect(sheet.getByText(/预览依据为.+已保存记录/)).toBeInTheDocument();
   expect(sheet.getByText("AL-ALLO")).toBeInTheDocument();

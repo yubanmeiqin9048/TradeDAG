@@ -453,7 +453,7 @@ it("事件连接可用且轮次仍在运行时刷新已完成的分支", async (
   }
 });
 
-it("轮次结果面板按节点条件差异化展示，并以股票名称（代码）形式显示成员", async () => {
+it("轮次结果面板按节点条件差异化展示，并以名称和带市场前缀的代码显示成员", async () => {
   const results: NodeResult[] = [
     {
       result_id: "res-filter",
@@ -494,8 +494,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   ];
   const filterMembers: Member[] = [
     {
-      subject: { market: "SH", code: "600000" },
-      name: "浦发银行",
+      subject: { market: "SH", code: "600000", name: "浦发银行" },
       source_ids: ["auction_long"],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
       evaluations: [{
@@ -513,8 +512,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   ];
   const sortMembers: Member[] = [
     {
-      subject: { market: "SH", code: "600000" },
-      name: "浦发银行",
+      subject: { market: "SH", code: "600000", name: "浦发银行" },
       source_ids: ["auction_long"],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
       evaluations: [],
@@ -564,8 +562,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   await waitFor(() => expect(document.activeElement).toBe(drawerEl));
   expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   const drawer = within(drawerEl);
-  expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
-  expect(drawer.getByText("（SH600000）")).toBeInTheDocument();
+  expect(await drawer.findByRole("button", { name: "追溯成员 浦发银行 SH600000" })).toBeInTheDocument();
   expect(drawer.getByText("条件分流规则")).toBeInTheDocument();
   expect(drawer.getByText("1. 满足：涨幅(5) > 3")).toBeInTheDocument();
   expect(drawer.getByRole("tab", { name: /满足.*1/ })).toBeInTheDocument();
@@ -595,7 +592,7 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "portMembers").mockResolvedValue({ items: [{
-    subject: { market: "SZ", code: "000001" }, name: "平安银行", source_ids: [],
+    subject: { market: "SZ", code: "000001", name: "平安银行" }, source_ids: [],
     evaluations: [{
       port_id: "rule-1",
       status: "matched",
@@ -625,7 +622,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
-    subject: { market: "SZ", code: String(i).padStart(6, "0") }, name: `成员${i}`, source_ids: [],
+    subject: { market: "SZ", code: String(i).padStart(6, "0"), name: `成员${i}` }, source_ids: [],
     evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
@@ -1035,8 +1032,7 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
   vi.spyOn(api, "members").mockResolvedValue({
     items: [
       {
-        subject: { market: "SH", code: "600519" },
-        name: "贵州茅台",
+        subject: { market: "SH", code: "600519", name: "贵州茅台" },
         source_ids: [],
         outputs: { [SNAP.snapshot_id]: { 涨幅: 4.5 } },
         evaluations: [{
@@ -1111,8 +1107,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
   }));
   const sortMembers: Member[] = [
     {
-      subject: { market: "SZ", code: "002432" },
-      name: "九安医疗",
+      subject: { market: "SZ", code: "002432", name: "九安医疗" },
       source_ids: ["auction_long"],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 7.5 } },
       evaluations: [],
@@ -1124,8 +1119,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       trade_restricted: false,
     },
     {
-      subject: { market: "SH", code: "600000" },
-      name: "浦发银行",
+      subject: { market: "SH", code: "600000", name: "浦发银行" },
       source_ids: ["auction_long"],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
       evaluations: [],
@@ -1736,8 +1730,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   ];
   const filterMembers: Member[] = [
     {
-      subject: { market: "SH", code: "600059" },
-      name: "古越龙山",
+      subject: { market: "SH", code: "600059", name: "古越龙山" },
       source_ids: [],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 14.101 }, [signalSnap.snapshot_id]: { OUT: 1 } },
       evaluations: [{
@@ -1763,8 +1756,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       trade_restricted: false,
     },
     {
-      subject: { market: "SH", code: "601919" },
-      name: "中远海控",
+      subject: { market: "SH", code: "601919", name: "中远海控" },
       source_ids: [],
       outputs: { [SNAP.snapshot_id]: { 涨幅: 1.5 }, [signalSnap.snapshot_id]: { OUT: 0 } },
       evaluations: [{
@@ -1792,8 +1784,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   ];
   const buyMembers: Member[] = [
     {
-      subject: { market: "SH", code: "600059" },
-      name: "古越龙山",
+      subject: { market: "SH", code: "600059", name: "古越龙山" },
       source_ids: [],
       outputs: { [signalSnap.snapshot_id]: { OUT: 1 } },
       evaluations: [],
@@ -1936,7 +1927,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
     if (portId === "high") {
       return {
         items: [{
-          subject: { market: "SH", code: "600000" }, name: "浦发银行", source_ids: [],
+          subject: { market: "SH", code: "600000", name: "浦发银行" }, source_ids: [],
           evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
         }],
         total: 1,
@@ -1946,7 +1937,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
     if (portId === "unconnected") {
       return {
         items: [{
-          subject: { market: "SZ", code: "000002" }, name: "万科A", source_ids: [],
+          subject: { market: "SZ", code: "000002", name: "万科A" }, source_ids: [],
           evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
         }],
         total: 1,
@@ -1998,8 +1989,9 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
   historyPage();
   vi.spyOn(api, "members").mockImplementation(async (rid) => ({
     items: [{
-      subject: { market: "SH", code: rid.startsWith("run-0001") ? "600000" : "600519" },
-      name: rid.startsWith("run-0001") ? "旧入口标的" : "新入口标的",
+      subject: rid.startsWith("run-0001")
+        ? { market: "SH", code: "600000", name: "旧入口标的" }
+        : { market: "SH", code: "600519", name: "新入口标的" },
       source_ids: [],
       evaluations: [],
       outputs: {},
@@ -2058,8 +2050,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
       return {
         items: [
           {
-            subject: { market: "SH", code: "600001" },
-            name: "邯郸钢铁",
+            subject: { market: "SH", code: "600001", name: "邯郸钢铁" },
             source_ids: [],
             evaluations: [],
             outputs: {},
@@ -2071,8 +2062,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             trade_restricted: true,
           },
           {
-            subject: { market: "SH", code: "600002" },
-            name: "齐鲁石化",
+            subject: { market: "SH", code: "600002", name: "齐鲁石化" },
             source_ids: [],
             evaluations: [],
             outputs: {},
@@ -2198,8 +2188,7 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
       return {
         items: [
           {
-            subject: { market: "SH", code: "600001" },
-            name: "邯郸钢铁",
+            subject: { market: "SH", code: "600001", name: "邯郸钢铁" },
             source_ids: [],
             evaluations: [
               {
@@ -2428,8 +2417,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   ];
 
   const hitMember: Member = {
-    subject: { market: "SH", code: "600001" },
-    name: "浦发银行",
+    subject: { unit_id: "u1", security: { market: "SH", code: "600000", name: "浦发银行" } },
     source_ids: ["niulai/auction_long"],
     outputs: { "snap-price": { 价: 25 } },
     matched_port_id: "r_high",
@@ -2511,7 +2499,6 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     run_id: RUN.run_id,
     revision_id: RUN.revision_id,
     subject: hitMember.subject,
-    name: "浦发银行",
     node_ids: ["src", "rt", "take_1"],
     edge_ids: ["e-src-rt", "e-rt-take"],
     hops: [
@@ -2565,7 +2552,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
 
   // 3) 切到高价档，用键盘选择成员 -> 触发反向追溯，高亮画布实际路径，抽屉展示条件树、双侧实测值、命中出口、停止原因与未求值后项
   fireEvent.click(drawer.getByRole("tab", { name: /原高价档/ }));
-  const member = await drawer.findByRole("button", { name: /追溯.*浦发银行/ });
+  const member = await drawer.findByRole("button", { name: /追溯成员 浦发银行 SH600000 · 主板单元/ });
   member.focus();
   await userEvent.keyboard("{Enter}");
   await waitFor(() => expect(traceSpy).toHaveBeenCalledWith(RUN.run_id, hitMember.subject, expect.anything()));
@@ -2577,7 +2564,10 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     expect(container.querySelector("[data-edge-id='e-rt-take']")?.getAttribute("data-edge-path-active")).toBe("true");
   });
 
-  const tracePanel = within(await drawer.findByTestId("member-trace-panel"));
+  const traceElement = await drawer.findByTestId("member-trace-panel");
+  const tracePanel = within(traceElement);
+  expect(traceElement).toHaveTextContent("浦发银行 SH600000 · 主板单元");
+  expect(container).toHaveTextContent("实际路径高亮：浦发银行 SH600000");
   expect(tracePanel.getByText(/命中规则后停止/)).toBeInTheDocument();
   expect(tracePanel.getByText(/25 vs 20/)).toBeInTheDocument();
   expect(tracePanel.getByText("均线历史不足")).toBeInTheDocument();
@@ -2751,8 +2741,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     use: priceUse,
   });
   const m1: Member = {
-    subject: { market: "SH", code: "600009" },
-    name: "上海机场",
+    subject: { market: "SH", code: "600009", name: "上海机场" },
     source_ids: [],
     outputs: { "snap-old": { 价: 22 } },
     matched_port_id: "r1",
@@ -2827,7 +2816,6 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     run_id: "run-old",
     revision_id: "rev-old",
     subject: m1.subject,
-    name: "上海机场",
     node_ids: ["rt"],
     edge_ids: [],
     hops: (independent ? ["r1", "r2"] : ["r1"]).map((port_id) => ({

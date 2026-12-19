@@ -94,7 +94,7 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
                 score=None,
                 rank=None,
                 sort_node_id=None,
-                name=next((m.name for m in merged if m.name), chosen.name),
+                subject=next((m.subject for m in merged if m.security.name), chosen.subject),
                 trade_restricted=restricted,
             )
         )
@@ -111,7 +111,11 @@ def count_strategy_hits(groups: Sequence[tuple[Member, ...]]) -> tuple[Member, .
     for group in groups:
         for member in group:
             target = known if member.problem is None else unknown
-            target.setdefault(member.subject, member)
+            previous = target.get(member.subject)
+            if previous is None:
+                target[member.subject] = member
+            elif not previous.security.name and member.security.name:
+                target[member.subject] = replace(previous, subject=member.subject)
             if member.problem is None:
                 hits.setdefault(member.subject, set()).update(member.source_ids)
     result = []

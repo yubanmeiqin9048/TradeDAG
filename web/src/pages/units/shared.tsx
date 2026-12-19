@@ -122,16 +122,6 @@ export function TableSkeleton({ rows = 3 }: { rows?: number }) {
   );
 }
 
-export function Sec({ m, c }: { m: string; c: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 font-mono text-body">
-      <span className="rounded bg-overlay/[.05] px-1 py-0.5 text-2xs font-semibold text-muted-foreground">{m}</span>
-      <span className="font-medium text-foreground">{c}</span>
-    </span>
-  );
-}
-
-
 export function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
     <Label className={cn("flex flex-col gap-1 font-normal", className)}>

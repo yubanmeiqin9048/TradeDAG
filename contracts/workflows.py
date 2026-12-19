@@ -3,14 +3,14 @@ P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关�
 """
 
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import EntryImpact, Problem, Subject
+from .common import EntryImpact, PositionKey, Problem, Security, Subject
 from .data import Stamp
 from .formulas import FormulaUse
 from .ledger import TradingEnvironment
@@ -806,7 +806,6 @@ class Member:
     sort_node_id: str | None
     shares: int | None
     problem: Annotated[Problem | None, Field(description="成员不可计算的原始原因；为空表示有效计算成员")] = None
-    name: Annotated[str | None, Field(description="证券名称快照；未知时为空")] = None
     trade_restricted: Annotated[
         bool,
         Field(description="成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制"),
@@ -820,6 +819,23 @@ class Member:
         Field(description="互斥匹配的停止原因，独立匹配为空"),
     ] = None
     source_strategy_hits: Annotated[int | None, Field(description="同一证券命中的完整来源策略快照数")] = None
+
+    @property
+    def security(self) -> Security:
+        """
+        返回候选或持仓对应的证券。
+        """
+        return self.subject.security if isinstance(self.subject, PositionKey) else self.subject
+
+    def with_name(self, name: str | None) -> Member:
+        """
+        仅为尚无简称的证券补充本轮已知名称，不改变持仓归属。
+        """
+        if self.security.name or not name:
+            return self
+        security = replace(self.security, name=name)
+        subject = replace(self.subject, security=security) if isinstance(self.subject, PositionKey) else security
+        return replace(self, subject=subject)
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -885,7 +901,6 @@ class MemberTrace:
     run_id: Annotated[str, Field(description="轮次标识")]
     revision_id: Annotated[str, Field(description="轮次执行时冻结的原工作流修订标识")]
     subject: Annotated[Subject, Field(description="被追溯的证券或持仓主体")]
-    name: Annotated[str | None, Field(description="持久化证券名称快照")] = None
     node_ids: Annotated[
         tuple[str, ...],
         Field(description="成员实际经过的节点标识（按轮次拓扑顺序）"),

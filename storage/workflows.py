@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from contracts.common import PositionKey, Problem, Rejected, Security, Subject
+from contracts.common import PositionKey, Problem, Rejected, Subject
 from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import Member, NodeResult, PortResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
@@ -1012,28 +1012,6 @@ class WorkflowStore:
         for batch in member_batches:
             self.insert_members(tx, result.result_id, batch.members, port_id=batch.port_id, kind=batch.kind)
         self.update_result(tx, result)
-
-    def trade_member_names(
-        self, tx: ReadTx, nodes: tuple[tuple[str, str], ...]
-    ) -> dict[tuple[str, str, Security], str]:
-        """
-        按轮次和买卖节点批量读取已送达候选或持仓的证券名称快照。
-        """
-        if not nodes:
-            return {}
-        values = ",".join("(?,?)" for _ in nodes)
-        rows = _read_conn(tx).execute(
-            f"WITH selected(run,node) AS (VALUES {values}) "
-            "SELECT r.run,r.node,"
-            "coalesce(json_extract(m.data,'$.subject.security.market'),json_extract(m.data,'$.subject.market')),"
-            "coalesce(json_extract(m.data,'$.subject.security.code'),json_extract(m.data,'$.subject.code')),"
-            "json_extract(m.data,'$.name') FROM selected s JOIN wf_results r ON r.run=s.run AND r.node=s.node "
-            "JOIN wf_members m ON m.result=r.id WHERE m.port='' AND m.kind='delivered'",
-            tuple(value for pair in nodes for value in pair),
-        )
-        return {
-            (run, node, Security(market, code)): name for run, node, market, code, name in rows if name and name.strip()
-        }
 
     def list_members_page(
         self,

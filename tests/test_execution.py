@@ -99,7 +99,7 @@ class Market(MarketData):
         )
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
-        return SecurityFacts(security, self.stamp("状态"), "股票", True, False, False)
+        return SecurityFacts(replace(security, name="股票"), self.stamp("状态"), True, False, False)
 
     def quote_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
@@ -298,6 +298,10 @@ def test_batch_selects_main_manual_and_allocates_including_fees(scene, allocatio
     second = scene.intent("600002", "next", 1)
     batch = Batch("batch", "graph", "run", (lower, second, first))
     a, b = scene.execution.plan_batch(batch)
+    assert a.position.security.name == b.position.security.name == "股票"
+    with scene.db.read() as tx:
+        saved = scene.execution.get_batch_in_tx(tx, batch.batch_id)
+    assert all(intent.position.security.name == "股票" for intent in saved.intents)
     assert (a.main_node_id, a.intent_ids, a.limit_price, a.status) == (
         "main",
         (first.intent_id, lower.intent_id),

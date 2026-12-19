@@ -63,7 +63,8 @@ class Book:
             shares = sum(lot.remaining_shares for lot in lots)
             sellable = sum(lot.remaining_shares for lot in lots if lot.trading_date < today)
             cost = sum((lot.remaining_amount + lot.remaining_fee for lot in lots), ZERO) / shares
-            result.append(Position(position, shares, max(0, sellable - reserved[position]), reserved[position], cost))
+            latest = next((lot.position for lot in reversed(lots) if lot.position.security.name), position)
+            result.append(Position(latest, shares, max(0, sellable - reserved[position]), reserved[position], cost))
         return tuple(result)
 
     def _resources(self, tx: ReadTx, account: AccountSnapshot) -> tuple[Decimal, dict[Security, int]]:

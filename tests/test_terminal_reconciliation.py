@@ -2,7 +2,7 @@
 用终端事实替身验证工作台账户绑定、原单核对与成交入账。
 """
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -10,6 +10,7 @@ import pytest
 
 from account import AccountCollection, AccountReadiness, AccountService
 from app.orchestration import WorkbenchOrchestrator
+from app.plugin_api.terminal import AccountEvidence, AccountPosition, OrderFreeze, TerminalSecurity
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from contracts.workbench import Allocation
@@ -21,6 +22,38 @@ from storage.execution import ExecutionStore
 from tests.terminal_fake import Control, OfflineTerminal, fill_fact, order_fact, position_fact
 from tests.test_execution import Scene
 from tests.test_ledger import fixture_orchestrator, register_fixture_orchestrator
+
+
+def test_terminal_positions_and_freezes_match_across_renames() -> None:
+    scene = Scene()
+    terminal = WorkbenchTerminal(scene.db, scene.clock, OfflineTerminal({"account_id": "test"}, scene.clock))
+    security = TerminalSecurity("SZ", "000001", " 持仓简称 ")
+    position = AccountPosition(security, 200, 100)
+    assert asdict(position) == {
+        "security": {"market": "SZ", "code": "000001", "name": "持仓简称"},
+        "quantity": 200,
+        "sellable_quantity": 100,
+    }
+    assert replace(security, name=" ").name is None
+    frozen = order_fact(
+        "000001",
+        "SZ",
+        "卖出",
+        "0007",
+        "20261120",
+        quantity=100,
+        filled=0,
+        price=10,
+        status="已报",
+        cancelled=0,
+        amount=0,
+    )
+    frozen = replace(frozen, security=replace(security, name="委托简称"))
+    assert len({security, frozen.security, TerminalSecurity("SZ", "000001")}) == 1
+    evidence = AccountEvidence("test", scene.clock.now(), D(0), D(0), (position,), (OrderFreeze(frozen, D(0), 100),))
+    (holding,) = terminal.account_evidence(evidence, 0).holdings
+    assert holding.security.name == "持仓简称"
+    assert holding.frozen_sell_shares == 100
 
 
 def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Path):
@@ -74,6 +107,16 @@ def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Pa
             amount="995",
         ),
     )
+    control.orders = (replace(control.orders[0], security=TerminalSecurity("SH", "600001", "委托简称")),)
+    control.fills = (
+        replace(control.fills[0], security=TerminalSecurity("SH", "600001", "成交简称"), occurred_at=scene.clock.at),
+    )
+    day = scene.clock.at.date()
+    activity = terminal.capture_activity(day, day, scene.clock.at.replace(minute=1)).activity
+    assert activity is not None
+    assert activity.orders[0].security.name == "委托简称"
+    assert activity.fills[0].security.name == "成交简称"
+    assert terminal.order_evidence_from_activity(o, activity).fact == "accepted"
     o = ex.query_order(o.order_id)
     assert (o.acceptance, o.filled_shares, o.filled_amount, o.calculated_fee) == ("accepted", 100, 995, 5)
     cancelled = ex.cancel_order(o.order_id, "cancel")
@@ -299,14 +342,13 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
     """
     from datetime import timedelta
 
-    from app.plugin_api.terminal import OrderFreeze
-
     scene, control, _ledger, account_svc, *_ = original
     scene.clock.at += timedelta(seconds=6)
     if case == "sellable_exceeds_total":
         control.holdings = (position_fact("600001", "SH", 100, 200),)
     elif case == "duplicate_position":
-        control.holdings = (position_fact("600001", "SH", 100, 100),) * 2
+        position = position_fact("600001", "SH", 100, 100)
+        control.holdings = (position, replace(position, security=replace(position.security, name="新名称")))
     else:
         frozen = order_fact(
             "600001",

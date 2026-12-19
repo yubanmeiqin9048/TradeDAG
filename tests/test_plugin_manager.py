@@ -695,7 +695,7 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
         ) -> SecurityFacts:
             now = clock.now()
             evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "ignored")
-            return SecurityFacts(security, evidence, "平安银行", True, False, False)
+            return SecurityFacts(replace(security, name="平安银行"), evidence, True, False, False)
 
         def facts_many(
             self,

@@ -238,12 +238,6 @@ class WorkbenchExecution(Planner):
             at = self._order_actions.get(order_id, started)
             return order_id not in self._actions_in_flight and at is not None and at <= started
 
-    def batch_run_ids_in_tx(self, tx: ReadTx, plans: Sequence[Plan]) -> dict[str, str]:
-        """
-        在当前快照中查询所列计划的批次到轮次映射。
-        """
-        return self.store.batch_run_ids(tx, tuple(dict.fromkeys(plan.batch_id for plan in plans)))
-
     def get_batch_in_tx(self, tx: ReadTx, batch_id: str) -> Batch:
         """
         在调用方只读事务快照内按身份读取交易批次。

@@ -106,5 +106,7 @@ def project_resources(
         sellable = actual.sellable_shares + frozen_shares[security] + current.sellable_shares
         sellable -= covered_holding.sellable_shares + reserved_shares[security]
         if shares > 0:
-            projected[security] = ProjectedAccountHolding(security, shares, min(shares, max(0, sellable)))
+            projected[security] = ProjectedAccountHolding(
+                actual.security if actual.security.name else current.security, shares, min(shares, max(0, sellable))
+            )
     return (None if available is None else max(ZERO, available)), projected

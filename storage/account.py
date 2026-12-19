@@ -43,10 +43,10 @@ _RESERVATIONS = TypeAdapter(tuple[Reservation, ...])
 _EXTERNAL_FILL = TypeAdapter(ExternalFill)
 
 
-def _issue_row(issue: AccountResourceIssue) -> tuple[str, str, str, str]:
+def _issue_row(issue: AccountResourceIssue) -> tuple[str, str, str, str | None, str]:
     market = issue.security.market if issue.security is not None else ""
     code = issue.security.code if issue.security is not None else ""
-    return issue.scope, market, code, issue.reason
+    return issue.scope, market, code, issue.security.name if issue.security else None, issue.reason
 
 
 @dataclass(frozen=True)
@@ -88,7 +88,7 @@ def install_account_tables(conn: Connection) -> None:
         "CREATE TABLE wb_collection(id INTEGER PRIMARY KEY CHECK(id=1), baseline TEXT, covered TEXT, checked TEXT, reason TEXT)",
         "CREATE TABLE wb_reconciliation(id INTEGER PRIMARY KEY CHECK(id=1), result TEXT NOT NULL)",
         "CREATE TABLE wb_activity_seen(id TEXT PRIMARY KEY, evidence TEXT NOT NULL)",
-        "CREATE TABLE wb_collection_blocker(scope TEXT, market TEXT, code TEXT, reason TEXT, PRIMARY KEY(scope,market,code))",
+        "CREATE TABLE wb_collection_blocker(scope TEXT, market TEXT, code TEXT, name TEXT, reason TEXT, PRIMARY KEY(scope,market,code))",
     ):
         conn.execute(ddl)
 
@@ -114,7 +114,7 @@ ACCOUNT_SCHEMA = SchemaComponent(
         ),
         ChangeRule("wb_collection", ("baseline", "covered", "checked", "reason"), ("account", "status")),
         ChangeRule("wb_reconciliation", ("result",), ("account", "status")),
-        ChangeRule("wb_collection_blocker", ("scope", "market", "code", "reason"), ("account", "status")),
+        ChangeRule("wb_collection_blocker", ("scope", "market", "code", "name", "reason"), ("account", "status")),
     ),
 )
 
@@ -254,11 +254,11 @@ class AccountStore:
         return tuple(
             AccountResourceIssue(
                 cast(BlockerScopeKind, scope),
-                Security(market, code) if scope == "security" else None,
+                Security(market, code, name) if scope == "security" else None,
                 reason,
             )
-            for scope, market, code, reason in _read_conn(tx).execute(
-                "SELECT scope,market,code,reason FROM wb_collection_blocker ORDER BY scope,market,code"
+            for scope, market, code, name, reason in _read_conn(tx).execute(
+                "SELECT scope,market,code,name,reason FROM wb_collection_blocker ORDER BY scope,market,code"
             )
         )
 
@@ -282,8 +282,8 @@ class AccountStore:
         :param issue: 阻断范围与中文原因。
         """
         _write_conn(tx).execute(
-            "INSERT INTO wb_collection_blocker VALUES(?,?,?,?) "
-            "ON CONFLICT(scope,market,code) DO UPDATE SET reason=excluded.reason",
+            "INSERT INTO wb_collection_blocker VALUES(?,?,?,?,?) "
+            "ON CONFLICT(scope,market,code) DO UPDATE SET name=excluded.name,reason=excluded.reason",
             _issue_row(issue),
         )
 
@@ -296,7 +296,7 @@ class AccountStore:
         :return: 实际新增了阻断记录返回 True，同范围已存在阻断返回 False。
         """
         cursor = _write_conn(tx).execute(
-            "INSERT OR IGNORE INTO wb_collection_blocker VALUES(?,?,?,?)",
+            "INSERT OR IGNORE INTO wb_collection_blocker VALUES(?,?,?,?,?)",
             _issue_row(issue),
         )
         return cursor.rowcount > 0
@@ -311,8 +311,8 @@ class AccountStore:
         if not issues:
             return
         _write_conn(tx).executemany(
-            "INSERT INTO wb_collection_blocker VALUES(?,?,?,?) "
-            "ON CONFLICT(scope,market,code) DO UPDATE SET reason=excluded.reason",
+            "INSERT INTO wb_collection_blocker VALUES(?,?,?,?,?) "
+            "ON CONFLICT(scope,market,code) DO UPDATE SET name=excluded.name,reason=excluded.reason",
             (_issue_row(issue) for issue in issues),
         )
 
@@ -325,12 +325,12 @@ class AccountStore:
         """
         conn = _write_conn(tx)
         incoming = [_issue_row(issue) for issue in issues]
-        existing = set(conn.execute("SELECT scope,market,code,reason FROM wb_collection_blocker"))
+        existing = set(conn.execute("SELECT scope,market,code,name,reason FROM wb_collection_blocker"))
         if len(incoming) == len(existing) and set(incoming) == existing:
             return
         conn.execute("DELETE FROM wb_collection_blocker")
         if incoming:
-            conn.executemany("INSERT INTO wb_collection_blocker VALUES(?,?,?,?)", incoming)
+            conn.executemany("INSERT INTO wb_collection_blocker VALUES(?,?,?,?,?)", incoming)
 
     def delete_blockers_by_scope(self, tx: WriteTx, scope: BlockerScopeKind) -> None:
         """

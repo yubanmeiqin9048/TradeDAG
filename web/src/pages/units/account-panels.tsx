@@ -14,6 +14,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { api, type FeeRule, type Unit } from "@/api/resources";
+import { SecurityLabel } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
 import { Badge } from "@/components/ui/badge";
 import { ErrorBanner } from "@/components/ui/banner";
@@ -36,7 +37,6 @@ import { cn } from "@/lib/utils";
 
 import {
   ACCOUNT_CHANGES,
-  Sec,
   Table,
   TableSkeleton,
   type Account,
@@ -109,7 +109,7 @@ export function UnassignedDetail({
               head={canAllocate ? ["证券", "持仓（股）", "可卖（股）", "操作"] : ["证券", "持仓（股）", "可卖（股）"]}
               rows={u.holdings.map((h) => {
                 const base = [
-                  <Sec key="s" m={h.security.market} c={h.security.code} />,
+                  <SecurityLabel key="s" security={h.security} />,
                   <span key="sh" className="font-mono font-medium">
                     {shares(h.shares)}
                   </span>,
@@ -172,7 +172,7 @@ export function UnassignedDetail({
               maxHeight="max-h-[300px]"
               head={["证券", "持仓（股）", "可卖（股）"]}
               rows={a.holdings.map((h) => [
-                <Sec key="s" m={h.security.market} c={h.security.code} />,
+                <SecurityLabel key="s" security={h.security} />,
                 <span key="sh" className="font-mono font-medium">
                   {shares(h.shares)}
                 </span>,
@@ -255,7 +255,7 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
                   <CopyableId value={trade.fill_id} display={trade.fill_id} label="成交编号" />
                 </div>,
                 <div key="sec" className="inline-flex items-center justify-end gap-1.5">
-                  <Sec m={trade.security.market} c={trade.security.code} />
+                  <SecurityLabel security={trade.security} />
                   <span
                     className={cn(
                       "rounded px-1.5 py-0.5 text-2xs font-semibold",

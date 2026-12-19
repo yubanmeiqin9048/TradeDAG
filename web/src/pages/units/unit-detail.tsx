@@ -17,6 +17,7 @@ import { useMemo, useState } from "react";
 
 import { api, type Unit, type UnitConfig } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
+import { SecurityLabel, securityText } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -61,7 +62,6 @@ import {
   ALLOCATION_META,
   Field,
   Figure,
-  Sec,
   Table,
   TableSkeleton,
   type BasicPoll,
@@ -302,7 +302,7 @@ export function UnitDetail({
     const q = posSearch.trim().toLowerCase();
     if (!q) return posItems;
     return posItems.filter((p) =>
-      `${p.position.security.market}${p.position.security.code}`.toLowerCase().includes(q),
+      securityText(p.position.security).toLowerCase().includes(q),
     );
   }, [posItems, posSearch]);
 
@@ -478,7 +478,7 @@ export function UnitDetail({
               <Input
                 value={posSearch}
                 onChange={(e) => setPosSearch(e.target.value)}
-                placeholder="筛选证券代码"
+                placeholder="筛选证券名称或代码"
                 aria-label="筛选持仓证券"
                 className="h-7 bg-card pr-7 pl-8 text-2xs"
               />
@@ -518,7 +518,7 @@ export function UnitDetail({
             rows={filteredPos.map((p) => {
               const locked = Math.max(0, p.shares - p.sellable_shares);
               return [
-                <Sec key="s" m={p.position.security.market} c={p.position.security.code} />,
+                <SecurityLabel key="s" security={p.position.security} />,
                 <span key="sh" className="font-mono font-medium text-foreground">
                   {shares(p.shares)}
                 </span>,
@@ -616,7 +616,7 @@ export function UnitDetail({
               maxHeight="max-h-[300px]"
               head={["证券", "买入日", "剩余（股）", "剩余金额"]}
               rows={lotItems.map((l) => [
-                <Sec key="s" m={l.position.security.market} c={l.position.security.code} />,
+                <SecurityLabel key="s" security={l.position.security} />,
                 <span key="d" className="font-mono text-muted-foreground">
                   {l.trading_date}
                 </span>,
@@ -676,7 +676,7 @@ export function UnitDetail({
                 const [label, tone] = RESERVATION[r.status];
                 return [
                   <CopyableId key="o" value={r.order_id} prefix="O-" label="原单编号" />,
-                  <Sec key="s" m={r.position.security.market} c={r.position.security.code} />,
+                  <SecurityLabel key="s" security={r.position.security} />,
                   <span key="c" className="font-mono text-body">
                     {yuan(r.cash)}
                   </span>,

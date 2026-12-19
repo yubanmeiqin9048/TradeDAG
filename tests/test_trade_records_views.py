@@ -346,7 +346,7 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
         assert lf["environment"] == "live"
         assert lf["broker_fill_id"] == "000881"
         assert lf["position"]["unit_id"] == live_uid
-        assert lf["position"]["security"] == {"market": "SZ", "code": "000001"}
+        assert lf["position"]["security"] == {"market": "SZ", "code": "000001", "name": "样本"}
         assert lf["side"] == "buy"
         assert lf["shares"] == live_shares
         assert Decimal(lf["price"]) == Decimal(live_plan["limit_price"])

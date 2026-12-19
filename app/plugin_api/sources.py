@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 
@@ -38,13 +38,13 @@ class SourceObservation:
     - pending：发布尚未完整，由宿主保留累计观测并按 next_check_at 推进下次检查；
     - failed：本次读取失败，由宿主保留既有观测并记录脱敏后的 problem，按 next_check_at 重试。
 
+    members 中的证券通过 Security.name 携带可选名称；累计观测按市场和代码去重，保留最近的非空名称。
     cutoff 为来源自身声明的发布截止时刻；为空时沿用当日自然日截止。
     replace 为真时，宿主以本次观测成员替换先前未完成的累计成员，而非合并。
     """
 
     status: Literal["complete", "pending", "failed"]
     members: tuple[Security, ...] = ()
-    names: dict[Security, str] = field(default_factory=dict)
     received_at: datetime | None = None
     next_check_at: datetime | None = None
     cutoff: datetime | None = None

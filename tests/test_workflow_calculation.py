@@ -53,11 +53,12 @@ SEC = Security("SH", "600000")
 def test_strategy_hit_count_deduplicates_each_complete_input_and_preserves_unknown():
     other = Security("SZ", "000001")
     a = Member(SEC, ("plugin/a",), {}, (), None, None, None, None)
-    b = replace(a, source_ids=("plugin/b",))
+    b = replace(a, subject=replace(SEC, name="浦发银行"), source_ids=("plugin/b",))
     first = (a, a)
     second = (b, replace(b, subject=other))
     result = count_strategy_hits((first, second, first))
     assert [(member.subject, member.source_strategy_hits) for member in result] == [(SEC, 2), (other, 1)]
+    assert result[0].security.name == "浦发银行"
     incomplete = replace(first[0], problem=Problem("missing_input", "缺少成员"))
     uncertain = count_strategy_hits((first, (incomplete,)))[0]
     assert uncertain.subject == SEC and uncertain.source_strategy_hits is None and uncertain.problem is not None
@@ -624,7 +625,7 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "rule-1", "again", "in", "data")),
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
-        p, s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot", names={SEC: "浦发银行"}
+        p, s, d, "ready", (replace(SEC, name="浦发银行"),), clock.now(), snapshot_id="source-snapshot"
     )
     wid, revision = _ready(svc, graph)
     run = svc.trigger(wid, "entry", revision, "run")
@@ -637,13 +638,13 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         assert states["first"].status == "partial" and states["first"].total == 0 and states["first"].skipped_total == 1
         assert states["again"].status == "partial" and states["again"].total == 0 and states["again"].skipped_total == 1
         (member,) = svc.members(states["first"].result_id, port_id="rule-1", skipped=True).items
-        assert member.problem.output == "乙" and member.name == "浦发银行"
+        assert member.problem.output == "乙" and member.security.name == "浦发银行"
         assert member.evaluations[0].status == "not_computable"
         assert member.evaluations[0].condition.items[0].outputs == {"甲": "matched", "乙": "not_computable"}
     else:
         assert states["again"].status == "succeeded"
         (member,) = svc.members(states["again"].result_id, port_id="rule-1").items
-        assert member.evaluations[0].status == "matched" and member.name == "浦发银行"
+        assert member.evaluations[0].status == "matched" and member.security.name == "浦发银行"
         assert list(member.outputs.values()) == [{"甲": 1, "乙": -1}]
 
 
@@ -1188,9 +1189,8 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
 
     market.facts_many.side_effect = lambda secs, deadline, *, fields=(): {
         sec: SecurityFacts(
-            sec,
+            replace(sec, name=f"股{sec.code}"),
             Stamp(f"f-{sec.code}", now, None, now.date(), "事实"),
-            f"股{sec.code}",
             True,
             False,
             False,
@@ -2815,9 +2815,8 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
         call_no = len(facts_calls)
         return {
             sec: SecurityFacts(
-                sec,
+                replace(sec, name="测试股"),
                 Stamp(f"f-{call_no}-{sec.code}", now, None, now.date(), "测试事实"),
-                name="测试股",
                 ordinary_a_share=True,
                 st=False,
                 suspended=False,
@@ -3348,9 +3347,8 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
                 else:
                     known_names[sec] = "测试股"
                     out[sec] = SecurityFacts(
-                        sec,
+                        replace(sec, name="测试股"),
                         Stamp("f-float", now, None, now.date(), "f"),
-                        name="测试股",
                         ordinary_a_share=True,
                         st=False,
                         suspended=False,

@@ -119,9 +119,8 @@ class OfflineMarketCapability(MarketCapability):
         self.calls.append(("facts", (security, financial)))
         evidence = self._stamp()
         return SecurityFacts(
-            security=security,
+            security=replace(security, name="普通股"),
             stamp=evidence,
-            name="普通股",
             ordinary_a_share=True,
             st=False,
             suspended=False,
@@ -302,7 +301,7 @@ class Scene:
                 replace=False,
             )
         codes = self.auction_codes if strategy_id == "auction_long" else ["000002"]
-        securities = {Security(market, code): "样本" for code in codes if (market := market_for(code)) is not None}
+        securities = {Security(market, code, "样本") for code in codes if (market := market_for(code)) is not None}
         ordered = tuple(sorted(securities, key=lambda sec: (sec.market, sec.code)))
         if publishing:
             seen = {member.security: member.first_seen_at for member in observed}
@@ -312,7 +311,6 @@ class Scene:
             return SourceObservation(
                 "complete" if complete else "pending",
                 members=ordered,
-                names=securities,
                 received_at=now,
                 next_check_at=None if complete else now + timedelta(seconds=10),
                 cutoff=cutoff,
@@ -321,7 +319,6 @@ class Scene:
         return SourceObservation(
             "complete",
             members=ordered,
-            names=securities,
             received_at=now,
             cutoff=None,
             replace=True,

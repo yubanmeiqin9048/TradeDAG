@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { ApiError, command, get, write } from "./client";
+import { api } from "./resources";
 
 function respond(status: number, body: unknown) {
   return vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -31,6 +32,17 @@ describe("工作台客户端", () => {
     const fetch = respond(200, { items: [], total: 0, refreshed_at: "2026-11-24T01:25:42Z" });
     await get("/plans", { status: "pending", unit_id: undefined, offset: 0 });
     expect(fetch.mock.calls[0][0]).toBe("/api/workbench/plans?status=pending&offset=0");
+  });
+
+  it("成员追溯请求只传市场、代码和可选的持仓单元，不回传证券名称", async () => {
+    const security = { market: "SZ", code: "000001", name: "平安银行" } as const;
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({}));
+    await api.memberTrace("run1", security);
+    await api.memberTrace("run1", { unit_id: "u1", security });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/workbench/runs/run1/member-trace?market=SZ&code=000001",
+      "/api/workbench/runs/run1/member-trace?market=SZ&code=000001&unit_id=u1",
+    ]);
   });
 
   it("错误正文按 Problem 抛出并保留定位字段", async () => {

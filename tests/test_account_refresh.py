@@ -23,6 +23,7 @@ from app.plugin_api.terminal import (
     SendEvidence,
     SendGate,
     StopSignal,
+    TerminalSecurity,
 )
 from contracts.ledger import AccountReconciliation
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
@@ -134,7 +135,11 @@ def test_projected_cash_merges_measured_freeze_and_applies_late_fill_and_release
             assert projected["baseline"] == basis["baseline"]
             assert Decimal(projected["available_cash"]) == 57105
             assert projected["holdings"] == [
-                {"security": {"market": "SZ", "code": "000001"}, "shares": 200, "sellable_shares": 0}
+                {
+                    "security": {"market": "SZ", "code": "000001", "name": "样本"},
+                    "shares": 200,
+                    "sellable_shares": 0,
+                }
             ]
         assert scene.call("GET", "account") == refreshed["snapshot"]
         assert scene.call("GET", f"{order_path}/fills")["total"] == 2
@@ -174,7 +179,11 @@ def test_projected_cash_merges_measured_freeze_and_applies_late_fill_and_release
 
 def test_projection_limits_cash_and_security_failures_to_their_evidence(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
-    scene.window.holdings = (position_fact("000001", "SZ", 200, 200), position_fact("000002", "SZ", 300, 300))
+    security = TerminalSecurity("SZ", "000001", "平安银行")
+    scene.window.holdings = (
+        replace(position_fact("000001", "SZ", 200, 200), security=security),
+        position_fact("000002", "SZ", 300, 300),
+    )
     cash_known = True
 
     class PartialPlugin(OfflinePlugin):
@@ -198,16 +207,24 @@ def test_projection_limits_cash_and_security_failures_to_their_evidence(tmp_path
         assert [i["scope"] for i in cash_missing["issues"]] == ["cash"]
 
         cash_known = True
-        scene.window.holdings = (position_fact("000001", "SZ", 100, 100), position_fact("000002", "SZ", 300, 300))
+        scene.window.holdings = (
+            replace(position_fact("000001", "SZ", 100, 100), security=security),
+            position_fact("000002", "SZ", 300, 300),
+        )
         failed = scene.call("POST", "account/refresh")
         assert not failed["complete"]
         local_mismatch = scene.call("GET", "account/resources")
         assert Decimal(local_mismatch["available_cash"]) == 60000
         assert local_mismatch["holdings"] == [
-            {"security": {"market": "SZ", "code": "000001"}, "shares": None, "sellable_shares": None},
+            {
+                "security": {"market": "SZ", "code": "000001", "name": "平安银行"},
+                "shares": None,
+                "sellable_shares": None,
+            },
             original["holdings"][1],
         ]
         assert [(i["scope"], i["security"]["code"]) for i in local_mismatch["issues"]] == [("security", "000001")]
+        assert local_mismatch["issues"][0]["security"] == original["holdings"][0]["security"]
 
 
 def test_full_refresh_crossing_a_committed_fill_preserves_projection_then_rebases(tmp_path: Path) -> None:
@@ -299,7 +316,8 @@ def test_full_refresh_crossing_a_committed_fill_preserves_projection_then_rebase
 def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
     restored = tmp_path / "restored"
-    scene.window.holdings = (position_fact("000001", "SZ", 300, 300),)
+    security = TerminalSecurity("SZ", "000001", "平安银行")
+    scene.window.holdings = (replace(position_fact("000001", "SZ", 300, 300), security=security),)
 
     class UnknownSendPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
@@ -316,7 +334,7 @@ def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(
             0,
             (
                 {
-                    "security": {"market": "SZ", "code": "000001"},
+                    "security": {"market": "SZ", "code": "000001", "name": "非账户提供的名称"},
                     "shares": 200,
                     "amount": 2000,
                     "fee": 5,
@@ -342,6 +360,9 @@ def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(
             assert scene.call("GET", f"orders/{order['order_id']}")["external_order_id"] is None
             (held,) = scene.call("GET", f"reservations?order_id={order['order_id']}")["items"]
             assert held["status"] == "active" and held["shares"] == 200
+            assert held["position"]["security"]["name"] == "平安银行"
+            for path in ("positions", "lots", "plans"):
+                assert scene.call("GET", path)["items"][0]["position"]["security"]["name"] == "平安银行"
         with scene.open(directory):
             assert scene.call("POST", "terminal/connect")["state"] == "available"
             assert scene.call("POST", "account/refresh")["complete"]
@@ -371,16 +392,23 @@ def test_refresh_books_external_fill_once_and_keeps_plain_reads_saved(tmp_path: 
                     "000001", "SZ", "买入", "0099", day, filled_day=day, identity="f1", quantity=200, amount=2000
                 ),
                 occurred_at=scene.clock.now(),
+                security=TerminalSecurity("SZ", "000001", "平安银行"),
             ),
         )
         scene.window.available_cash = Decimal(57995)
-        scene.window.holdings = (position_fact("000001", "SZ", 200, 0),)
+        scene.window.holdings = (
+            replace(position_fact("000001", "SZ", 200, 0), security=scene.window.fills[0].security),
+        )
         assert scene.call("GET", "account/external-trades")["total"] == 0
         assert scene.call("GET", "account")["holdings"] == []
 
         first = scene.call("POST", "account/refresh")
         assert first["complete"]
         assert first["snapshot"]["holdings"][0]["shares"] == 200
+        for path in ("account", "account/unassigned", "account/resources"):
+            assert scene.call("GET", path)["holdings"][0]["security"]["name"] == "平安银行"
+        assert scene.call("GET", "account/external-trades")["items"][0]["security"]["name"] == "平安银行"
+        scene.window.fills = (replace(scene.window.fills[0], security=TerminalSecurity("SZ", "000001", "新简称")),)
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 57995
         assert scene.call("GET", "account/unassigned")["holdings"][0]["shares"] == 200
         assert scene.call("GET", "account/external-trades")["total"] == 1
@@ -390,6 +418,7 @@ def test_refresh_books_external_fill_once_and_keeps_plain_reads_saved(tmp_path: 
         assert second["snapshot"]["received_at"] > first["snapshot"]["received_at"]
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 57995
         assert scene.call("GET", "account/external-trades")["total"] == 1
+        assert scene.call("GET", "account/external-trades")["items"][0]["security"]["name"] == "平安银行"
 
 
 def test_incomplete_activity_keeps_previous_coverage_and_reports_partial_refresh(tmp_path: Path) -> None:

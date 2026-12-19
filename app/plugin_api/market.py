@@ -125,6 +125,7 @@ class MarketCapability(ABC):
     ) -> SecurityFacts:
         """
         读取单只证券的辅助事实，按需附带股本财务事实与独立采集依据。
+        当日名称写入返回值的 security.name，未知时为 None，不沿用请求名称。
 
         :param security: 目标沪深普通 A 股身份。
         :param deadline: 本次读取的绝对截止时点。
@@ -146,6 +147,7 @@ class MarketCapability(ABC):
     ) -> dict[Security, SecurityFacts | Problem]:
         """
         按所需字段批量读取名称或股本事实；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
+        字段 name 对应 SecurityFacts.security.name，未取得当日名称时为 None，不沿用请求名称。
 
         :param securities: 去重后的证券列表。
         :param deadline: 本次读取的绝对截止时点。

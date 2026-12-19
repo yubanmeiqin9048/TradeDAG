@@ -137,11 +137,11 @@ def install_portfolio_tables(conn: Connection) -> None:
             cycle_id TEXT NOT NULL REFERENCES wb_cycle(id), adjusted TEXT NOT NULL, amount TEXT NOT NULL,
             balance TEXT NOT NULL)""",
         """CREATE TABLE wb_lot (
-            id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT,
+            id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT, name TEXT,
             bought TEXT, shares INTEGER, amount TEXT, fee TEXT, fill_id TEXT UNIQUE)""",
         """CREATE TABLE wb_reservation (
             id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, plan_id TEXT NOT NULL UNIQUE, plan TEXT NOT NULL,
-            unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT, cash TEXT, shares INTEGER,
+            unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT, name TEXT, cash TEXT, shares INTEGER,
             status TEXT NOT NULL, cycle_id TEXT REFERENCES wb_cycle(id))""",
         """CREATE TABLE wb_posting (
             fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES wb_reservation(order_id),
@@ -150,13 +150,13 @@ def install_portfolio_tables(conn: Connection) -> None:
         # 现金差异的 market/security_code 为空串，便于与持仓差异共用主键。
         """CREATE TABLE wb_difference (
             unit_id TEXT NOT NULL REFERENCES wb_unit(id), reason_code TEXT NOT NULL, market TEXT NOT NULL,
-            security_code TEXT NOT NULL, PRIMARY KEY(unit_id,reason_code,market,security_code))""",
+            security_code TEXT NOT NULL, name TEXT, PRIMARY KEY(unit_id,reason_code,market,security_code))""",
         # snapshot_received_at 直接落盘，消除对账户域 wb_account 表的跨表 JOIN 与外键耦合。
         """CREATE TABLE wb_allocation (
             id TEXT PRIMARY KEY, body TEXT NOT NULL, snapshot_received_at TEXT NOT NULL,
             status TEXT NOT NULL, confirmed_snapshot TEXT)""",
         "CREATE TABLE wb_external_cash(id INTEGER PRIMARY KEY CHECK(id=1), cash TEXT NOT NULL)",
-        "CREATE TABLE wb_external_lot(id TEXT PRIMARY KEY, market TEXT, code TEXT, bought TEXT, shares INTEGER NOT NULL)",
+        "CREATE TABLE wb_external_lot(id TEXT PRIMARY KEY, market TEXT, code TEXT, name TEXT, bought TEXT, shares INTEGER NOT NULL)",
         "CREATE TABLE wb_external_fill(id TEXT PRIMARY KEY, evidence TEXT NOT NULL, allocation TEXT NOT NULL)",
         "CREATE TABLE wb_external_order(id TEXT PRIMARY KEY, amount TEXT NOT NULL, rule TEXT NOT NULL)",
         "CREATE TABLE wb_cash_sync(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)",
@@ -198,20 +198,32 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         ChangeRule("wb_unit", ("config", "archived", "cash", "environment", "fee_rule"), ("account",)),
         ChangeRule(
             "wb_lot",
-            ("unit_id", "market", "code", "bought", "shares", "amount", "fee", "fill_id"),
+            ("unit_id", "market", "code", "name", "bought", "shares", "amount", "fee", "fill_id"),
             ("account",),
         ),
         ChangeRule(
             "wb_reservation",
-            ("order_id", "plan_id", "plan", "unit_id", "market", "code", "cash", "shares", "status", "cycle_id"),
+            (
+                "order_id",
+                "plan_id",
+                "plan",
+                "unit_id",
+                "market",
+                "code",
+                "name",
+                "cash",
+                "shares",
+                "status",
+                "cycle_id",
+            ),
             ("account",),
         ),
         ChangeRule("wb_posting", ("order_id", "evidence", "fee", "cost_removed"), ("account",)),
         ChangeRule("wb_fee_rule", ("rule",), ("account",)),
-        ChangeRule("wb_difference", ("unit_id", "reason_code", "market", "security_code"), ("account",)),
+        ChangeRule("wb_difference", ("unit_id", "reason_code", "market", "security_code", "name"), ("account",)),
         ChangeRule("wb_allocation", ("body", "snapshot_received_at", "status", "confirmed_snapshot"), ("account",)),
         ChangeRule("wb_external_cash", ("cash",), ("account",)),
-        ChangeRule("wb_external_lot", ("market", "code", "bought", "shares"), ("account",)),
+        ChangeRule("wb_external_lot", ("market", "code", "name", "bought", "shares"), ("account",)),
         ChangeRule("wb_external_fill", ("evidence", "allocation"), ("account",)),
         ChangeRule("wb_external_order", ("amount", "rule"), ("account",)),
         ChangeRule("wb_cash_sync", ("body",), ("account",)),
@@ -573,15 +585,15 @@ class PortfolioStore:
         return tuple(
             Lot(
                 lid,
-                PositionKey(uid, Security(market, code)),
+                PositionKey(uid, Security(market, code, name)),
                 date.fromisoformat(day),
                 qty,
                 Decimal(amount),
                 Decimal(fee),
                 fill,
             )
-            for lid, uid, market, code, day, qty, amount, fee, fill in _read_conn(tx).execute(
-                "SELECT l.id,l.unit_id,l.market,l.code,l.bought,l.shares,l.amount,l.fee,l.fill_id FROM wb_lot l "
+            for lid, uid, market, code, name, day, qty, amount, fee, fill in _read_conn(tx).execute(
+                "SELECT l.id,l.unit_id,l.market,l.code,l.name,l.bought,l.shares,l.amount,l.fee,l.fill_id FROM wb_lot l "
                 "LEFT JOIN wb_posting p ON p.fill_id=l.fill_id LEFT JOIN wb_reservation r ON r.order_id=p.order_id "
                 "LEFT JOIN wb_cycle c ON c.id=r.cycle_id WHERE l.shares>0 AND c.ended IS NULL ORDER BY l.bought,l.rowid"
             )
@@ -597,9 +609,9 @@ class PortfolioStore:
         :return: 按创建顺序排列的 Reservation 元组。
         """
         return tuple(
-            Reservation(rid, order, PositionKey(uid, Security(market, code)), Decimal(cash), shares, status)
-            for rid, order, uid, market, code, cash, shares, status in _read_conn(tx).execute(
-                "SELECT id,order_id,unit_id,market,code,cash,shares,status FROM wb_reservation ORDER BY rowid"
+            Reservation(rid, order, PositionKey(uid, Security(market, code, name)), Decimal(cash), shares, status)
+            for rid, order, uid, market, code, name, cash, shares, status in _read_conn(tx).execute(
+                "SELECT id,order_id,unit_id,market,code,name,cash,shares,status FROM wb_reservation ORDER BY rowid"
             )
             if not unit_ids or uid in unit_ids
         )
@@ -613,10 +625,10 @@ class PortfolioStore:
         :return: 活动预占元组。
         """
         return tuple(
-            Reservation(rid, order, PositionKey(uid, Security(market, code)), Decimal(cash), shares, status)
-            for rid, order, uid, market, code, cash, shares, status in _read_conn(tx).execute(
-                "SELECT id,order_id,unit_id,market,code,cash,shares,status FROM wb_reservation "
-                "WHERE status='active' AND cycle_id IS NULL ORDER BY rowid"
+            Reservation(rid, order, PositionKey(uid, Security(market, code, name)), Decimal(cash), shares, status)
+            for rid, order, uid, market, code, name, cash, shares, status in _read_conn(tx).execute(
+                "SELECT id,order_id,unit_id,market,code,name,cash,shares,status "
+                "FROM wb_reservation WHERE status='active' AND cycle_id IS NULL ORDER BY rowid"
             )
             if exclude_order_id is None or order != exclude_order_id
         )
@@ -650,7 +662,7 @@ class PortfolioStore:
         """
         pos = reservation.position
         _write_conn(tx).execute(
-            "INSERT INTO wb_reservation VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO wb_reservation VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 reservation.reservation_id,
                 reservation.order_id,
@@ -659,6 +671,7 @@ class PortfolioStore:
                 pos.unit_id,
                 pos.security.market,
                 pos.security.code,
+                pos.security.name,
                 str(reservation.cash),
                 reservation.shares,
                 reservation.status,
@@ -699,12 +712,13 @@ class PortfolioStore:
         conn = _write_conn(tx)
         if new_lot is not None:
             conn.execute(
-                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (
                     new_lot.lot_id,
                     new_lot.position.unit_id,
                     new_lot.position.security.market,
                     new_lot.position.security.code,
+                    new_lot.position.security.name,
                     new_lot.trading_date.isoformat(),
                     new_lot.remaining_shares,
                     str(new_lot.remaining_amount),
@@ -769,11 +783,13 @@ class PortfolioStore:
         :return: unit_id 到有序 UnitBlocker 元组的映射。
         """
         grouped: defaultdict[str, list[UnitBlocker]] = defaultdict(list)
-        for uid, code, market, security_code in _read_conn(tx).execute(
-            "SELECT unit_id,reason_code,market,security_code FROM wb_difference ORDER BY reason_code,market,security_code"
+        for uid, code, market, security_code, name in _read_conn(tx).execute(
+            "SELECT unit_id,reason_code,market,security_code,name FROM wb_difference ORDER BY reason_code,market,security_code"
         ):
             grouped[uid].append(
-                difference_blocker(cast(DifferenceCode, code), Security(market, security_code) if market else None)
+                difference_blocker(
+                    cast(DifferenceCode, code), Security(market, security_code, name) if market else None
+                )
             )
         return {uid: tuple(items) for uid, items in grouped.items()}
 
@@ -786,11 +802,17 @@ class PortfolioStore:
         """
         conn = _write_conn(tx)
         incoming = {
-            (uid, b.code, b.security.market if b.security else "", b.security.code if b.security else "")
+            (
+                uid,
+                b.code,
+                b.security.market if b.security else "",
+                b.security.code if b.security else "",
+                b.security.name if b.security else None,
+            )
             for uid, blockers in differences.items()
             for b in blockers
         }
-        existing = set(conn.execute("SELECT unit_id,reason_code,market,security_code FROM wb_difference"))
+        existing = set(conn.execute("SELECT unit_id,reason_code,market,security_code,name FROM wb_difference"))
         if incoming == existing:
             return
         to_delete = existing - incoming
@@ -798,10 +820,10 @@ class PortfolioStore:
         if to_delete:
             conn.executemany(
                 "DELETE FROM wb_difference WHERE unit_id=? AND reason_code=? AND market=? AND security_code=?",
-                to_delete,
+                (row[:4] for row in to_delete),
             )
         if to_insert:
-            conn.executemany("INSERT INTO wb_difference VALUES(?,?,?,?)", to_insert)
+            conn.executemany("INSERT INTO wb_difference VALUES(?,?,?,?,?)", to_insert)
 
     def create_allocation_preview(self, tx: WriteTx, view: AllocationView) -> None:
         """
@@ -873,13 +895,14 @@ class PortfolioStore:
         conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(new_unit_cash), unit_id))
         if new_lots:
             conn.executemany(
-                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,NULL)",
+                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?,NULL)",
                 (
                     (
                         lot.lot_id,
                         lot.position.unit_id,
                         lot.position.security.market,
                         lot.position.security.code,
+                        lot.position.security.name,
                         lot.trading_date.isoformat(),
                         lot.remaining_shares,
                         str(lot.remaining_amount),
@@ -930,9 +953,16 @@ class PortfolioStore:
         conn.execute("INSERT INTO wb_external_cash VALUES(1,?)", (str(cash),))
         if lots:
             conn.executemany(
-                "INSERT INTO wb_external_lot VALUES(?,?,?,?,?)",
+                "INSERT INTO wb_external_lot VALUES(?,?,?,?,?,?)",
                 (
-                    (lot.lot_id, lot.security.market, lot.security.code, lot.bought.isoformat(), lot.shares)
+                    (
+                        lot.lot_id,
+                        lot.security.market,
+                        lot.security.code,
+                        lot.security.name,
+                        lot.bought.isoformat(),
+                        lot.shares,
+                    )
                     for lot in lots
                 ),
             )
@@ -950,13 +980,13 @@ class PortfolioStore:
         :return: 符合条件的未分配批次元组。
         """
         rows = _read_conn(tx).execute(
-            "SELECT id,market,code,bought,shares FROM wb_external_lot "
+            "SELECT id,market,code,name,bought,shares FROM wb_external_lot "
             "WHERE market=? AND code=? AND (bought<?)=? AND shares>0 ORDER BY bought,rowid",
             (security.market, security.code, day.isoformat(), int(mature)),
         )
         return tuple(
-            ExternalLotRecord(lid, Security(market, code), date.fromisoformat(bought), shares)
-            for lid, market, code, bought, shares in rows
+            ExternalLotRecord(lid, Security(market, code, name), date.fromisoformat(bought), shares)
+            for lid, market, code, name, bought, shares in rows
         )
 
     def get_external_order_fee_state(self, tx: ReadTx, reference: ExternalOrderRef) -> ExternalOrderFeeState | None:
@@ -1055,11 +1085,12 @@ class PortfolioStore:
         conn = _write_conn(tx)
         if new_external_lot is not None:
             conn.execute(
-                "INSERT INTO wb_external_lot VALUES(?,?,?,?,?)",
+                "INSERT INTO wb_external_lot VALUES(?,?,?,?,?,?)",
                 (
                     new_external_lot.lot_id,
                     new_external_lot.security.market,
                     new_external_lot.security.code,
+                    new_external_lot.security.name,
                     new_external_lot.bought.isoformat(),
                     new_external_lot.shares,
                 ),
@@ -1106,12 +1137,13 @@ class PortfolioStore:
         cash = self.total_unit_cash(tx) + (self.get_external_cash(tx) or _ZERO)
         shares: Counter[Security] = Counter()
         sellable: Counter[Security] = Counter()
-        for market, code, bought, quantity in conn.execute(
-            "SELECT market,code,bought,shares FROM wb_lot WHERE shares>0 "
+        for market, code, name, bought, quantity in conn.execute(
+            "SELECT * FROM (SELECT market,code,name,bought,shares FROM wb_lot WHERE shares>0 "
             "AND unit_id IN (SELECT id FROM wb_unit WHERE environment='live') UNION ALL "
-            "SELECT market,code,bought,shares FROM wb_external_lot WHERE shares>0"
+            "SELECT market,code,name,bought,shares FROM wb_external_lot WHERE shares>0) "
+            "ORDER BY name IS NULL, bought DESC"
         ):
-            security = Security(market, code)
+            security = Security(market, code, name)
             shares[security] += quantity
             if date.fromisoformat(bought) < as_of:
                 sellable[security] += quantity

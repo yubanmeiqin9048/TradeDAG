@@ -32,7 +32,6 @@ class HistoryPlan:
     一次未命中完整缓存时的读取计划，携带实际请求规格及可复用的已完成前缀。
     """
 
-    security: Security
     spec: InputSpec
     request_spec: InputSpec
     as_of: datetime
@@ -103,7 +102,6 @@ class HistoryCache:
                     boundary = cutoff
                     request_spec = replace(spec, window=delta)
         return HistoryPlan(
-            security=security,
             spec=spec,
             request_spec=request_spec,
             as_of=as_of_bj,
@@ -120,7 +118,7 @@ class HistoryCache:
         if plan.boundary is None:
             return replace(fetched, spec=plan.spec, bars=fetched.bars[-plan.spec.window :])
         added = tuple(bar for bar in fetched.bars if bar.end > plan.boundary)
-        return History(plan.security, plan.spec, fetched.stamp, (plan.prefix + added)[-plan.spec.window :])
+        return History(fetched.security, plan.spec, fetched.stamp, (plan.prefix + added)[-plan.spec.window :])
 
     def store(self, plan: HistoryPlan, result: History) -> None:
         """

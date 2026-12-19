@@ -3438,11 +3438,6 @@ export interface components {
             /** @description 成员不可计算的原始原因；为空表示有效计算成员 */
             problem?: components["schemas"]["Problem"] | null;
             /**
-             * Name
-             * @description 证券名称快照；未知时为空
-             */
-            name?: string | null;
-            /**
              * Trade Restricted
              * @description 成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制
              * @default false
@@ -3478,11 +3473,6 @@ export interface components {
             revision_id: string;
             /** @description 被追溯的证券或持仓主体 */
             subject: components["schemas"]["Subject-Output"];
-            /**
-             * Name
-             * @description 持久化证券名称快照
-             */
-            name?: string | null;
             /**
              * Node Ids
              * @description 成员实际经过的节点标识（按轮次拓扑顺序）
@@ -4682,13 +4672,6 @@ export interface components {
              */
             invalid_plans: components["schemas"]["Plan"][];
             /**
-             * Plan Security Names
-             * @description 按计划编号索引的证券名称；未知时省略
-             */
-            plan_security_names?: {
-                [key: string]: string;
-            };
-            /**
              * Unknown Orders
              * @description 发送结果未知的在途原单，最多 200 条
              */
@@ -5886,6 +5869,11 @@ export interface components {
             market: "SH" | "SZ";
             /** Code */
             code: string;
+            /**
+             * Name
+             * @description 证券简称，未知时为空，不参与身份匹配
+             */
+            name?: string | null;
         };
         /**
          * Security
@@ -5899,6 +5887,11 @@ export interface components {
             market: "SH" | "SZ";
             /** Code */
             code: string;
+            /**
+             * Name
+             * @description 证券简称，未知时为空，不参与身份匹配
+             */
+            name?: string | null;
         };
         /**
          * SellNode

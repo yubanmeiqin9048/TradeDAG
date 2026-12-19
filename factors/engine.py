@@ -425,7 +425,7 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
                     raise Rejected(replace(where, field="industry"))
                 matched = industry == text.removeprefix("HY.")
             else:
-                name = inputs.facts.name if inputs.facts else None
+                name = inputs.facts.security.name if inputs.facts else None
                 if not name:
                     raise Rejected(replace(where, field="name"))
                 matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)

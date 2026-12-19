@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { api, type Unit } from "@/api/resources";
+import { SecurityLabel } from "@/components/security-label";
 import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -97,7 +98,7 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
               {cycle.trades.map((trade) => (
                 <li key={trade.fill_id} className="flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    {trade.trading_date} · {trade.security.market}{trade.security.code} · {trade.side === "buy" ? "买入" : "卖出"} {trade.shares} 股 · 成交 {yuan(trade.amount)} 元 · 费用 {yuan(trade.fee)} 元
+                    {trade.trading_date} · <SecurityLabel security={trade.security} /> · {trade.side === "buy" ? "买入" : "卖出"} {trade.shares} 股 · 成交 {yuan(trade.amount)} 元 · 费用 {yuan(trade.fee)} 元
                   </span>
                   <a
                     href={`#/execution/orders/${encodeURIComponent(trade.order_id)}`}

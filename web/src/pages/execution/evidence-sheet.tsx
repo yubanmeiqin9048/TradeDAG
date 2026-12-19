@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 
 import { newCommandKey } from "@/api/client";
 import { api, type EvidenceInput, type Order, type Plan } from "@/api/resources";
+import { SecurityLabel } from "@/components/security-label";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -141,10 +142,7 @@ export function EvidenceSheet({
                     <span className={plan.side === "buy" ? "font-semibold text-buy-fg" : "font-semibold text-sell-fg"}>
                       {SIDE[plan.side]}
                     </span>
-                    <span className="font-mono text-body">
-                      {plan.position.security.market}
-                      {plan.position.security.code}
-                    </span>
+                    <SecurityLabel security={plan.position.security} />
                     <span className="text-2xs text-muted-foreground">
                       计划 {shares(plan.shares)} 股 · 限价 {decimal(plan.limit_price)}
                     </span>

@@ -1138,7 +1138,7 @@ def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and
     差集被减数有效而减数未知时，保留被减数的来源标识与持仓股数，同时记录减数未知原因。
     """
     pos = PositionKey("u1", SEC)
-    minuend = Member(pos, ("src-a",), {}, (), None, None, None, 200, name="浦发")
+    minuend = Member(PositionKey("u1", replace(SEC, name="浦发")), ("src-a",), {}, (), None, None, None, 200)
     sub_unknown = Member(
         pos, ("src-b",), {}, (), None, None, None, None, Problem("missing_input", "减数缺价", subject=pos)
     )
@@ -1146,7 +1146,7 @@ def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and
     assert len(out) == 1
     assert out[0].subject == pos
     assert out[0].shares == 200
-    assert out[0].name == "浦发"
+    assert out[0].security.name == "浦发"
     assert "src-a" in out[0].source_ids
     assert out[0].problem is not None and out[0].problem.code == "missing_input"
 

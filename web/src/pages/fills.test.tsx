@@ -59,7 +59,7 @@ const LIVE_FILL: FillRecord = {
   main_node_id: "buy",
   cycle_id: null,
   environment: "live",
-  position: { unit_id: LIVE_UNIT.unit_id, security: { market: "SZ", code: "000001" } },
+  position: { unit_id: LIVE_UNIT.unit_id, security: { market: "SZ", code: "000001", name: "平安银行" } },
   side: "buy",
   trading_date: "2026-11-20",
   filled_at: "2026-11-20T02:01:00+00:00",
@@ -130,6 +130,14 @@ it("同股不同单元可清晰区分实盘与模拟成交，筛选与分页按�
     "#/execution/orders/ord-sim-01",
     "#/execution/orders/ord-live-01",
   ]);
+
+  const search = screen.getByLabelText("搜索成交记录");
+  fireEvent.change(search, { target: { value: "平安银行 sz000001" } });
+  expect(screen.getByRole("cell", { name: "平安银行 SZ000001 买入" })).toBeInTheDocument();
+  expect(screen.queryByText("模拟策略A")).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: "SZ000001" } });
+  expect(screen.getByRole("cell", { name: "SZ000001 买入" })).toBeInTheDocument();
+  expect(screen.getAllByText("SZ000001")).toHaveLength(2);
 
   // 切换到「模拟」筛选，请求带 environment="simulated"，隐藏实盘记录。
   const filterGroup = screen.getByRole("group", { name: "交易类型筛选" });

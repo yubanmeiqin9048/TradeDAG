@@ -46,11 +46,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { ApiError } from "@/api/client";
 import {
   api,
+  type Batch,
   type Definition,
   type EntryOverview,
   type FormulaSnapshot,
   type GraphNode,
-  type Member,
   type MemberTrace,
   type MemberTraceHop,
   type NodeResult,
@@ -61,9 +61,11 @@ import {
   type Revision,
   type Run,
   type ScheduleSkip,
+  type Subject,
   type TradingEnvironment,
   type Workflow,
 } from "@/api/resources";
+import { SecurityLabel, securityText } from "@/components/security-label";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { EnvironmentPill } from "@/components/environment-pill";
@@ -1991,16 +1993,10 @@ const EVAL_STATUS_TONE: Record<ConditionEvaluation["status"], Tone> = {
   not_evaluated: "mute",
 };
 
-function subjectKey(subject: Member["subject"]): string {
+function subjectKey(subject: Subject): string {
   return "security" in subject
     ? `${subject.security.market}:${subject.security.code}:${subject.unit_id}`
     : `${subject.market}:${subject.code}`;
-}
-
-function subjectCodeText(subject: Member["subject"]): string {
-  return "security" in subject
-    ? `${subject.security.market}${subject.security.code}`
-    : `${subject.market}${subject.code}`;
 }
 
 function ConditionEvalTree({
@@ -2188,8 +2184,7 @@ function MemberTracePanel({
         <span className="text-xs font-semibold text-foreground">实际判断路径追溯</span>
         {trace && (
           <span className="font-mono text-2xs font-medium text-body">
-            {trace.name ? `${trace.name} · ` : ""}
-            {subjectCodeText(trace.subject)}
+            <SecurityLabel security={trace.subject} />
             {"unit_id" in trace.subject ? ` · ${unitLabel(trace.subject.unit_id, catalog)}` : ""}
           </span>
         )}
@@ -2713,6 +2708,12 @@ function BranchSelect({
   );
 }
 
+type NodeSkip = PlanningSkip & Pick<Batch["intents"][number], "position" | "environment">;
+
+function skipLabel(skip: NodeSkip, catalog: NodeCatalog) {
+  return `${unitLabel(skip.position.unit_id, catalog)}（${ENVIRONMENT_LABEL[skip.environment]}）· ${securityText(skip.position)} · 跳过 · ${skip.reason}`;
+}
+
 export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, onClearRun, dock }: RunViewProps & { graph: Revision["graph"] }) {
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
   const nodes = graph.nodes;
@@ -2727,10 +2728,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     if (!hasTrades) return undefined;
     const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
     const plansByNode = new Map<string, Plan[]>();
-    const skipsByNode = new Map<
-      string,
-      (PlanningSkip & { code: string; unitId: string; environment: TradingEnvironment })[]
-    >();
+    const skipsByNode = new Map<string, NodeSkip[]>();
     if (!batch) return { plansByNode, skipsByNode };
     const intents = new Map(batch.intents.map((intent) => [intent.intent_id, intent]));
     const [plans, skips] = await Promise.all([
@@ -2749,12 +2747,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       const intent = intents.get(skip.intent_id);
       if (!intent) continue;
       const group = skipsByNode.get(intent.node_id) ?? [];
-      group.push({
-        ...skip,
-        code: intent.position.security.code,
-        unitId: intent.position.unit_id,
-        environment: intent.environment,
-      });
+      group.push({ ...skip, position: intent.position, environment: intent.environment });
       skipsByNode.set(intent.node_id, group);
     }
     return { plansByNode, skipsByNode };
@@ -2789,16 +2782,16 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     }
     return [...byFormulaId.values()];
   }, [runSnapshots]);
-  const [tracedMember, setTracedMember] = useState<{ subject: Member["subject"]; name?: string | null }>();
-  const tracedKey = tracedMember ? subjectKey(tracedMember.subject) : "";
+  const [tracedSubject, setTracedSubject] = useState<Subject>();
+  const tracedKey = tracedSubject ? subjectKey(tracedSubject) : "";
   const memberTracePoll = usePoll(
     async (s) => {
-      if (!tracedMember) return null;
-      return api.memberTrace(run.run_id, tracedMember.subject, s);
+      if (!tracedSubject) return null;
+      return api.memberTrace(run.run_id, tracedSubject, s);
     },
     [run.run_id, tracedKey],
   );
-  const activeTrace = tracedMember && memberTracePoll.data?.run_id === run.run_id ? memberTracePoll.data : undefined;
+  const activeTrace = tracedSubject && memberTracePoll.data?.run_id === run.run_id ? memberTracePoll.data : undefined;
   const pathHighlight = useMemo<PathHighlight | undefined>(() => {
     if (!activeTrace) return undefined;
     return {
@@ -2809,9 +2802,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
           .map((h) => `${h.node_id}:${h.port_id}`),
       ),
       edgeIds: new Set(activeTrace.edge_ids),
-      label: activeTrace.name
-        ? `${activeTrace.name}（${subjectCodeText(activeTrace.subject)}）`
-        : subjectCodeText(activeTrace.subject),
     };
   }, [activeTrace]);
   const branches = useMemo(
@@ -3164,11 +3154,11 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
           }}
         />
         {dock}
-        {tracedMember && (
+        {tracedSubject && (
           <div className="pointer-events-auto absolute top-12 left-3 z-20 flex items-center gap-2 rounded-lg border border-border-soft bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
             <StatusDot tone="live" />
             <span className="font-medium text-foreground">
-              实际路径高亮：{pathHighlight?.label ?? subjectCodeText(tracedMember.subject)}
+              实际路径高亮：{securityText(activeTrace?.subject ?? tracedSubject)}
             </span>
             {activeTrace && (
               <span className="font-mono text-muted-foreground tabular-nums">
@@ -3190,7 +3180,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
               variant="ghost"
               className="h-5 px-1.5 text-2xs"
               onClick={() => {
-                setTracedMember(undefined);
+                setTracedSubject(undefined);
                 setTraceExpanded(false);
               }}
             >
@@ -3554,7 +3544,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                 <div className="flex flex-wrap gap-1.5">
                                   {meta.skips.map((skip) => {
                                     const id = skip.blocking_plan_id ?? skip.blocking_order_id;
-                                    const label = `${unitLabel(skip.unitId, catalog)}（${ENVIRONMENT_LABEL[skip.environment]}）· ${skip.code} · 跳过 · ${skip.reason}`;
+                                    const label = skipLabel(skip, catalog);
                                     return id ? (
                                       <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
                                         <a
@@ -3853,9 +3843,8 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                             <span className="font-medium text-foreground">
                               {unitLabel(plan.position.unit_id, catalog)}
                             </span>
-                            <span className="font-mono text-body">
-                              {SIDE[plan.side]} {plan.position.security.market}
-                              {plan.position.security.code}
+                            <span className="text-body">
+                              {SIDE[plan.side]} <SecurityLabel security={plan.position.security} />
                             </span>
                             <span className="font-mono text-muted-foreground">
                               {decimal(plan.limit_price)} 元 × {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
@@ -3881,7 +3870,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                       <div className="flex flex-wrap gap-1.5">
                         {drawerMeta.skips.map((skip) => {
                           const id = skip.blocking_plan_id ?? skip.blocking_order_id;
-                          const label = `${unitLabel(skip.unitId, catalog)}（${ENVIRONMENT_LABEL[skip.environment]}）· ${skip.code} · 跳过 · ${skip.reason}`;
+                          const label = skipLabel(skip, catalog);
                           return id ? (
                             <a
                               key={skip.intent_id}
@@ -3919,10 +3908,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                   onActivePortChange={handleDrawerPortChange}
                   runSnapshots={runSnapshots}
                   selectedSubjectKey={tracedKey || undefined}
-                  onSelectMember={(m) => setTracedMember({ subject: m.subject, name: m.name })}
-                  traceExpanded={Boolean(tracedMember && traceExpanded)}
+                  onSelectSubject={setTracedSubject}
+                  traceExpanded={Boolean(tracedSubject && traceExpanded)}
                   tracePanel={
-                    tracedMember ? (
+                    tracedSubject ? (
                       <MemberTracePanel
                         trace={activeTrace}
                         loading={memberTracePoll.loading}
@@ -3935,7 +3924,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                         expanded={traceExpanded}
                         onExpandedChange={setTraceExpanded}
                         onClear={() => {
-                          setTracedMember(undefined);
+                          setTracedSubject(undefined);
                           setTraceExpanded(false);
                         }}
                         onJumpNode={(rid, pid) => openDrawerFor(rid, pid)}
@@ -3995,7 +3984,7 @@ function Members({
   onActivePortChange,
   runSnapshots,
   selectedSubjectKey,
-  onSelectMember,
+  onSelectSubject,
   traceExpanded = false,
   tracePanel,
 }: {
@@ -4010,7 +3999,7 @@ function Members({
   onActivePortChange?: (portId: string) => void;
   runSnapshots?: FormulaSnapshot[];
   selectedSubjectKey?: string;
-  onSelectMember: (member: Member) => void;
+  onSelectSubject: (subject: Subject) => void;
   traceExpanded?: boolean;
   tracePanel?: ReactNode;
 }) {
@@ -4065,11 +4054,7 @@ function Members({
   const rawList = page?.items ?? [];
   const needle = search.trim().toLowerCase();
   const list = needle
-    ? rawList.filter((m) => {
-        const s = m.subject as { market?: string; code?: string; security?: { market: string; code: string } };
-        const code = s.security ? `${s.security.market}${s.security.code}` : `${s.market ?? ""}${s.code ?? ""}`;
-        return code.toLowerCase().includes(needle) || (m.name ?? "").toLowerCase().includes(needle);
-      })
+    ? rawList.filter((m) => securityText(m.subject).toLowerCase().includes(needle))
     : rawList;
   const nodeKind = node?.config.kind;
   const isRoute = nodeKind === "route";
@@ -4469,7 +4454,7 @@ function Members({
                   key={i}
                   data-member-row={mKey}
                   aria-selected={isTraced || undefined}
-                  onClick={() => onSelectMember(m)}
+                  onClick={() => onSelectSubject(m.subject)}
                   className={cn(
                     "cursor-pointer tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:text-right sm:[&>td]:px-4 [&:last-child>td]:border-b-0",
                     isTraced && "bg-inset hover:bg-accent",
@@ -4487,7 +4472,10 @@ function Members({
                     >
                       <span className="sr-only">追溯成员 </span>
                       {isTraced && <StatusDot tone="live" />}
-                      <MemberSecurity member={m} catalog={catalog} />
+                      <SecurityLabel security={m.subject} />
+                      {"unit_id" in m.subject && (
+                        <span className="text-2xs text-faint">· {unitLabelWithType(m.subject.unit_id, catalog)}</span>
+                      )}
                     </button>
                   </td>
                   {hasSources && (
@@ -4711,41 +4699,6 @@ function RankNumber({ value, muted = false }: { value: number; muted?: boolean }
     );
   }
   return <span className="text-muted-foreground">{value}</span>;
-}
-
-/** 证券展示：有名称时显示「股票名称（SH600000）」，持仓另附所属单元名。 */
-function MemberSecurity({
-  member,
-  catalog,
-}: {
-  member: Member;
-  catalog: NodeCatalog;
-}) {
-  const s = member.subject as {
-    market?: string;
-    code?: string;
-    unit_id?: string;
-    security?: { market: string; code: string };
-  };
-  const code = s.security
-    ? `${s.security.market}${s.security.code}`
-    : `${s.market ?? ""}${s.code ?? ""}`;
-  const unit = s.security && s.unit_id ? unitLabelWithType(s.unit_id, catalog) : null;
-  return (
-    <span className="inline-flex items-baseline gap-1.5">
-      {member.name ? (
-        <>
-          <span className="font-medium text-foreground">{member.name}</span>
-          <span className="font-mono text-2xs text-muted-foreground">（{code}）</span>
-        </>
-      ) : (
-        <span className="font-mono">{code}</span>
-      )}
-      {unit && (
-        <span className="text-2xs text-faint">· {unit}</span>
-      )}
-    </span>
-  );
 }
 
 /** 公式值截短显示：≥100 保留 2 位，≥1 保留 3 位，其余 4 位；完整值放在悬停提示里。 */

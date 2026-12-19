@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, type Plan, type Unit, type Workflow } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
+import { SecurityLabel, securityText } from "@/components/security-label";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -144,7 +145,6 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
       kind: planMode(plan, now),
       id: plan.plan_id,
       plan,
-      securityName: data?.plan_security_names?.[plan.plan_id],
     }))
     .sort((a, b) => {
       if (a.kind !== b.kind) return PLAN_ORDER[a.kind] - PLAN_ORDER[b.kind];
@@ -189,7 +189,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
     if (!keyword) return true;
     if ("plan" in item) {
       const p = item.plan;
-      const hay = `${p.plan_id} ${shortId(p.plan_id, "P-")} ${ENVIRONMENT_LABEL[p.environment]} ${item.securityName ?? ""} ${p.position.security.market}${p.position.security.code} ${unitName(p.position.unit_id)} ${SIDE[p.side]} ${p.reason ?? ""}`.toLowerCase();
+      const hay = `${p.plan_id} ${shortId(p.plan_id, "P-")} ${ENVIRONMENT_LABEL[p.environment]} ${securityText(p.position.security)} ${unitName(p.position.unit_id)} ${SIDE[p.side]} ${p.reason ?? ""}`.toLowerCase();
       return hay.includes(keyword);
     }
     if (item.kind === "run") {
@@ -352,7 +352,6 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
       <PlanDetail
         key={current.id}
         plan={current.plan}
-        securityName={current.securityName}
         mode={current.kind}
         now={now}
         unit={unitList.find((u) => u.unit_id === current.plan.position.unit_id)}
@@ -880,10 +879,8 @@ function QueueRow({
         <td className="truncate">
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <SidePill side={p.side} muted={isInvalid} />
-            {item.securityName && <span className="font-semibold">{item.securityName}</span>}
-            <span className={cn("font-mono font-semibold", isInvalid ? "text-body" : "text-foreground")}>
-              {p.position.security.market}
-              {p.position.security.code}
+            <span className={isInvalid ? "text-body" : "text-foreground"}>
+              <SecurityLabel security={p.position.security} />
             </span>
             <span className="text-body">· {shares(p.shares)} 股</span>
           </span>

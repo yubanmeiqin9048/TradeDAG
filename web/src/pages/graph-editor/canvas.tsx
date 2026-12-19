@@ -294,7 +294,6 @@ export type PathHighlight = {
   nodeIds: Set<string>;
   portKeys: Set<string>;
   edgeIds: Set<string>;
-  label?: string;
 };
 
 /** 在节点右上角标记参与状态；quiet 为静默微字（如未参与本轮），避免满屏贴纸噪声。 */

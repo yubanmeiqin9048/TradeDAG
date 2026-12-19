@@ -223,8 +223,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
         same_catalog,
         lambda sid, day, deadline, observed, cfg: SourceObservation(
             "complete",
-            members=(Security("SZ", "000001"), Security("SZ", "000002")),
-            names={Security("SZ", "000001"): "平安银行", Security("SZ", "000002"): "万科A"},
+            members=(Security("SZ", "000001", "平安银行"), Security("SZ", "000002", "万科A")),
             received_at=clock.now(),
         ),
     )
@@ -234,8 +233,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
         same_catalog,
         lambda sid, day, deadline, observed, cfg: SourceObservation(
             "complete",
-            members=(Security("SZ", "000002"), Security("SZ", "000003")),
-            names={Security("SZ", "000002"): "万科A", Security("SZ", "000003"): "国农科技"},
+            members=(Security("SZ", "000002", "万科A"), Security("SZ", "000003", "国农科技")),
             received_at=clock.now(),
         ),
     )
@@ -288,6 +286,11 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
         assert results["src_a"]["inputs"][0]["input_id"] != results["src_b"]["inputs"][0]["input_id"]
 
         join_members = _call(http, "GET", f"results/{results['join']['result_id']}/members")["items"]
+        assert {member["subject"]["code"]: member["subject"]["name"] for member in join_members} == {
+            "000001": "平安银行",
+            "000002": "万科A",
+            "000003": "国农科技",
+        }
         by_code = {m["subject"]["code"]: m["source_ids"] for m in join_members}
         assert by_code == {
             "000001": ["alpha_src/top10"],
@@ -313,8 +316,7 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
         assert release.wait(timeout=15.0)
         return SourceObservation(
             "complete",
-            members=(Security("SZ", "000001"),),
-            names={Security("SZ", "000001"): "平安银行"},
+            members=(Security("SZ", "000001", "平安银行"),),
             received_at=clock.now(),
         )
 

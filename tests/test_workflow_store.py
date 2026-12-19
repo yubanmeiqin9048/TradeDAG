@@ -134,7 +134,7 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             ),
         )
         m_ok = Member(
-            Security("SH", "600000"),
+            Security("SH", "600000", "浦发银行"),
             ("niulai/a",),
             {},
             (
@@ -148,10 +148,9 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             None,
             None,
             None,
-            name="浦发银行",
         )
         m_other = Member(
-            Security("SZ", "000001"),
+            Security("SZ", "000001", "平安银行"),
             ("niulai/a",),
             {},
             (
@@ -167,10 +166,9 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             None,
             None,
             None,
-            name="平安银行",
         )
         m_skip = Member(
-            Security("SZ", "000002"),
+            Security("SZ", "000002", "万科A"),
             ("niulai/a",),
             {},
             (),
@@ -179,7 +177,6 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             None,
             None,
             problem=Problem("missing_input", "缺价", subject=Security("SZ", "000002")),
-            name="万科A",
         )
         skip = ScheduleSkip("rev-1", NOW + timedelta(minutes=5), NOW + timedelta(minutes=5), "busy", "run-1")
 
@@ -274,8 +271,8 @@ def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
                 PortResult("res-p", "run-p", "route", "unconnected", "waiting", 0, 0),
             ),
         )
-        m1 = Member(Security("SH", "600000"), ("niulai/a",), {}, (), None, None, None, None, name="浦发银行")
-        m2 = Member(Security("SZ", "000001"), ("niulai/a",), {}, (), None, None, None, None, name="平安银行")
+        m1 = Member(Security("SH", "600000", "浦发银行"), ("niulai/a",), {}, (), None, None, None, None)
+        m2 = Member(Security("SZ", "000001", "平安银行"), ("niulai/a",), {}, (), None, None, None, None)
         with uow.write() as tx:
             store.insert_workflow(tx, wf)
             store.insert_revision(tx, rev)

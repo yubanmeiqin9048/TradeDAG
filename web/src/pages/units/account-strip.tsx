@@ -5,6 +5,7 @@
 import { ArrowUpRight, ChevronDown, Info, RefreshCw } from "lucide-react";
 
 import { api } from "@/api/resources";
+import { SecurityLabel, securityText } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -24,7 +25,6 @@ import {
   Figure,
   reconciliationIssues,
   reportReconciliation,
-  Sec,
   type Account,
   type AccountResources,
   type BasicPoll,
@@ -40,7 +40,7 @@ const RESOURCE_ISSUE_SCOPES = {
 } as const;
 
 function formatResourceIssue(issue: AccountResources["issues"][number]): string {
-  const scope = issue.security ? `${issue.security.market}${issue.security.code}` : RESOURCE_ISSUE_SCOPES[issue.scope];
+  const scope = issue.security ? securityText(issue.security) : RESOURCE_ISSUE_SCOPES[issue.scope];
   return `${scope} · ${issue.reason}`;
 }
 
@@ -141,7 +141,7 @@ export function AccountStrip({
                           {projected.holdings.map((holding) => (
                             <tr key={`${holding.security.market}${holding.security.code}`}>
                               <td className="py-1.5 text-left">
-                                <Sec m={holding.security.market} c={holding.security.code} />
+                                <SecurityLabel security={holding.security} />
                               </td>
                               <td className="py-1.5 font-mono text-body">
                                 {holding.shares != null ? shares(holding.shares) : "—"}

@@ -21,6 +21,7 @@ import {
 
 import { api, type OverviewFill, type OverviewUnit, type TradingEnvironment, type Workflow } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
+import { SecurityLabel } from "@/components/security-label";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
@@ -761,7 +762,6 @@ function UnitOverviewRow({ unit }: { unit: OverviewUnit }) {
 }
 
 function RecentFillRow({ fill }: { fill: OverviewFill }) {
-  const code = `${fill.security.market}${fill.security.code}`;
   return (
     <tr className="transition-colors hover:bg-overlay/[.02] [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5">
       <td className="whitespace-nowrap font-mono text-body">
@@ -778,7 +778,9 @@ function RecentFillRow({ fill }: { fill: OverviewFill }) {
       <td className="whitespace-nowrap">
         <EnvironmentPill environment={fill.environment} />
       </td>
-      <td className="whitespace-nowrap font-mono font-semibold text-foreground">{code}</td>
+      <td className="whitespace-nowrap text-foreground">
+        <SecurityLabel security={fill.security} />
+      </td>
       <td className="whitespace-nowrap">
         <span
           className={cn(

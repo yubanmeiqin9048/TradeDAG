@@ -61,12 +61,8 @@ class FakeSourceReader:
         return self._handler(strategy_id, trading_date, deadline, observed)
 
 
-def securities(*codes: str) -> tuple[Security, ...]:
-    return tuple(Security("SH" if code.startswith(("6", "9")) else "SZ", code) for code in codes)
-
-
-def names_for(*codes: str, label: str = "样本") -> dict[Security, str]:
-    return {sec: label for sec in securities(*codes)}
+def securities(*codes: str, name: str | None = "样本") -> tuple[Security, ...]:
+    return tuple(Security("SH" if code.startswith(("6", "9")) else "SZ", code, name) for code in codes)
 
 
 @pytest.fixture
@@ -131,7 +127,6 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
             return SourceObservation(
                 "pending",
                 members=securities(*first),
-                names=names_for(*first),
                 received_at=clock.now(),
                 next_check_at=clock.now() + timedelta(seconds=10),
                 cutoff=END,
@@ -139,8 +134,7 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
         if step == 2:
             return SourceObservation(
                 "pending",
-                members=securities(*first),
-                names=names_for(*first, label="新名"),
+                members=securities(*first, name="新名"),
                 received_at=clock.now(),
                 next_check_at=clock.now() + timedelta(seconds=10),
                 cutoff=END,
@@ -170,7 +164,6 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
         return SourceObservation(
             "complete",
             members=securities(*extra),
-            names=names_for(*extra),
             received_at=clock.now(),
             cutoff=END,
         )
@@ -194,8 +187,8 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
     complete = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert complete.status == "ready" and complete.problem is None and complete.snapshot_id
     assert complete.members == securities(*(first + extra))
-    assert complete.names[Security("SZ", "000001")] == "新名"
-    assert complete.names[Security("SZ", "000007")] == "样本"
+    assert [security.name for security in complete.members] == ["新名"] * len(first) + ["样本"] * len(extra)
+    assert all(member.security.name == "新名" for member in seen_observed[-1])
     assert all(m.first_seen_at == START for m in seen_observed[-1])
     observed_at = clock.at
     clock.at += timedelta(seconds=20)
@@ -239,7 +232,6 @@ def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consume
         lambda *_: SourceObservation(
             "pending",
             members=securities("000001"),
-            names=names_for("000001"),
             received_at=clock.now(),
             next_check_at=clock.now() + timedelta(seconds=10),
             cutoff=END,
@@ -256,14 +248,14 @@ def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consume
         return SourceObservation(
             "complete",
             members=securities("000002"),
-            names=names_for("000002"),
             received_at=clock.now(),
             cutoff=END,
         )
 
     second = create(second_read, reopen=True)
     complete = second.candidates(PLUGIN_ID, "alpha", START.date(), END)
-    assert captured_observed == [(ObservedMember(Security("SZ", "000001"), START, "样本"),)]
+    assert captured_observed == [(ObservedMember(Security("SZ", "000001"), START),)]
+    assert captured_observed[0][0].security.name == "样本"
     assert complete.status == "ready" and complete.members == securities("000001", "000002")
     second.close()
 
@@ -271,6 +263,7 @@ def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consume
     late = create(lambda *_: pytest.fail("完整共享快照不应重新请求"), reopen=True)
     cached = late.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert cached == complete
+    assert [security.name for security in cached.members] == ["样本", "样本"]
 
 
 def test_late_cold_consumer_cannot_invent_batches_and_new_after_window_read_replaces_partial(setup):
@@ -284,7 +277,6 @@ def test_late_cold_consumer_cannot_invent_batches_and_new_after_window_read_repl
             return SourceObservation(
                 "pending",
                 members=securities("000001", "000002"),
-                names=names_for("000001", "000002"),
                 received_at=clock.now(),
                 next_check_at=END,
                 cutoff=END,
@@ -317,7 +309,6 @@ def test_late_response_is_not_added_to_shared_progress(disk_setup):
         return SourceObservation(
             "pending",
             members=securities("000001", "000002"),
-            names=names_for("000001", "000002"),
             received_at=clock.now(),
             next_check_at=END + timedelta(seconds=10),
             cutoff=END,
@@ -338,7 +329,6 @@ def test_late_response_is_not_added_to_shared_progress(disk_setup):
         return SourceObservation(
             "complete",
             members=securities("000003"),
-            names=names_for("000003"),
             received_at=clock.now(),
         )
 
@@ -361,7 +351,6 @@ def test_short_consumer_timeout_preserves_shared_inflight_request_for_other_cons
         return SourceObservation(
             "complete",
             members=securities("000001"),
-            names=names_for("000001"),
             received_at=clock.now(),
         )
 
@@ -405,7 +394,6 @@ def test_other_strategy_can_retry_while_first_waits_for_publication(setup):
         return SourceObservation(
             "complete",
             members=securities("000001"),
-            names=names_for("000001"),
             received_at=clock.now(),
         )
 
@@ -439,7 +427,6 @@ def test_different_source_contexts_do_not_reuse_complete_snapshot(setup, change)
         lambda *_: SourceObservation(
             "complete",
             members=securities("000001"),
-            names=names_for("000001"),
             received_at=clock.now(),
         )
     )
@@ -451,7 +438,6 @@ def test_different_source_contexts_do_not_reuse_complete_snapshot(setup, change)
         return SourceObservation(
             "complete",
             members=securities("000002"),
-            names=names_for("000002"),
             received_at=clock.now(),
         )
 
@@ -632,7 +618,7 @@ def test_source_store_typed_crud_registry_and_tx_boundaries(kind: str, tmp_path:
     key_a: PublicationKey = ("plugin_a", "ctx-1", START.date().isoformat(), "alpha")
     key_b: PublicationKey = ("plugin_b", "ctx-1", START.date().isoformat(), "beta")
     pending = Publication(
-        members=(ObservedMember(Security("SZ", "000001"), START, "样本"),),
+        members=(ObservedMember(Security("SZ", "000001", "样本"), START),),
         received_at=START,
         next_read_at=START + timedelta(seconds=10),
         snapshot_id=None,
@@ -720,7 +706,6 @@ def test_external_source_wait_keeps_database_available_and_runs_outside_transact
         return SourceObservation(
             "complete",
             members=securities("000001"),
-            names=names_for("000001"),
             received_at=clock.now(),
         )
 
@@ -780,8 +765,12 @@ def test_duplicate_securities_and_empty_pending_do_not_increase_first_seen_batch
     responses = [
         SourceObservation(
             "pending",
-            members=securities("000001", "000001", "000002"),
-            names=names_for("000001", "000002"),
+            members=(
+                Security("SZ", "000001", "旧名"),
+                Security("SZ", "000001", "新名"),
+                Security("SZ", "000001", " "),
+                Security("SZ", "000002"),
+            ),
             received_at=t0,
             next_check_at=t1,
             cutoff=END,
@@ -795,16 +784,14 @@ def test_duplicate_securities_and_empty_pending_do_not_increase_first_seen_batch
         ),
         SourceObservation(
             "pending",
-            members=securities("000002", "000001"),
-            names=names_for("000001", "000002"),
+            members=(Security("SZ", "000002", "补充名称"), Security("SZ", "000001")),
             received_at=t2,
             next_check_at=t3,
             cutoff=END,
         ),
         SourceObservation(
             "complete",
-            members=securities("000002", "000003"),
-            names=names_for("000002", "000003"),
+            members=securities("000002", "000003", name=None),
             received_at=t3,
             cutoff=END,
         ),
@@ -824,11 +811,14 @@ def test_duplicate_securities_and_empty_pending_do_not_increase_first_seen_batch
     complete = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert complete.status == "ready"
     assert complete.members == securities("000001", "000002", "000003")
+    assert [security.name for security in complete.members] == ["新名", "补充名称", None]
     # 重复证券、空响应与重复读取均不增加首次观测批数，最终仍只观察到 t0 一个先前批次。
     assert seen_observed[1] == (
-        ObservedMember(Security("SZ", "000001"), t0, "样本"),
-        ObservedMember(Security("SZ", "000002"), t0, "样本"),
+        ObservedMember(Security("SZ", "000001"), t0),
+        ObservedMember(Security("SZ", "000002"), t0),
     )
+    assert [member.security.name for member in seen_observed[1]] == ["新名", None]
+    assert [member.security.name for member in seen_observed[3]] == ["新名", "补充名称"]
     assert seen_observed[2] == seen_observed[1]
     assert seen_observed[3] == seen_observed[1]
     assert {member.first_seen_at for member in seen_observed[3]} == {t0}

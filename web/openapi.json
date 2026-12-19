@@ -15137,18 +15137,6 @@
             ],
             "description": "成员不可计算的原始原因；为空表示有效计算成员"
           },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name",
-            "description": "证券名称快照；未知时为空"
-          },
           "trade_restricted": {
             "type": "boolean",
             "title": "Trade Restricted",
@@ -15220,18 +15208,6 @@
           "subject": {
             "$ref": "#/components/schemas/Subject-Output",
             "description": "被追溯的证券或持仓主体"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name",
-            "description": "持久化证券名称快照"
           },
           "node_ids": {
             "items": {
@@ -17535,14 +17511,6 @@
             "type": "array",
             "title": "Invalid Plans",
             "description": "最近失效固定计划，按原截止时间倒序，最多 6 条"
-          },
-          "plan_security_names": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Plan Security Names",
-            "description": "按计划编号索引的证券名称；未知时省略"
           },
           "unknown_orders": {
             "items": {
@@ -19993,6 +19961,18 @@
           "code": {
             "type": "string",
             "title": "Code"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "证券简称，未知时为空，不参与身份匹配"
           }
         },
         "additionalProperties": false,
@@ -20017,6 +19997,18 @@
           "code": {
             "type": "string",
             "title": "Code"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "证券简称，未知时为空，不参与身份匹配"
           }
         },
         "type": "object",
