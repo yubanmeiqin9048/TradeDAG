@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-08T22:28:40+08:00",
+  "generatedAt": "2026-12-19T14:39:45+08:00",
   "title": "Design System: TradeDAG",
   "extensions": {
     "colorMeta": {
@@ -54,32 +54,33 @@
       }
     },
     "typographyMeta": {
-      "headline": { "displayName": "Workspace Headline", "purpose": "Top bar workspace title." },
-      "title": { "displayName": "Panel Title", "purpose": "Card and inspector headers." },
-      "body": { "displayName": "Body", "purpose": "Primary UI prose and table rows with tabular numerals." },
-      "label": { "displayName": "Label", "purpose": "Badges, table headers, and metadata hints." },
-      "mono": { "displayName": "Tabular Mono", "purpose": "Tickers, IDs, decimal currency, countdowns, and formulas." }
+      "headline": { "displayName": "Workspace Headline", "purpose": "Top bar workspace title and overview headline." },
+      "title": { "displayName": "Panel Title", "purpose": "Card, inspector, and panel headers." },
+      "body": { "displayName": "Body", "purpose": "Primary UI prose, table rows, and queue lines with tabular numerals." },
+      "label": { "displayName": "Label", "purpose": "Badges, table headers, comparison hints, and metadata labels." },
+      "mono": { "displayName": "Tabular Mono", "purpose": "Tickers, IDs, decimal currency, yield percentages, countdowns, chart ticks, and formulas." }
     },
     "shadows": [
-      { "name": "surface", "value": "0 1px 2px rgb(24 24 28 / 0.04), 0 1px 4px rgb(24 24 28 / 0.03)", "purpose": "Inset main canvas, cards, and execution ticket." },
-      { "name": "control", "value": "0 1px 2px rgb(24 24 28 / 0.05)", "purpose": "Buttons, inputs, selects, switch thumbs, and active segmented tabs." },
-      { "name": "popover", "value": "0 4px 12px rgb(24 24 28 / 0.08), 0 12px 32px rgb(24 24 28 / 0.08)", "purpose": "Popovers, dropdown menus, dialogs, sheets, and toasts." },
-      { "name": "node", "value": "0 1px 2px rgb(24 24 28 / 0.05), 0 3px 10px rgb(24 24 28 / 0.05)", "purpose": "Resting workflow studio graph nodes." },
-      { "name": "node-hover", "value": "0 4px 14px rgb(24 24 28 / 0.09)", "purpose": "Hovered selectable workflow graph nodes." },
+      { "name": "surface", "value": "0 1px 2px rgb(24 24 28 / 0.04), 0 1px 4px rgb(24 24 28 / 0.03)", "purpose": "Inset main canvas, overview cards, and execution ticket." },
+      { "name": "control", "value": "0 1px 2px rgb(24 24 28 / 0.05)", "purpose": "Buttons, inputs, selects, switch thumbs, copyable IDs, and active segmented tabs." },
+      { "name": "popover", "value": "0 4px 12px rgb(24 24 28 / 0.08), 0 12px 32px rgb(24 24 28 / 0.08)", "purpose": "Popovers, dropdown menus, dialogs, sheets, quick switcher, and toasts." },
+      { "name": "node", "value": "0 1px 2px rgb(24 24 28 / 0.04), 0 4px 12px -2px rgb(24 24 28 / 0.06)", "purpose": "Resting workflow studio graph nodes." },
+      { "name": "node-hover", "value": "0 2px 4px rgb(24 24 28 / 0.05), 0 8px 20px -4px rgb(24 24 28 / 0.10)", "purpose": "Hovered selectable workflow graph nodes." },
       { "name": "panel-up", "value": "0 -2px 12px rgb(24 24 28 / 0.04)", "purpose": "Sticky bottom confirmation footer separation." },
       { "name": "danger-panel", "value": "0 -2px 12px rgb(209 52 56 / 0.07)", "purpose": "Sticky high-risk or destructive confirmation footers." }
     ],
     "motion": [
-      { "name": "fast-ui", "value": "150ms cubic-bezier(0.2, 0, 0, 1)", "purpose": "Buttons, tabs, hover, focus, and sidebar collapse transitions." },
-      { "name": "sheet-slide", "value": "200ms cubic-bezier(0.2, 0, 0, 1)", "purpose": "Side sheet slide-in and slide-out transitions." },
-      { "name": "shake-x", "value": "240ms ease-in-out", "purpose": "Subtle horizontal shake feedback on invalid action." }
+      { "name": "fast-ui", "value": "150ms ease", "purpose": "Buttons, tabs, toggles, hover, focus, and sidebar collapse transitions." },
+      { "name": "sheet-slide", "value": "200ms ease", "purpose": "Side sheet and quick-peek drawer slide-in and slide-out transitions." },
+      { "name": "shake-x", "value": "240ms ease-in-out", "purpose": "Subtle horizontal shake feedback on invalid action and failed refresh." }
     ],
     "breakpoints": [
       { "name": "sm", "value": "640px" },
       { "name": "md", "value": "768px" },
       { "name": "compact-detail", "value": "1024px" },
       { "name": "narrow-rail", "value": "1080px" },
-      { "name": "xl", "value": "1280px" }
+      { "name": "xl", "value": "1280px" },
+      { "name": "2xl", "value": "1536px" }
     ]
   },
   "components": [
@@ -89,7 +90,7 @@
       "refersTo": "button-primary",
       "description": "High-contrast ink primary button for plan confirmation and saves.",
       "html": "<button class=\"ds-btn-primary\">确认此计划</button>",
-      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--primary); background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 500; box-shadow: var(--control-shadow); cursor: pointer; transition: background-color 150ms, transform 150ms; } .ds-btn-primary:hover { background: var(--primary-hover); } .ds-btn-primary:active { background: var(--primary-edge); transform: translateY(0.5px) scale(0.98); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--primary); background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 500; box-shadow: var(--control-shadow); cursor: pointer; transition: background-color 150ms, translate 150ms, scale 150ms, box-shadow 150ms; } .ds-btn-primary:hover { background: var(--primary-hover); } .ds-btn-primary:active { translate: 0 0.5px; scale: 0.98; background: var(--primary-edge); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
     },
     {
       "name": "Secondary Button",
@@ -97,7 +98,7 @@
       "refersTo": "button-secondary",
       "description": "Card-surface outline button with subtle tactile elevation.",
       "html": "<button class=\"ds-btn-secondary\">刷新账户</button>",
-      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); font-size: 12px; font-weight: 500; box-shadow: var(--control-shadow); cursor: pointer; transition: background-color 150ms, transform 150ms; } .ds-btn-secondary:hover { background: var(--accent); } .ds-btn-secondary:active { transform: translateY(0.5px) scale(0.98); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); font-size: 12px; font-weight: 500; box-shadow: var(--control-shadow); cursor: pointer; transition: background-color 150ms, translate 150ms, scale 150ms, box-shadow 150ms; } .ds-btn-secondary:hover { background: var(--accent); } .ds-btn-secondary:active { translate: 0 0.5px; scale: 0.98; } .ds-btn-secondary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
     },
     {
       "name": "Danger Button",
@@ -105,7 +106,7 @@
       "refersTo": "button-danger",
       "description": "High-risk destructive confirmation button used inside non-blocking dialogs.",
       "html": "<button class=\"ds-btn-danger\">确认取消计划</button>",
-      "css": ".ds-btn-danger { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--destructive); background: var(--destructive); color: var(--destructive-foreground); font-size: 12px; font-weight: 500; box-shadow: var(--control-shadow); cursor: pointer; transition: opacity 150ms, transform 150ms; } .ds-btn-danger:hover { opacity: 0.9; } .ds-btn-danger:active { transform: translateY(0.5px) scale(0.98); } .ds-btn-danger:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
+      "css": ".ds-btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--destructive); background: var(--destructive); color: var(--destructive-foreground); font-size: 12px; font-weight: 500; box-shadow: var(--control-shadow); cursor: pointer; transition: background-color 150ms, translate 150ms, scale 150ms; } .ds-btn-danger:hover { background: color-mix(in srgb, var(--destructive) 90%, transparent); } .ds-btn-danger:active { translate: 0 0.5px; scale: 0.98; } .ds-btn-danger:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
     },
     {
       "name": "Text Input",
@@ -113,15 +114,23 @@
       "refersTo": "input-field",
       "description": "Card-surface input with hairline border and restrained indigo focus ring.",
       "html": "<input class=\"ds-input\" placeholder=\"搜索代码、单元或编号\" />",
-      "css": ".ds-input { height: 32px; width: 228px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); color: var(--foreground); font-size: 12px; box-shadow: var(--control-shadow); transition: border-color 150ms, box-shadow 150ms; } .ds-input::placeholder { color: var(--faint); } .ds-input:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 18%, transparent); }"
+      "css": ".ds-input { height: 32px; width: 228px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); color: var(--foreground); font-size: 12px; box-shadow: var(--control-shadow); transition: border-color 150ms, box-shadow 150ms; } .ds-input::placeholder { color: var(--faint); } .ds-input:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 15%, transparent); }"
     },
     {
       "name": "Status Badges",
       "kind": "chip",
       "refersTo": "badge-ok",
-      "description": "Low-noise semantic badges pairing neutral ok surface with crisp status dots.",
-      "html": "<div class=\"ds-badges\"><span class=\"ds-badge ds-badge-ok\"><i class=\"ds-dot ds-dot-ok\"></i>已就绪</span><span class=\"ds-badge ds-badge-live\"><i class=\"ds-dot ds-dot-live\"></i>运行中</span><span class=\"ds-badge ds-badge-warn\"><i class=\"ds-dot ds-dot-warn\"></i>结果未知</span></div>",
-      "css": ".ds-badges { display: inline-flex; gap: 6px; align-items: center; } .ds-badge { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border-soft); font-size: 11px; font-weight: 500; white-space: nowrap; } .ds-badge-ok { background: var(--inset); color: var(--body); } .ds-badge-live { border-color: color-mix(in srgb, var(--info) 22%, transparent); background: color-mix(in srgb, var(--info) 8%, transparent); color: var(--info-fg); } .ds-badge-warn { border-color: color-mix(in srgb, var(--warn) 25%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn-fg); } .ds-dot { width: 5px; height: 5px; border-radius: 9999px; display: inline-block; } .ds-dot-ok { background: var(--ok); } .ds-dot-live { background: var(--info); } .ds-dot-warn { background: var(--warn); }"
+      "description": "Low-noise neutral badges that carry semantic color only in a crisp 5px status dot.",
+      "html": "<div class=\"ds-badges\"><span class=\"ds-badge ds-badge-ok\"><i class=\"ds-dot ds-dot-ok\"></i>已就绪</span><span class=\"ds-badge ds-badge-live\"><i class=\"ds-dot ds-dot-live\"></i>运行中</span><span class=\"ds-badge ds-badge-warn\"><i class=\"ds-dot ds-dot-warn\"></i>结果未知</span><span class=\"ds-badge ds-badge-mute\">已归档</span></div>",
+      "css": ".ds-badges { display: inline-flex; gap: 6px; align-items: center; } .ds-badge { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border-soft); font-size: 11px; font-weight: 500; white-space: nowrap; } .ds-badge-ok { background: var(--inset); color: var(--body); } .ds-badge-live { background: var(--muted); color: var(--body); } .ds-badge-warn { background: var(--muted); color: var(--body); } .ds-badge-mute { background: var(--muted); color: var(--muted-foreground); } .ds-dot { width: 5px; height: 5px; border-radius: 9999px; display: inline-block; flex: none; } .ds-dot-ok { background: var(--ok); } .ds-dot-live { background: var(--info); } .ds-dot-warn { background: var(--warn); }"
+    },
+    {
+      "name": "Environment Pill",
+      "kind": "chip",
+      "refersTo": "badge-ok",
+      "description": "18px neutral capsule distinguishing live and simulated trading by text plus semantic dot.",
+      "html": "<div class=\"ds-envs\"><span class=\"ds-env\"><i class=\"ds-env-dot ds-env-live\"></i>实盘</span><span class=\"ds-env\"><i class=\"ds-env-dot ds-env-sim\"></i>模拟</span></div>",
+      "css": ".ds-envs { display: inline-flex; gap: 6px; align-items: center; } .ds-env { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-soft); background: var(--muted); color: var(--body); font-size: 11px; font-weight: 600; white-space: nowrap; } .ds-env-dot { width: 6px; height: 6px; border-radius: 9999px; display: inline-block; } .ds-env-live { background: var(--info); } .ds-env-sim { background: var(--warn); }"
     },
     {
       "name": "Indigo Switch",
@@ -129,77 +138,98 @@
       "refersTo": "switch-checked",
       "description": "Boolean switch using the single restrained Linear indigo accent when enabled.",
       "html": "<button class=\"ds-switch\" role=\"switch\" aria-checked=\"true\" aria-label=\"启用入口\"><span class=\"ds-switch-thumb\"></span></button>",
-      "css": ".ds-switch { display: inline-flex; align-items: center; width: 36px; height: 20px; padding: 2px; border: none; border-radius: 9999px; background: var(--info); cursor: pointer; transition: background-color 150ms; } .ds-switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-switch-thumb { width: 16px; height: 16px; border-radius: 9999px; background: var(--info-foreground); box-shadow: var(--control-shadow); transform: translateX(16px); transition: transform 150ms; }"
+      "css": ".ds-switch { display: inline-flex; align-items: center; width: 36px; height: 20px; padding: 0; border: none; border-radius: 9999px; background: var(--input); cursor: pointer; transition: background-color 150ms; } .ds-switch[aria-checked=\"true\"] { background: var(--info); } .ds-switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-switch-thumb { width: 16px; height: 16px; border-radius: 9999px; background: var(--info-foreground); box-shadow: var(--control-shadow); transform: translateX(2px); transition: transform 150ms; } .ds-switch[aria-checked=\"true\"] .ds-switch-thumb { transform: translateX(18px); }"
     },
     {
       "name": "Active Workspace Nav",
       "kind": "nav",
       "refersTo": "nav-item-active",
-      "description": "Tonal accent capsule active item resting inside the platinum or deep-indigo sidebar rail.",
+      "description": "Tonal accent capsule active item resting inside the platinum or deep-indigo sidebar rail, with a low-noise pending count pill.",
       "html": "<div class=\"ds-rail\"><a class=\"ds-nav-active\" href=\"#\"><span>盘中执行</span><span class=\"ds-nav-pill\">3</span></a></div>",
-      "css": ".ds-rail { padding: 8px; background: var(--sidebar); border-radius: 10px; width: 210px; } .ds-nav-active { display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--accent); color: var(--foreground); font-size: 13px; font-weight: 500; text-decoration: none; transition: background-color 150ms, transform 150ms; } .ds-nav-active:active { transform: scale(0.985); } .ds-nav-active:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-nav-pill { font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 9999px; background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--fail-fg); }"
+      "css": ".ds-rail { padding: 8px; background: var(--sidebar); border-radius: 10px; width: 210px; } .ds-nav-active { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--accent); color: var(--foreground); font-size: 13px; font-weight: 500; text-decoration: none; transition: background-color 150ms, transform 150ms; } .ds-nav-active:active { transform: scale(0.985); } .ds-nav-active:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-nav-pill { font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 0 6px; height: 18px; min-width: 20px; display: inline-grid; place-items: center; border-radius: 9999px; background: var(--muted); color: var(--fail-fg); }"
     },
     {
       "name": "Execution Ticket Card",
       "kind": "card",
       "refersTo": "card-surface",
-      "description": "Elevated 14px-radius execution plan ticket resting inside a soft inset well.",
-      "html": "<div class=\"ds-ticket\"><div class=\"ds-ticket-head\"><strong>SZ300750</strong><span class=\"ds-ticket-time\">00:18</span></div><div class=\"ds-ticket-row\"><span>固定限价</span><strong>¥ 268.40</strong></div></div>",
-      "css": ".ds-ticket { width: 280px; border-radius: 14px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--surface-shadow); overflow: hidden; } .ds-ticket-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border-soft); font-family: var(--font-mono); font-size: 15px; color: var(--foreground); } .ds-ticket-time { color: var(--fail-fg); font-weight: 600; font-size: 13px; } .ds-ticket-row { display: flex; justify-content: space-between; padding: 12px 16px; font-size: 12px; color: var(--muted-foreground); } .ds-ticket-row strong { font-family: var(--font-mono); color: var(--foreground); }"
+      "description": "Elevated 14px-radius execution plan ticket resting inside a soft inset well, with sticky ink confirmation footer.",
+      "html": "<div class=\"ds-ticket\"><div class=\"ds-ticket-head\"><strong>宁波东力 SZ002164</strong><span class=\"ds-ticket-time\">00:18</span></div><div class=\"ds-ticket-row\"><span>固定限价</span><strong>¥ 268.40</strong></div></div>",
+      "css": ".ds-ticket { width: 280px; border-radius: 14px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--surface-shadow); overflow: hidden; } .ds-ticket-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border-soft); font-family: var(--font-mono); font-size: 14px; color: var(--foreground); } .ds-ticket-time { color: var(--fail-fg); font-weight: 600; font-size: 13px; } .ds-ticket-row { display: flex; justify-content: space-between; padding: 12px 16px; font-size: 12px; color: var(--muted-foreground); } .ds-ticket-row strong { font-family: var(--font-mono); color: var(--foreground); }"
+    },
+    {
+      "name": "Quick Switcher Palette",
+      "kind": "custom",
+      "refersTo": "card-surface",
+      "description": "Ctrl+K global command palette anchored near the top center with borderless search row and grouped results.",
+      "html": "<div class=\"ds-palette\"><div class=\"ds-palette-search\">搜索工作流名称或工作台页面…<kbd>Esc</kbd></div><div class=\"ds-palette-group\">工作流</div><div class=\"ds-palette-row ds-palette-active\"><i class=\"ds-palette-dot\"></i>盘后轮动筛选</div></div>",
+      "css": ".ds-palette { width: 512px; max-width: calc(100vw - 2rem); border-radius: 14px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); box-shadow: var(--popover-shadow); overflow: hidden; } .ds-palette-search { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 14px; border-bottom: 1px solid var(--border-soft); font-size: 13px; color: var(--faint); } .ds-palette-search kbd { font-family: var(--font-mono); font-size: 10px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border-soft); background: var(--inset); color: var(--faint); } .ds-palette-group { padding: 4px 12px; font-size: 11px; font-weight: 500; color: var(--faint); } .ds-palette-row { display: flex; align-items: center; gap: 10px; margin: 0 6px; padding: 8px 10px; border-radius: 10px; font-size: 12px; color: var(--body); } .ds-palette-active { background: var(--accent); color: var(--foreground); } .ds-palette-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--ok); }"
     }
   ],
   "narrative": {
     "northStar": "Swiss Clearing Sheet",
-    "overview": "TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调色的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（#efeff0）托起低眩光柔雪主画布（#f9f9fa）与微浮纯白卡片（#ffffff）；深色模式对标 Linear Magic Blue：深靛外轨（#13131c）托起沉稳暮蓝主画布（#191a23）与微抬升靛灰卡片（#21222c），兼顾全天盯盘舒适度与工艺深度。\n\n主操作与导航框架采用高对比墨黑/柔白反色，开关、复选框与焦点环使用单一克制的 Linear 靛蓝强调色，彻底退让大面积装饰性品牌铺色，使 A 股红买、绿卖与琥珀未知警示成为界面上最具穿透力的语义信号。工作台按个人操盘任务收敛为 3 个核心工作区（盘中执行、策略编排、账户账本）与侧栏底部固定「设置」，明确拒绝老式蓝灰后台、卡片套卡片的重边框堆叠，以及一侧竖条装饰。",
+    "overview": "TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调色的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（#efeff0）托起低眩光柔雪主画布（#f9f9fa）与微浮纯白卡片（#ffffff）；深色模式对标 Linear Magic Blue：深靛外轨（#13131c）托起沉稳暮蓝主画布（#191a23）与微抬升靛灰卡片（#21222c），兼顾全天盯盘舒适度与工艺深度。\n\n主操作与导航框架采用高对比墨黑/柔白反色，开关、复选框与焦点环使用单一克制的 Linear 靛蓝强调色，彻底退让大面积装饰性品牌铺色，使 A 股红买、绿卖与琥珀未知警示成为界面上最具穿透力的语义信号。工作台采用分组扁平 6+1 一级导航（执行：总览／盘中执行／委托与成交；策略：工作流／公式库；资产：账户账本；底部设置），以「总览」交易数据分析看板为默认首页，用同一套克制的仪表语言承载收益曲线、KPI 与归因；实盘与模拟通过中性环境胶囊加语义圆点明确区分。系统明确拒绝老式蓝灰后台、卡片套卡片的重边框堆叠，以及一侧竖条装饰。",
     "keyCharacteristics": [
-      "微浮圆角内嵌画布：浅灰/深靛侧栏外轨与带微阴影的圆角主画布（14px）自然拉出空间层次，主工作区内部优先采用发丝分隔的无框双栏，避免多层盒子嵌套。",
-      "无色系骨架与单一克制靛蓝交互态：主按钮、导航激活态与分段切换使用中性黑白灰阶；开关、复选框、键盘聚焦环与可操作关键数值统一采用克制靛蓝；红、绿、琥珀严格留给 A 股方向、高危确认与未知/受限状态。",
-      "离线自托管锐利字形：将可变 WOFF2 字体（Geist + JetBrains Mono）直接打包进本地静态产物，解决 Windows 下西文与数字回退发虚问题，同时坚守零外网请求。",
-      "任务导向 3+1 信息架构：顶栏内嵌当前工作区子切页，省去多余次级工具条，把垂直视野还给待处理队列、工作流画布与账本明细。"
+      "微浮圆角内嵌画布：浅灰/深靛侧栏外轨与带微阴影的圆角主画布（14px）自然拉出空间层次，主工作区内部优先采用发丝分隔的无框双栏或留白清晰的单列卡片，避免多层盒子嵌套。",
+      "无色系骨架与单一克制靛蓝交互态：主按钮、导航激活态与分段切换使用中性黑白灰阶；开关、复选框、键盘聚焦环统一采用克制靛蓝；红、绿、琥珀严格留给 A 股方向、盈亏、高危确认与未知/受限状态，状态色只落在圆点与图标上。",
+      "离线自托管锐利字形：将可变 WOFF2 字体（Geist + JetBrains Mono）直接打包进本地静态产物，解决 Windows 下西文与数字回退发虚问题，同时坚守零外网请求；总览图表为自绘 SVG，无外部图表库或网络依赖。",
+      "任务导向 6+1 信息架构：顶栏内嵌当前工作区子切页与全局快切（Ctrl+K），跨页链接带来源返回条，把垂直视野还给绩效看板、待处理队列、工作流画布与账本明细。"
     ],
     "rules": [
       {
         "name": "The Achromatic Chrome Rule",
-        "body": "导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，交互激活态（开关、复选框、聚焦环）与关键可操作数值采用单一克制靛蓝强调色；健康/完成状态以中性底色 + 细腻圆点克制呈现，把高饱和色彩严格留给 A 股买卖方向与真正的警示/失败状态。",
+        "body": "导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，交互激活态（开关、复选框、聚焦环）采用单一克制靛蓝强调色；健康/完成状态以中性底色 + 细腻圆点克制呈现，把高饱和色彩严格留给 A 股买卖方向、盈亏与真正的警示/失败状态。",
         "section": "colors"
       },
       {
         "name": "The Semantic Token Only Rule",
-        "body": "组件层只引用语义令牌，严禁硬编码十六进制色值或 white/、black/ 透明叠加。",
+        "body": "组件层只引用语义令牌，不得硬编码十六进制色值或 white/、black/ 透明叠加。",
         "section": "colors"
       },
       {
         "name": "The Honest Unknown Rule",
-        "body": "「未知」（commit_unknown、缺值、未读）绝不伪装成 0 或成功，必须使用 warn / mute 语义并持久内联可见。",
+        "body": "「未知」（commit_unknown、缺值、未读、缺行情估值）不伪装成 0 或成功，必须使用 warn / mute 语义并持久内联可见；图表与 KPI 的缺失读数显示「—」或「未知」并说明原因。",
+        "section": "colors"
+      },
+      {
+        "name": "The Environment Distinction Rule",
+        "body": "实盘与模拟在列表、表格、详情与计划票据中始终同时以文字与圆点可辨（实盘＝--info 圆点，模拟＝--warn 圆点），不得仅靠底色或位置区分，也不可用颜色单独传达。",
         "section": "colors"
       },
       {
         "name": "The Tabular Lock Rule",
-        "body": "所有价格、金额、股数、百分比、编号与倒计时均采用等宽数字，秒级更新零横向抖动。",
+        "body": "所有价格、金额、股数、百分比、收益率、编号与倒计时均采用等宽数字，秒级更新零横向抖动。",
         "section": "typography"
       },
       {
         "name": "The Readable Read-Only Rule",
-        "body": "只读字段以清晰纯文本或键值行呈现，严禁塞入低对比度的禁用输入框。",
+        "body": "只读字段以清晰纯文本或键值行呈现，不得塞入低对比度的禁用输入框。",
+        "section": "typography"
+      },
+      {
+        "name": "The Numeric Lead Rule",
+        "body": "总览与概览带的关键数值用等宽大号字先行，单位与说明退居其后的小号淡色文字；不得用颜色代替数值符号或文字说明。",
         "section": "typography"
       },
       {
         "name": "The Quiet Elevation Rule",
-        "body": "绝不在静态圆角卡片或节点一侧贴彩色竖条或顶条（不使用单侧色条装饰），层次统一由面差、发丝边框与细腻微阴影表达。",
+        "body": "不在静态圆角卡片或节点一侧贴彩色竖条或顶条（不使用单侧色条装饰），层次统一由面差、发丝边框与细腻微阴影表达。",
         "section": "elevation"
       }
     ],
     "dos": [
       "Do 始终使用 web/src/index.css 中的语义令牌，保证浅色「Linear Light」与深色「Linear Magic Blue（深靛暮蓝）」同等清晰且满足 AA 对比度。",
-      "Do 保持全站文字、金额、代码、倒计时使用本地打包的 Geist + JetBrains Mono 与等宽数字对齐。",
+      "Do 保持全站文字、金额、代码、收益率、倒计时使用本地打包的 Geist + JetBrains Mono 与等宽数字对齐。",
       "Do 将错误、表单校验失败与 commit_unknown 持久内联展示在 Banner / ErrorBanner 中，高危操作一律走非阻塞 ConfirmDialog。",
-      "Do 让顶栏承载工作区子视图切换，保持单层主导航与清晰双栏/三栏停靠结构，避免页面内部叠放多层工具条或卡片套卡片。"
+      "Do 在列表、表格、计划票据与详情中同时用文字与圆点标明「实盘／模拟」，并在总览、盘中执行、委托与成交、账户账本之间保留一致的环境筛选。",
+      "Do 用中性卡片、发丝分隔与等宽数字组织总览看板；收益曲线与柱图以 A 股红盈绿亏配合数值符号表达，缺失估值显示「未知」并说明原因。",
+      "Do 让顶栏承载工作区子视图切换与全站快切，保持单层主导航与清晰双栏/三栏停靠结构，避免页面内部叠放多层工具条或卡片套卡片。"
     ],
     "donts": [
       "Don't 在圆角卡片、列表行或画布节点的一侧贴彩色竖条或顶条，或给 ghost 按钮加常驻边框。",
-      "Don't 使用装饰性大面积品牌蓝底框、营销渐变、大留白装饰卡片或联网外部字体请求。",
-      "Don't 将「结果未知（commit_unknown）」、缺值或未读状态伪装成 0、空态或成功。",
-      "Don't 使用原生 <select>、<input type=\"checkbox\">、<details>、title 或阻塞的 window.confirm。"
+      "Don't 使用装饰性大面积品牌蓝底框、营销渐变、大留白装饰卡片或联网外部字体/图表库请求。",
+      "Don't 将「结果未知（commit_unknown）」、缺值、缺行情或未读状态伪装成 0、空态或成功。",
+      "Don't 用底色区分实盘与模拟，或仅靠红绿颜色传达盈亏方向与正负。",
+      "Don't 使用原生 <select>、<input type=\"checkbox\"> 或阻塞的 window.confirm；折叠披露优先使用 Base UI Collapsible（模拟周期历史与费用折叠沿用原生 <details> 除外）。"
     ]
   }
 }
