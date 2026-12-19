@@ -3026,3 +3026,123 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
   expect(drawer.getByText("仅预览（未授权）")).toBeInTheDocument();
   expect(drawer.getByText("待人工确认")).toBeInTheDocument();
 });
+
+it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点直接展示状态并支持点击定位到对应入口", async () => {
+  const wf = {
+    workflow_id: "w-trg-preview",
+    name: "双入口策略",
+    revision_id: "r1",
+    paused: false,
+    live_authorized: true,
+    simulated_authorized: false,
+    archived: false,
+    entry_count: 2,
+    live_authorized_entries: 1,
+    simulated_authorized_entries: 0,
+  };
+  const nextIso = "2099-05-06T09:26:00+08:00";
+  const entriesList: EntryOverview[] = [
+    {
+      entry_id: "trg-buy",
+      name: "买入入口",
+      paused: false,
+      live_authorized: true,
+      simulated_authorized: false,
+      schedule: { mode: "daily", at: "09:26:00" },
+      next_scheduled_at: nextIso,
+      schedule_problem: null,
+      current_run_id: null,
+      latest_skip: null,
+      skip_count: 0,
+    },
+    {
+      entry_id: "trg-sell",
+      name: "T+1 卖出",
+      paused: false,
+      live_authorized: false,
+      simulated_authorized: true,
+      schedule: { mode: "daily", at: "09:26:00" },
+      next_scheduled_at: nextIso,
+      schedule_problem: null,
+      current_run_id: null,
+      latest_skip: null,
+      skip_count: 0,
+    },
+  ];
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "nodeTypes").mockResolvedValue([
+    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
+  ]);
+  vi.spyOn(api, "units").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "formulas").mockResolvedValue(empty);
+  vi.spyOn(api, "workflowRuns").mockResolvedValue(empty);
+  vi.spyOn(api, "entries").mockResolvedValue({
+    items: entriesList,
+    total: 2,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "revision").mockResolvedValue({
+    workflow_id: wf.workflow_id,
+    revision_id: "r1",
+    graph: {
+      nodes: [
+        {
+          node_id: "trg-buy",
+          x: 0,
+          y: 0,
+          enabled: true,
+          config: {
+            kind: "trigger",
+            name: "买入入口",
+            schedule: { mode: "daily", at: "09:26:00" },
+            run_seconds: 300,
+            result_seconds: 60,
+            plan_seconds: 60,
+          },
+        },
+        {
+          node_id: "trg-sell",
+          x: 0,
+          y: 160,
+          enabled: true,
+          config: {
+            kind: "trigger",
+            name: "T+1 卖出",
+            schedule: { mode: "daily", at: "09:26:00" },
+            run_seconds: 300,
+            result_seconds: 60,
+            plan_seconds: 60,
+          },
+        },
+      ],
+      edges: [],
+    },
+  });
+
+  renderPage(<WorkflowsPage />);
+  const entryButton = await screen.findByRole("button", { name: "触发入口" });
+  expect(await within(entryButton).findByText("下次 05/06 09:26 ×2")).toBeInTheDocument();
+
+  const sellCard = document.querySelector('[data-canvas-node="trg-sell"]');
+  expect(sellCard).not.toBeNull();
+  expect(within(sellCard as HTMLElement).getByText("调度中")).toBeInTheDocument();
+  expect(within(sellCard as HTMLElement).getByText("T+1 卖出")).toBeInTheDocument();
+
+  fireEvent.pointerDown(sellCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });
+  fireEvent.pointerUp(sellCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });
+
+  const panel = within(await screen.findByRole("region", { name: "触发入口" }));
+  const sellSection = await panel.findByRole("region", { name: "T+1 卖出" });
+  expect(sellSection).toHaveAttribute("data-focused", "true");
+
+  // 抽屉打开状态下直接点击另一个触发节点，应无缝切换高亮而不误关抽屉
+  const buyCard = document.querySelector('[data-canvas-node="trg-buy"]');
+  expect(buyCard).not.toBeNull();
+  fireEvent.pointerDown(buyCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });
+  fireEvent.pointerUp(buyCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });
+  const buySection = await panel.findByRole("region", { name: "买入入口" });
+  expect(buySection).toHaveAttribute("data-focused", "true");
+  expect(sellSection).not.toHaveAttribute("data-focused", "true");
+});

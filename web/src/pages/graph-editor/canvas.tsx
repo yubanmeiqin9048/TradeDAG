@@ -41,6 +41,7 @@ import {
 import type { Definition, ResultStatus } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import {
@@ -296,6 +297,14 @@ export type PathHighlight = {
   edgeIds: Set<string>;
 };
 
+/** 预览态触发入口节点的顶栏状态胶囊数据。 */
+export type TriggerNodeOverlay = {
+  statusLabel: string;
+  tone: Tone;
+  pulse?: boolean;
+  title?: string;
+};
+
 /** 在节点右上角标记参与状态；quiet 为静默微字（如未参与本轮），避免满屏贴纸噪声。 */
 export type Overlay = {
   label?: string;
@@ -312,6 +321,8 @@ export type Overlay = {
   abnormal?: boolean;
   /** 运行模式下各输出端口统计（按 port_id 索引）。 */
   ports?: Record<string, PortStatOverlay>;
+  /** 预览模式下触发入口节点的实时状态与提交许可。 */
+  trigger?: TriggerNodeOverlay;
 };
 
 export type CanvasContextMenuEvent =
@@ -407,6 +418,8 @@ export interface CanvasProps {
   overlay?: Map<string, Overlay>;
   /** 选中成员时的实际流转路径高亮。 */
   highlight?: PathHighlight;
+  /** 限制只读态哪些节点展示可点击手势与点击触发；未提供时所有节点均可点击。 */
+  isNodeSelectable?: (node: DraftNode) => boolean;
   onSelect?: (s: Selection) => void;
   onMove?: (id: string, x: number, y: number) => void;
   /** 多选节点整体移动回调；未提供时逐个回退到 onMove。 */
@@ -457,6 +470,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     flagged,
     overlay,
     highlight,
+    isNodeSelectable,
     onSelect,
     onMove,
     onMoveNodes,
@@ -1284,6 +1298,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           const isRoute = n.config.kind === "route";
           const res = overlay?.get(n.node_id);
           const hasRunPorts = Boolean(res?.ports);
+          const triggerMeta = n.config.kind === "trigger" ? res?.trigger : undefined;
+          const nodeSelectable = Boolean(onSelect && (!isNodeSelectable || isNodeSelectable(n)));
           const ins = inputPorts(n.config);
           const outs =
             isRoute && hasRunPorts
@@ -1295,7 +1311,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           const focusedPortId =
             selection && "node" in selection && selection.node === n.node_id ? selection.portId : undefined;
           const bad = flagged?.has(n.node_id);
-          const muted = res?.quiet ?? (res?.tone === "mute" && !res.count && !res.label);
+          const muted = res?.quiet ?? (res?.tone === "mute" && !res.count && !res.label && !res.trigger);
           const pathActive = Boolean(highlight?.nodeIds.has(n.node_id));
           const pathDimmed = Boolean(highlight && !pathActive);
           const linkTargetValid = Boolean(
@@ -1333,7 +1349,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 origins,
                 moved: false,
               });
-            } else if (onSelect) {
+            } else if (nodeSelectable) {
               setPress({
                 target: portId ? { node: n.node_id, portId } : { node: n.node_id },
                 shiftKey: e.shiftKey,
@@ -1368,12 +1384,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             <div
               key={n.node_id}
               data-canvas-node={n.node_id}
+              data-trigger-card={n.config.kind === "trigger" ? "true" : undefined}
               data-path-active={pathActive ? "true" : undefined}
               data-path-dimmed={pathDimmed ? "true" : undefined}
               style={{ left: n.x, top: n.y, width: w, height: h }}
               className={cn(
                 "group/node pointer-events-auto absolute flex touch-none flex-col items-stretch rounded-[12px] border border-border/90 bg-card shadow-node transition-[border-color,box-shadow,opacity] select-none",
-                onSelect && !spaceDown && "cursor-pointer hover:border-input hover:shadow-node-hover",
+                nodeSelectable && !spaceDown && "cursor-pointer hover:border-input hover:shadow-node-hover",
                 canMove && !spaceDown && "cursor-grab active:cursor-grabbing",
                 spaceDown && "cursor-grab",
                 !n.enabled && "border-dashed opacity-55",
@@ -1512,6 +1529,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                     </span>
                   )}
                 </span>
+                {triggerMeta && (
+                  <Tip content={triggerMeta.title}>
+                    <span
+                      data-trigger-status={triggerMeta.statusLabel}
+                      className="inline-flex flex-none items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-[9.5px] leading-none font-medium text-body"
+                    >
+                      <StatusDot tone={triggerMeta.tone} pulse={triggerMeta.pulse} />
+                      <span>{triggerMeta.statusLabel}</span>
+                    </span>
+                  </Tip>
+                )}
                 {n.config.kind === "set" && n.config.operation === "difference" && (
                   <span className="flex-none rounded bg-inset px-1.5 py-0.5 text-[9.5px] leading-none font-medium text-muted-foreground">
                     差集

@@ -59,7 +59,6 @@ import {
   type PlanningSkip,
   type Revision,
   type Run,
-  type ScheduleSkip,
   type Subject,
   type TradingEnvironment,
   type Workflow,
@@ -125,6 +124,13 @@ import {
   type NumericOperand,
   type RunBranch,
 } from "@/lib/graph";
+import {
+  describeEntryState,
+  formatScheduleFull,
+  formatSkipReason,
+  summarizeWorkflowEntries,
+  type WorkflowTriggerSummary,
+} from "@/lib/entry-summary";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, type SummaryCatalog } from "@/lib/node-summary";
 import { routeSummary } from "@/lib/route-rules";
 import {
@@ -152,22 +158,116 @@ import {
   type Overlay,
   type PathHighlight,
   type PortStatOverlay,
+  type TriggerNodeOverlay,
 } from "./graph-editor/canvas";
 
-function scheduleText(schedule: EntryOverview["schedule"]) {
-  switch (schedule.mode) {
-    case "manual": return "仅手动";
-    case "daily": return `交易日 ${schedule.at}`;
-    case "interval": return `交易日每 ${schedule.seconds} 秒 · ${schedule.windows.map(w => w.start + "–" + w.end).join("、")}`;
-  }
-}
+const scheduleText = formatScheduleFull;
+const skipReason = formatSkipReason;
 
-function skipReason(skip: ScheduleSkip) {
-  switch (skip.reason) {
-    case "busy": return "入口忙";
-    case "calendar_unknown": return "无法确认交易日历";
-    case "check_elapsed": return "检查已跨过预定整秒";
-  }
+function TriggerHoverPreview({ summary }: { summary: WorkflowTriggerSummary }) {
+  const visibleItems = summary.items.slice(0, 6);
+  const hiddenCount = Math.max(0, summary.items.length - visibleItems.length);
+  return (
+    <div className="w-[308px] overflow-hidden rounded-md text-left">
+      <div className="flex items-start gap-2 border-b border-border-soft bg-inset/60 px-2.5 py-2">
+        {summary.showPlayIcon ? (
+          <Play aria-hidden className="mt-0.5 size-3 flex-none text-muted-foreground" />
+        ) : (
+          <StatusDot tone={summary.tone} pulse={summary.pulse} className="mt-1" />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="text-2xs leading-snug font-medium text-popover-foreground">
+            {summary.headline}
+          </div>
+          {summary.cautionNote && (
+            <div className="mt-0.5 text-[10.5px] leading-snug text-warn-fg">
+              另有 {summary.cautionNote}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {visibleItems.length > 0 && (
+        <div className="divide-y divide-border-soft/80">
+          {visibleItems.map(({ entry, state, isNextBatch }) => (
+            <div
+              key={entry.entry_id}
+              className={cn(
+                "px-2.5 py-1.5",
+                isNextBatch && "bg-inset/45",
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <StatusDot tone={state.tone} pulse={state.pulse} />
+                  <span
+                    className={cn(
+                      "truncate text-2xs",
+                      state.kind === "paused" || state.kind === "archived"
+                        ? "text-muted-foreground"
+                        : "font-medium text-popover-foreground",
+                    )}
+                  >
+                    {entry.name}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    "flex-none font-mono text-[10.5px] tabular-nums",
+                    isNextBatch || state.kind === "running"
+                      ? "font-semibold text-popover-foreground"
+                      : state.kind === "blocked"
+                        ? "font-medium text-warn-fg"
+                        : "text-muted-foreground",
+                  )}
+                >
+                  {state.hoverRightText}
+                </span>
+              </div>
+              <div className="mt-0.5 flex items-center justify-between gap-2 pl-3 text-[10px] leading-snug">
+                <span className="min-w-0 truncate text-muted-foreground">
+                  {state.kind === "blocked" ? state.triggerLine : state.scheduleCompact}
+                </span>
+                <span className="flex flex-none items-center gap-2 whitespace-nowrap">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1",
+                      entry.live_authorized ? "font-medium text-popover-foreground" : "text-faint",
+                    )}
+                  >
+                    <StatusDot tone={entry.live_authorized ? "live" : "mute"} />
+                    <span>{entry.live_authorized ? "实允" : "实禁"}</span>
+                  </span>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1",
+                      entry.simulated_authorized ? "font-medium text-popover-foreground" : "text-faint",
+                    )}
+                  >
+                    <StatusDot tone={entry.simulated_authorized ? "warn" : "mute"} />
+                    <span>{entry.simulated_authorized ? "模允" : "模禁"}</span>
+                  </span>
+                  {entry.skip_count > 0 && (
+                    <span className="font-mono text-warn-fg tabular-nums">跳过{entry.skip_count}</span>
+                  )}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {hiddenCount > 0 && (
+        <div className="border-t border-border-soft px-2.5 py-1 text-[10.5px] text-muted-foreground">
+          还有 {hiddenCount} 个入口，点击查看全部
+        </div>
+      )}
+
+      <div className="border-t border-border-soft bg-inset/40 px-2.5 py-1 text-[10px] text-faint">
+        点击展开管理面板（立即运行 · 暂停 · 许可）
+      </div>
+    </div>
+  );
 }
 
 function useWorkflowNavigation() {
@@ -532,6 +632,7 @@ function WorkflowStudio({
   >();
   const [entryFilter, setEntryFilter] = useState<string>();
   const [inspectorTab, setInspectorTab] = useState<"entries" | "runs" | null>(null);
+  const [focusedEntryId, setFocusedEntryId] = useState<string>();
   const [skipInspectorEntryId, setSkipInspectorEntryId] = useState<string>();
   const inspectorRef = useRef<HTMLElement>(null);
   const inspectorTriggersRef = useRef<HTMLDivElement>(null);
@@ -558,8 +659,10 @@ function WorkflowStudio({
       if (!target) return;
       if (inspectorRef.current?.contains(target)) return;
       if (inspectorTriggersRef.current?.contains(target)) return;
+      if (target.closest('[data-trigger-card="true"]')) return;
       if (isPortaledPopup(target)) return;
       setSkipInspectorEntryId(undefined);
+      setFocusedEntryId(undefined);
       setInspectorTab(null);
     };
 
@@ -567,6 +670,7 @@ function WorkflowStudio({
       if (e.key !== "Escape") return;
       if (confirmState || form || hasOpenPopup()) return;
       setSkipInspectorEntryId(undefined);
+      setFocusedEntryId(undefined);
       setInspectorTab(null);
     };
 
@@ -600,10 +704,21 @@ function WorkflowStudio({
   const skipInspectorEntry = skipInspectorEntryId
     ? entryList.find((e) => e.entry_id === skipInspectorEntryId)
     : undefined;
-  const runningEntryCount = entryList.filter((e) => e.current_run_id).length;
+  const triggerSummary = summarizeWorkflowEntries(entryList, {
+    workflowPaused: wf.paused,
+    workflowArchived: wf.archived,
+    loading: entries.loading,
+    error: Boolean(entries.error),
+  });
   const toggleInspector = (tab: "entries" | "runs") => {
     setSkipInspectorEntryId(undefined);
+    setFocusedEntryId(undefined);
     setInspectorTab((prev) => (prev === tab ? null : tab));
+  };
+  const openEntryInspector = (entryId: string) => {
+    setSkipInspectorEntryId(undefined);
+    setFocusedEntryId(entryId);
+    setInspectorTab("entries");
   };
   const hasLiveAllowed = entryList.some((entry) => entry.live_authorized);
   const hasLiveBlocked = entryList.some((entry) => !entry.live_authorized);
@@ -740,7 +855,18 @@ function WorkflowStudio({
           ref={inspectorTriggersRef}
           className="inline-flex items-center gap-0.5 rounded-lg border border-border-soft/75 bg-inset p-0.5"
         >
-          <Tip content="触发入口与调度">
+          <Tip
+            side="bottom"
+            align="end"
+            className={inspectorTab === "entries" ? undefined : "max-w-none p-0"}
+            content={
+              inspectorTab === "entries" ? (
+                "收起触发入口面板"
+              ) : (
+                <TriggerHoverPreview summary={triggerSummary} />
+              )
+            }
+          >
             <button
               type="button"
               aria-label="触发入口"
@@ -753,12 +879,22 @@ function WorkflowStudio({
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {runningEntryCount > 0 ? (
-                <StatusDot tone="live" pulse />
-              ) : (
+              {triggerSummary.showPlayIcon ? (
                 <Play aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+              ) : (
+                <StatusDot tone={triggerSummary.tone} pulse={triggerSummary.pulse} />
               )}
-              <span className="hidden md:inline">触发入口</span>
+              <span
+                className={cn(
+                  "hidden whitespace-nowrap sm:inline",
+                  triggerSummary.tabular && "font-mono text-[11.5px] tabular-nums",
+                  triggerSummary.tone === "ok" || triggerSummary.tone === "live"
+                    ? "text-foreground"
+                    : undefined,
+                )}
+              >
+                {triggerSummary.capsuleLabel}
+              </span>
               {entries.data && <CountBadge value={entries.data.total} />}
             </button>
           </Tip>
@@ -955,15 +1091,18 @@ function WorkflowStudio({
       tab={inspectorTab}
       onTabChange={(next) => {
         setSkipInspectorEntryId(undefined);
+        if (next !== "entries") setFocusedEntryId(undefined);
         setInspectorTab(next);
       }}
       onClose={() => {
         setSkipInspectorEntryId(undefined);
+        setFocusedEntryId(undefined);
         setInspectorTab(null);
       }}
       wf={wf}
       entries={entries}
       entryList={entryList}
+      focusedEntryId={focusedEntryId}
       skipEntry={skipInspectorEntry}
       onOpenSkip={(entry) => setSkipInspectorEntryId(entry.entry_id)}
       onCloseSkip={() => setSkipInspectorEntryId(undefined)}
@@ -1059,6 +1198,10 @@ function WorkflowStudio({
                 leaveGuard={leaveGuard}
                 latestRun={latest}
                 runsLoading={runs.loading}
+                entries={entryList}
+                focusedEntryId={inspectorTab === "entries" ? focusedEntryId : undefined}
+                onSelectEntry={openEntryInspector}
+                onClearFocusedEntry={() => setFocusedEntryId(undefined)}
               />
             )}
           </div>
@@ -1193,6 +1336,7 @@ function StudioInspectorContent({
   wf,
   entries,
   entryList,
+  focusedEntryId,
   skipEntry,
   onOpenSkip,
   onCloseSkip,
@@ -1219,6 +1363,7 @@ function StudioInspectorContent({
   wf: Workflow;
   entries: ReturnType<typeof usePoll<Page<EntryOverview>>>;
   entryList: EntryOverview[];
+  focusedEntryId?: string;
   skipEntry?: EntryOverview;
   onOpenSkip: (entry: EntryOverview) => void;
   onCloseSkip: () => void;
@@ -1391,6 +1536,7 @@ function StudioInspectorContent({
                         key={entry.entry_id}
                         wf={wf}
                         entry={entry}
+                        focused={focusedEntryId === entry.entry_id}
                         refresh={entries.refresh}
                         canChangeSubmission={canChangeSubmission}
                         onSubmissionChange={(environment, next) => onSubmissionChange(entry, environment, next)}
@@ -1534,6 +1680,7 @@ function StudioInspectorContent({
 function EntryRow({
   wf,
   entry,
+  focused = false,
   refresh,
   canChangeSubmission,
   onSubmissionChange,
@@ -1543,6 +1690,7 @@ function EntryRow({
 }: {
   wf: Workflow;
   entry: EntryOverview;
+  focused?: boolean;
   refresh: () => void;
   canChangeSubmission: boolean;
   onSubmissionChange: (environment: TradingEnvironment, next: boolean) => void;
@@ -1550,6 +1698,14 @@ function EntryRow({
   onNavigateRun: (runId: string) => void;
   onRun: (run: Run) => void;
 }) {
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    const el = sectionRef.current;
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [focused]);
   const id = wf.workflow_id;
   const action = useAction(api.entryAction);
   const storageKey = `workbench.trigger.${JSON.stringify([id, entry.entry_id])}`;
@@ -1582,8 +1738,13 @@ function EntryRow({
 
   return (
     <section
+      ref={sectionRef}
       aria-label={entry.name}
-      className="px-3 py-2 transition-colors hover:bg-inset/45"
+      data-focused={focused ? "true" : undefined}
+      className={cn(
+        "px-3 py-2 transition-colors hover:bg-inset/45",
+        focused && "bg-inset/80 ring-1 ring-inset ring-ring/35",
+      )}
     >
       <Collapsible>
         <div className="flex items-center justify-between gap-2">
@@ -1763,7 +1924,21 @@ function RunSkeleton() {
 }
 
 /** 当前修订：编辑模式下进入图编辑器；运行模式下只读展示当前修订画布与未接入口的节点。 */
-function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leaveGuard, latestRun, runsLoading }: {
+function CurrentGraph({
+  wf,
+  editing,
+  nodeTypes,
+  kindName,
+  catalog,
+  onSaved,
+  leaveGuard,
+  latestRun,
+  runsLoading,
+  entries: entryOverviews = [],
+  focusedEntryId,
+  onSelectEntry,
+  onClearFocusedEntry,
+}: {
   wf: Workflow;
   editing: boolean;
   nodeTypes?: NodeType[];
@@ -1774,6 +1949,10 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
   /** 最近一轮（无论当前修订或旧修订），用于在上下文条提供快捷跳转。 */
   latestRun?: Run;
   runsLoading?: boolean;
+  entries?: EntryOverview[];
+  focusedEntryId?: string;
+  onSelectEntry?: (entryId: string) => void;
+  onClearFocusedEntry?: () => void;
 }) {
   const go = useWorkflowNavigation();
   const revision = usePoll((s) => api.revision(wf.workflow_id, wf.revision_id, s), [wf.workflow_id, wf.revision_id]);
@@ -1829,9 +2008,27 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
     );
   }
   const entries = graph.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id);
+  const entryById = new Map(entryOverviews.map((item) => [item.entry_id, item]));
   const reachable = reachableNodes(graph, entries);
   const overlay = new Map<string, Overlay>();
   for (const n of graph.nodes) {
+    if (n.config.kind === "trigger") {
+      const overview = entryById.get(n.node_id);
+      if (overview) {
+        const state = describeEntryState(overview, {
+          workflowPaused: wf.paused,
+          workflowArchived: wf.archived,
+        });
+        const trigger: TriggerNodeOverlay = {
+          statusLabel: state.statusLabel,
+          tone: state.tone,
+          pulse: state.pulse,
+          title: `${state.scheduleCompact} · ${state.triggerLine}`,
+        };
+        overlay.set(n.node_id, { tone: state.tone, trigger });
+      }
+      continue;
+    }
     if (!reachable.has(n.node_id)) overlay.set(n.node_id, { label: "未参与运行", tone: "mute", quiet: true });
   }
   return (
@@ -1871,9 +2068,20 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
           <Canvas
             graph={graph}
             kindName={kindName}
-            selection={undefined}
+            selection={focusedEntryId ? { node: focusedEntryId } : undefined}
             summary={(id) => nodeSummary(graph.nodes.find((n) => n.node_id === id)!.config, catalog)}
             overlay={overlay}
+            isNodeSelectable={(n) => n.config.kind === "trigger"}
+            onSelect={(sel) => {
+              if (sel && "node" in sel) {
+                const target = graph.nodes.find((n) => n.node_id === sel.node);
+                if (target?.config.kind === "trigger") {
+                  onSelectEntry?.(target.node_id);
+                  return;
+                }
+              }
+              onClearFocusedEntry?.();
+            }}
           />
         </section>
       ) : (
