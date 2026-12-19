@@ -330,7 +330,7 @@ export function AccountStrip({
                   查看未分配资产
                 </Button>
               )}
-              <ButtonLink href="#/execution" size="sm" variant="secondary" className="gap-1">
+              <ButtonLink to="/execution" size="sm" variant="secondary" className="gap-1">
                 执行与核对
                 <ArrowUpRight className="size-3" />
               </ButtonLink>

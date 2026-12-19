@@ -12,7 +12,8 @@ import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { CENT_DEC, compareDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
 import { beijingDateTime, yuan } from "@/lib/format";
-import { linkFrom } from "@/lib/return-link";
+import { Link } from "@tanstack/react-router";
+import { useOrigin } from "@/lib/return-link";
 
 import { FeeCard } from "./account-panels";
 import { ACCOUNT_CHANGES, Field } from "./shared";
@@ -24,6 +25,7 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
   onChanged: () => void;
 }) {
   const id = unit.unit_id;
+  const from = useOrigin();
   const [offset, setOffset] = useState(0);
   const cycles = usePoll((signal) => api.cycles(id, { offset, limit: 20 }, signal), [id, offset], ACCOUNT_CHANGES);
   const [amount, setAmount] = useState("");
@@ -80,18 +82,18 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
               </span>
             </summary>
             <div className="mt-1 mb-1.5 flex flex-wrap items-center gap-3 text-2xs">
-              <a
-                href={linkFrom(`#/execution?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`)}
+              <Link
+                to="/execution" search={{ unit_id: id, cycle_id: cycle.cycle_id, from }}
                 className="font-medium text-foreground hover:underline"
               >
                 查看本周期委托
-              </a>
-              <a
-                href={linkFrom(`#/fills?unit_id=${encodeURIComponent(id)}&cycle_id=${encodeURIComponent(cycle.cycle_id)}`)}
+              </Link>
+              <Link
+                to="/fills" search={{ unit_id: id, cycle_id: cycle.cycle_id, from }}
                 className="font-medium text-foreground hover:underline"
               >
                 查看本周期成交
-              </a>
+              </Link>
             </div>
             <ul className="max-h-52 overflow-y-auto bg-inset/40 px-3 leading-6 tabular-nums">
               {cycle.adjustments.map((entry, index) => (
@@ -104,7 +106,6 @@ export function SimulationPanel({ unit, cycleId, available, onChanged }: {
                   </span>
                   <PeekLink
                     target={{ kind: "order", id: trade.order_id }}
-                    fallbackHref={`#/execution/orders/${encodeURIComponent(trade.order_id)}`}
                     className="font-mono text-2xs text-foreground hover:underline"
                   >
                     原单详情

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { renderWithRouter } from "@/test/router";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -110,13 +111,13 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
 
         <Progress value={60} aria-label="成交进度" />
         <Separator orientation="vertical" />
-        <ButtonLink href="#/system">前往系统</ButtonLink>
+        <ButtonLink to="/plugins">前往系统</ButtonLink>
         <output data-testid="summary">{`${mode}|${tab}|${chips.join(",")}`}</output>
       </div>
     );
   }
 
-  render(<Demo />);
+  renderWithRouter(<Demo />);
   fireEvent.click(screen.getByRole("radio", { name: "按剩余名额" }));
   fireEvent.click(screen.getByRole("tab", { name: "明细" }));
   expect(screen.getByText("明细内容")).toBeInTheDocument();
@@ -130,7 +131,7 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
 
   expect(screen.getByRole("progressbar", { name: "成交进度" })).toHaveAttribute("aria-valuenow", "60");
   expect(screen.getByRole("separator")).toHaveAttribute("aria-orientation", "vertical");
-  expect(screen.getByRole("link", { name: "前往系统" })).toHaveAttribute("href", "#/system");
+  expect(screen.getByRole("link", { name: "前往系统" })).toHaveAttribute("href", "/#/plugins");
 });
 
 it("Button 的 render 保留原生按钮类型、表单行为和状态样式", () => {

@@ -25,29 +25,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, SIDE } from "@/lib/labels";
-import { linkFrom } from "@/lib/return-link";
+import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
 const FILL_CHANGES = { topics: ["orders", "account"] } as const;
 
-export function FillsPage({
-  unitId: propUnitId,
-  cycleId: propCycleId,
-  orderId: propOrderId,
-}: {
-  unitId?: string;
-  cycleId?: string;
-  orderId?: string;
-} = {}) {
-  const route = useRoute();
-  const { filter, environment, setFilter } = useEnvironmentFilter(route.filterEnv);
-  const unitFilter = propUnitId ?? route.filterUnitId;
-  const cycleFilter = propCycleId ?? route.filterCycleId;
-  const orderFilter = propOrderId ?? route.filterOrderId;
+export function FillsPage() {
+  const navigate = useNavigate({ from: "/fills" });
+  const query = useSearch({ from: "/fills" });
+  const { filter, environment, setFilter } = useEnvironmentFilter(query.env);
+  const { unit_id: unitFilter, cycle_id: cycleFilter, order_id: orderFilter } = query;
 
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
@@ -101,7 +92,7 @@ export function FillsPage({
   const hasScopedQuery = Boolean(unitFilter || cycleFilter || orderFilter);
   const clearScopedQuery = () => {
     setOffset(0);
-    navigateHash("#/fills");
+    void navigate({ search: { env: query.env, from: query.from }, replace: true });
   };
 
   return (
@@ -134,7 +125,7 @@ export function FillsPage({
           aside={
             <div className="flex flex-wrap items-center gap-2">
               {filter !== "simulated" && (
-                <ButtonLink href="#/units/unassigned" size="sm" variant="ghost" className="gap-1">
+                <ButtonLink to="/units/unassigned" size="sm" variant="ghost" className="gap-1">
                   实盘人工成交
                   <ArrowUpRight className="size-3" />
                 </ButtonLink>
@@ -262,7 +253,7 @@ export function FillsPage({
                     查看全部成交
                   </Button>
                 ) : (
-                  <ButtonLink href="#/execution" size="sm" variant="secondary" className="gap-1">
+                  <ButtonLink to="/execution" size="sm" variant="secondary" className="gap-1">
                     查看原单与核对
                     <ArrowUpRight className="size-3" />
                   </ButtonLink>
@@ -308,6 +299,7 @@ function FillRow({
   unitName: string;
   wfName: string;
 }) {
+  const origin = useOrigin();
   const isSimulated = record.environment === "simulated";
   return (
     <tr className="transition-colors hover:bg-overlay/[.02] [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5">
@@ -329,7 +321,6 @@ function FillRow({
           <EnvironmentPill environment={record.environment} />
           <PeekLink
             target={{ kind: "unit", id: record.position.unit_id }}
-            fallbackHref={`#/units/${encodeURIComponent(record.position.unit_id)}`}
             className="font-medium text-foreground transition-colors hover:underline"
           >
             {unitName}
@@ -365,7 +356,6 @@ function FillRow({
           <Tip content={`原单 ${record.order_id}`}>
             <PeekLink
               target={{ kind: "order", id: record.order_id }}
-              fallbackHref={`#/execution/orders/${encodeURIComponent(record.order_id)}`}
               className="inline-flex items-center gap-0.5 font-mono text-foreground hover:underline"
             >
               {shortId(record.order_id, "O-")}
@@ -374,17 +364,16 @@ function FillRow({
           </Tip>
           <PeekLink
             target={{ kind: "plan", id: record.plan_id }}
-            fallbackHref={`#/pending/plans/${encodeURIComponent(record.plan_id)}`}
             className="font-mono text-muted-foreground hover:text-foreground hover:underline"
           >
             {shortId(record.plan_id, "P-")}
           </PeekLink>
-          <a
-            href={linkFrom(`#/workflows/${encodeURIComponent(record.workflow_id)}/runs/${encodeURIComponent(record.run_id)}`)}
+          <Link
+            to="/workflows/$workflowId/runs/$runId" params={{ workflowId: record.workflow_id, runId: record.run_id }} search={{ from: origin }}
             className="truncate text-muted-foreground hover:text-foreground hover:underline"
           >
             {wfName} · {record.main_node_id}
-          </a>
+          </Link>
         </div>
       </td>
     </tr>

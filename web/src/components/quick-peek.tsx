@@ -22,7 +22,8 @@ import { usePoll } from "@/hooks/use-poll";
 import { subtractDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ACCEPTANCE, RUN_STATUS, SEND_STATE, SIDE, pricingText } from "@/lib/labels";
-import { linkFrom } from "@/lib/return-link";
+import { Link, linkOptions } from "@tanstack/react-router";
+import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 import { EvidenceSheet } from "@/pages/execution/evidence-sheet";
 import { RECON } from "@/pages/execution/helpers";
@@ -53,21 +54,20 @@ export function useQuickPeek() {
 /** 通用速览触发器：在 Provider 内打开右侧速览抽屉，否则降级为带来源返回的链接。 */
 export function PeekLink({
   target,
-  fallbackHref,
   className,
   children,
 }: {
   target: PeekTarget;
-  fallbackHref: string;
   className?: string;
   children: ReactNode;
 }) {
   const peek = useQuickPeek();
+  const from = useOrigin();
   if (!peek.available) {
     return (
-      <a href={linkFrom(fallbackHref)} className={className}>
+      <Link {...fullPage(target, from)} className={className}>
         {children}
-      </a>
+      </Link>
     );
   }
   return (
@@ -81,14 +81,14 @@ export function PeekLink({
   );
 }
 
-function fullPageHref(target: PeekTarget): string {
+function fullPage(target: PeekTarget, from: string) {
   switch (target.kind) {
     case "plan":
-      return `#/pending/plans/${encodeURIComponent(target.id)}`;
+      return linkOptions({ to: "/pending/plans/$planId", params: { planId: target.id }, search: { from } });
     case "order":
-      return `#/execution/orders/${encodeURIComponent(target.id)}`;
+      return linkOptions({ to: "/execution/orders/$orderId", params: { orderId: target.id }, search: { from } });
     case "unit":
-      return `#/units/${encodeURIComponent(target.id)}`;
+      return linkOptions({ to: "/units/$unitId", params: { unitId: target.id }, search: { from } });
   }
 }
 
@@ -185,7 +185,8 @@ function PlanPeekContent({
         : Promise.resolve(undefined),
     [plan?.plan_id, plan?.status],
   );
-  const fullHref = linkFrom(fullPageHref({ kind: "plan", id: planId }));
+  const from = useOrigin();
+  const full = fullPage({ kind: "plan", id: planId }, from);
 
   const statusTone =
     plan?.status === "pending"
@@ -217,7 +218,7 @@ function PlanPeekContent({
             {plan && <EnvironmentPill environment={plan.environment} full />}
             <CopyableId value={planId} prefix="P-" label="计划编号" />
           </div>
-          <ButtonLink href={fullHref} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
+          <ButtonLink {...full} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
             完整页面
             <ArrowUpRight className="size-3" />
           </ButtonLink>
@@ -275,16 +276,15 @@ function PlanPeekContent({
                 {batchPoll.data && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">来源轮次</span>
-                    <a
-                      href={linkFrom(
-                        `#/workflows/${encodeURIComponent(batchPoll.data.workflow_id)}/runs/${encodeURIComponent(batchPoll.data.run_id)}`,
-                      )}
+                    <Link
+                      to="/workflows/$workflowId/runs/$runId"
+                      params={{ workflowId: batchPoll.data.workflow_id, runId: batchPoll.data.run_id }} search={{ from }}
                       onClick={onClose}
                       className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
                     >
                       {shortId(batchPoll.data.run_id, "R-")}
                       <ArrowUpRight className="size-3 text-faint" />
-                    </a>
+                    </Link>
                   </div>
                 )}
                 {linkedOrderPoll.data && (
@@ -304,7 +304,7 @@ function PlanPeekContent({
             </PeekSection>
 
             <div className="mt-auto flex items-center gap-2 border-t border-border-soft pt-3">
-              <ButtonLink href={fullHref} onClick={onClose} variant="primary" size="sm" className="flex-1 gap-1">
+              <ButtonLink {...full} onClick={onClose} variant="primary" size="sm" className="flex-1 gap-1">
                 前往盘中执行处理
                 <ArrowUpRight className="size-3.5" />
               </ButtonLink>
@@ -339,7 +339,7 @@ function OrderPeekContent({
   const queryOrder = useCommand(api.queryOrder);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
 
-  const fullHref = linkFrom(fullPageHref({ kind: "order", id: orderId }));
+  const full = fullPage({ kind: "order", id: orderId }, useOrigin());
   const recon = order ? RECON[order.reconciliation] : undefined;
   const isUnknown = order?.send_state === "possibly_sent" && order.acceptance === "unknown";
   const needsEvidence = order?.reconciliation === "needs_evidence";
@@ -363,7 +363,7 @@ function OrderPeekContent({
             {recon && <Badge tone={recon[1]}>{recon[0]}</Badge>}
             <CopyableId value={orderId} prefix="O-" label="原单编号" />
           </div>
-          <ButtonLink href={fullHref} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
+          <ButtonLink {...full} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
             完整页面
             <ArrowUpRight className="size-3" />
           </ButtonLink>
@@ -485,7 +485,7 @@ function OrderPeekContent({
                   补录券商证据
                 </Button>
               )}
-              <ButtonLink href={fullHref} onClick={onClose} variant="ghost" size="sm" className="ml-auto gap-1">
+              <ButtonLink {...full} onClick={onClose} variant="ghost" size="sm" className="ml-auto gap-1">
                 前往原单核对
                 <ArrowUpRight className="size-3.5" />
               </ButtonLink>
@@ -520,7 +520,8 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
 
   const unit: Unit | undefined = unitsPoll.data?.items.find((u) => u.unit_id === unitId);
   const positions: Position[] = (positionsPoll.data?.items ?? []).filter((p) => p.shares > 0);
-  const fullHref = linkFrom(fullPageHref({ kind: "unit", id: unitId }));
+  const from = useOrigin();
+  const full = fullPage({ kind: "unit", id: unitId }, from);
   const availableCash = unit ? subtractDecimal(unit.cash, unit.reserved_cash) : undefined;
 
   return (
@@ -534,7 +535,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
             {unit?.submission_paused && <Badge tone="warn">暂停提交</Badge>}
             <CopyableId value={unitId} prefix="U-" label="单元编号" />
           </div>
-          <ButtonLink href={fullHref} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
+          <ButtonLink {...full} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">
             完整页面
             <ArrowUpRight className="size-3" />
           </ButtonLink>
@@ -598,7 +599,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
 
             <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
               <ButtonLink
-                href={linkFrom(`#/execution?unit_id=${encodeURIComponent(unitId)}`)}
+                to="/execution" search={{ unit_id: unitId, from }}
                 onClick={onClose}
                 variant="secondary"
                 size="sm"
@@ -608,7 +609,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
                 单元委托
               </ButtonLink>
               <ButtonLink
-                href={linkFrom(`#/fills?unit_id=${encodeURIComponent(unitId)}`)}
+                to="/fills" search={{ unit_id: unitId, from }}
                 onClick={onClose}
                 variant="secondary"
                 size="sm"
@@ -617,7 +618,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
                 <Layers className="size-3.5" />
                 单元成交
               </ButtonLink>
-              <ButtonLink href={fullHref} onClick={onClose} variant="primary" size="sm" className="ml-auto gap-1">
+              <ButtonLink {...full} onClick={onClose} variant="primary" size="sm" className="ml-auto gap-1">
                 管理该单元
                 <ArrowUpRight className="size-3.5" />
               </ButtonLink>

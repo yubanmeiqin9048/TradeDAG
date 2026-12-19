@@ -19,7 +19,8 @@ import { useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, ENVIRONMENT_TRADE_LABEL, RUN_STATUS, SEND_STATE, SIDE, pricingText, sessionsText } from "@/lib/labels";
-import { linkFrom } from "@/lib/return-link";
+import { Link, linkOptions } from "@tanstack/react-router";
+import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 import { EvidenceSheet } from "@/pages/execution/evidence-sheet";
 
@@ -59,6 +60,7 @@ export function PlanDetail({
   onDone: (plan?: Plan) => void;
 }) {
   const batch = usePoll((s) => api.batch(plan.batch_id, s), [plan.batch_id]);
+  const from = useOrigin();
   const resources = usePoll((s) => api.planResources(plan.plan_id, s), [plan.plan_id], RESOURCE_CHANGES);
   const available = resources.data;
   const confirm = useAction(api.confirmPlan);
@@ -181,7 +183,6 @@ export function PlanDetail({
                 unit ? (
                   <PeekLink
                     target={{ kind: "unit", id: plan.position.unit_id }}
-                    fallbackHref={`#/units/${encodeURIComponent(plan.position.unit_id)}`}
                     className="text-foreground hover:underline"
                   >
                     {unit.config.name}
@@ -277,17 +278,13 @@ export function PlanDetail({
             <Chain
               k="工作流"
               v={batch.data ? wfName(batch.data.workflow_id) : "…"}
-              href={batch.data ? linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}`) : undefined}
+              target={batch.data ? workflowTarget(batch.data.workflow_id, from) : undefined}
               tip={batch.data?.workflow_id}
             />
             <Chain
               k="轮次"
               v={batch.data ? shortId(batch.data.run_id, "#") : "…"}
-              href={
-                batch.data
-                  ? linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}/runs/${encodeURIComponent(batch.data.run_id)}`)
-                  : undefined
-              }
+              target={batch.data ? workflowTarget(batch.data.workflow_id, from, batch.data.run_id) : undefined}
               tip={batch.data?.run_id}
               mono
             />
@@ -297,7 +294,6 @@ export function PlanDetail({
               <Chain
                 k="周期"
                 v={shortId(plan.cycle_id, "C-")}
-                href={linkFrom(`#/units/${encodeURIComponent(plan.position.unit_id)}`)}
                 peek={{ kind: "unit", id: plan.position.unit_id }}
                 tip={plan.cycle_id}
                 mono
@@ -314,7 +310,6 @@ export function PlanDetail({
                     ? "已生成原单"
                     : "原单未生成"
               }
-              extraHref={order ? linkFrom(`#/execution/orders/${encodeURIComponent(order.order_id)}`) : undefined}
               extraPeek={order ? { kind: "order", id: order.order_id } : undefined}
               mono
               current
@@ -333,7 +328,6 @@ export function PlanDetail({
               </span>
               <PeekLink
                 target={{ kind: "order", id: order.order_id }}
-                fallbackHref={`#/execution/orders/${encodeURIComponent(order.order_id)}`}
                 className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
               >
                 查看原单
@@ -463,6 +457,7 @@ export function OtherDetail({
   onDone: () => void;
 }) {
   const query = useCommand(api.queryOrder);
+  const from = useOrigin();
   const cancel = useCommand(api.cancelOrder);
   const [queried, setQueried] = useState<Order>();
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -505,7 +500,7 @@ export function OtherDetail({
           </dl>
         </div>
         <div className="flex flex-none flex-col border-t border-border-soft bg-inset/70 px-5 pt-3.5 pb-4">
-          <DetailLink href={linkFrom(`#/workflows/${encodeURIComponent(r.workflow_id)}/runs/${encodeURIComponent(r.run_id)}`)}>
+          <DetailLink target={workflowTarget(r.workflow_id, from, r.run_id)}>
             查看轮次详情
           </DetailLink>
         </div>
@@ -548,7 +543,6 @@ export function OtherDetail({
           <Badge tone={isUnknown ? "warn" : "live"}>{isUnknown ? "结果未知" : "需补证据"}</Badge>
           <PeekLink
             target={{ kind: "plan", id: o.plan_id }}
-            fallbackHref={`#/pending/plans/${encodeURIComponent(o.plan_id)}`}
             className="font-mono text-2xs text-muted-foreground hover:text-foreground hover:underline"
           >
             计划 {shortId(o.plan_id, "P-")}
@@ -602,7 +596,6 @@ export function OtherDetail({
               v={
                 <PeekLink
                   target={{ kind: "unit", id: orderPlan.data.position.unit_id }}
-                  fallbackHref={`#/units/${encodeURIComponent(orderPlan.data.position.unit_id)}`}
                   className="font-mono text-foreground hover:underline"
                 >
                   {shortId(orderPlan.data.position.unit_id, "U-")}
@@ -654,7 +647,7 @@ export function OtherDetail({
               撤单
             </Button>
           )}
-          <DetailLink href={linkFrom(`#/execution/orders/${encodeURIComponent(o.order_id)}`)}>
+          <DetailLink target={orderTarget(o.order_id, from)}>
             在委托与成交中查看完整原单
           </DetailLink>
         </div>
@@ -712,9 +705,18 @@ export function PlanDetailSkeleton() {
   );
 }
 
-function DetailLink({ href, children }: { href: string; children: ReactNode }) {
+function workflowTarget(workflowId: string, from: string, runId?: string) {
+  return runId ? linkOptions({ to: "/workflows/$workflowId/runs/$runId", params: { workflowId, runId }, search: { from } })
+    : linkOptions({ to: "/workflows/$workflowId", params: { workflowId }, search: { from } });
+}
+
+function orderTarget(orderId: string, from: string) {
+  return linkOptions({ to: "/execution/orders/$orderId", params: { orderId }, search: { from } });
+}
+
+function DetailLink({ target, children }: { target: ReturnType<typeof workflowTarget | typeof orderTarget>; children: ReactNode }) {
   return (
-    <ButtonLink href={href} variant="secondary" size="lg" className="w-full gap-1 text-[12.5px]">
+    <ButtonLink {...target} variant="secondary" size="lg" className="w-full gap-1 text-[12.5px]">
       {children}
       <ChevronRight className="size-3.5" />
     </ButtonLink>
@@ -762,9 +764,8 @@ function Chain({
   k,
   v,
   extra,
-  href,
+  target,
   peek,
-  extraHref,
   extraPeek,
   tip,
   mono,
@@ -773,23 +774,22 @@ function Chain({
   k: string;
   v: string;
   extra?: string;
-  href?: string;
+  target?: ReturnType<typeof workflowTarget>;
   peek?: PeekTarget;
-  extraHref?: string;
   extraPeek?: PeekTarget;
   tip?: string;
   mono?: boolean;
   current?: boolean;
 }) {
   const valueNode =
-    peek && href ? (
-      <PeekLink target={peek} fallbackHref={href} className={cn("text-foreground hover:underline", mono && "font-mono")}>
+    peek ? (
+      <PeekLink target={peek} className={cn("text-foreground hover:underline", mono && "font-mono")}>
         {v}
       </PeekLink>
-    ) : href ? (
-      <a href={href} className={cn("text-foreground hover:underline", mono && "font-mono")}>
+    ) : target ? (
+      <Link {...target} className={cn("text-foreground hover:underline", mono && "font-mono")}>
         {v}
-      </a>
+      </Link>
     ) : (
       <span className={cn(mono && "font-mono")}>{v}</span>
     );
@@ -813,18 +813,13 @@ function Chain({
           valueNode
         )}
         {extra &&
-          (extraPeek && extraHref ? (
+          (extraPeek ? (
             <PeekLink
               target={extraPeek}
-              fallbackHref={extraHref}
               className="ml-1.5 font-normal text-foreground hover:underline"
             >
               {extra}
             </PeekLink>
-          ) : extraHref ? (
-            <a href={extraHref} className="ml-1.5 font-normal text-foreground hover:underline">
-              {extra}
-            </a>
           ) : (
             <span className="ml-1.5 font-normal text-body">{extra}</span>
           ))}

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderPage, renderWithRouter as render, startAt } from "@/test/router";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -143,6 +144,7 @@ const SNAP: FormulaSnapshot = {
   },
 };
 
+startAt("/workflows");
 afterEach(() => {
   toast.clear();
   vi.restoreAllMocks();
@@ -223,7 +225,7 @@ it("总览按全部入口分页显示实盘与模拟提交许可，部分允许�
   vi.mocked(api.entries).mockImplementation(async (_, query) => ({
     items: [items[query?.offset ?? 0]], total: items.length, refreshed_at: NOW,
   }));
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   expect(await screen.findByText("实盘：部分允许")).toBeInTheDocument();
   expect(screen.getByText("模拟：全禁止")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
@@ -258,7 +260,7 @@ it("按环境批量允许需确认，两种批量操作都会立即同步入口�
     return workflow;
   });
   const authorizeEntry = vi.spyOn(api, "authorizeEntry");
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   await screen.findByText("实盘：部分允许");
   const batchBtn = screen.getByRole("button", { name: "提交许可" });
   fireEvent.click(batchBtn);
@@ -293,7 +295,7 @@ it("按环境批量允许需确认，两种批量操作都会立即同步入口�
 
 it("空图显示实盘与模拟全禁止，但不能批量变更提交许可", async () => {
   historyPage();
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   expect(await screen.findByText("实盘：全禁止")).toBeInTheDocument();
   expect(screen.getByText("模拟：全禁止")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "提交许可" })).not.toBeInTheDocument();
@@ -313,7 +315,7 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
   const trigger = vi.spyOn(api, "triggerRun")
     .mockRejectedValueOnce(new ApiError(503, {code: "commit_unknown", message: "回应丢失"}))
     .mockResolvedValue(RUN);
-  const first = render(<WorkflowsPage />);
+  const first = renderPage(<WorkflowsPage />);
   fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const a = within(await screen.findByRole("region", {name: "甲"}));
   fireEvent.click(a.getByRole("button", {name: "立即运行"}));
@@ -325,7 +327,7 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
   expect(trigger.mock.calls[1][0]).not.toEqual(original[0]);
   first.unmount();
   revision = "r2";
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const again = within(await screen.findByRole("region", {name: "甲"}));
   fireEvent.click(again.getByRole("button", {name: "按原身份重试"}));
@@ -340,7 +342,7 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
 
 it("从历史轮次切换入口时画布、未参与节点和共享结果均取自所选轮次，编辑使用当前草稿", async () => {
   historyPage();
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   const oldCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
   expect(oldCanvas.getByText("原始入口")).toBeInTheDocument();
   expect(oldCanvas.getByText("备用入口")).toBeInTheDocument();
@@ -371,7 +373,7 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
 it("直接打开编辑图只读取一份目录，运行视图切回后恢复读取和订阅", async () => {
   historyPage();
   window.location.hash = "#/workflows/wf-1/edit";
-  render(<LiveProvider source={fakeEventSource}><WorkflowsPage /></LiveProvider>);
+  renderPage(<LiveProvider source={fakeEventSource}><WorkflowsPage /></LiveProvider>);
   await screen.findByRole("button", { name: "保存为新修订" });
   expect(api.strategies).toHaveBeenCalledTimes(1);
   expect(api.units).toHaveBeenCalledTimes(1);
@@ -406,7 +408,7 @@ it("原修订读取失败时指出轮次与修订，切换到可读轮次才显�
     if (id === current.revision_id) return current;
     throw new ApiError(503, { code: "read_failed", message: "数据库读取失败" });
   });
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("run-0001");
   expect(alert).toHaveTextContent("rev-1");
@@ -796,8 +798,8 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   const overview = within(drawer.getByRole("list", { name: "本轮节点总览" }));
   expect(overview.getAllByText("意图已计算")).toHaveLength(3);
   expect(overview.getByText("卖出意图 2")).toBeInTheDocument();
-  expect(overview.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "#/pending/plans/previous-plan");
-  expect(overview.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "#/execution/orders/original-order");
+  expect(overview.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "/#/pending/plans/previous-plan");
+  expect(overview.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "/#/execution/orders/original-order");
 
   // 需关注筛选与总览 -> 成员明细 -> 返回总览无缝切换
   fireEvent.click(drawer.getByRole("tab", { name: /需关注/ }));
@@ -869,7 +871,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   vi.spyOn(api, "run").mockImplementation(async () => selected);
   HTMLElement.prototype.scrollTo = vi.fn();
   window.location.hash="#/workflows/graph/edit";
-  render(<WorkflowsPage/>);
+  renderPage(<WorkflowsPage/>);
   fireEvent.click(await screen.findByRole("button", { name: "添加节点" }));
   fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
   fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
@@ -1455,7 +1457,7 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
     graph: { nodes: [], edges: [] },
   });
 
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   const entryTrigger = await screen.findByRole("button", { name: "触发入口" });
   expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "触发入口" })).not.toBeInTheDocument();
@@ -1518,7 +1520,7 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     graph: { nodes: [], edges: [] },
   });
 
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const entryPanel = within(await screen.findByRole("region", { name: "触发入口" }));
   expect(entryPanel.getByText(/1 实盘允许 · 1 暂停/)).toBeInTheDocument();
@@ -1561,7 +1563,7 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
 it("无深链时默认展示未选轮次的当前修订画布，选中轮次后支持再次点击反选、浮层切换或上下文条退出", async () => {
   historyPage();
   window.location.hash = "#/workflows/wf-1";
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
 
   // 当前修订已有最近轮次 run-0002，但无深链时默认展示纯净当前修订画布
   const currentCanvas = within(await screen.findByRole("region", { name: "当前修订画布" }));
@@ -2013,7 +2015,7 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
     refreshed_at: NOW,
   }));
 
-  render(<WorkflowsPage />);
+  renderPage(<WorkflowsPage />);
   // 初始位于旧轮次 run-0001（入口 alpha，原修订 rev-1，输出 3 只），在右侧抽屉打开成员明细。
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
   fireEvent.click(pipeline.getByRole("button", { name: /候选 3/ }));
@@ -2025,8 +2027,7 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
   // 切换到另一入口的轮次 run-0002（入口 beta，当前修订 rev-2，输出 7 只），重置选择状态且不串用旧入口结果。
   fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
   fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
-  const nextPipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  expect(await nextPipeline.findByRole("button", { name: /候选 7/ })).toBeInTheDocument();
+  await waitFor(() => expect(within(screen.getByRole("navigation", { name: "管线节点结果" })).getByRole("button", { name: /候选 7/ })).toBeInTheDocument());
   expect(screen.queryByText("旧入口标的")).not.toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
 });
@@ -2846,7 +2847,8 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   });
   HTMLElement.prototype.scrollTo = vi.fn();
 
-  const { container } = render(<WorkflowsPage workflowId="wf-1" runId="run-old" />);
+  window.history.replaceState(null, "", "#/workflows/wf-1/runs/run-old");
+  const { container } = renderPage(<WorkflowsPage />);
 
   // 画布呈现原修订规则名、原优先级顺序及悬停原冻结公式名称，不显示新修订或新修改公式名称
   const rtCard = await waitFor(() => {

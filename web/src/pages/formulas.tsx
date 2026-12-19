@@ -53,7 +53,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { useMatch, useNavigate } from "@tanstack/react-router";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { shortId } from "@/lib/format";
@@ -158,12 +158,13 @@ type PendingLeaveAction =
   | { kind: "new"; from?: Definition }
   | { kind: "cancel-new" };
 
-export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
-  const route = useRoute();
-  const routedId = formulaId ?? route.formulaId;
+export function FormulasPage() {
+  const navigate = useNavigate();
+  const selected = useMatch({ from: "/formulas/$formulaId", shouldThrow: false })?.params.formulaId;
+  const openFormula = (formulaId: string) => void navigate({ to: "/formulas/$formulaId", params: { formulaId }, search: true });
+  const clearFormula = () => void navigate({ to: "/formulas", search: true });
   const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), [], { topics: ["formulas"] });
   const [filter, setFilter] = useState<FilterKey>("active");
-  const [selected, setSelected] = useState<string | undefined>(routedId);
   const [draft, setDraft] = useState<Definition>();
   const [lastSaved, setLastSaved] = useState<Definition>();
   const [query, setQuery] = useState("");
@@ -176,9 +177,6 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
     setDetailEpoch((value) => value + 1);
   });
 
-  useEffect(() => {
-    setSelected(routedId);
-  }, [routedId]);
 
   const all = formulas.data?.items ?? [];
   const counts = useMemo(() => {
@@ -228,8 +226,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
     setDetailDirty(false);
     if (action.kind === "open") {
       setDraft(undefined);
-      setSelected(action.def.formula_id);
-      navigateHash(`#/formulas/${encodeURIComponent(action.def.formula_id)}`);
+      openFormula(action.def.formula_id);
     } else if (action.kind === "new") {
       const from = action.from;
       setDraft(
@@ -255,7 +252,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
   const selectFilter = (next: FilterKey) => {
     setFilter(next);
     if (next === "archived" && current && !current.archived && !draft && !detailDirty) {
-      setSelected(undefined);
+      clearFormula();
     }
   };
 
@@ -535,15 +532,13 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                 setDetailDirty(false);
                 setLastSaved(d);
                 setDraft(undefined);
-                setSelected(d.formula_id);
-                navigateHash(`#/formulas/${encodeURIComponent(d.formula_id)}`);
+                openFormula(d.formula_id);
                 void formulas.refresh();
               }}
               onArchived={() => {
                 releaseGuard();
                 setDetailDirty(false);
-                setSelected(undefined);
-                navigateHash("#/formulas");
+                clearFormula();
                 void formulas.refresh();
               }}
             />

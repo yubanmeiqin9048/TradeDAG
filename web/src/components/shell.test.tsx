@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderWithRouter as render } from "@/test/router";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
@@ -77,13 +78,13 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
   );
 
   expect(NAV).toHaveLength(6);
-  expect(NAV[0]).toMatchObject({ id: "overview", route: "overview", href: "#/", label: "总览" });
-  expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("href", "#/");
-  expect(screen.getByRole("link", { name: "委托与成交" })).toHaveAttribute("href", "#/execution");
-  expect(screen.getByRole("link", { name: "工作流" })).toHaveAttribute("href", "#/workflows");
-  expect(screen.getByRole("link", { name: "公式库" })).toHaveAttribute("href", "#/formulas");
-  expect(screen.getByRole("link", { name: "账户账本" })).toHaveAttribute("href", "#/units");
-  expect(screen.getByRole("link", { name: "设置" })).toHaveAttribute("href", "#/plugins");
+  expect(NAV[0]).toMatchObject({ id: "overview", route: "overview", to: "/", label: "总览" });
+  expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("href", "/#/");
+  expect(screen.getByRole("link", { name: "委托与成交" })).toHaveAttribute("href", "/#/execution");
+  expect(screen.getByRole("link", { name: "工作流" })).toHaveAttribute("href", "/#/workflows");
+  expect(screen.getByRole("link", { name: "公式库" })).toHaveAttribute("href", "/#/formulas");
+  expect(screen.getByRole("link", { name: "账户账本" })).toHaveAttribute("href", "/#/units");
+  expect(screen.getByRole("link", { name: "设置" })).toHaveAttribute("href", "/#/plugins");
   const pulseBtn = await screen.findByRole("button", { name: "系统运行状态：3 项运行异常" });
   fireEvent.click(pulseBtn);
 
@@ -95,7 +96,7 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
   expect(diag.getByText("终端未连接，无法提交新委托")).toBeInTheDocument();
   expect(diag.getByText("插件已启动，但最近外部读取失败")).toBeInTheDocument();
   expect(diag.queryByText("日历")).not.toBeInTheDocument();
-  expect(diag.getAllByRole("link", { name: /前往插件与接入/ })[0]).toHaveAttribute("href", "#/plugins");
+  expect(diag.getAllByRole("link", { name: /前往插件与接入/ })[0]).toHaveAttribute("href", "/#/plugins");
   // 当前已在交易单元页，不重复展示前往账户核对链接
   expect(diag.queryByRole("link", { name: /前往账户核对/ })).not.toBeInTheDocument();
 
@@ -167,13 +168,13 @@ it("带来源参数时显示返回条，链接指向来源页并带出来源条�
   mockShellApis();
   render(
     <TooltipProvider>
-      <Shell route="execution" from="#/pending/plans/plan-abcdef123456">
+      <Shell route="execution" from="/pending/plans/plan-abcdef123456">
         <div>原单正文</div>
       </Shell>
     </TooltipProvider>,
   );
   const back = await screen.findByRole("link", { name: /返回 盘中执行 · P-/ });
-  expect(back).toHaveAttribute("href", "#/pending/plans/plan-abcdef123456");
+  expect(back).toHaveAttribute("href", "/#/pending/plans/plan-abcdef123456");
 });
 
 it("没有来源参数时不显示返回条", async () => {

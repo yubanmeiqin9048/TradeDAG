@@ -25,7 +25,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tip } from "@/components/ui/tooltip";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { useMatch, useNavigate } from "@tanstack/react-router";
+import type { PagePath } from "@/lib/workspaces";
 import { shortId } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { rankWorkflows, useWorkflowPrefs } from "@/lib/workflow-prefs";
@@ -35,20 +36,20 @@ interface PageTarget {
   id: string;
   label: string;
   hint: string;
-  href: string;
+  to: PagePath;
   keywords: string;
   icon: LucideIcon;
 }
 
 const PAGE_TARGETS: PageTarget[] = [
-  { id: "overview", label: "总览", hint: "执行 · 交易数据分析看板", href: "#/", keywords: "overview zonglan 首页 收益 分析 看板", icon: LayoutDashboard },
-  { id: "pending", label: "盘中执行", hint: "执行 · 待确认计划与异常", href: "#/pending", keywords: "pending desk panzhong 计划", icon: Inbox },
-  { id: "execution", label: "原单与核对", hint: "委托与成交 · 委托跟踪与补证", href: "#/execution", keywords: "execution orders 委托 原单", icon: Receipt },
-  { id: "fills", label: "成交记录", hint: "委托与成交 · 成交明细", href: "#/fills", keywords: "fills chengjiao 成交", icon: Receipt },
-  { id: "workflows", label: "工作流", hint: "策略 · 节点图与运行记录", href: "#/workflows", keywords: "workflows gongzuoliu 策略", icon: WorkflowIcon },
-  { id: "formulas", label: "公式库", hint: "策略 · 通达信公式因子", href: "#/formulas", keywords: "formulas gongshi 因子", icon: FileCode2 },
-  { id: "units", label: "交易单元", hint: "账户账本 · 资金与持仓", href: "#/units", keywords: "units ledger 账户 单元", icon: Wallet },
-  { id: "plugins", label: "插件与终端", hint: "设置 · 外部接入与备份", href: "#/plugins", keywords: "plugins settings 设置 终端", icon: Settings2 },
+  { id: "overview", label: "总览", hint: "执行 · 交易数据分析看板", to: "/", keywords: "overview zonglan 首页 收益 分析 看板", icon: LayoutDashboard },
+  { id: "pending", label: "盘中执行", hint: "执行 · 待确认计划与异常", to: "/pending", keywords: "pending desk panzhong 计划", icon: Inbox },
+  { id: "execution", label: "原单与核对", hint: "委托与成交 · 委托跟踪与补证", to: "/execution", keywords: "execution orders 委托 原单", icon: Receipt },
+  { id: "fills", label: "成交记录", hint: "委托与成交 · 成交明细", to: "/fills", keywords: "fills chengjiao 成交", icon: Receipt },
+  { id: "workflows", label: "工作流", hint: "策略 · 节点图与运行记录", to: "/workflows", keywords: "workflows gongzuoliu 策略", icon: WorkflowIcon },
+  { id: "formulas", label: "公式库", hint: "策略 · 通达信公式因子", to: "/formulas", keywords: "formulas gongshi 因子", icon: FileCode2 },
+  { id: "units", label: "交易单元", hint: "账户账本 · 资金与持仓", to: "/units", keywords: "units ledger 账户 单元", icon: Wallet },
+  { id: "plugins", label: "插件与终端", hint: "设置 · 外部接入与备份", to: "/plugins", keywords: "plugins settings 设置 终端", icon: Settings2 },
 ];
 
 type PaletteItem =
@@ -67,7 +68,8 @@ async function loadAllWorkflows(signal: AbortSignal) {
 }
 
 export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
-  const route = useRoute();
+  const navigate = useNavigate();
+  const workflowId = useMatch({ from: "/workflows/$workflowId", shouldThrow: false })?.params.workflowId;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -135,9 +137,9 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
   const activate = (item: PaletteItem) => {
     closePalette();
     if (item.kind === "workflow") {
-      navigateHash(`#/workflows/${item.workflow.workflow_id}`);
+      void navigate({ to: "/workflows/$workflowId", params: { workflowId: item.workflow.workflow_id } });
     } else {
-      navigateHash(item.page.href);
+      void navigate({ to: item.page.to });
     }
   };
 
@@ -246,7 +248,7 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
               <ul>
                 {matchedWorkflows.map((w, idx) => {
                   const active = clampedIndex === idx;
-                  const current = route.route === "workflows" && route.workflowId === w.workflow_id;
+                  const current = workflowId === w.workflow_id;
                   const pinned = isPinned(w.workflow_id);
                   const [sched, schedTone] = workflowScheduleState(w);
                   const live = workflowSubmissionSummary(w, "live");

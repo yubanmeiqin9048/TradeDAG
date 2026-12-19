@@ -24,7 +24,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { shares, shortId, yuan } from "@/lib/format";
 import { SEND_STATE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -42,37 +42,13 @@ import {
 } from "./execution/helpers";
 import { OrderDetail } from "./execution/order-detail";
 
-export function ExecutionPage({
-  orderId,
-  unitId,
-  cycleId,
-  initialFilter,
-}: {
-  orderId?: string;
-  unitId?: string;
-  cycleId?: string;
-  initialFilter?: FilterKey;
-} = {}) {
-  const route = useRoute();
-  const routedId = orderId ?? route.orderId;
-  const routedFilter = initialFilter ?? route.executionFilter;
-  const scopedUnitId = unitId ?? route.filterUnitId;
-  const scopedCycleId = cycleId ?? route.filterCycleId;
-  const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(route.filterEnv);
-
-  const [selected, setSelected] = useState<string | undefined>(routedId);
-
-  useEffect(() => {
-    setSelected(routedId);
-  }, [routedId]);
-
-  const [filter, setFilter] = useState<FilterKey>(routedFilter ?? "all");
+export function ExecutionPage() {
+  const navigate = useNavigate();
+  const selected = useMatch({ from: "/execution/orders/$orderId", shouldThrow: false })?.params.orderId;
+  const query = useSearch({ from: "/execution" });
+  const { filter = "all", unit_id: scopedUnitId, cycle_id: scopedCycleId } = query;
+  const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(query.env, "/execution");
   const [search, setSearch] = useState("");
-
-  // URL 是筛选条件的唯一来源：没有 filter 参数即「全部」。
-  useEffect(() => {
-    setFilter(routedFilter ?? "all");
-  }, [routedFilter]);
 
   const orders = usePoll(
     (s) =>
@@ -139,27 +115,12 @@ export function ExecutionPage({
     Promise.all([orders.reload(), summary.reload(), detail.reload()]).then((results) => results.every(Boolean));
 
   // 选中项与筛选条件一并写入 URL，并保留单元、周期与环境范围。
-  const hashFor = (orderKey: string | undefined, nextFilter: FilterKey) => {
-    const query = new URLSearchParams();
-    if (route.filterEnv) query.set("env", route.filterEnv);
-    if (scopedUnitId) query.set("unit_id", scopedUnitId);
-    if (scopedCycleId) query.set("cycle_id", scopedCycleId);
-    if (nextFilter !== "all") query.set("filter", nextFilter);
-    if (route.from) query.set("from", route.from);
-    const qs = query.toString();
-    const path = orderKey ? `#/execution/orders/${encodeURIComponent(orderKey)}` : "#/execution";
-    return qs ? `${path}?${qs}` : path;
-  };
-
   const selectFilter = (next: FilterKey) => {
-    setFilter(next);
-    setSelected(undefined);
-    navigateHash(hashFor(undefined, next), undefined, { replace: true });
+    void navigate({ to: "/execution", search: { ...query, filter: next === "all" ? undefined : next }, replace: true });
   };
 
-  const selectOrder = (nextId: string) => {
-    setSelected(nextId);
-    navigateHash(hashFor(nextId, filter), undefined, { replace: true });
+  const selectOrder = (orderId: string) => {
+    void navigate({ to: "/execution/orders/$orderId", params: { orderId }, search: query, replace: true });
   };
 
   // ↑/↓ 切换原单，Esc 取消选中；只响应页面空白处或列表内的按键，与盘中执行一致。
@@ -182,8 +143,7 @@ export function ExecutionPage({
         selectOrder(next.order_id);
         if (inList) listRef.current?.querySelectorAll("button")[nextIdx]?.focus();
       } else if (event.key === "Escape" && selected) {
-        setSelected(undefined);
-        navigateHash(hashFor(undefined, filter), undefined, { replace: true });
+        selectFilter(filter);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -251,10 +211,7 @@ export function ExecutionPage({
               <EnvironmentFilterControl
                 value={envFilter}
                 size="compact"
-                onChange={(next) => {
-                  setEnvFilter(next);
-                  setSelected(undefined);
-                }}
+                onChange={setEnvFilter}
               />
               {hasScopedQuery && (
                 <Button
@@ -262,8 +219,7 @@ export function ExecutionPage({
                   variant="ghost"
                   className="h-6 px-1.5 text-2xs"
                   onClick={() => {
-                    setSelected(undefined);
-                    navigateHash("#/execution");
+                    void navigate({ to: "/execution", search: { env: query.env, from: query.from }, replace: true });
                   }}
                 >
                   <X className="size-3" />
@@ -488,7 +444,7 @@ export function ExecutionPage({
                       查看全部原单
                     </Button>
                   ) : (
-                    <ButtonLink href="#/pending" size="sm" variant="secondary" className="gap-1">
+                    <ButtonLink to="/pending" size="sm" variant="secondary" className="gap-1">
                       前往待处理
                       <ArrowUpRight className="size-3" />
                     </ButtonLink>
@@ -539,7 +495,7 @@ export function ExecutionPage({
                 title="选择一个原单查看执行与核对明细"
                 description="确认交易计划生成原单后，实盘可在此跟踪终端回报、按原身份查询或补录证据；模拟可查看实时撮合依据与余量状态"
                 action={
-                  <ButtonLink href="#/pending" variant="secondary">
+                  <ButtonLink to="/pending" variant="secondary">
                     前往待处理队列
                     <ArrowUpRight className="size-3.5" />
                   </ButtonLink>

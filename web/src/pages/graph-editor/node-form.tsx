@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { Link } from "@tanstack/react-router";
 import { api, type Definition, type Preset, type StrategyGroup, type Unit } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
@@ -2357,13 +2358,13 @@ function FormulaPicker({
           hint={!forFilter && filterOnly ? "仅筛选公式不能用于排序，请选择有命名输出的公式。" : undefined}
           aside={
             def && (
-              <a
-                href={`#/formulas/${encodeURIComponent(def.formula_id)}`}
+              <Link
+                to="/formulas/$formulaId" params={{ formulaId: def.formula_id }}
                 className="inline-flex items-center gap-0.5 font-normal text-foreground hover:underline"
               >
                 打开公式
                 <ArrowUpRight className="size-3" />
-              </a>
+              </Link>
             )
           }
         >

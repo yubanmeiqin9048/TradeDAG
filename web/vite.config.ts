@@ -28,15 +28,6 @@ export default defineConfig({
             if (id.includes("@base-ui") || id.includes("@floating-ui")) return "base-ui";
             if (id.includes("react-dom") || id.includes("/react/") || id.includes("\\react\\")) return "react";
           }
-          if (id.includes("/src/pages/workflows") || id.includes("\\src\\pages\\workflows") || id.includes("graph-editor")) {
-            return "workflows";
-          }
-          if (id.includes("/src/pages/formulas") || id.includes("\\src\\pages\\formulas")) {
-            return "formulas";
-          }
-          if (id.includes("/src/pages/units") || id.includes("\\src\\pages\\units")) {
-            return "units";
-          }
         },
       },
     },

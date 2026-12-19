@@ -2,6 +2,7 @@
  * 跨页面共享的交易环境筛选状态（全部 / 实盘 / 模拟），持久化到 localStorage 并支持 URL query 覆写。
  */
 import { useEffect, useSyncExternalStore } from "react";
+import { useNavigate } from "@tanstack/react-router";
 
 import type { TradingEnvironment } from "@/api/resources";
 
@@ -77,12 +78,13 @@ function subscribe(listener: () => void): () => void {
 /**
  * 读取并修改全站共享的交易环境筛选；当传入路由 query 覆写值（如 `?env=simulated`）时自动同步。
  */
-export function useEnvironmentFilter(routeOverride?: EnvironmentFilter): {
+export function useEnvironmentFilter(routeOverride?: EnvironmentFilter, resetTo?: "/execution" | "/pending" | "/units"): {
   filter: EnvironmentFilter;
   environment: TradingEnvironment | undefined;
   setFilter: (next: EnvironmentFilter) => void;
 } {
   const filter = useSyncExternalStore<EnvironmentFilter>(subscribe, getEnvironmentFilter, () => "all");
+  const navigate = useNavigate();
 
   useEffect(() => {
     if (routeOverride && routeOverride !== currentFilter) {
@@ -94,6 +96,9 @@ export function useEnvironmentFilter(routeOverride?: EnvironmentFilter): {
   return {
     filter: effective,
     environment: effective === "all" ? undefined : effective,
-    setFilter: setEnvironmentFilter,
+    setFilter: env => {
+      setEnvironmentFilter(env);
+      void navigate({ to: resetTo ?? ".", search: previous => ({ ...previous, env }), replace: true });
+    },
   };
 }

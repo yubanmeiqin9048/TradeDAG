@@ -24,7 +24,8 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute, type UnitsTab } from "@/hooks/use-route";
+import { useMatch, useNavigate, useSearch } from "@tanstack/react-router";
+import type { UnitsTab } from "@/lib/workspaces";
 import { isPositiveDecimal, sumDecimal } from "@/lib/decimal";
 import { shortId, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -47,17 +48,19 @@ async function loadUnits(environment: TradingEnvironment | undefined, signal: Ab
 }
 
 export function UnitsPage({
-  tab = "units",
-  unitId,
+  tab,
   embedded = false,
 }: {
   tab?: UnitsTab;
-  unitId?: string;
   embedded?: boolean;
 } = {}) {
-  const route = useRoute();
-  const { filter, environment, setFilter } = useEnvironmentFilter(route.filterEnv);
-  const [activeTab, setActiveTab] = useState<UnitsTab>(tab);
+  const navigate = useNavigate();
+  const query = useSearch({ from: "/units" });
+  const { filter, environment, setFilter } = useEnvironmentFilter(query.env, "/units");
+  const unitId = useMatch({ from: "/units/$unitId", shouldThrow: false })?.params.unitId;
+  const unassignedTab = useMatch({ from: "/units/unassigned", shouldThrow: false });
+  const feeTab = useMatch({ from: "/units/fee-rule", shouldThrow: false });
+  const activeTab = tab ?? (unassignedTab ? "unassigned" : feeTab ? "fee-rule" : "units");
   const units = usePoll((s) => loadUnits(environment, s), [environment], ACCOUNT_CHANGES);
   const account = usePoll((s) => api.account(s), [], ACCOUNT_CHANGES);
   const unassigned = usePoll((s) => api.unassigned(s), [], ACCOUNT_CHANGES);
@@ -67,21 +70,12 @@ export function UnitsPage({
     enabled: !embedded || activeTab === "fee-rule",
   });
 
-  const [selectedUnitId, setSelectedUnitId] = useState<string | undefined>(unitId);
   const [createOpen, setCreateOpen] = useState(false);
   const [copyFrom, setCopyFrom] = useState<Unit>();
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [allocationSheet, setAllocationSheet] = useState<AllocationPreset | null>(null);
   const [allocationEpoch, setAllocationEpoch] = useState(0);
-
-  useEffect(() => {
-    setActiveTab(tab);
-  }, [tab]);
-
-  useEffect(() => {
-    if (unitId) setSelectedUnitId(unitId);
-  }, [unitId]);
 
   const all = units.data?.items ?? [];
   const live = all.filter((u) => u.environment === "live");
@@ -104,7 +98,7 @@ export function UnitsPage({
   const current =
     viewingUnassigned || viewingFee
       ? undefined
-      : (list.find((u) => u.unit_id === selectedUnitId) ?? list[0]);
+      : (list.find((u) => u.unit_id === unitId) ?? list[0]);
 
   const feeMissing = !fee.data && fee.error?.problem.code === "missing_input";
 
@@ -114,18 +108,12 @@ export function UnitsPage({
   const totalUnitCash = sumDecimal(visible.filter((u) => filter !== "all" || u.environment === "live").map((u) => u.cash));
 
   const switchTab = (next: UnitsTab) => {
-    const hash = next === "units" ? "#/units" : `#/units/${next}`;
-    navigateHash(hash, () => setActiveTab(next));
+    void navigate({ to: next === "units" ? "/units" : `/units/${next}`, search: query });
   };
 
   // 选中单元用 replace 写入 URL 并保留环境范围，不占后退步数。
-  const unitHash = (id: string | undefined) => {
-    const path = id ? `#/units/${encodeURIComponent(id)}` : "#/units";
-    return route.filterEnv ? `${path}?env=${route.filterEnv}` : path;
-  };
-  const selectUnit = (id: string) => {
-    setSelectedUnitId(id);
-    navigateHash(unitHash(id), undefined, { replace: true });
+  const selectUnit = (id: string, env = query.env) => {
+    void navigate({ to: "/units/$unitId", params: { unitId: id }, search: { ...query, env }, replace: true });
   };
 
   // ↑/↓ 切换单元，Esc 取消选中；只响应页面空白处或列表内的按键，与盘中执行一致。
@@ -148,8 +136,7 @@ export function UnitsPage({
         selectUnit(next.unit_id);
         if (inList) listRef.current?.querySelectorAll("button")[nextIdx]?.focus();
       } else if (event.key === "Escape" && unitId) {
-        setSelectedUnitId(undefined);
-        navigateHash(unitHash(undefined), undefined, { replace: true });
+        void navigate({ to: "/units", search: query, replace: true });
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -467,9 +454,8 @@ export function UnitsPage({
         description={copyFrom ? "只复制配置。新单元独立建账，类型保存后固定。" : "创建后类型固定。实盘使用账户分配的资产，虚拟单元从空仓开始，无需连接终端。"}
         submitLabel={copyFrom ? "确认复制" : "创建单元"}
         onDone={(u) => {
-          setFilter("all");
           setSearch("");
-          selectUnit(u.unit_id);
+          selectUnit(u.unit_id, "all");
           void units.refresh();
           toast.success("已创建交易单元", u.config.name);
         }}

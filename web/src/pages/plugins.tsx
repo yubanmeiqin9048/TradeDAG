@@ -2,7 +2,7 @@
  * 插件与系统管理页：
  * - 「插件与终端」切页：宽屏采用左右双栏（左栏「能力选用与终端接入」，右栏「插件与共享配置」），
  *   窄屏自动回落为单栏；单页自然滚动，支持终端一键连接核验、能力就地启停与敏感凭据留空保留/显式清空。
- * - 「数据备份」切页：本机快照创建、完整性校验与隔离恢复（兼容 `#/system` 与 `#/plugins/backups` 深链）。
+ * - 「数据备份」切页：本机快照创建、完整性校验与隔离恢复。
  */
 import {
   AlertTriangle,
@@ -52,7 +52,8 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, type PluginsTab } from "@/hooks/use-route";
+import { useMatch, useNavigate } from "@tanstack/react-router";
+import type { PluginsTab } from "@/lib/workspaces";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime } from "@/lib/format";
@@ -94,18 +95,16 @@ type ConfigWriteState = "writing" | "checking";
 type SetConfigWriteState = (next: ConfigWriteState | undefined, expected?: ConfigWriteState) => void;
 
 export function PluginsPage({
-  tab = "plugins",
-  pluginId,
+  tab,
   embedded = false,
 }: {
   tab?: PluginsTab;
-  pluginId?: string;
   embedded?: boolean;
 } = {}) {
-  const [activeTab, setActiveTab] = useState<PluginsTab>(tab);
-  useEffect(() => {
-    setActiveTab(tab);
-  }, [tab]);
+  const navigate = useNavigate();
+  const backups = useMatch({ from: "/plugins/backups", shouldThrow: false });
+  const activeTab = tab ?? (backups ? "backups" : "plugins");
+  const selectedPluginId = useMatch({ from: "/plugins/items/$pluginId", shouldThrow: false })?.params.pluginId;
 
   const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
   const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
@@ -115,11 +114,6 @@ export function PluginsPage({
     onRead: () => setCheckingCapabilities(undefined),
   });
   const status = useWorkbenchStatus();
-  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(pluginId ?? null);
-
-  useEffect(() => {
-    if (pluginId) setSelectedPluginId(pluginId);
-  }, [pluginId]);
 
   const data = overview.data;
   const plugins = data?.plugins ?? [];
@@ -178,15 +172,14 @@ export function PluginsPage({
   };
 
   const switchTab = (next: PluginsTab) => {
-    const hash = next === "backups" ? "#/plugins/backups" : "#/plugins";
-    navigateHash(hash, () => setActiveTab(next));
+    void navigate({ to: next === "backups" ? "/plugins/backups" : "/plugins" });
   };
 
   const configSectionRef = useRef<HTMLDivElement>(null);
 
   const selectPlugin = (nextPluginId: string, scrollIntoView = false) => {
     if (nextPluginId !== activePlugin?.plugin_id) {
-      navigateHash(`#/plugins/items/${encodeURIComponent(nextPluginId)}`, () => setSelectedPluginId(nextPluginId));
+      void navigate({ to: "/plugins/items/$pluginId", params: { pluginId: nextPluginId }, search: true });
     }
     if (scrollIntoView) {
       configSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });

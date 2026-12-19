@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { App } from "@/App";
+import { renderApp, renderPage as render, startAt } from "@/test/router";
 import { ApiError } from "@/api/client";
 import {
   api,
@@ -65,10 +65,10 @@ const SAMPLE_UNIT: Unit = {
   blockers: [],
 };
 
+startAt("/execution");
 afterEach(() => {
   cleanup();
   toast.clear();
-  window.location.hash = "#/execution";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -140,7 +140,7 @@ it("阻挡链接能打开已核对且已离开队列的原单", async () => {
   vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
   vi.spyOn(api, "plan").mockRejectedValue(new ApiError(404, { code: "not_found", message: "计划不存在" }));
 
-  render(<App />);
+  renderApp();
 
   expect(await screen.findByText(/券商编号 00572/)).toBeInTheDocument();
   expect(screen.getByText(/当前不在左侧筛选队列中/)).toBeInTheDocument();
@@ -241,7 +241,7 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
   render(<ExecutionPage />);
 
   // 默认选中「全部」，左栏同时展示需补证据与已核对原单，右栏默认选中首条并展示单元名
-  expect(screen.getByRole("tab", { name: /全部/ })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByRole("tab", { name: /全部/ })).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByText("#00991")).toBeInTheDocument();
   expect(screen.getByText("#00882")).toBeInTheDocument();
   expect(await screen.findByText(/原单可能已发送，结果未知。系统不会重发/)).toBeInTheDocument();

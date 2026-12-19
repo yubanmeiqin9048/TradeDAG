@@ -1,5 +1,5 @@
 /**
- * 总览交易数据分析看板（`#/`、`#/overview`）：
+ * 总览交易数据分析看板（`#/`）：
  * - 顶部控制与待办脉搏条：全站环境筛选（全部/实盘/模拟）+ 时间范围（近 7 天/30 天/90 天/全部）+ 紧凑 4 项运行状态胶囊；
  * - 第一层：5 项核心交易绩效 KPI（综合总收益、平仓胜率、每笔均收益、盈亏比、交易笔数与费用）；
  * - 第二层：12 栅格非对称主视觉（左 8 列交互式收益曲线/每日盈亏柱图，右 4 列风险与效率剖析清单）；
@@ -46,11 +46,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
-import { useRoute } from "@/hooks/use-route";
+import { Link, linkOptions, useSearch } from "@tanstack/react-router";
 import { compareDecimal, isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
 import { decimal, shares, shortId, yuan } from "@/lib/format";
-import { navigationSnapshot } from "@/lib/navigation";
-import { withFrom } from "@/lib/return-link";
+import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 const OVERVIEW_CHANGES = {
@@ -69,9 +68,13 @@ type BuyStatusFilter = "all" | "open" | "closed";
 type BuySortKey = "date" | "pnl" | "pct";
 type ClosedSortKey = "date" | "best" | "worst";
 
-function fromOverview(href: string): string {
-  const current = navigationSnapshot();
-  return withFrom(href, current && current !== "#" ? current : "#/overview");
+function pulseLinks(from: string) {
+  return linkOptions([
+    { to: "/workflows", search: { status: "running", from } },
+    { to: "/pending", search: { filter: "pending", from } },
+    { to: "/execution", search: { filter: "open", from } },
+    { to: "/pending", search: { filter: "attention", from } },
+  ]);
 }
 
 function pnlToneClass(value: string | null | undefined): string {
@@ -93,8 +96,10 @@ function buyStatusBadge(status: OverviewBuyPerformance["status"]): { label: stri
 }
 
 export function OverviewPage() {
-  const route = useRoute();
-  const { filter, environment, setFilter } = useEnvironmentFilter(route.filterEnv);
+  const query = useSearch({ from: "/" });
+  const { filter, environment, setFilter } = useEnvironmentFilter(query.env);
+  const from = useOrigin();
+  const [running, pending, openOrders, attention] = pulseLinks(from);
   const [range, setRange] = useState<OverviewRange>("all");
   const [chartMode, setChartMode] = useState<PnlChartMode>("cumulative");
   const [detailTab, setDetailTab] = useState<DetailTab>("buys");
@@ -183,26 +188,26 @@ export function OverviewPage() {
 
         <nav aria-label="运行脉搏快捷入口" className="flex flex-wrap items-center gap-1.5">
           <PulsePill
-            href={fromOverview("#/workflows?status=running")}
+            target={running}
             icon={WorkflowIcon}
             label="运行工作流"
             count={counts?.running_workflows}
           />
           <PulsePill
-            href={fromOverview("#/pending?filter=pending")}
+            target={pending}
             icon={Clock}
             label="待确认"
             count={counts?.pending_plans}
             tone={counts && counts.pending_plans > 0 ? "warn" : undefined}
           />
           <PulsePill
-            href={fromOverview("#/execution?open=true")}
+            target={openOrders}
             icon={Send}
             label="在途委托"
             count={counts?.open_orders}
           />
           <PulsePill
-            href={fromOverview("#/pending?filter=attention")}
+            target={attention}
             icon={AlertTriangle}
             label="异常"
             count={counts?.anomalies}
@@ -401,7 +406,7 @@ export function OverviewPage() {
               </>
             }
             aside={
-              <ButtonLink href={fromOverview("#/units")} size="sm" variant="ghost" className="gap-1">
+              <ButtonLink to="/units" search={{ from }} size="sm" variant="ghost" className="gap-1">
                 账户账本
                 <ArrowUpRight className="size-3" />
               </ButtonLink>
@@ -550,7 +555,7 @@ export function OverviewPage() {
                 </ToggleGroup>
               )}
 
-              <ButtonLink href={fromOverview("#/fills")} size="sm" variant="ghost" className="gap-1">
+              <ButtonLink to="/fills" search={{ from }} size="sm" variant="ghost" className="gap-1">
                 原始成交
                 <ArrowUpRight className="size-3" />
               </ButtonLink>
@@ -577,21 +582,21 @@ export function OverviewPage() {
 }
 
 function PulsePill({
-  href,
+  target,
   icon: Icon,
   label,
   count,
   tone,
 }: {
-  href: string;
+  target: ReturnType<typeof pulseLinks>[number];
   icon: typeof Clock;
   label: string;
   count: number | undefined;
   tone?: "warn";
 }) {
   return (
-    <a
-      href={href}
+    <Link
+      {...target}
       className={cn(
         "inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-card px-2 text-2xs font-medium transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
         tone === "warn" ? "text-foreground" : "text-muted-foreground",
@@ -600,7 +605,7 @@ function PulsePill({
       {tone === "warn" ? <StatusDot tone="warn" /> : <Icon aria-hidden className="size-3 flex-none" />}
       <span>{label}</span>
       <span className="font-mono font-semibold tabular-nums">{count ?? 0}</span>
-    </a>
+    </Link>
   );
 }
 
@@ -667,7 +672,6 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
                   <div className="inline-flex items-center gap-1.5">
                     <PeekLink
                       target={{ kind: "unit", id: item.unit_id }}
-                      fallbackHref={`#/units/${encodeURIComponent(item.unit_id)}`}
                       className="font-medium text-foreground hover:underline"
                     >
                       {item.unit_name}
@@ -733,7 +737,6 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
                 <td className="text-right whitespace-nowrap">
                   <PeekLink
                     target={{ kind: "order", id: item.order_id }}
-                    fallbackHref={`#/execution/orders/${encodeURIComponent(item.order_id)}`}
                     className="inline-flex items-center gap-0.5 font-mono text-2xs text-faint hover:text-foreground hover:underline"
                   >
                     {shortId(item.order_id, "O-")}
@@ -793,7 +796,6 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
                 <div className="inline-flex items-center gap-1.5">
                   <PeekLink
                     target={{ kind: "unit", id: trade.unit_id }}
-                    fallbackHref={`#/units/${encodeURIComponent(trade.unit_id)}`}
                     className="font-medium text-foreground hover:underline"
                   >
                     {trade.unit_name}
@@ -826,7 +828,6 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
               <td className="text-right whitespace-nowrap">
                 <PeekLink
                   target={{ kind: "order", id: trade.order_id }}
-                  fallbackHref={`#/execution/orders/${encodeURIComponent(trade.order_id)}`}
                   className="inline-flex items-center gap-0.5 font-mono text-2xs text-faint hover:text-foreground hover:underline"
                 >
                   {shortId(trade.order_id, "O-")}
@@ -889,7 +890,6 @@ function AttributionTables({
                       <div className="inline-flex items-center gap-1.5">
                         <PeekLink
                           target={{ kind: "unit", id: u.unit_id }}
-                          fallbackHref={`#/units/${encodeURIComponent(u.unit_id)}`}
                           className="font-medium text-foreground hover:underline"
                         >
                           {u.name}

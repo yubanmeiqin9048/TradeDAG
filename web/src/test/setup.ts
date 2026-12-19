@@ -60,6 +60,7 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 if (typeof window !== "undefined" && typeof window.PointerEvent === "undefined") {
   window.PointerEvent = MouseEvent as unknown as typeof PointerEvent;
 }
+if (typeof window !== "undefined") window.scrollTo = () => {};
 if (typeof HTMLElement !== "undefined") {
   if (!HTMLElement.prototype.hasPointerCapture) {
     HTMLElement.prototype.hasPointerCapture = () => false;

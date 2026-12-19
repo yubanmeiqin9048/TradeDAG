@@ -1,5 +1,5 @@
 /**
- * 数据备份与隔离恢复面板（收归「插件与系统」页的「数据备份」切页，兼容 `#/system` 与 `#/plugins/backups`）。
+ * 数据备份与隔离恢复面板（`#/plugins/backups`）。
  */
 import {
   AlertTriangle,

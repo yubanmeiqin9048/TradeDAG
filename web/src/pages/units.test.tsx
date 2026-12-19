@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderPage as render, renderWithRouter, startAt } from "@/test/router";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api, type AccountSnapshot, type AllocationView, type FeeRule, type Unassigned, type Unit, type UnitConfig } from "@/api/resources";
@@ -78,7 +79,7 @@ it("无终端可复制实盘配置到虚拟单元，按类型筛选并隔离账�
   expect(writes).toEqual([{ name: "模拟策略", environment: "simulated", initial_cash: "1000000" }]);
   expect(screen.queryByRole("button", { name: /归属未分配资产|转回未分配/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "模拟" }));
-  expect(screen.queryByText("动量主仓")).toBeNull();
+  await waitFor(() => expect(screen.queryByText("动量主仓")).toBeNull());
 });
 
 it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水和重置恢复", async () => {
@@ -142,7 +143,7 @@ it("单元列表跨页筛选，超过一页仍可选择虚拟单元", async () =
     return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
   }));
   render(<UnitsPage embedded />);
-  fireEvent.click(screen.getByRole("button", { name: "模拟" }));
+  fireEvent.click(await screen.findByRole("button", { name: "模拟" }));
   expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
 });
 
@@ -192,6 +193,7 @@ it("分开展示账户实测与本地推算，普通读取只发出 GET", async 
   expect(await screen.findByRole("cell", { name: "SH600519" })).toBeInTheDocument();
 });
 
+startAt("/units");
 afterEach(() => {
   cleanup();
   toast.clear();
@@ -210,7 +212,7 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
       unassigned={{ data: UNASSIGNED_DATA, loading: false, error: undefined, refresh: vi.fn() }}
       onChanged={vi.fn()} onOpenAllocate={vi.fn()} />
   );
-  const view = render(detail(UNIT_A));
+  const view = renderWithRouter(detail(UNIT_A));
 
   expect(screen.getByRole("heading", { name: UNIT_A.config.name })).toBeInTheDocument();
   expect(positions).not.toHaveBeenCalled();
@@ -261,7 +263,7 @@ it("在途预占筛选可切换仅看占用中与全部记录", async () => {
     total: 2,
     refreshed_at: NOW,
   });
-  render(<UnitDetail unit={UNIT_A}
+  renderWithRouter(<UnitDetail unit={UNIT_A}
     unassigned={{ data: UNASSIGNED_DATA, loading: false, error: undefined, refresh: vi.fn() }}
     onChanged={vi.fn()} onOpenAllocate={vi.fn()} />);
   reveal(screen.getByRole("heading", { name: "在途预占" }));
@@ -278,7 +280,7 @@ it("在途预占筛选可切换仅看占用中与全部记录", async () => {
 it("人工成交归属进入视口后才读取，之后仍能刷新", async () => {
   const reveal = mockIntersectionObserver();
   const trades = vi.spyOn(api, "externalTrades").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
-  render(<ExternalTrades units={[UNIT_A]} />);
+  renderWithRouter(<ExternalTrades units={[UNIT_A]} />);
   expect(trades).not.toHaveBeenCalled();
   expect(screen.queryByText("尚无已核对入账的人工成交")).not.toBeInTheDocument();
   reveal(screen.getByRole("heading", { name: "人工成交归属" }));
@@ -779,10 +781,10 @@ it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持�
 
   // 历史周期支持直接按 cycle_id 跳转委托页、成交页及原单详情（并附带来源返回参数）。
   const orderCycleLinks = await screen.findAllByRole("link", { name: "查看本周期委托" });
-  expect(orderCycleLinks.some((el) => el.getAttribute("href")?.startsWith("#/execution?unit_id=sim&cycle_id=first"))).toBe(true);
+  expect(orderCycleLinks.some((el) => el.getAttribute("href")?.startsWith("/#/execution?unit_id=sim&cycle_id=first"))).toBe(true);
   const fillCycleLinks = screen.getAllByRole("link", { name: "查看本周期成交" });
-  expect(fillCycleLinks.some((el) => el.getAttribute("href")?.startsWith("#/fills?unit_id=sim&cycle_id=first"))).toBe(true);
-  expect(screen.getByRole("link", { name: "原单详情" }).getAttribute("href")).toMatch(/^#\/execution\/orders\/ord-hist-01/);
+  expect(fillCycleLinks.some((el) => el.getAttribute("href")?.startsWith("/#/fills?unit_id=sim&cycle_id=first"))).toBe(true);
+  expect(screen.getByRole("link", { name: "原单详情" }).getAttribute("href")).toMatch(/^\/#\/execution\/orders\/ord-hist-01/);
 
   // 重新挂载后仍保留「模拟」筛选条件（跨页/重开持久化）。
   firstView.unmount();

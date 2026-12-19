@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { App } from "@/App";
+import { renderApp, renderPage as render, startAt } from "@/test/router";
 import { ApiError } from "@/api/client";
 import { api, type Order, type Plan, type Run, type ServiceStatus, type Unit } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
@@ -88,10 +88,12 @@ const UNKNOWN_ORDER: Order = {
   environment: "live",
 };
 
-function renderPending(planId?: string) {
+startAt("/pending");
+
+function renderPending() {
   return render(
     <TooltipProvider>
-      <PendingPage planId={planId} />
+      <PendingPage />
     </TooltipProvider>,
   );
 }
@@ -206,7 +208,6 @@ function mockQueue(
 afterEach(() => {
   cleanup();
   toast.clear();
-  window.location.hash = "";
   vi.restoreAllMocks();
 });
 
@@ -225,7 +226,7 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
     account_baseline: BASIS,
     account_resource_issues: [],
   });
-  render(<App />);
+  renderApp();
   expect(await screen.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   for (const [label, value] of [
     ["计划金额", "1,000.00"],
@@ -270,7 +271,7 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
   expect(toolbar.className).toContain("flex-wrap");
   expect(toolbar.parentElement?.className).toContain("flex-wrap");
   expect(toolbar.parentElement?.className).not.toContain("overflow-x-auto");
-  expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "显示全部" })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("搜索待处理事项"), { target: { value: "浦发" } });
   fireEvent.click(await screen.findByRole("row", { name: /浦发银行.*SH600000.*固定计划已过期/ }));
   expect(await detail.findByRole("heading", { name: /浦发银行.*SH600000/ })).toBeInTheDocument();
@@ -348,7 +349,7 @@ it("发送胜出时显示原单状态并定位到对应委托，即使它不在�
   vi.spyOn(api, "order").mockResolvedValue(ORIGINAL);
   vi.spyOn(api, "fills").mockResolvedValue(page([]));
   vi.spyOn(api, "evidence").mockResolvedValue(page([]));
-  window.location.hash = link.getAttribute("href")!;
+  window.history.replaceState(null, "", link.getAttribute("href")!);
   render(
     <TooltipProvider>
       <ExecutionPage />
@@ -375,7 +376,7 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   renderPending();
 
   expect(await screen.findByText(/1 项运行条件受限/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /插件与接入/ })).toHaveAttribute("href", "#/plugins");
+  expect(screen.getByRole("link", { name: /插件与接入/ })).toHaveAttribute("href", "/#/plugins");
 
   const toolbar = within(screen.getByRole("toolbar", { name: "队列分类筛选" }));
   const firstRow = screen.getByRole("row", { name: /600000/ });
@@ -394,10 +395,10 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   fireEvent.keyDown(orderButton, { key: "ArrowUp" });
   const planButton = within(firstRow).getByRole("button", { name: /查看计划/ });
   expect(planButton).toHaveFocus();
-  expect(firstRow).toHaveAttribute("aria-current", "true");
+  await waitFor(() => expect(firstRow).toHaveAttribute("aria-current", "true"));
   fireEvent.keyDown(planButton, { key: "ArrowDown" });
   expect(orderButton).toHaveFocus();
-  expect(currentOrder).toHaveAttribute("aria-current", "true");
+  await waitFor(() => expect(currentOrder).toHaveAttribute("aria-current", "true"));
   fireEvent.click(detail.getByRole("button", { name: "按原身份查询" }));
   await waitFor(() => expect(queryOrder).toHaveBeenCalledWith(expect.any(String), UNKNOWN_ORDER.order_id));
   expect(await detail.findByText(/最新查询结果：已收到终端回报 · 券商编号 9901/)).toBeInTheDocument();
@@ -405,7 +406,7 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   // 点击筛选胶囊再点击可取消筛选
   fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
   fireEvent.keyDown(toolbar.getByRole("button", { name: /结果未知/ }), { key: "Escape" });
-  expect(screen.queryByRole("row", { name: /600000/ })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("row", { name: /600000/ })).not.toBeInTheDocument());
   fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
   expect(await screen.findByRole("row", { name: /600000/ })).toBeInTheDocument();
 });

@@ -3,6 +3,7 @@
  * 按压阻尼反馈（:active）、统一加载中状态（pending）与原生 render 多态组合。
  */
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
+import { createLink } from "@tanstack/react-router";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Loader2 } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
@@ -66,6 +67,6 @@ export function Button({
   );
 }
 
-export function ButtonLink({ variant, size, className, ...props }: ComponentProps<"a"> & VariantProps<typeof button>) {
+export const ButtonLink = createLink(function ButtonAnchor({ variant, size, className, ...props }: ComponentProps<"a"> & VariantProps<typeof button>) {
   return <a className={cn(button({ variant, size }), className)} {...props} />;
-}
+});

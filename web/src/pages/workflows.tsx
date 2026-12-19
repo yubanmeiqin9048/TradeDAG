@@ -108,7 +108,7 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute, type WorkflowStatusParam } from "@/hooks/use-route";
+import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
@@ -170,21 +170,18 @@ function skipReason(skip: ScheduleSkip) {
   }
 }
 
-function useDeepLink(props?: { workflowId?: string; runId?: string; editing?: boolean }) {
-  const route = useRoute();
-  if (props && (props.workflowId !== undefined || props.runId !== undefined || props.editing !== undefined)) {
-    return {
-      workflow: props.workflowId,
-      run: props.runId,
-      edit: Boolean(props.editing),
-    };
-  }
-  return { workflow: route.workflowId, run: route.runId, edit: route.workflowEdit };
+function useWorkflowNavigation() {
+  const navigate = useNavigate();
+  return (workflowId: string, runId?: string, edit = false) => {
+    if (edit) void navigate({ to: "/workflows/$workflowId/edit", params: { workflowId }, search: true });
+    else if (runId) void navigate({ to: "/workflows/$workflowId/runs/$runId", params: { workflowId, runId }, search: true });
+    else void navigate({ to: "/workflows/$workflowId", params: { workflowId }, search: true });
+  };
 }
 
-function go(workflow?: string, run?: string, edit = false) {
-  const tail = edit ? "/edit" : run ? `/runs/${run}` : "";
-  navigateHash(`#/workflows${workflow ? `/${workflow}${tail}` : ""}`);
+function blockingTarget(id: string, plan: boolean) {
+  return plan ? linkOptions({ to: "/pending/plans/$planId", params: { planId: id } })
+    : linkOptions({ to: "/execution/orders/$orderId", params: { orderId: id } });
 }
 
 function submissionState(entries: EntryOverview[], environment: TradingEnvironment): [string, Tone] {
@@ -206,17 +203,16 @@ async function loadAllWorkflows(signal: AbortSignal) {
   return { ...first, items };
 }
 
-export function WorkflowsPage(props?: {
-  workflowId?: string;
-  runId?: string;
-  editing?: boolean;
-  statusFilter?: WorkflowStatusParam;
-}) {
-  const route = useRoute();
+export function WorkflowsPage() {
+  const go = useWorkflowNavigation();
+  const navigate = useNavigate();
   const { recentIds, recordVisit } = useWorkflowPrefs();
   const workflows = usePoll((s) => loadAllWorkflows(s), [], { topics: ["workflows"] });
-  const link = useDeepLink(props);
-  const statusFilter = props?.statusFilter ?? route.workflowStatus;
+  const workflow = useMatch({ from: "/workflows/$workflowId", shouldThrow: false });
+  const run = useMatch({ from: "/workflows/$workflowId/runs/$runId", shouldThrow: false });
+  const editor = useMatch({ from: "/workflows/$workflowId/edit", shouldThrow: false });
+  const link = { workflow: workflow?.params.workflowId, run: run?.params.runId, edit: !!editor };
+  const { status: statusFilter } = useSearch({ from: "/workflows" });
   const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   // 编辑模式下由图编辑器登记，切换工作流前若有未保存修改则通过 AlertDialog 确认。
@@ -265,7 +261,7 @@ export function WorkflowsPage(props?: {
           <span>仅看运行中（{list.length}）</span>
           <button
             type="button"
-            onClick={() => navigateHash("#/workflows")}
+            onClick={() => void navigate({ to: "/workflows" })}
             className="ml-0.5 cursor-pointer rounded px-1 text-faint hover:bg-overlay/10 hover:text-foreground"
             aria-label="清除运行中筛选"
           >
@@ -512,6 +508,7 @@ function WorkflowStudio({
   /** 编辑器登记的离开守卫，切换模式或工作流前调用。 */
   leaveGuard: RefObject<LeaveGuard | null>;
 }) {
+  const go = useWorkflowNavigation();
   const id = wf.workflow_id;
   const isEditing = editing && !wf.archived;
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
@@ -1120,6 +1117,7 @@ function SkipHistory({
   onNavigateRun?: (runId: string) => void;
 }) {
   const [offset, setOffset] = useState(0);
+  const go = useWorkflowNavigation();
   const history = usePoll(
     (s) => api.entrySkips(id, entry.entry_id, { offset, limit: pageSize }, s),
     [id, entry.entry_id, offset, pageSize, entry.skip_count],
@@ -1777,6 +1775,7 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
   latestRun?: Run;
   runsLoading?: boolean;
 }) {
+  const go = useWorkflowNavigation();
   const revision = usePoll((s) => api.revision(wf.workflow_id, wf.revision_id, s), [wf.workflow_id, wf.revision_id]);
   if (editing && revision.data && nodeTypes) {
     return (
@@ -2759,6 +2758,7 @@ function skipLabel(skip: NodeSkip, catalog: NodeCatalog) {
 }
 
 export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, onClearRun }: RunViewProps & { graph: Revision["graph"] }) {
+  const go = useWorkflowNavigation();
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
   const nodes = graph.nodes;
   const results = usePoll(
@@ -3590,13 +3590,13 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                     const label = skipLabel(skip, catalog);
                                     return id ? (
                                       <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
-                                        <a
-                                          href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                                        <Link
+                                          {...blockingTarget(id, !!skip.blocking_plan_id)}
                                           className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
                                         >
                                           <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
                                           <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-                                        </a>
+                                        </Link>
                                       </Tip>
                                     ) : (
                                       <span
@@ -3915,14 +3915,14 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           const id = skip.blocking_plan_id ?? skip.blocking_order_id;
                           const label = skipLabel(skip, catalog);
                           return id ? (
-                            <a
+                            <Link
                               key={skip.intent_id}
-                              href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                              {...blockingTarget(id, !!skip.blocking_plan_id)}
                               className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
                             >
                               <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
                               <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-                            </a>
+                            </Link>
                           ) : (
                             <span
                               key={skip.intent_id}

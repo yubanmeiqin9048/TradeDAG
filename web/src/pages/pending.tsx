@@ -39,7 +39,7 @@ import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { Link, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { sumDecimal } from "@/lib/decimal";
 import { beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
@@ -76,11 +76,16 @@ interface FilterChipSpec {
   extra?: ReactNode;
 }
 
-export function PendingPage({ planId, initialFilter }: { planId?: string; initialFilter?: QueueFilter }) {
+export function PendingPage() {
   const now = useNow();
-  const route = useRoute();
-  const routedFilter = initialFilter ?? route.pendingFilter;
-  const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(route.filterEnv);
+  const navigate = useNavigate();
+  const query = useSearch({ from: "/pending" });
+  const filter = query.filter ?? "all";
+  const planId = useMatch({ from: "/pending/plans/$planId", shouldThrow: false })?.params.planId;
+  const orderId = useMatch({ from: "/pending/orders/$orderId", shouldThrow: false })?.params.orderId;
+  const runId = useMatch({ from: "/pending/runs/$runId", shouldThrow: false })?.params.runId;
+  const selectedId = planId ?? orderId ?? runId;
+  const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(query.env, "/pending");
   const compact = useMediaQuery("(max-width: 1024px)");
   const overview = usePoll(
     (s) => api.pending(environment ? { environment } : undefined, s),
@@ -88,16 +93,14 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
     PENDING_CHANGES,
   );
   const status = useWorkbenchStatus();
-  const [selection, setSelection] = useState<{ id: string; plan?: Plan } | undefined>(
-    planId ? { id: planId } : undefined,
-  );
-  const [compactOpen, setCompactOpen] = useState(Boolean(planId));
-  const [filter, setFilter] = useState<QueueFilter>(routedFilter ?? "all");
+  const [snapshot, setSnapshot] = useState<Plan>();
+  const selection = selectedId ? { id: selectedId, plan: snapshot?.plan_id === planId ? snapshot : undefined } : undefined;
+  const [compactOpen, setCompactOpen] = useState(Boolean(selectedId));
   const [search, setSearch] = useState("");
 
-  useEffect(() => {
-    if (routedFilter) setFilter(routedFilter);
-  }, [routedFilter]);
+  const setFilter = (next: QueueFilter) => {
+    void navigate({ to: "/pending", search: { ...query, filter: next === "all" ? undefined : next }, replace: true });
+  };
 
   const data = overview.data;
   const unitList = data?.units ?? [];
@@ -220,32 +223,17 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
   const isDeepLoading = Boolean(planId && selection?.id === planId && !current);
   const showDetailPane = Boolean(current || isDeepLoading);
 
-  // 选中项与筛选条件同步到 URL（replace，不占后退步数）；URL 被外部改写（如返回条）时反向恢复选中。
-  const routedItem = route.pendingItem;
-  const routedEnv = route.filterEnv;
-  useEffect(() => {
-    const found = [...items, ...closed].find((i) => i.id === selection?.id);
-    let segment: string | undefined;
-    if (found) segment = found.kind === "run" ? "runs" : found.kind === "unknown" || found.kind === "evidence" ? "orders" : "plans";
-    else if (selection && selection.id === routedItem?.id) segment = routedItem.segment;
-    else if (selection?.plan) segment = "plans";
-    const query = new URLSearchParams();
-    if (routedEnv) query.set("env", routedEnv);
-    if (filter !== "all") query.set("filter", filter);
-    if (route.from) query.set("from", route.from);
-    const qs = query.toString();
-    const path = selection && segment ? `#/pending/${segment}/${encodeURIComponent(selection.id)}` : "#/pending";
-    navigateHash(qs ? `${path}?${qs}` : path, undefined, { replace: true });
-  });
-  useEffect(() => {
-    if (routedItem && routedItem.id !== selection?.id) setSelection({ id: routedItem.id });
-    // 仅在 URL 里的选中项变化时同步，用户自己的选择由上面的 effect 写回 URL。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routedItem?.id]);
+  const setSelection = (item?: Item) => {
+    const options = { search: query, replace: true };
+    setSnapshot(item && "plan" in item ? item.plan : undefined);
+    if (!item) void navigate({ ...options, to: "/pending" });
+    else if (item.kind === "run") void navigate({ ...options, to: "/pending/runs/$runId", params: { runId: item.id } });
+    else if (item.kind === "unknown" || item.kind === "evidence") {
+      void navigate({ ...options, to: "/pending/orders/$orderId", params: { orderId: item.id } });
+    } else void navigate({ ...options, to: "/pending/plans/$planId", params: { planId: item.id } });
+  };
 
   /** 处理完一项后选中下一项：优先未到期的待确认计划（截止最早，同刻按计划号），其次结果未知、失败轮次、需补证据。只选中，不聚焦确认按钮。 */
-  const selectionOf = (item: Item): { id: string; plan?: Plan } =>
-    "plan" in item ? { id: item.id, plan: item.plan } : { id: item.id };
   const advanceFrom = (doneId: string, result?: Plan) => {
     const pool = (filter === "invalid" ? items : visibleItems).filter((i) => i.id !== doneId);
     const nextPlan = pool
@@ -257,12 +245,10 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
       pool.find((i) => i.kind === "run") ??
       pool.find((i) => i.kind === "evidence");
     if (next) {
-      setSelection(selectionOf(next));
+      setSelection(next);
     } else if (result) {
       // 没有下一项时停在刚处理的这一项，继续显示最终状态与失效原因。
-      setSelection((selected) =>
-        selected?.id === result.plan_id ? { id: result.plan_id, plan: result } : selected,
-      );
+      setSnapshot(result);
     }
   };
 
@@ -270,7 +256,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
     Promise.all([overview.reload(), status.reload(), tracked.reload()]).then(([ok]) => ok);
 
   const selectItem = (item: Item) => {
-    setSelection("plan" in item ? { id: item.id, plan: item.plan } : { id: item.id });
+    setSelection(item);
     if (compact) setCompactOpen(true);
   };
 
@@ -299,7 +285,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
               : idx - 1;
         const nextItem = visibleItems[nextIdx];
         if (nextItem) {
-          setSelection("plan" in nextItem ? { id: nextItem.id, plan: nextItem.plan } : { id: nextItem.id });
+          setSelection(nextItem);
           if (focusedRow) queueBody.current?.rows[nextIdx]?.querySelector("button")?.focus();
         }
       } else if (event.key === "Escape") {
@@ -364,7 +350,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
               ? () => setSelection(undefined)
               : undefined
         }
-        onStart={() => setSelection({ id: current.id, plan: current.plan })}
+        onStart={() => setSelection(current)}
         onDone={(result) => {
           advanceFrom(current.id, result);
           void overview.refresh();
@@ -482,9 +468,9 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
           <div className="px-4 py-3 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>策略调度与入口</span>
-              <a href="#/workflows" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+              <Link to="/workflows" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground">
                 管理
-              </a>
+              </Link>
             </div>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="font-mono text-lg leading-none font-semibold tracking-tight text-foreground">
@@ -503,9 +489,9 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
           <div className="border-l border-border-soft px-4 py-3 sm:border-l-0 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>{envFilter === "simulated" ? "活跃模拟现金" : "活跃实盘现金"}</span>
-              <a href="#/units" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+              <Link to="/units" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground">
                 账本
-              </a>
+              </Link>
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
               <span className="truncate font-mono text-lg leading-none font-semibold tracking-tight text-foreground">
@@ -541,7 +527,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
                 tone="warn"
                 variant="inline"
                 action={
-                  <ButtonLink href="#/plugins" size="sm" variant="secondary" className="gap-1 border-border-soft">
+                  <ButtonLink to="/plugins" size="sm" variant="secondary" className="gap-1 border-border-soft">
                     插件与接入
                     <ArrowUpRight className="size-3" />
                   </ButtonLink>
@@ -561,10 +547,7 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
           <EnvironmentFilterControl
             value={envFilter}
             size="compact"
-            onChange={(next) => {
-              setEnvFilter(next);
-              setSelection(undefined);
-            }}
+            onChange={setEnvFilter}
           />
           <ToggleGroup
             role="toolbar"
@@ -573,7 +556,6 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
             onValueChange={(next) => {
               const resolved = (next[0] ?? "all") as QueueFilter;
               setFilter(resolved);
-              setSelection(undefined);
             }}
             className="max-w-full flex-wrap"
           >
@@ -617,7 +599,6 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
                 onClick={() => {
                   setFilter("all");
                   setSearch("");
-                  setSelection(undefined);
                 }}
                 className="shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
@@ -763,11 +744,11 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
               className="min-h-full"
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <ButtonLink href="#/plugins" size="sm" variant="primary">
+                  <ButtonLink to="/plugins" size="sm" variant="primary">
                     前往设置接入插件
                     <ChevronRight className="size-3" />
                   </ButtonLink>
-                  <ButtonLink href="#/workflows" size="sm" variant="secondary">
+                  <ButtonLink to="/workflows" size="sm" variant="secondary">
                     前往工作流
                   </ButtonLink>
                 </div>
@@ -782,11 +763,11 @@ export function PendingPage({ planId, initialFilter }: { planId?: string; initia
               className="min-h-full"
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <ButtonLink href="#/workflows" size="sm" variant="secondary">
+                  <ButtonLink to="/workflows" size="sm" variant="secondary">
                     前往工作流
                     <ChevronRight className="size-3" />
                   </ButtonLink>
-                  <ButtonLink href="#/execution" size="sm" variant="ghost">
+                  <ButtonLink to="/execution" size="sm" variant="ghost">
                     查看原单核对
                   </ButtonLink>
                 </div>

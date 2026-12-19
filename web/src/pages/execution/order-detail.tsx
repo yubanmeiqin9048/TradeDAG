@@ -49,7 +49,8 @@ import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { avgFillPrice, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ACCEPTANCE, ENVIRONMENT_TRADE_LABEL, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
-import { linkFrom } from "@/lib/return-link";
+import { Link } from "@tanstack/react-router";
+import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 import { EvidenceSheet } from "./evidence-sheet";
@@ -83,6 +84,7 @@ export function OrderDetail({
   onChanged: () => void;
 }) {
   const id = order.order_id;
+  const from = useOrigin();
   const isSimulated = order.environment === "simulated";
   const plan = usePoll((s) => api.plan(order.plan_id, s), [order.plan_id], PLAN_CHANGES);
   const p = plan.data;
@@ -206,7 +208,6 @@ export function OrderDetail({
               {p && unitName && (
                 <PeekLink
                   target={{ kind: "unit", id: p.position.unit_id }}
-                  fallbackHref={`#/units/${encodeURIComponent(p.position.unit_id)}`}
                   className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <Layers className="size-2.5 text-faint" />
@@ -235,7 +236,6 @@ export function OrderDetail({
               <Tip content={`完整计划编号：${order.plan_id}`}>
                 <PeekLink
                   target={{ kind: "plan", id: order.plan_id }}
-                  fallbackHref={`#/pending/plans/${encodeURIComponent(order.plan_id)}`}
                   className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-foreground"
                 >
                   计划 {shortId(order.plan_id, "P-")}
@@ -255,12 +255,12 @@ export function OrderDetail({
                       <span aria-hidden className="text-border">
                         ·
                       </span>
-                      <a
-                        href={linkFrom(`#/units/${encodeURIComponent(p.position.unit_id)}`)}
+                      <Link
+                        to="/units/$unitId" params={{ unitId: p.position.unit_id }} search={{ from }}
                         className="font-mono text-muted-foreground hover:text-foreground hover:underline"
                       >
                         模拟周期 {shortId(p.cycle_id, "C-")}
-                      </a>
+                      </Link>
                     </>
                   )}
                 </>
@@ -442,21 +442,21 @@ export function OrderDetail({
               <>
                 <span className="text-faint">
                   工作流{" "}
-                  <a
-                    href={linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}`)}
+                  <Link
+                    to="/workflows/$workflowId" params={{ workflowId: batch.data.workflow_id }} search={{ from }}
                     className="font-medium text-foreground hover:underline"
                   >
                     {workflowName}
-                  </a>
+                  </Link>
                 </span>
                 <span className="text-faint">
                   轮次{" "}
-                  <a
-                    href={linkFrom(`#/workflows/${encodeURIComponent(batch.data.workflow_id)}/runs/${encodeURIComponent(batch.data.run_id)}`)}
+                  <Link
+                    to="/workflows/$workflowId/runs/$runId" params={{ workflowId: batch.data.workflow_id, runId: batch.data.run_id }} search={{ from }}
                     className="font-mono font-medium text-foreground hover:underline"
                   >
                     {shortId(batch.data.run_id, "#")}
-                  </a>
+                  </Link>
                 </span>
               </>
             ) : null}
@@ -468,22 +468,22 @@ export function OrderDetail({
             </span>
             <span className="text-faint">
               计划{" "}
-              <a
-                href={linkFrom(`#/pending/plans/${encodeURIComponent(p.plan_id)}`)}
+              <Link
+                to="/pending/plans/$planId" params={{ planId: p.plan_id }} search={{ from }}
                 className="font-mono font-medium text-foreground hover:underline"
               >
                 {shortId(p.plan_id, "P-")}
-              </a>
+              </Link>
             </span>
             {p.cycle_id && (
               <span className="text-faint">
                 周期{" "}
-                <a
-                  href={linkFrom(`#/fills?unit_id=${encodeURIComponent(p.position.unit_id)}&cycle_id=${encodeURIComponent(p.cycle_id)}`)}
+                <Link
+                  to="/fills" search={{ unit_id: p.position.unit_id, cycle_id: p.cycle_id, from }}
                   className="font-mono font-medium text-foreground hover:underline"
                 >
                   {shortId(p.cycle_id, "C-")}
-                </a>
+                </Link>
               </span>
             )}
           </div>

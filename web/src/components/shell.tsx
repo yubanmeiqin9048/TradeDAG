@@ -44,7 +44,8 @@ import { useLive } from "@/hooks/use-live";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
 import { usePoll, type Poll } from "@/hooks/use-poll";
-import { workspaceOf, type Route, type WorkspaceId } from "@/hooks/use-route";
+import { Link } from "@tanstack/react-router";
+import { workspaces, type PagePath, type Route, type WorkspaceId } from "@/lib/workspaces";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { useTheme } from "@/hooks/use-theme";
 import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
@@ -56,7 +57,7 @@ import { cn } from "@/lib/utils";
 export interface NavItem {
   id: WorkspaceId;
   route: Route;
-  href: string;
+  to: PagePath;
   label: string;
   icon: LucideIcon;
 }
@@ -72,23 +73,23 @@ export const NAV_GROUPS: NavGroup[] = [
     id: "execution",
     label: "执行",
     items: [
-      { id: "overview", route: "overview", href: "#/", label: "总览", icon: LayoutDashboard },
-      { id: "desk", route: "pending", href: "#/pending", label: "盘中执行", icon: Inbox },
-      { id: "orders", route: "execution", href: "#/execution", label: "委托与成交", icon: Receipt },
+      { id: "overview", route: "overview", to: "/", label: "总览", icon: LayoutDashboard },
+      { id: "desk", route: "pending", to: "/pending", label: "盘中执行", icon: Inbox },
+      { id: "orders", route: "execution", to: "/execution", label: "委托与成交", icon: Receipt },
     ],
   },
   {
     id: "strategy",
     label: "策略",
     items: [
-      { id: "workflows", route: "workflows", href: "#/workflows", label: "工作流", icon: Workflow },
-      { id: "formulas", route: "formulas", href: "#/formulas", label: "公式库", icon: FileCode2 },
+      { id: "workflows", route: "workflows", to: "/workflows", label: "工作流", icon: Workflow },
+      { id: "formulas", route: "formulas", to: "/formulas", label: "公式库", icon: FileCode2 },
     ],
   },
   {
     id: "assets",
     label: "资产",
-    items: [{ id: "ledger", route: "units", href: "#/units", label: "账户账本", icon: Wallet }],
+    items: [{ id: "ledger", route: "units", to: "/units", label: "账户账本", icon: Wallet }],
   },
 ];
 
@@ -97,7 +98,7 @@ export const NAV: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 export const SETTINGS_NAV: NavItem = {
   id: "settings",
   route: "plugins",
-  href: "#/plugins",
+  to: "/plugins",
   label: "设置",
   icon: Settings2,
 };
@@ -142,14 +143,14 @@ function serviceFallbackReason(service: ServiceStatus): string {
   return "运行受限或最近外部读取失败。";
 }
 
-function serviceTargetLink(service: ServiceStatus["service"]): { route: Route; href: string; label: string } {
+function serviceTargetLink(service: ServiceStatus["service"]): { route: Route; to: PagePath; label: string } {
   if (service === "sources" || service === "market" || service === "terminal") {
-    return { route: "plugins", href: "#/plugins", label: "前往插件与接入" };
+    return { route: "plugins", to: "/plugins", label: "前往插件与接入" };
   }
   if (service === "reconciliation") {
-    return { route: "units", href: "#/units", label: "前往账户核对" };
+    return { route: "units", to: "/units", label: "前往账户核对" };
   }
-  return { route: "workflows", href: "#/workflows", label: "前往工作流" };
+  return { route: "workflows", to: "/workflows", label: "前往工作流" };
 }
 
 function readStoredCollapsed(): boolean | null {
@@ -168,7 +169,7 @@ export interface WorkspaceTab {
   /** 同一分组的切页相邻显示，分组之间用细分隔线隔开。 */
   group?: string;
   label: string;
-  href: string;
+  to: PagePath;
   active: boolean;
 }
 
@@ -207,7 +208,7 @@ export function Shell({
     topics: ["plans"],
   });
 
-  const workspace = workspaceOf(route);
+  const workspace = workspaces[route];
   const calendar = status.data?.find((s) => s.service === "calendar");
   const tradeDay = calendar?.state === "open" ? true : calendar?.state === "closed" ? false : undefined;
   const [sessionLabel, sessionTone] = session(beijingSeconds(new Date(now)), tradeDay);
@@ -219,9 +220,10 @@ export function Shell({
     const on = workspace === item.id;
     const isCollapsed = collapsed && !forceExpanded;
     const link = (
-      <a
+      <Link
         key={item.id}
-        href={item.href}
+        to={item.to}
+        activeOptions={{ exact: true }}
         onClick={() => {
           if (forceExpanded) setMobileNavOpen(false);
         }}
@@ -253,7 +255,7 @@ export function Shell({
             {count > 9 ? "9+" : count}
           </span>
         )}
-      </a>
+      </Link>
     );
     return isCollapsed ? (
       <Tip key={item.id} side="right" content={count ? `${item.label}（${count} 项待确认）` : item.label}>
@@ -432,9 +434,10 @@ export function Shell({
                     ...(i > 0 && tab.group !== tabs[i - 1]?.group
                       ? [<span key={`${tab.id}-sep`} aria-hidden className="mx-1 h-3.5 w-px flex-none bg-border" />]
                       : []),
-                    <a
+                    <Link
                       key={tab.id}
-                      href={tab.href}
+                      to={tab.to}
+                      activeOptions={{ exact: true }}
                       aria-current={tab.active ? "page" : undefined}
                       className={cn(
                         "inline-flex h-6 items-center rounded-md px-2.5 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
@@ -444,7 +447,7 @@ export function Shell({
                       )}
                     >
                       {tab.label}
-                    </a>,
+                    </Link>,
                   ])}
                 </nav>
               )}
@@ -629,14 +632,14 @@ function SystemPulse({
                         {s.checked_at ? `最近观测 ${beijingDateTime(s.checked_at)}` : "尚未产生外部读取"}
                       </span>
                       {!onTarget && (
-                        <a
-                          href={target.href}
+                        <Link
+                          to={target.to}
                           onClick={() => setOpen(false)}
                           className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
                         >
                           {target.label}
                           <ArrowUpRight className="size-3" />
-                        </a>
+                        </Link>
                       )}
                     </div>
                   </li>
@@ -654,14 +657,14 @@ function SystemPulse({
           <footer className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset px-3.5 py-2 text-2xs text-faint">
             <span>能力状态依据最近一次实际读取或核验更新</span>
             {route !== "plugins" && (
-              <a
-                href="#/plugins"
+              <Link
+                to="/plugins"
                 onClick={() => setOpen(false)}
                 className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
               >
                 前往设置
                 <ArrowUpRight className="size-3" />
-              </a>
+              </Link>
             )}
           </footer>
         </section>

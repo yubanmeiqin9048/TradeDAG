@@ -66,7 +66,7 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
 | `sources/` | 选股策略目录、来源观测去重、发布等待及完整快照共享 |
 | `storage/` | SQLite + JSON 配对存储、显式短事务与本机备份恢复 |
 | `api/` | FastAPI 路由、请求校验、OpenAPI 导出与 SSE 变更通知 |
-| `web/` | React + TypeScript + Tailwind CSS 前端源码与 `web/static` 产物 |
+| `web/` | React + TypeScript + TanStack Router + Tailwind CSS 前端源码与 `web/static` 产物 |
 | `plugins/` | 本地安装的外部插件目录（`.gitignore` 忽略，宿主不内置插件） |
 
 </details>

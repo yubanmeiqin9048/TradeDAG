@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { App } from "@/App";
+import { renderApp, renderPage as render, startAt } from "@/test/router";
 import { api, type FillRecord, type Unit, type Workflow } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -90,10 +90,10 @@ const SIM_FILL: FillRecord = {
   fee: "5.08",
 };
 
+startAt("/fills");
 afterEach(() => {
   cleanup();
   toast.clear();
-  window.location.hash = "#/fills";
   vi.restoreAllMocks();
 });
 
@@ -127,8 +127,8 @@ it("同股不同单元可清晰区分实盘与模拟成交，筛选与分页按�
   expect(screen.getAllByText("SZ000001")).toHaveLength(2);
   const orderLinks = screen.getAllByRole("link", { name: /O-/ });
   expect(orderLinks.map((el) => el.getAttribute("href"))).toEqual([
-    "#/execution/orders/ord-sim-01",
-    "#/execution/orders/ord-live-01",
+    "/#/execution/orders/ord-sim-01?from=%2Ffills",
+    "/#/execution/orders/ord-live-01?from=%2Ffills",
   ]);
 
   const search = screen.getByLabelText("搜索成交记录");
@@ -171,7 +171,7 @@ it("历史模拟周期深链按 cycle_id 过滤，并支持跨页保留所选环
     { service: "terminal", state: "limited", reason: "未安装终端插件", checked_at: NOW },
   ]);
 
-  render(<App />);
+  renderApp();
 
   await waitFor(() =>
     expect(fillsSpy).toHaveBeenCalledWith(

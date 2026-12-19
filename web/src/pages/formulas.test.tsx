@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderWithRouter as render, startAt } from "@/test/router";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
@@ -12,12 +13,12 @@ import { FormulasPage } from "./formulas";
 const NOW = "2026-11-20T10:00:00+08:00";
 const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
 
+startAt("/formulas");
 afterEach(() => {
   cleanup();
   toast.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  window.history.replaceState(null, "", "#/formulas");
 });
 
 it("公式选择同步深链，浏览器返回与前进均保留未确认放弃的草稿", async () => {
@@ -32,6 +33,7 @@ it("公式选择同步深链，浏览器返回与前进均保留未确认放弃�
   render(<UnsavedGuardProvider><FormulasPage /></UnsavedGuardProvider>);
   await screen.findByDisplayValue("公式一");
   fireEvent.click(screen.getByRole("button", { name: /公式二/ }));
+  await screen.findByDisplayValue("公式二");
   expect(window.location.hash).toBe("#/formulas/second");
   fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "第二份草稿" } });
   act(() => window.history.back());

@@ -1,4 +1,5 @@
-import { act, cleanup, configure, fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, getConfig, screen, waitFor, within } from "@testing-library/react";
+import { renderWithRouter as render, startAt } from "@/test/router";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import {
@@ -21,6 +22,7 @@ const { asyncUtilTimeout } = getConfig();
 beforeAll(() => configure({ asyncUtilTimeout: 5000 }));
 afterAll(() => configure({ asyncUtilTimeout }));
 
+startAt("/plugins");
 afterEach(() => {
   cleanup();
   toast.clear();
@@ -466,7 +468,7 @@ it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载�
   expect(endpoint).toHaveValue("https://saved.example.invalid");
   expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
 
-  fireEvent.click(screen.getByRole("button", { name: /故障行情插件/ }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /故障行情插件/ })));
   expect(screen.getByText("当前插件不可编辑配置")).toBeInTheDocument();
   expect(screen.getByText("pytdx>=1.7")).toBeInTheDocument();
   expect(screen.getByText("numpy>=2.0")).toBeInTheDocument();
@@ -690,7 +692,7 @@ it.each([true, false])("切换插件后仍按原插件核对结果未知的写�
 
   const returnToOriginal = () => fireEvent.click(screen.getByRole("button", { name: /全能接入插件/ }));
   if (returnBeforeFailure) {
-    returnToOriginal();
+    await act(async () => returnToOriginal());
     expect(screen.getByRole("button", { name: "保存中…" })).toBeDisabled();
   }
 
@@ -701,7 +703,7 @@ it.each([true, false])("切换插件后仍按原插件核对结果未知的写�
     expect(otherReads).toBe(1);
     expect(otherEndpoint).toHaveValue("https://other-draft.invalid");
     expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled();
-    returnToOriginal();
+    await act(async () => returnToOriginal());
   }
   expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "清空凭据" })).toBeDisabled();

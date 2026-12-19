@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { App } from "@/App";
+import { renderApp } from "@/test/router";
 import {
   api,
   type Order,
@@ -326,7 +326,7 @@ it("默认入口落入交易数据分析看板，展示核心绩效 KPI、收益
     range: q?.range ?? "all",
   }));
 
-  render(<App />);
+  renderApp();
 
   expect(await screen.findByRole("heading", { name: "总览" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("aria-current", "page");
@@ -374,7 +374,7 @@ it("持仓缺少有效现价时诚实标示浮盈未知而非 0，已实现收�
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "overview").mockResolvedValue(MISSING_QUOTE_OVERVIEW);
 
-  render(<App />);
+  renderApp();
 
   const kpiSection = await screen.findByRole("region", { name: "核心交易绩效" });
   expect(within(kpiSection).getByText("浮盈未知")).toBeInTheDocument();
@@ -390,7 +390,7 @@ it("空数据初始态呈现清晰的收益曲线与历史买入空态引导", a
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "overview").mockResolvedValue(EMPTY_OVERVIEW);
 
-  render(<App />);
+  renderApp();
 
   expect(await screen.findByText("选定范围内尚无成交记录")).toBeInTheDocument();
   expect(screen.getByText("当前条件下暂无历史买入记录")).toBeInTheDocument();
@@ -555,7 +555,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     graph: { nodes: [], edges: [] },
   });
 
-  render(<App />);
+  renderApp();
   const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
 
   // 1. 点击单元名称滑出右侧速览抽屉，不离开总览页。

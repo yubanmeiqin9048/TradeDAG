@@ -1,102 +1,97 @@
+import { createRootRoute, createRoute, createRouter, Link, Outlet, useMatches, type RouterHistory } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
+
 import { QuickPeekProvider } from "@/components/quick-peek";
-import { Shell, type WorkspaceTab } from "@/components/shell";
+import { Shell } from "@/components/shell";
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider } from "@/hooks/use-live";
-import { useRoute, type ParsedRoute } from "@/hooks/use-route";
 import { StatusProvider } from "@/hooks/use-status";
 import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
-import { ExecutionPage } from "@/pages/execution";
-import { FillsPage } from "@/pages/fills";
-import { FormulasPage } from "@/pages/formulas";
-import { OverviewPage } from "@/pages/overview";
-import { PendingPage } from "@/pages/pending";
-import { PluginsPage } from "@/pages/plugins";
-import { UnitsPage } from "@/pages/units";
-import { WorkflowsPage } from "@/pages/workflows";
+import { createWorkbenchHistory } from "@/lib/hash-history";
+import { commonSearch, executionSearch, fillsSearch, parseSearch, pendingSearch, stringifySearch, workflowSearch } from "@/lib/search";
+import { tabs, workspaces, type Route, type PluginsTab, type UnitsTab } from "@/lib/workspaces";
 
-function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
-  switch (parsed.workspace) {
-    case "overview":
-    case "desk":
-    case "workflows":
-    case "formulas":
-      return undefined;
-    case "orders":
-      return [
-        {
-          id: "execution",
-          label: "原单与核对",
-          href: "#/execution",
-          active: parsed.route === "execution",
-        },
-        {
-          id: "fills",
-          label: "成交记录",
-          href: "#/fills",
-          active: parsed.route === "fills",
-        },
-      ];
-    case "ledger":
-      return [
-        {
-          id: "units",
-          label: "交易单元",
-          href: "#/units",
-          active: parsed.route === "units" && parsed.unitsTab === "units",
-        },
-        {
-          id: "unassigned",
-          label: "未分配资产",
-          href: "#/units/unassigned",
-          active: parsed.route === "units" && parsed.unitsTab === "unassigned",
-        },
-        {
-          id: "fee-rule",
-          label: "交易费率",
-          href: "#/units/fee-rule",
-          active: parsed.route === "units" && parsed.unitsTab === "fee-rule",
-        },
-      ];
-    case "settings":
-      return [
-        {
-          id: "plugins",
-          label: "插件与终端",
-          href: "#/plugins",
-          active: parsed.pluginsTab === "plugins",
-        },
-        {
-          id: "backups",
-          label: "数据备份",
-          href: "#/plugins/backups",
-          active: parsed.pluginsTab === "backups",
-        },
-      ];
-  }
+const root = createRootRoute({
+  component: Workbench,
+  validateSearch: commonSearch,
+  notFoundComponent: () => <div className="p-6">页面不存在。<Link to="/" className="underline">返回总览</Link></div>,
+});
+
+const overview = createRoute({
+  getParentRoute: () => root, path: "/", staticData: { page: "overview" },
+  component: lazy(() => import("@/pages/overview").then(module => ({ default: module.OverviewPage }))),
+});
+const pending = createRoute({
+  getParentRoute: () => root, path: "pending", staticData: { page: "pending" }, validateSearch: pendingSearch,
+  component: lazy(() => import("@/pages/pending").then(module => ({ default: module.PendingPage }))),
+});
+const execution = createRoute({
+  getParentRoute: () => root, path: "execution", staticData: { page: "execution" }, validateSearch: executionSearch,
+  component: lazy(() => import("@/pages/execution").then(module => ({ default: module.ExecutionPage }))),
+});
+const fills = createRoute({
+  getParentRoute: () => root, path: "fills", staticData: { page: "fills" }, validateSearch: fillsSearch,
+  component: lazy(() => import("@/pages/fills").then(module => ({ default: module.FillsPage }))),
+});
+const workflows = createRoute({
+  getParentRoute: () => root, path: "workflows", staticData: { page: "workflows" }, validateSearch: workflowSearch,
+  component: lazy(() => import("@/pages/workflows").then(module => ({ default: module.WorkflowsPage }))),
+});
+const formulas = createRoute({
+  getParentRoute: () => root, path: "formulas", staticData: { page: "formulas" },
+  component: lazy(() => import("@/pages/formulas").then(module => ({ default: module.FormulasPage }))),
+});
+const units = createRoute({
+  getParentRoute: () => root, path: "units", staticData: { page: "units" },
+  component: lazy(() => import("@/pages/units").then(module => ({ default: () => <module.UnitsPage embedded /> }))),
+});
+const plugins = createRoute({
+  getParentRoute: () => root, path: "plugins", staticData: { page: "plugins" },
+  component: lazy(() => import("@/pages/plugins").then(module => ({ default: () => <module.PluginsPage embedded /> }))),
+});
+
+const pendingPlan = createRoute({ getParentRoute: () => pending, path: "plans/$planId" });
+const pendingOrder = createRoute({ getParentRoute: () => pending, path: "orders/$orderId" });
+const pendingRun = createRoute({ getParentRoute: () => pending, path: "runs/$runId" });
+const order = createRoute({ getParentRoute: () => execution, path: "orders/$orderId" });
+const workflow = createRoute({ getParentRoute: () => workflows, path: "$workflowId" });
+const workflowEdit = createRoute({ getParentRoute: () => workflow, path: "edit" });
+const workflowRun = createRoute({ getParentRoute: () => workflow, path: "runs/$runId" });
+const formula = createRoute({ getParentRoute: () => formulas, path: "$formulaId" });
+const unit = createRoute({ getParentRoute: () => units, path: "$unitId" });
+const unassigned = createRoute({ getParentRoute: () => units, path: "unassigned", staticData: { tab: "unassigned" } });
+const fees = createRoute({ getParentRoute: () => units, path: "fee-rule", staticData: { tab: "fee-rule" } });
+const plugin = createRoute({ getParentRoute: () => plugins, path: "items/$pluginId" });
+const backups = createRoute({ getParentRoute: () => plugins, path: "backups", staticData: { tab: "backups" } });
+
+const routeTree = root.addChildren([
+  overview,
+  pending.addChildren([pendingPlan, pendingOrder, pendingRun]),
+  execution.addChildren([order]),
+  fills,
+  workflows.addChildren([workflow.addChildren([workflowEdit, workflowRun])]),
+  formulas.addChildren([formula]),
+  units.addChildren([unit, unassigned, fees]),
+  plugins.addChildren([plugin, backups]),
+]);
+
+export function createWorkbenchRouter(history: RouterHistory = createWorkbenchHistory()) {
+  return createRouter({ routeTree, history, parseSearch, stringifySearch, notFoundMode: "root", search: { strict: true } });
 }
 
-export function App() {
-  const parsed = useRoute();
-  const {
-    route,
-    planId,
-    workflowId,
-    runId,
-    workflowEdit,
-    formulaId,
-    unitsTab,
-    unitId,
-    orderId,
-    pluginsTab,
-    pluginId,
-    filterUnitId,
-    filterCycleId,
-    filterOrderId,
-    pendingFilter,
-    executionFilter,
-    workflowStatus,
-  } = parsed;
+declare module "@tanstack/react-router" {
+  interface Register { router: ReturnType<typeof createWorkbenchRouter> }
+  interface StaticDataRouteOption { page?: Route; tab?: UnitsTab | PluginsTab }
+}
+
+function Workbench() {
+  const page = useMatches({ select: matches => matches[1]?.staticData.page ?? "overview" });
+  const active = useMatches({ select: matches => matches.at(-1)?.staticData.tab }) ?? page;
+  const workspace = workspaces[page];
+  const { from } = root.useSearch();
+  const workspaceTabs = workspace === "ledger" || workspace === "orders" || workspace === "settings"
+    ? tabs[workspace].map(tab => ({ ...tab, active: tab.id === active })) : undefined;
 
   return (
     <TooltipProvider>
@@ -104,34 +99,10 @@ export function App() {
         <StatusProvider>
           <UnsavedGuardProvider>
             <QuickPeekProvider>
-              <Shell route={route} tabs={workspaceTabs(parsed)} from={parsed.from}>
-                {route === "overview" ? (
-                  <OverviewPage />
-                ) : route === "pending" ? (
-                  <PendingPage planId={planId} initialFilter={pendingFilter} />
-                ) : route === "plugins" ? (
-                  <PluginsPage tab={pluginsTab} pluginId={pluginId} embedded />
-                ) : route === "units" ? (
-                  <UnitsPage tab={unitsTab} unitId={unitId} embedded />
-                ) : route === "execution" ? (
-                  <ExecutionPage
-                    orderId={orderId}
-                    unitId={filterUnitId}
-                    cycleId={filterCycleId}
-                    initialFilter={executionFilter}
-                  />
-                ) : route === "fills" ? (
-                  <FillsPage unitId={filterUnitId} cycleId={filterCycleId} orderId={filterOrderId} />
-                ) : route === "workflows" ? (
-                  <WorkflowsPage
-                    workflowId={workflowId}
-                    runId={runId}
-                    editing={workflowEdit}
-                    statusFilter={workflowStatus}
-                  />
-                ) : (
-                  <FormulasPage formulaId={formulaId} />
-                )}
+              <Shell route={page} tabs={workspaceTabs} from={from}>
+                <Suspense fallback={<div role="status" className="p-6">正在加载页面…</div>}>
+                  <Outlet />
+                </Suspense>
               </Shell>
             </QuickPeekProvider>
           </UnsavedGuardProvider>

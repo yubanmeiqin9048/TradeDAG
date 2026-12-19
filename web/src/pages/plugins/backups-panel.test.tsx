@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { App } from "@/App";
+import { renderApp } from "@/test/router";
 import type { Backup, BackupEntry, Page, Restored } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -84,7 +84,7 @@ it("备份只在进入、创建及手动刷新时读取，校验失败覆盖成�
   expect(reads).toBe(4);
 });
 
-it("隔离恢复通过弹窗执行，失败时不带幂等键，且旧链接 #/system 直接落到数据备份切页", async () => {
+it("隔离恢复通过弹窗执行，失败时不带幂等键，且深链直接落到数据备份切页", async () => {
   const backup: BackupEntry = {
     backup_id: "b".repeat(32),
     store_id: "store-99887766",
@@ -137,10 +137,11 @@ it("隔离恢复通过弹窗执行，失败时不带幂等键，且旧链接 #/s
     }),
   );
 
-  window.location.hash = "#/system";
-  render(<App />);
+  window.history.replaceState(null, "", "#/plugins/backups");
+  renderApp();
 
-  fireEvent.click(await screen.findByRole("button", { name: "隔离恢复" }));
+  const restore = await screen.findByRole("button", { name: "隔离恢复" }, { timeout: 5000 });
+  fireEvent.click(restore);
   expect(await screen.findByText("隔离恢复备份")).toBeInTheDocument();
 
   const submitBtn = screen.getByRole("button", { name: "开始隔离恢复" });

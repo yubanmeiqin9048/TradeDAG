@@ -4,6 +4,7 @@
 import { ArrowUpRight, GitBranch, Plus, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
+import { Link } from "@tanstack/react-router";
 import { newCommandKey, type ApiError } from "@/api/client";
 import { api, type Definition, type InputSpec, type Page, type Preset, type Reference } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -433,13 +434,13 @@ export function ReferencesCard({ formulaId, formulaText }: { formulaId: string; 
                   key={`${r.workflow_id}-${r.revision_id}-${r.node_id}-${i}`}
                   className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border-soft px-4 py-2.5 text-xs last:border-b-0"
                 >
-                  <a
-                    href={`#/workflows/${r.workflow_id}`}
+                  <Link
+                    to="/workflows/$workflowId" params={{ workflowId: r.workflow_id }}
                     className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
                   >
                     {wfName(r.workflow_id)}
                     <ArrowUpRight className="size-3" />
-                  </a>
+                  </Link>
                   <Tip content={`修订 ${r.revision_id} · 节点 ${r.node_id}`}>
                     <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">
                       {shortId(r.revision_id, "r-")} · {r.node_id}
