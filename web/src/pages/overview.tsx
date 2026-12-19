@@ -39,6 +39,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { CountBadge } from "@/components/ui/count-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RefreshButton } from "@/components/ui/refresh-button";
+import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -79,7 +80,7 @@ function pulseLinks(from: string) {
 
 function pnlToneClass(value: string | null | undefined): string {
   if (!value || !isNonZeroDecimal(value)) return "text-muted-foreground";
-  return isPositiveDecimal(value) ? "text-buy-fg" : "text-sell-fg";
+  return isPositiveDecimal(value) ? "text-gain-fg" : "text-loss-fg";
 }
 
 function signedPct(value: string): string {
@@ -276,8 +277,8 @@ export function OverviewPage() {
                 {summary.sell_count > 0 ? (
                   <div className="space-y-1">
                     <div className="flex h-1 w-full overflow-hidden rounded-full bg-muted">
-                      {winRatio > 0 && <span className="bg-buy" style={{ width: `${winRatio}%` }} />}
-                      {lossRatio > 0 && <span className="bg-sell" style={{ width: `${lossRatio}%` }} />}
+                      {winRatio > 0 && <span className="bg-gain" style={{ width: `${winRatio}%` }} />}
+                      {lossRatio > 0 && <span className="bg-loss" style={{ width: `${lossRatio}%` }} />}
                     </div>
                     <p className="truncate font-mono text-2xs text-faint tabular-nums">
                       {summary.win_count} 盈 · {summary.loss_count} 亏
@@ -433,7 +434,7 @@ export function OverviewPage() {
               <RiskRow
                 label="累计曲线最大回撤"
                 value={isNonZeroDecimal(summary.max_drawdown) ? `-${yuan(summary.max_drawdown)} 元` : "0.00 元"}
-                toneClass={isNonZeroDecimal(summary.max_drawdown) ? "text-sell-fg" : "text-muted-foreground"}
+                toneClass={isNonZeroDecimal(summary.max_drawdown) ? "text-loss-fg" : "text-muted-foreground"}
               />
               <RiskRow
                 label="平仓平均持有天数"
@@ -640,27 +641,27 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-xs">
-        <thead className="border-b border-border-soft bg-inset/60">
-          <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:px-3.5 [&>th]:font-medium [&>th:first-child]:pl-5 [&>th:last-child]:pr-5">
-            <th>买入日期</th>
-            <th>证券</th>
-            <th>交易单元</th>
-            <th>状态</th>
-            <th className="text-right">买均价 × 股数</th>
-            <th className="text-right">已卖 / 现价</th>
-            <th className="text-right">持有</th>
-            <th className="text-right">历史买入总收益</th>
-            <th className="text-right">原单</th>
+      <DataTable>
+        <DataTableHeader sticky={false}>
+          <tr>
+            <DataTableHead>买入日期</DataTableHead>
+            <DataTableHead>证券</DataTableHead>
+            <DataTableHead>交易单元</DataTableHead>
+            <DataTableHead>状态</DataTableHead>
+            <DataTableHead numeric>买均价 × 股数</DataTableHead>
+            <DataTableHead numeric>已卖 / 现价</DataTableHead>
+            <DataTableHead numeric>持有</DataTableHead>
+            <DataTableHead numeric>历史买入总收益</DataTableHead>
+            <DataTableHead numeric>原单</DataTableHead>
           </tr>
-        </thead>
-        <tbody className="divide-y divide-border-soft">
+        </DataTableHeader>
+        <DataTableBody>
           {items.map((item) => {
             const st = buyStatusBadge(item.status);
             return (
               <tr
                 key={item.fill_id}
-                className="transition-colors hover:bg-accent/35 [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+                className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
               >
                 <td className="font-mono whitespace-nowrap text-muted-foreground tabular-nums">
                   {item.bought_date}
@@ -746,8 +747,8 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
               </tr>
             );
           })}
-        </tbody>
-      </table>
+        </DataTableBody>
+      </DataTable>
     </div>
   );
 }
@@ -766,25 +767,25 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-xs">
-        <thead className="border-b border-border-soft bg-inset/60">
-          <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:px-3.5 [&>th]:font-medium [&>th:first-child]:pl-5 [&>th:last-child]:pr-5">
-            <th>卖出日期</th>
-            <th>证券</th>
-            <th>交易单元</th>
-            <th className="text-right">卖出股数</th>
-            <th className="text-right">成本 → 净卖额</th>
-            <th className="text-right">卖费</th>
-            <th className="text-right">持有</th>
-            <th className="text-right">每笔净收益</th>
-            <th className="text-right">原单</th>
+      <DataTable>
+        <DataTableHeader sticky={false}>
+          <tr>
+            <DataTableHead>卖出日期</DataTableHead>
+            <DataTableHead>证券</DataTableHead>
+            <DataTableHead>交易单元</DataTableHead>
+            <DataTableHead numeric>卖出股数</DataTableHead>
+            <DataTableHead numeric>成本 → 净卖额</DataTableHead>
+            <DataTableHead numeric>卖费</DataTableHead>
+            <DataTableHead numeric>持有</DataTableHead>
+            <DataTableHead numeric>每笔净收益</DataTableHead>
+            <DataTableHead numeric>原单</DataTableHead>
           </tr>
-        </thead>
-        <tbody className="divide-y divide-border-soft">
+        </DataTableHeader>
+        <DataTableBody>
           {items.map((trade) => (
             <tr
               key={trade.fill_id}
-              className="transition-colors hover:bg-accent/35 [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+              className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
             >
               <td className="font-mono whitespace-nowrap text-muted-foreground tabular-nums">
                 {trade.trading_date}
@@ -836,8 +837,8 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
               </td>
             </tr>
           ))}
-        </tbody>
-      </table>
+        </DataTableBody>
+      </DataTable>
     </div>
   );
 }
@@ -864,27 +865,27 @@ function AttributionTables({
     <div className="grid grid-cols-1 divide-y divide-border-soft xl:grid-cols-2 xl:divide-x xl:divide-y-0">
       {/* 左表：按交易单元归因 */}
       <div className="min-w-0">
-        <div className="flex items-center justify-between border-b border-border-soft bg-inset/45 px-5 py-2 text-2xs font-medium text-muted-foreground">
+        <div className="flex items-center justify-between border-b border-border-soft bg-overlay/[.018] px-5 py-2 text-2xs font-medium text-muted-foreground">
           <span>按交易单元归因</span>
           <span className="font-mono text-faint">{units.length} 个活跃单元</span>
         </div>
         {units.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-xs">
-              <thead className="border-b border-border-soft bg-inset/30">
-                <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:px-3 [&>th]:font-medium [&>th:first-child]:pl-5 [&>th:last-child]:pr-5">
-                  <th>交易单元</th>
-                  <th className="text-right">买/平</th>
-                  <th className="text-right">胜率</th>
-                  <th className="text-right">已实现</th>
-                  <th className="text-right">总收益</th>
+            <DataTable>
+              <DataTableHeader sticky={false}>
+                <tr>
+                  <DataTableHead className="px-3">交易单元</DataTableHead>
+                  <DataTableHead numeric className="px-3">买/平</DataTableHead>
+                  <DataTableHead numeric className="px-3">胜率</DataTableHead>
+                  <DataTableHead numeric className="px-3">已实现</DataTableHead>
+                  <DataTableHead numeric className="px-3">总收益</DataTableHead>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border-soft">
+              </DataTableHeader>
+              <DataTableBody>
                 {units.map((u) => (
                   <tr
                     key={u.unit_id}
-                    className="transition-colors hover:bg-accent/35 [&>td]:px-3 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+                    className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
                   >
                     <td className="whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
@@ -919,8 +920,8 @@ function AttributionTables({
                     </td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
+              </DataTableBody>
+            </DataTable>
           </div>
         ) : (
           <p className="px-5 py-6 text-center text-xs text-faint">暂无活跃交易单元</p>
@@ -929,27 +930,27 @@ function AttributionTables({
 
       {/* 右表：按证券标的归因 */}
       <div className="min-w-0">
-        <div className="flex items-center justify-between border-b border-border-soft bg-inset/45 px-5 py-2 text-2xs font-medium text-muted-foreground">
+        <div className="flex items-center justify-between border-b border-border-soft bg-overlay/[.018] px-5 py-2 text-2xs font-medium text-muted-foreground">
           <span>按证券标的归因</span>
           <span className="font-mono text-faint">{securities.length} 只标的</span>
         </div>
         {securities.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-xs">
-              <thead className="border-b border-border-soft bg-inset/30">
-                <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:px-3 [&>th]:font-medium [&>th:first-child]:pl-5 [&>th:last-child]:pr-5">
-                  <th>证券</th>
-                  <th className="text-right">买/平</th>
-                  <th className="text-right">胜率</th>
-                  <th className="text-right">已实现</th>
-                  <th className="text-right">总收益</th>
+            <DataTable>
+              <DataTableHeader sticky={false}>
+                <tr>
+                  <DataTableHead className="px-3">证券</DataTableHead>
+                  <DataTableHead numeric className="px-3">买/平</DataTableHead>
+                  <DataTableHead numeric className="px-3">胜率</DataTableHead>
+                  <DataTableHead numeric className="px-3">已实现</DataTableHead>
+                  <DataTableHead numeric className="px-3">总收益</DataTableHead>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border-soft">
+              </DataTableHeader>
+              <DataTableBody>
                 {securities.map((s) => (
                   <tr
                     key={`${s.security.market}:${s.security.code}`}
-                    className="transition-colors hover:bg-accent/35 [&>td]:px-3 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+                    className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
                   >
                     <td className="whitespace-nowrap">
                       <SecurityLabel security={s.security} />
@@ -976,8 +977,8 @@ function AttributionTables({
                     </td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
+              </DataTableBody>
+            </DataTable>
           </div>
         ) : (
           <p className="px-5 py-6 text-center text-xs text-faint">暂无证券交易记录</p>

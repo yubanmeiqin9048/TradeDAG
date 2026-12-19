@@ -16,13 +16,13 @@ const button = cva(
     variants: {
       variant: {
         primary:
-          "border-primary bg-primary font-medium text-primary-foreground shadow-control hover:bg-primary-hover active:bg-primary-edge",
+          "border-primary bg-primary font-medium text-primary-foreground shadow-primary hover:bg-primary-hover active:bg-primary-edge",
         secondary:
-          "border-border bg-card text-foreground shadow-control hover:bg-accent active:bg-overlay/[.07]",
+          "border-border bg-card text-foreground shadow-control hover:bg-accent/70 active:bg-overlay/[.07]",
         ghost:
-          "border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:bg-overlay/[.08]",
+          "border-transparent bg-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground active:bg-overlay/[.08]",
         danger:
-          "border-destructive bg-destructive font-medium text-destructive-foreground shadow-control hover:bg-destructive/90 active:bg-destructive",
+          "border-destructive bg-destructive font-medium text-destructive-foreground shadow-danger hover:bg-destructive/90 active:bg-destructive",
       },
       size: {
         lg: "h-9 px-4 text-[13px]",

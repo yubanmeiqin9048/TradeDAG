@@ -33,6 +33,7 @@ import { SecurityLabel } from "@/components/security-label";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
+import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { CopyableId } from "@/components/ui/copy-button";
@@ -327,7 +328,7 @@ export function OrderDetail({
         )}
 
         {isSimulated ? (
-          <div className="grid grid-cols-2 border-t border-border-soft bg-inset/35 sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div+div]:border-l [&>div+div]:border-border-soft">
+          <div className="grid grid-cols-2 border-t border-border-soft bg-overlay/[.018] sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div+div]:border-l [&>div+div]:border-border-soft">
             <StageCell
               step="1"
               label="本地生效"
@@ -369,7 +370,7 @@ export function OrderDetail({
             />
           </div>
         ) : (
-          <div className="grid grid-cols-2 border-t border-border-soft bg-inset/35 sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div+div]:border-l [&>div+div]:border-border-soft">
+          <div className="grid grid-cols-2 border-t border-border-soft bg-overlay/[.018] sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div+div]:border-l [&>div+div]:border-border-soft">
             <StageCell step="1" label="发送" value={SEND_STATE[order.send_state]} tone={sendTone(order.send_state)} />
             <StageCell step="2" label="受理" value={ACCEPTANCE[order.acceptance]} tone={acceptanceTone(order.acceptance)} />
             <StageCell
@@ -436,7 +437,7 @@ export function OrderDetail({
         </div>
 
         {p && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border-soft bg-inset/25 px-[18px] py-2.5 text-2xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border-soft bg-overlay/[.018] px-[18px] py-2.5 text-2xs">
             <span className="font-semibold text-body">上游溯源</span>
             {batch.data ? (
               <>
@@ -490,7 +491,7 @@ export function OrderDetail({
         )}
 
         {(cancelDisabledReason || query.error || cancel.error) && (
-          <div className="flex flex-col gap-2 border-t border-border-soft bg-inset/25 px-[18px] py-2.5">
+          <div className="flex flex-col gap-2 border-t border-border-soft bg-overlay/[.018] px-[18px] py-2.5">
             {cancelDisabledReason && (
               <p className="flex items-center gap-1.5 text-2xs text-faint">
                 <ShieldAlert aria-hidden className="size-3 flex-none" />
@@ -685,37 +686,34 @@ function BookedFillsCard({
         />
       ) : items.length > 0 ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <table className="w-full text-xs">
-            <thead className="sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_var(--border)]">
-              <tr className="text-2xs text-faint [&>th]:h-8 [&>th]:bg-overlay/[.02] [&>th]:px-4 [&>th]:text-right [&>th]:font-medium [&>th:first-child]:text-left">
-                <th>成交编号</th>
-                <th>交易日</th>
-                <th>股数</th>
-                <th>成交金额（元）</th>
+          <DataTable>
+            <DataTableHeader>
+              <tr>
+                <DataTableHead className="first:pl-4">成交编号</DataTableHead>
+                <DataTableHead numeric>交易日</DataTableHead>
+                <DataTableHead numeric>股数</DataTableHead>
+                <DataTableHead numeric className="last:pr-4">成交金额（元）</DataTableHead>
               </tr>
-            </thead>
-            <tbody>
+            </DataTableHeader>
+            <DataTableBody>
               {items.map((f) => {
                 const codeVal = isSimulated ? f.fill_id : f.broker_fill_id || f.fill_id;
                 const displayVal = isSimulated ? shortId(f.fill_id, "F-") : f.broker_fill_id || shortId(f.fill_id, "F-");
                 return (
-                  <tr
-                    key={f.fill_id}
-                    className="border-b border-border-soft transition-colors last:border-b-0 hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td:first-child]:text-left"
-                  >
-                    <td>
+                  <DataTableRow key={f.fill_id}>
+                    <DataTableCell className="first:pl-4">
                       <CopyableId value={codeVal} label="成交编号" display={displayVal} />
-                    </td>
-                    <td className="font-mono text-muted-foreground">{f.trading_date}</td>
-                    <td className="font-mono tabular-nums">{shares(f.shares)}</td>
-                    <td className="font-mono font-medium tabular-nums">{yuan(f.amount)}</td>
-                  </tr>
+                    </DataTableCell>
+                    <DataTableCell numeric className="text-muted-foreground">{f.trading_date}</DataTableCell>
+                    <DataTableCell numeric className="tabular-nums">{shares(f.shares)}</DataTableCell>
+                    <DataTableCell numeric className="font-medium tabular-nums last:pr-4">{yuan(f.amount)}</DataTableCell>
+                  </DataTableRow>
                 );
               })}
-            </tbody>
+            </DataTableBody>
             {items.length > 1 && (
-              <tfoot className="sticky bottom-0 bg-card shadow-[inset_0_1px_0_var(--border)]">
-                <tr className="bg-overlay/[.02] text-2xs font-semibold [&>td]:h-8 [&>td]:px-4 [&>td]:text-right [&>td:first-child]:text-left">
+              <tfoot className="sticky bottom-0 bg-card shadow-[inset_0_1px_0_var(--border-soft)]">
+                <tr className="bg-overlay/[.018] text-2xs font-semibold [&>td]:h-8 [&>td]:px-4 [&>td]:text-right [&>td:first-child]:text-left">
                   <td colSpan={2} className="text-muted-foreground">
                     合计（{items.length} 笔）
                   </td>
@@ -724,7 +722,7 @@ function BookedFillsCard({
                 </tr>
               </tfoot>
             )}
-          </table>
+          </DataTable>
         </div>
       ) : (
         <EmptyState

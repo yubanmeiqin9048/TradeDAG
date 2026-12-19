@@ -304,7 +304,7 @@ function PlanPeekContent({
             </PeekSection>
 
             <div className="mt-auto flex items-center gap-2 border-t border-border-soft pt-3">
-              <ButtonLink {...full} onClick={onClose} variant="primary" size="sm" className="flex-1 gap-1">
+              <ButtonLink {...full} onClick={onClose} variant="secondary" size="sm" className="flex-1 gap-1">
                 前往盘中执行处理
                 <ArrowUpRight className="size-3.5" />
               </ButtonLink>
@@ -618,7 +618,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
                 <Layers className="size-3.5" />
                 单元成交
               </ButtonLink>
-              <ButtonLink {...full} onClick={onClose} variant="primary" size="sm" className="ml-auto gap-1">
+              <ButtonLink {...full} onClick={onClose} variant="secondary" size="sm" className="ml-auto gap-1">
                 管理该单元
                 <ArrowUpRight className="size-3.5" />
               </ButtonLink>

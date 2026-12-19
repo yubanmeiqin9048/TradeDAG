@@ -344,7 +344,7 @@ const clampZoom = (z: number) =>
 const NEUTRAL = "bg-inset text-muted-foreground";
 const ENTRY_TONE = "bg-muted text-foreground";
 
-/** 节点类别的图标与克制语义色调：严守无色系框架，仅 A 股买入红、卖出绿携带方向色彩。 */
+/** 节点类别的图标与克制语义色调：严守无色系框架，仅 A 股红买、天青蓝卖携带方向色彩。 */
 const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   trigger: { icon: Zap, tone: ENTRY_TONE },
   source: { icon: Database, tone: ENTRY_TONE },

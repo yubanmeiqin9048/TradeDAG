@@ -295,7 +295,7 @@ function AllocationWorkflow({
                 >
                   再归属一笔
                 </Button>
-                <Button variant="primary" onClick={onClose}>
+                <Button variant="secondary" onClick={onClose}>
                   完成并关闭
                 </Button>
               </>

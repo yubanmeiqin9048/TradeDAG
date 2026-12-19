@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { ApiError } from "@/api/client";
 import { api, type UnitConfig } from "@/api/resources";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui/table";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 import { isNonZeroDecimal, signedYuan } from "@/lib/decimal";
@@ -87,27 +88,29 @@ export function Table({ head, rows, maxHeight }: { head: string[]; rows: ReactNo
   if (!rows.length) return null;
   return (
     <div className={cn("overflow-auto", maxHeight)}>
-      <table className="w-full border-collapse text-xs">
-        <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur-[2px]">
-          <tr className="text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.018] [&>th]:px-4 [&>th]:text-right [&>th]:font-medium [&>th]:whitespace-nowrap [&>th:first-child]:text-left">
-            {head.map((h) => (
-              <th key={h}>{h}</th>
+      <DataTable>
+        <DataTableHeader>
+          <tr>
+            {head.map((h, i) => (
+              <DataTableHead key={h} numeric={i > 0} className="px-4 first:pl-4 last:pr-4">
+                {h}
+              </DataTableHead>
             ))}
           </tr>
-        </thead>
-        <tbody>
+        </DataTableHeader>
+        <DataTableBody>
           {rows.map((r, i) => (
-            <tr
+            <DataTableRow
               key={i}
-              className="border-b border-border-soft transition-colors last:border-b-0 hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
+              className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
             >
               {r.map((c, j) => (
                 <td key={j}>{c}</td>
               ))}
-            </tr>
+            </DataTableRow>
           ))}
-        </tbody>
-      </table>
+        </DataTableBody>
+      </DataTable>
     </div>
   );
 }

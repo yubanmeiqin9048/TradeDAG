@@ -222,20 +222,19 @@ export function UnitsPage({
                   <CountBadge value={visible.length} />
                 </>
               }
-              hint="独立核算现金、持仓与持股名额"
               aside={
-                <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
+                <Button size="sm" variant="secondary" onClick={() => setCreateOpen(true)}>
                   <Plus />
                   新建
                 </Button>
               }
             />
 
-            <div className="flex-none border-b border-border-soft bg-inset/45 px-3 py-2">
+            <div className="flex-none border-b border-border-soft bg-overlay/[.018] px-3 py-2">
               <EnvironmentFilterControl value={filter} onChange={setFilter} size="compact" fullWidth />
             </div>
             {(visible.length > 4 || search !== "") && (
-              <div className="flex-none border-b border-border-soft bg-inset/50 px-3 py-2">
+              <div className="flex-none border-b border-border-soft bg-overlay/[.018] px-3 py-2">
                 <div className="relative">
                   <Search
                     aria-hidden

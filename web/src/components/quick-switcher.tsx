@@ -170,7 +170,7 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
         setOpen(true);
       }}
       className={cn(
-        "inline-flex h-7 cursor-pointer items-center rounded-lg border border-border-soft bg-inset/75 text-muted-foreground transition-colors hover:border-border hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+        "inline-flex h-7 cursor-pointer items-center rounded-md border border-border-soft bg-inset/75 text-muted-foreground transition-colors hover:border-border hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
         compact ? "w-7 justify-center px-0" : "gap-2 px-2.5 text-2xs",
       )}
     >

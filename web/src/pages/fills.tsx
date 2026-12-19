@@ -22,6 +22,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/components/ui/table";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
@@ -140,7 +141,7 @@ export function FillsPage() {
           }
         />
 
-        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-2">
+        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-overlay/[.018] px-4 py-2">
           <div className="flex flex-wrap items-center gap-2">
             <EnvironmentFilterControl value={filter} onChange={setFilter} size="compact" />
             {hasScopedQuery && (
@@ -198,20 +199,20 @@ export function FillsPage() {
               <Skeleton className="h-9 w-5/6" />
             </div>
           ) : visibleItems.length > 0 ? (
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_var(--border)]">
-                <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:bg-overlay/[.02] [&>th]:px-3.5 [&>th]:font-medium [&>th:first-child]:pl-5 [&>th:last-child]:pr-5">
-                  <th>成交时间 / 交易日</th>
-                  <th>类型与交易单元</th>
-                  <th>证券 / 方向</th>
-                  <th className="text-right">成交价（元）</th>
-                  <th className="text-right">股数</th>
-                  <th className="text-right">成交金额（元）</th>
-                  <th className="text-right">费用（元）</th>
-                  <th>追溯</th>
+            <DataTable>
+              <DataTableHeader>
+                <tr>
+                  <DataTableHead>成交时间 / 交易日</DataTableHead>
+                  <DataTableHead>类型与交易单元</DataTableHead>
+                  <DataTableHead>证券 / 方向</DataTableHead>
+                  <DataTableHead numeric>成交价（元）</DataTableHead>
+                  <DataTableHead numeric>股数</DataTableHead>
+                  <DataTableHead numeric>成交金额（元）</DataTableHead>
+                  <DataTableHead numeric>费用（元）</DataTableHead>
+                  <DataTableHead>追溯</DataTableHead>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border-soft">
+              </DataTableHeader>
+              <DataTableBody>
                 {visibleItems.map((record) => (
                   <FillRow
                     key={record.fill_id}
@@ -220,8 +221,8 @@ export function FillsPage() {
                     wfName={wfMap.get(record.workflow_id)?.name ?? shortId(record.workflow_id, "W-")}
                   />
                 ))}
-              </tbody>
-            </table>
+              </DataTableBody>
+            </DataTable>
           ) : keyword ? (
             <EmptyState
               compact
@@ -264,7 +265,7 @@ export function FillsPage() {
         </div>
 
         {fills.data && (total > 0 || offset > 0) && (
-          <div className="flex flex-none items-center justify-between border-t border-border-soft bg-inset/40 px-5 py-2.5 text-2xs text-faint">
+          <div className="flex flex-none items-center justify-between border-t border-border-soft bg-overlay/[.018] px-5 py-2.5 text-2xs text-faint">
             <span>
               第 <b className="font-mono font-medium text-body">{total === 0 ? 0 : offset + 1}</b>–
               <b className="font-mono font-medium text-body">{Math.min(offset + items.length, total)}</b> 条，共{" "}

@@ -430,7 +430,7 @@ export function TrialCard({
           <Tip content="立即试算（Ctrl+Enter）">
             <Button
               type="submit"
-              variant="primary"
+              variant="secondary"
               className="flex-none"
               disabled={!valid}
               pending={trial.pending}

@@ -810,7 +810,7 @@ function WorkflowStudio({
           <Tip content="编辑图">
             <Button
               size="sm"
-              variant="primary"
+              variant="secondary"
               aria-label="编辑图"
               onClick={() => go(id, undefined, true)}
               className="w-7 px-0 sm:w-auto sm:px-2.5"

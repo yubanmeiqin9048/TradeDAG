@@ -348,10 +348,10 @@ export function UnitDetail({
             <div className="flex flex-none flex-wrap items-center gap-2">
               {unit.environment === "live" && (
                 <>
-                  <Button size="sm" variant="primary" onClick={onOpenAllocate}>
+                  <Button size="sm" variant="secondary" onClick={onOpenAllocate}>
                     <ArrowDownToLine />
                     归属未分配资产
-                    {hasUnassigned && <span aria-hidden className="ml-0.5 size-1.5 rounded-full bg-primary-foreground/90" />}
+                    {hasUnassigned && <span aria-hidden className="ml-0.5 size-1.5 rounded-full bg-info" />}
                   </Button>
                   <Button size="sm" variant="secondary" disabled={!hasUnreservedCash} onClick={() => setReturnOpen(true)}>
                     <ArrowUpFromLine />

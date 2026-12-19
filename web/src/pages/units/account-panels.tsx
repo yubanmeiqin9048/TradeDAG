@@ -81,7 +81,7 @@ export function UnassignedDetail({
                   </span>
                 )}
                 {canAllocate && hasUnassignedAssets && (
-                  <Button size="sm" variant="primary" onClick={onAllocateAll}>
+                  <Button size="sm" variant="secondary" onClick={onAllocateAll}>
                     <ArrowDownToLine />
                     归属到单元
                   </Button>
@@ -283,10 +283,7 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
                 </span>,
                 <span
                   key="cd"
-                  className={cn(
-                    "font-mono font-medium",
-                    part.cash_delta.startsWith("-") ? "text-buy-fg" : "text-sell-fg",
-                  )}
+                  className="font-mono font-medium text-foreground"
                 >
                   {yuan(part.cash_delta)}
                 </span>,

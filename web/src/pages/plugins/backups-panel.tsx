@@ -85,7 +85,7 @@ export function BackupsPanel() {
             />
             <Button
               size="sm"
-              variant="primary"
+              variant="secondary"
               pending={create.pending}
               pendingText="创建中…"
               onClick={() => void handleCreate()}

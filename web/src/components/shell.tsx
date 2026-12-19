@@ -405,11 +405,11 @@ export function Shell({
             mobile
               ? "border-0"
               : narrow
-                ? "border-l border-border"
-                : "rounded-xl border border-border shadow-surface",
+                ? "border-l border-border-soft"
+                : "rounded-xl border border-border-soft shadow-surface",
           )}
         >
-          <header className="flex h-[52px] flex-none items-center gap-2 border-b border-border-soft bg-background px-3 sm:gap-3 sm:px-5">
+          <header className="flex h-12 flex-none items-center gap-2 border-b border-border-soft bg-background px-3 sm:gap-3 sm:px-5">
             <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               {mobile && (
                 <Button
@@ -422,7 +422,7 @@ export function Shell({
                   <Menu className="size-4" />
                 </Button>
               )}
-              <h1 className="shrink-0 text-[17px] font-semibold tracking-[-0.02em] text-foreground">
+              <h1 className="shrink-0 text-[15px] font-semibold tracking-[-0.015em] text-foreground">
                 {title}
               </h1>
               {tabs && tabs.length > 0 && (
@@ -453,10 +453,11 @@ export function Shell({
               )}
             </div>
 
-            <div className="ml-auto flex flex-none items-center gap-2 whitespace-nowrap sm:gap-3">
-              <Badge tone={sessionTone} dot className="inline-flex">
+            <div className="ml-auto flex flex-none items-center gap-1.5 whitespace-nowrap sm:gap-2.5">
+              <span className="inline-flex h-7 items-center gap-1.5 px-1.5 text-2xs font-medium text-muted-foreground">
+                <StatusDot tone={sessionTone} />
                 {sessionLabel}
-              </Badge>
+              </span>
               <QuickSwitcher compact={mobile} />
               <SystemPulse status={status} route={route} compact={mobile} />
               <Separator orientation="vertical" className="hidden h-3.5 md:block" />
@@ -532,11 +533,12 @@ function SystemPulse({
       <PopoverTrigger
         aria-label={`系统运行状态：${pillLabel}`}
         className={cn(
-          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] sm:px-2.5",
-          pillTone === "fail" && "border-border bg-inset text-body hover:bg-accent",
-          pillTone === "warn" && "border-border bg-inset text-body hover:bg-accent",
-          pillTone === "ok" && "border-border bg-inset text-body hover:bg-accent",
-          pillTone === "mute" && "border-border bg-inset text-muted-foreground hover:bg-accent",
+          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98]",
+          pillTone === "fail" || pillTone === "warn"
+            ? "border border-border-soft bg-inset text-body hover:bg-accent/70"
+            : pillTone === "mute"
+              ? "text-muted-foreground hover:bg-accent/70 hover:text-foreground"
+              : "text-body hover:bg-accent/70",
         )}
       >
         <StatusDot tone={pillTone} ring />

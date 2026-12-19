@@ -40,7 +40,7 @@ function compactAxisYuan(value: number): string {
 
 function pnlClass(value: string): string {
   if (!isNonZeroDecimal(value)) return "text-muted-foreground";
-  return isPositiveDecimal(value) ? "text-buy-fg" : "text-sell-fg";
+  return isPositiveDecimal(value) ? "text-gain-fg" : "text-loss-fg";
 }
 
 export function PnlChart({
@@ -90,7 +90,7 @@ export function PnlChart({
     points.length === 1 ? PAD_L + PLOT_W / 2 : PAD_L + (idx / (points.length - 1)) * PLOT_W;
 
   const lastCum = points[points.length - 1]!.cum;
-  const lineColor = lastCum > 0 ? "var(--buy)" : lastCum < 0 ? "var(--sell)" : "var(--muted-foreground)";
+  const lineColor = lastCum > 0 ? "var(--gain)" : lastCum < 0 ? "var(--loss)" : "var(--muted-foreground)";
 
   const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.cum).toFixed(1)}`).join(" ");
   const areaPath =
@@ -126,7 +126,7 @@ export function PnlChart({
           </span>
           {isNonZeroDecimal(active.drawdown) && (
             <span className="text-faint">
-              距峰回撤 <b className="font-semibold text-sell-fg">-{yuan(active.drawdown)}</b> 元
+              距峰回撤 <b className="font-semibold text-loss-fg">-{yuan(active.drawdown)}</b> 元
             </span>
           )}
         </div>
@@ -228,7 +228,7 @@ export function PnlChart({
               const barY = p.day >= 0 ? Math.min(y, zeroY - barH) : zeroY;
               const isAct = idx === activeIdx;
               const fill =
-                p.day > 0 ? "var(--buy)" : p.day < 0 ? "var(--sell)" : "var(--border)";
+                p.day > 0 ? "var(--gain)" : p.day < 0 ? "var(--loss)" : "var(--border)";
               return (
                 <rect
                   key={p.raw.trading_date}

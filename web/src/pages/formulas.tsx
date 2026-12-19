@@ -6,7 +6,6 @@
  */
 import {
   Archive,
-  BookOpen,
   CheckCircle2,
   Code2,
   Copy,
@@ -17,9 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  Sparkles,
   X,
-  type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -70,11 +67,11 @@ type FilterKey = "active" | "custom" | "builtin" | "archived";
 
 const FILTERS: FilterKey[] = ["active", "custom", "builtin", "archived"];
 
-const FILTER_META: Record<FilterKey, { label: string; icon: LucideIcon; hint: string }> = {
-  active: { label: "可用", icon: Code2, hint: "全部可用公式（自定义与内置模板）" },
-  custom: { label: "自定义", icon: Sparkles, hint: "可编辑文本、参数与预设" },
-  builtin: { label: "内置", icon: BookOpen, hint: "只读模板 · 可复制后改写" },
-  archived: { label: "已归档", icon: Archive, hint: "新修订不可再引用" },
+const FILTER_META: Record<FilterKey, { label: string; hint: string }> = {
+  active: { label: "可用", hint: "全部可用公式（自定义与内置模板）" },
+  custom: { label: "自定义", hint: "可编辑文本、参数与预设" },
+  builtin: { label: "内置", hint: "只读模板 · 可复制后改写" },
+  archived: { label: "已归档", hint: "新修订不可再引用" },
 };
 
 const KIND_HINT: Record<Out["kind"], string> = {
@@ -287,7 +284,6 @@ export function FormulasPage() {
                 <CountBadge value={list.length} />
               </>
             }
-            hint="在筛选与排序节点中引用公式"
             aside={
               <div className="flex items-center gap-1.5">
                 <RefreshButton
@@ -296,7 +292,7 @@ export function FormulasPage() {
                   refreshing={formulas.refreshing}
                   onRefresh={() => formulas.reload()}
                 />
-                <Button size="sm" variant="primary" onClick={() => guardLeave({ kind: "new" })}>
+                <Button size="sm" variant="secondary" onClick={() => guardLeave({ kind: "new" })}>
                   <Plus />
                   新建
                 </Button>
@@ -311,36 +307,24 @@ export function FormulasPage() {
                 className="grid w-full grid-cols-4 gap-0.5"
               >
                 {FILTERS.map((key) => {
-                  const active = filter === key;
                   const count = counts[key];
                   const meta = FILTER_META[key];
-                  const Icon = meta.icon;
                   const tipText =
                     key === "active" ? `自定义 ${counts.custom} · 内置 ${counts.builtin}` : meta.hint;
                   return (
                     <Tip key={key} content={tipText}>
                       <TabsTrigger
                         value={key}
-                        className="flex flex-col items-center justify-center gap-0.5 px-1 py-1.5"
+                        className="h-7 justify-center gap-1 px-1 text-2xs"
                       >
-                        <span className="flex items-center gap-1">
-                          <Icon aria-hidden className={cn("size-3.5", active ? "text-foreground" : "text-muted-foreground")} />
-                          {initialLoading ? (
-                            <Skeleton className="h-3.5 w-4" />
-                          ) : (
-                            <span className="font-mono text-xs leading-none font-semibold tabular-nums">
-                              {count}
-                            </span>
-                          )}
-                        </span>
-                        <span
-                          className={cn(
-                            "text-[11px] leading-none",
-                            active ? "font-medium text-foreground" : "text-muted-foreground",
-                          )}
-                        >
-                          {meta.label}
-                        </span>
+                        <span className="truncate">{meta.label}</span>
+                        {initialLoading ? (
+                          <Skeleton className="h-3 w-3.5" />
+                        ) : (
+                          <span className="font-mono text-[10px] text-faint tabular-nums">
+                            {count}
+                          </span>
+                        )}
                       </TabsTrigger>
                     </Tip>
                   );
@@ -409,18 +393,18 @@ export function FormulasPage() {
                           )}
                         >
                           <div className="flex items-center gap-1.5">
-                            <span className="min-w-0 truncate text-xs font-semibold text-foreground">{d.name}</span>
+                            <span className="min-w-0 truncate text-xs font-medium text-foreground">{d.name}</span>
                             <span className="ml-auto flex flex-none items-center gap-1">
                               {on && detailDirty && (
                                 <Badge tone="warn" dot>
                                   已修改
                                 </Badge>
                               )}
-                              {builtin && <Badge>内置</Badge>}
+                              {!builtin && !d.archived && <Badge tone="live" dot>自定义</Badge>}
                               {d.archived && <Badge>已归档</Badge>}
                             </span>
                           </div>
-                          <div className="mt-1.5 flex items-center gap-1.5 text-2xs text-faint">
+                          <div className="mt-1 flex items-center gap-2 text-2xs text-faint">
                             <span className="min-w-0 flex-1 truncate">
                               {d.outputs.length ? (
                                 <>
@@ -434,7 +418,7 @@ export function FormulasPage() {
                               )}
                             </span>
                             {d.parameters.length > 0 && (
-                              <span className="flex-none rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                              <span className="flex-none font-mono text-2xs text-faint tabular-nums">
                                 {d.parameters.length} 参
                               </span>
                             )}
@@ -516,7 +500,7 @@ export function FormulasPage() {
           </div>
         </section>
 
-        <div className="flex min-w-0 flex-none flex-col bg-inset/45 p-4 lg:min-h-0 lg:flex-1 lg:overflow-hidden">
+        <div className="flex min-w-0 flex-none flex-col bg-background p-4 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:bg-inset/40 dark:lg:bg-background">
           {initialLoading && !current ? (
             <FormulaDetailSkeleton />
           ) : current ? (
@@ -723,7 +707,7 @@ function FormulaDetail({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {readOnly ? (
-                    <h2 className="truncate text-lg font-semibold text-foreground">{d.name}</h2>
+                    <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">{d.name}</h2>
                   ) : (
                     <Input
                       aria-label="公式名称"
@@ -825,11 +809,11 @@ function FormulaDetail({
 
             {archive.error && <ErrorBanner error={archive.error} className="mx-5 mb-3" />}
 
-            <div className="border-t px-5 py-3.5">
+            <div className="border-t border-border-soft px-5 py-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <SectionLabel>公式文本</SectionLabel>
-                  <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">{lineCount} 行</span>
+                  <span className="font-mono text-2xs text-faint tabular-nums">{lineCount} 行</span>
                   {analysis.diagnostics.length > 0 && (
                     <Badge tone="warn">{analysis.diagnostics.length} 处前端提示</Badge>
                   )}
@@ -857,19 +841,19 @@ function FormulaDetail({
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-5 border-t px-5 py-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-              <div className="min-w-0">
+            <div className="grid grid-cols-1 gap-6 border-t border-border-soft px-5 py-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] xl:gap-0 xl:divide-x xl:divide-border-soft">
+              <div className="min-w-0 xl:pr-6">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <SectionLabel>参数</SectionLabel>
-                    <CountBadge value={d.parameters.length} />
+                    <span className="font-mono text-2xs text-faint tabular-nums">{d.parameters.length}</span>
                   </div>
                   <span className="text-2xs text-faint">由文本自动识别</span>
                 </div>
                 {d.parameters.length ? (
-                  <div className="mt-2 overflow-hidden rounded-lg border border-border-soft bg-inset/35">
+                  <div className="mt-2 border-t border-border-soft">
                     <div className="grid grid-cols-[minmax(90px,1fr)_64px_68px_68px_68px] items-center gap-x-2">
-                      <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft bg-overlay/[.03] px-3 py-1.5 text-2xs font-medium text-faint">
+                      <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft py-1.5 text-2xs font-medium text-faint">
                         <span>名称</span>
                         <span>类型</span>
                         <span className="text-right">默认</span>
@@ -882,7 +866,7 @@ function FormulaDetail({
                           <div
                             key={p.name.toUpperCase()}
                             className={cn(
-                              "col-span-full grid grid-cols-subgrid items-center border-b border-border-soft px-3 py-1 last:border-b-0",
+                              "col-span-full grid grid-cols-subgrid items-center border-b border-border-soft py-1 last:border-b-0",
                               outOfRange && "bg-inset",
                             )}
                           >
@@ -898,17 +882,17 @@ function FormulaDetail({
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-2 rounded-lg border border-dashed border-border-soft bg-inset/25 px-3.5 py-3 text-2xs text-faint">
+                  <p className="mt-2 border-t border-border-soft pt-2.5 text-2xs text-faint">
                     文本未引用参数；在公式中直接写入未声明的标识符（如 <code className="font-mono text-body">N</code>）会自动生成可调参数。
-                  </div>
+                  </p>
                 )}
               </div>
 
-              <div className="min-w-0">
+              <div className="min-w-0 xl:pl-6">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <SectionLabel>{filterOnly ? "筛选条件" : "输出"}</SectionLabel>
-                    {!filterOnly && <CountBadge value={d.outputs.length} />}
+                    {!filterOnly && <span className="font-mono text-2xs text-faint tabular-nums">{d.outputs.length}</span>}
                   </div>
                   {readOnly ? (
                     !filterOnly && <span className="text-2xs text-faint">由文本自动识别</span>
@@ -924,9 +908,9 @@ function FormulaDetail({
                     末尾未命名表达式须返回 0 或 1；为 1 时通过筛选，不能用于排序。
                   </p>
                 ) : d.outputs.length ? (
-                  <div className="mt-2 overflow-hidden rounded-lg border border-border-soft bg-inset/35">
+                  <div className="mt-2 border-t border-border-soft">
                     <div className="grid grid-cols-[minmax(90px,1fr)_76px_74px] items-center gap-x-2">
-                      <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft bg-overlay/[.03] px-3 py-1.5 text-2xs font-medium text-faint">
+                      <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft py-1.5 text-2xs font-medium text-faint">
                         <span>名称</span>
                         <span>类型</span>
                         <span className="text-right">用途</span>
@@ -934,7 +918,7 @@ function FormulaDetail({
                       {d.outputs.map((o, i) => (
                         <div
                           key={o.name.toUpperCase()}
-                          className="col-span-full grid grid-cols-subgrid items-center border-b border-border-soft px-3 py-1 last:border-b-0"
+                          className="col-span-full grid grid-cols-subgrid items-center border-b border-border-soft py-1 last:border-b-0"
                         >
                           <OutRow o={o} readOnly={readOnly} onChange={(patch) => setOut(i, patch)} />
                         </div>
@@ -1169,10 +1153,13 @@ function OutRow({
         </Tip>
         <span className="flex h-8 items-center">
           <Tip content={KIND_HINT[o.kind]}>
-            <span>
-              <Badge tone="mute" className={cn(o.kind === "signal" && "border-border bg-inset text-foreground")}>
-                {o.kind === "signal" ? "信号" : "数值"}
-              </Badge>
+            <span
+              className={cn(
+                "text-2xs font-medium",
+                o.kind === "signal" ? "text-info-fg" : "text-muted-foreground",
+              )}
+            >
+              {o.kind === "signal" ? "信号" : "数值"}
             </span>
           </Tip>
         </span>

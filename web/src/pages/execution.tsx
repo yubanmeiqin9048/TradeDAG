@@ -154,40 +154,44 @@ export function ExecutionPage() {
   const hasScopedQuery = Boolean(scopedUnitId || scopedCycleId);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden px-5 py-4">
-      {summary.error && (
-        <Banner
-          tone="warn"
-          variant="inline"
-          role="alert"
-          action={
-            <Button size="sm" variant="secondary" onClick={() => void summary.reload()}>
-              重试统计
-            </Button>
-          }
-        >
-          原单统计读取失败（{summary.error.problem.message}），
-          {sum ? "分类数量保留上次成功结果，可能已过时" : "分类数量暂不可用"}。
-        </Banner>
-      )}
-      {orders.error && (
-        <Banner
-          tone="warn"
-          variant="inline"
-          role="alert"
-          action={
-            <Button size="sm" variant="secondary" onClick={() => void refreshAll()}>
-              <RefreshCw />
-              重试读取
-            </Button>
-          }
-        >
-          原单列表读取失败（{orders.error.problem.message}），当前显示上次成功数据；请勿将空白列表视为无待核对原单。
-        </Banner>
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      {(summary.error || orders.error) && (
+        <div className="flex flex-none flex-col gap-2 border-b border-border-soft px-5 py-2.5">
+          {summary.error && (
+            <Banner
+              tone="warn"
+              variant="inline"
+              role="alert"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void summary.reload()}>
+                  重试统计
+                </Button>
+              }
+            >
+              原单统计读取失败（{summary.error.problem.message}），
+              {sum ? "分类数量保留上次成功结果，可能已过时" : "分类数量暂不可用"}。
+            </Banner>
+          )}
+          {orders.error && (
+            <Banner
+              tone="warn"
+              variant="inline"
+              role="alert"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void refreshAll()}>
+                  <RefreshCw />
+                  重试读取
+                </Button>
+              }
+            >
+              原单列表读取失败（{orders.error.problem.message}），当前显示上次成功数据；请勿将空白列表视为无待核对原单。
+            </Banner>
+          )}
+        </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-[332px_minmax(0,1fr)] lg:overflow-hidden">
-        <Card className="flex min-h-[260px] flex-col overflow-hidden lg:h-full lg:min-h-0">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[324px_minmax(0,1fr)] lg:overflow-hidden">
+        <section className="flex flex-none flex-col border-b border-border-soft bg-background lg:h-full lg:min-h-0 lg:overflow-hidden lg:border-r lg:border-b-0">
           <CardHeader
             title={
               <>
@@ -195,7 +199,6 @@ export function ExecutionPage() {
                 <CountBadge value={orders.data?.total ?? 0} />
               </>
             }
-            hint={envFilter === "simulated" ? "模拟委托按实时盘口与集合竞价撮合" : "结果未知不重发，只按原身份查询"}
             aside={
               <RefreshButton
                 tip="刷新原单列表"
@@ -453,9 +456,9 @@ export function ExecutionPage() {
               />
             )}
           </div>
-        </Card>
+        </section>
 
-        <div className="flex min-h-0 min-w-0 flex-col lg:h-full lg:overflow-y-auto lg:pr-0.5">
+        <div className="flex min-h-0 min-w-0 flex-col bg-background p-4 lg:h-full lg:overflow-y-auto lg:bg-inset/40 dark:lg:bg-background">
           {current ? (
             <OrderDetail
               key={current.order_id}

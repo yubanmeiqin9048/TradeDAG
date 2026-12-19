@@ -133,8 +133,8 @@ export function EvidenceSheet({
         </SheetHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
-          <SheetBody className="flex flex-col gap-4 bg-background/40 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-xs">
+          <SheetBody className="flex flex-col gap-5 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset px-3.5 py-2.5 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono font-semibold text-foreground">{shortId(order.order_id, "O-")}</span>
                 {plan && (
@@ -154,7 +154,7 @@ export function EvidenceSheet({
               </span>
             </div>
 
-            <div className="rounded-lg border bg-card p-4">
+            <section>
               <div className="mb-2.5">
                 <h3 className="text-xs font-semibold text-foreground">1. 凭证事实</h3>
                 <p className="text-xs text-faint">选择本次券商回报、交割单或终端截图所证明的委托状态</p>
@@ -187,9 +187,9 @@ export function EvidenceSheet({
                   );
                 })}
               </RadioGroup>
-            </div>
+            </section>
 
-            <div className="rounded-lg border bg-card p-4">
+            <section className="border-t border-border-soft pt-4">
               <div className="mb-3">
                 <h3 className="text-xs font-semibold text-foreground">2. 凭证信息与来源</h3>
                 <p className="text-xs text-faint">来源用于审计追溯；若录入逐笔成交明细，必须提供券商委托编号</p>
@@ -231,9 +231,9 @@ export function EvidenceSheet({
                   ))}
                 </div>
               </div>
-            </div>
+            </section>
 
-            <div className="rounded-lg border bg-card p-4">
+            <section className="border-t border-border-soft pt-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold text-foreground">3. 累计数量与金额</h3>
@@ -292,9 +292,9 @@ export function EvidenceSheet({
                   />
                 </Field>
               </div>
-            </div>
+            </section>
 
-            <div className="rounded-lg border bg-card p-4">
+            <section className="border-t border-border-soft pt-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold text-foreground">4. 逐笔成交明细（可选）</h3>
@@ -363,16 +363,16 @@ export function EvidenceSheet({
                   )}
                 </div>
               ) : (
-                <p className="mt-3 rounded-md border border-dashed border-border-soft bg-inset/35 px-3 py-3 text-center text-2xs text-faint">
+                <p className="mt-3 rounded-md border border-dashed border-border-soft bg-overlay/[.018] px-3 py-3 text-center text-2xs text-faint">
                   暂未添加逐笔成交明细；若仅补录受理、拒绝或撤单状态，可直接提交。
                 </p>
               )}
-            </div>
+            </section>
 
             <ErrorBanner error={save.error} />
           </SheetBody>
 
-          <div className="flex flex-none items-center justify-between gap-3 border-t bg-card px-5 py-3.5">
+          <div className="flex flex-none items-center justify-between gap-3 border-t border-border-soft bg-card px-5 py-3.5">
             <div className="min-w-0 flex-1 text-2xs">
               {validationHint ? (
                 <span className="text-body">{validationHint}</span>

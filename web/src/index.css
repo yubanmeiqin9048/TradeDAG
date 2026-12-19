@@ -4,7 +4,8 @@
 /*
  * 主题：Linear Light（浅色）与 Linear Magic Blue（深色）双套全语义令牌；深色由 <html class="dark"> 启用。
  * 字体采用本地打包的可变 WOFF2（Geist + JetBrains Mono）配中文无衬线回退，零外网请求。
- * 方向色按 A 股习惯：买入红、卖出绿；主操作采用克制高对比墨黑/柔白反色，让语义信号清晰浮现。
+ * 方向色按 A 股习惯解耦：买入红、卖出天青蓝；盈亏涨跌独立为红盈绿亏；
+ * 主操作、开关与焦点环统一采用克制 Linear 靛紫蓝，常驻工具入口用柔和浮面次按钮。
  */
 
 @font-face {
@@ -60,6 +61,8 @@
 
   --surface-shadow: 0 1px 2px rgb(24 24 28 / 0.04), 0 1px 4px rgb(24 24 28 / 0.03);
   --control-shadow: 0 1px 2px rgb(24 24 28 / 0.05);
+  --primary-shadow: 0 1px 2px rgb(34 40 102 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.18);
+  --danger-shadow: 0 1px 2px rgb(120 20 24 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.16);
   --popover-shadow: 0 4px 12px rgb(24 24 28 / 0.08), 0 12px 32px rgb(24 24 28 / 0.08);
   --node-shadow: 0 1px 2px rgb(24 24 28 / 0.04), 0 4px 12px -2px rgb(24 24 28 / 0.06);
   --node-shadow-hover: 0 2px 4px rgb(24 24 28 / 0.05), 0 8px 20px -4px rgb(24 24 28 / 0.10);
@@ -67,11 +70,11 @@
   --danger-panel-shadow: 0 -2px 12px rgb(209 52 56 / 0.07);
   --scrim: rgb(24 24 28 / 0.34);
 
-  /* 主控采用克制墨黑反色，让 A 股红买绿卖与未知警示清晰浮现 */
-  --primary: #222226;
+  /* 主控统一采用克制 Linear 靛紫蓝，避免强黑白反色砖块，常驻入口归次按钮 */
+  --primary: #5e6ad2;
   --primary-foreground: #ffffff;
-  --primary-edge: #17171a;
-  --primary-hover: #34343a;
+  --primary-edge: #444fb6;
+  --primary-hover: #4f5bc4;
   --secondary: #eeeeef;
   --secondary-foreground: #222226;
   --muted: #eeeeef;
@@ -91,8 +94,11 @@
   --body: #3c3c42;
   --hint: #55555c;
   --slot: #d8d8dd;
+  /* 交易方向：红买 · 天青蓝卖；盈亏涨跌：红盈 · 绿亏 */
   --buy: #d63638;
-  --sell: #18864b;
+  --sell: #0284c7;
+  --gain: #d63638;
+  --loss: #18864b;
   --warn: #c86d0c;
   --ok: #18864b;
   --info: #5e6ad2;
@@ -100,7 +106,9 @@
   --info-foreground: #ffffff;
   /* 状态文字：比状态底色更深，确保浅色微底上满足 AA 对比度 */
   --buy-fg: #b42329;
-  --sell-fg: #146c3d;
+  --sell-fg: #0369a1;
+  --gain-fg: #b42329;
+  --loss-fg: #146c3d;
   --warn-fg: #9a4d09;
   --fail-fg: #b02227;
   --ok-fg: #146c3d;
@@ -132,10 +140,12 @@
   --card-foreground: #f1f1f4;
   --popover: #262733;
   --popover-foreground: #f1f1f4;
-  --inset: #161720;
+  --inset: #14151e;
 
-  --surface-shadow: 0 1px 2px rgb(6 7 14 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --surface-shadow: 0 1px 2px rgb(6 7 14 / 0.36), 0 4px 12px -4px rgb(6 7 14 / 0.28);
   --control-shadow: 0 1px 2px rgb(6 7 14 / 0.34);
+  --primary-shadow: 0 1px 2px rgb(6 7 14 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.16);
+  --danger-shadow: 0 1px 2px rgb(6 7 14 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.16);
   --popover-shadow: 0 8px 28px rgb(6 7 14 / 0.58);
   --node-shadow: 0 2px 6px rgb(6 7 14 / 0.44), 0 8px 20px -4px rgb(6 7 14 / 0.36), inset 0 1px 0 rgb(255 255 255 / 0.04);
   --node-shadow-hover: 0 4px 10px rgb(6 7 14 / 0.50), 0 12px 26px -4px rgb(6 7 14 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.06);
@@ -143,10 +153,10 @@
   --danger-panel-shadow: 0 -4px 18px rgb(6 7 14 / 0.4);
   --scrim: rgb(6 7 14 / 0.64);
 
-  --primary: #ededf2;
-  --primary-foreground: #13131c;
-  --primary-edge: #c9cad4;
-  --primary-hover: #dcdde5;
+  --primary: #5e6ad2;
+  --primary-foreground: #ffffff;
+  --primary-edge: #505cc4;
+  --primary-hover: #6c77e0;
   --secondary: #2a2b36;
   --secondary-foreground: #f1f1f4;
   --muted: #242530;
@@ -154,27 +164,31 @@
   --faint: #8c8d9b;
   --accent: #2c2d38;
   --accent-foreground: #f1f1f4;
-  --destructive: #cf353a;
+  --destructive: #e5484d;
   --destructive-foreground: #ffffff;
   --overlay: #ffffff;
 
-  --border: #393c4f;
-  --border-soft: #2f3141;
-  --input: #45485e;
+  --border: #2e3040;
+  --border-soft: #252735;
+  --input: #36394c;
   --ring: #7b83eb;
 
   --body: #d6d7de;
   --hint: #a4a5b2;
-  --slot: #393c4f;
+  --slot: #2e3040;
   --buy: #e5484d;
-  --sell: #30a46c;
+  --sell: #38bdf8;
+  --gain: #e5484d;
+  --loss: #30a46c;
   --warn: #e59326;
   --ok: #30a46c;
   --info: #6e79e8;
   --info-fg: #939cf7;
   --info-foreground: #ffffff;
   --buy-fg: #ff8b8e;
-  --sell-fg: #5cd69a;
+  --sell-fg: #7dd3fc;
+  --gain-fg: #ff8b8e;
+  --loss-fg: #5cd69a;
   --warn-fg: #f5b855;
   --fail-fg: #ff8b8e;
   --ok-fg: #5cd69a;
@@ -231,6 +245,8 @@
   --color-slot: var(--slot);
   --color-buy: var(--buy);
   --color-sell: var(--sell);
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
   --color-warn: var(--warn);
   --color-ok: var(--ok);
   --color-info: var(--info);
@@ -238,6 +254,8 @@
   --color-info-foreground: var(--info-foreground);
   --color-buy-fg: var(--buy-fg);
   --color-sell-fg: var(--sell-fg);
+  --color-gain-fg: var(--gain-fg);
+  --color-loss-fg: var(--loss-fg);
   --color-warn-fg: var(--warn-fg);
   --color-fail-fg: var(--fail-fg);
   --color-ok-fg: var(--ok-fg);
@@ -252,6 +270,8 @@
 
   --shadow-surface: var(--surface-shadow);
   --shadow-control: var(--control-shadow);
+  --shadow-primary: var(--primary-shadow);
+  --shadow-danger: var(--danger-shadow);
   --shadow-popover: var(--popover-shadow);
   --shadow-node: var(--node-shadow);
   --shadow-node-hover: var(--node-shadow-hover);

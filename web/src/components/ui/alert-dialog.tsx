@@ -72,12 +72,12 @@ export function ConfirmDialog({
           </div>
         </div>
         {details && (
-          <div className="rounded-lg border bg-inset px-3 py-2.5 text-2xs leading-relaxed text-body">
+          <div className="rounded-lg border border-border-soft bg-inset px-3 py-2.5 text-2xs leading-relaxed text-body">
             {details}
           </div>
         )}
         <DialogFooter>
-          <AlertDialog.Close ref={cancelRef} disabled={pending} render={<Button variant="ghost" />}>
+          <AlertDialog.Close ref={cancelRef} disabled={pending} render={<Button variant="secondary" />}>
             {cancelLabel}
           </AlertDialog.Close>
           <Button
