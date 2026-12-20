@@ -228,6 +228,16 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       return c.unit_ids.length <= 2
         ? `${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")} 持仓`
         : `${c.unit_ids.length} 个单元的持仓`;
+    case "open_orders": {
+      const ids = c.unit_ids ?? [];
+      if (!ids.length) return "未选单元";
+      const unitText =
+        ids.length <= 2 ? ids.map((id) => unitLabel(id, catalog)).join("、") : `${ids.length} 个单元`;
+      const parts = [unitText];
+      if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
+      if (c.scope === "unit_managed") parts.push("单元内受管委托");
+      return parts.join(" · ");
+    }
     case "securities":
       if (!c.securities.length) return "未指定股票";
       return c.securities.length <= 2
@@ -304,6 +314,22 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
               : `${ids.length} 个单元`;
       const sizingParts = tradeSizingSummaryParts(c.action, c.sizing, c.max_buy_count);
       return [`${actionLabel} · ${target}`, ...sizingParts, ...tradeRuleSummaryParts(c.rule ?? {})].join(" · ");
+    }
+    case "cancel": {
+      const scope = c.unit_scope ?? "inherit";
+      const ids = c.unit_ids ?? [];
+      const target =
+        scope === "inherit"
+          ? "沿用输入归属"
+          : !ids.length
+            ? "未选单元"
+            : ids.length <= 2
+              ? ids.map((id) => unitLabel(id, catalog)).join("、")
+              : `${ids.length} 个单元`;
+      const parts = [`撤单 · ${target}`];
+      if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
+      if (c.scope === "unit_managed") parts.push("单元内受管委托");
+      return parts.join(" · ");
     }
   }
 }

@@ -29,6 +29,7 @@ from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
     ROUTE_RESERVED_PORT_IDS,
+    CancelNode,
     CompareCondition,
     Comparison,
     ComputedField,
@@ -42,6 +43,7 @@ from contracts.workflows import (
     Graph,
     Node,
     NodeConfig,
+    OpenOrdersNode,
     PortDescriptor,
     PositionsNode,
     RouteNode,
@@ -67,9 +69,13 @@ from scheduler.diagnostics import diagnose_graph, diagnose_route_rules
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
     MARKET_FIELDS_BY_NAME,
+    OPEN_ORDER_FIELDS_BY_NAME,
     POSITION_FIELDS_BY_NAME,
     SORT_FIELDS_BY_NAME,
     SOURCE_FIELDS_BY_NAME,
+    TRADE_FIELDS_BY_NAME,
+    UNIT_FIELDS_BY_NAME,
+    UNIT_SCOPED_NAMESPACES,
     WATCHLIST_FIELDS_BY_NAME,
     ComputedFieldMeta,
     deduplicate_computed_meta,
@@ -484,20 +490,20 @@ def _iter_value_spec_unit_ids(spec: ValueSpec) -> Iterator[str]:
 
 def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     """
-    返回持仓、固定单元交易、计算、排序或筛选节点显式选择及固定引用的交易单元。
+    返回持仓、在途委托、固定单元交易/撤单或计算/排序/筛选节点显式选择及固定引用的交易单元。
     """
-    if isinstance(config, PositionsNode):
+    if isinstance(config, (PositionsNode, OpenOrdersNode)):
         return config.unit_ids
+    if isinstance(config, CancelNode):
+        return config.unit_ids if config.unit_scope == "fixed" else ()
     if isinstance(config, TradeNode):
         found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
-        found.extend(
-            spec.unit_id
-            for spec in (trade_sizing_value(config.sizing), config.sizing.min_delta)
-            if isinstance(spec, FieldRefValue) and spec.unit_scope == "fixed" and spec.unit_id
-        )
+        for spec in (trade_sizing_value(config.sizing), config.sizing.min_delta):
+            if spec is not None:
+                found.extend(_iter_value_spec_unit_ids(spec))
         return tuple(dict.fromkeys(found))
     if isinstance(config, RouteNode):
-        found: list[str] = list(config.unit_ids)
+        found = list(config.unit_ids)
         for rule in config.rules:
             for cond in iter_conditions(rule.condition):
                 for op in _iter_condition_operands(cond):
@@ -709,9 +715,15 @@ def _validate_operand(
                 invalid("入池快照字段不支持指定固定单元", "comparisons", node_id, port=port_id)
             if not has_watchlist:
                 invalid("当前输入缺少股票池入池快照，须先接入股票池节点", "value", node_id, port=port_id)
-        elif op.namespace == "position":
-            if op.field not in POSITION_FIELDS_BY_NAME:
-                invalid(f"不支持的持仓字段 {op.field}", "field", node_id, port=port_id)
+        elif op.namespace in UNIT_SCOPED_NAMESPACES:
+            allowed_map = {
+                "unit": (UNIT_FIELDS_BY_NAME, "不支持的单元字段"),
+                "position": (POSITION_FIELDS_BY_NAME, "不支持的持仓字段"),
+                "trade": (TRADE_FIELDS_BY_NAME, "不支持的交易事实字段"),
+                "open_order": (OPEN_ORDER_FIELDS_BY_NAME, "不支持的在途委托字段"),
+            }[op.namespace]
+            if op.field not in allowed_map[0]:
+                invalid(f"{allowed_map[1]} {op.field}", "field", node_id, port=port_id)
             if op.unit_scope == "fixed":
                 if not op.unit_id or not op.unit_id.strip():
                     invalid("固定引用单元时必须指定交易单元", "comparisons", node_id, port=port_id)
@@ -726,7 +738,7 @@ def _validate_operand(
                 )
             elif not (has_holdings or has_unit_scope):
                 invalid(
-                    "当前输入缺少明确交易单元归属，请先接入持仓或在筛选中指定交易单元",
+                    "当前输入缺少明确交易单元归属，请先接入持仓、在途委托或在筛选中指定交易单元",
                     "comparisons",
                     node_id,
                     port=port_id,
@@ -802,8 +814,10 @@ def _validate_operand(
             available_builtin_vars.add("排序名次")
         if scored:
             available_builtin_vars.add("排序得分")
-        if has_holdings:
-            available_builtin_vars.update({"持仓股数", "可卖股数"})
+        if has_holdings or has_unit_scope:
+            for token, (ns, _field) in BUILTIN_EXPRESSION_FIELD_MAP.items():
+                if ns in UNIT_SCOPED_NAMESPACES:
+                    available_builtin_vars.add(token)
         try:
             sel = compile_expression(
                 op.text,
@@ -812,7 +826,7 @@ def _validate_operand(
             )
         except Rejected as exc:
             raise Rejected(replace(exc.problem, node_id=node_id, port_id=port_id)) from exc
-        if sel.deps.position_fields and not has_holdings:
+        if sel.deps.position_fields and not (has_holdings or has_unit_scope):
             invalid("当前路径缺少持仓归属，表达式不能引用持仓字段", "text", node_id, port=port_id)
         if reject_unscoped_position and (
             sel.deps.position_fields or any(v in {"持仓股数", "可卖股数"} for v in sel.deps.variable_fields)
@@ -1209,7 +1223,7 @@ def analyze(
             if not c.watchlist_id.strip():
                 invalid("须选择目标股票池", "watchlist_id", k)
             has_watchlist = True
-        elif isinstance(c, PositionsNode):
+        elif isinstance(c, (PositionsNode, OpenOrdersNode)):
             if not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids):
                 invalid("须明确选择不同的交易单元", "unit_ids", k)
             has_holdings = True
@@ -1612,6 +1626,30 @@ def analyze(
                         invalid("固定价格须为正且无档位或偏移", "pricing", k)
                 elif p.rank is not None or p.price is not None or not p.offset_pct.is_finite() or p.offset_pct <= -100:
                     invalid("参考量偏移无效", "pricing", k)
+            elif isinstance(c, CancelNode):
+                if trade_eligibility == "restricted":
+                    invalid(
+                        "不可计算出口成员未经有效替代判断，不能直接连接撤单节点",
+                        "edges",
+                        k,
+                        prev_binding.edge_id,
+                        target_port.port_id,
+                    )
+                if c.unit_scope == "inherit":
+                    if not has_holdings and not holding_unit_ids:
+                        invalid(
+                            "当前输入缺少交易单元归属，请改为指定交易单元或从持仓、在途委托路径接入",
+                            "edges",
+                            k,
+                            prev_binding.edge_id,
+                            target_port.port_id,
+                        )
+                    if c.unit_ids:
+                        invalid("沿用输入归属时不能同时指定交易单元列表", "unit_ids", k)
+                elif (
+                    not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids)
+                ):
+                    invalid("须明确选择不同的交易单元", "unit_ids", k)
 
         context: Context = "position" if (has_holdings or bool(holding_unit_ids)) else "candidate"
         output_ports = tuple(

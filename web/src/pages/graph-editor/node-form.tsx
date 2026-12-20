@@ -1018,6 +1018,88 @@ export function NodeForm({
         </Section>
       );
     }
+    case "open_orders": {
+      const ids = c.unit_ids ?? [];
+      const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
+      const sideVal = c.side ?? "all";
+      const scopeVal = c.scope ?? "current_workflow";
+      return (
+        <>
+          <Section
+            title="在途委托单元"
+            aside={units.length ? `已选 ${ids.length} / ${units.length}` : undefined}
+          >
+            {units.length ? (
+              <CheckboxGroup
+                aria-label="在途委托单元"
+                className="flex flex-col gap-1.5"
+                value={ids}
+                onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
+              >
+                {units.map((u) => {
+                  const checked = ids.includes(u.unit_id);
+                  return (
+                    <Label
+                      key={u.unit_id}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
+                        checked
+                          ? "border-primary/35 bg-primary/[.07]"
+                          : "border-border-soft bg-card hover:border-input",
+                      )}
+                    >
+                      <Checkbox className="size-3.5" value={u.unit_id} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">{u.config.name}</span>
+                          <Badge tone={u.environment === "live" ? "live" : "mute"}>
+                            {u.environment === "live" ? "实盘" : "模拟"}
+                          </Badge>
+                        </span>
+                        <span className="block font-mono text-2xs text-faint">
+                          名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
+                        </span>
+                      </span>
+                      {u.archived && <Badge>已归档</Badge>}
+                    </Label>
+                  );
+                })}
+              </CheckboxGroup>
+            ) : (
+              <Empty>尚无交易单元</Empty>
+            )}
+          </Section>
+          <Section title="筛选条件">
+            <Field label="委托方向">
+              <Segmented
+                label="委托方向"
+                value={sideVal}
+                options={[
+                  ["all", "全部"],
+                  ["buy", "仅买单"],
+                  ["sell", "仅卖单"],
+                ]}
+                onChange={(v) => onChange({ ...c, side: v === "all" ? null : v })}
+              />
+            </Field>
+            <Field
+              label="委托归属范围"
+              hint="默认仅读取本工作流发出的在途委托；扩大范围后将包含指定单元内工作台管理的全部未终结委托。"
+            >
+              <Segmented
+                label="委托归属范围"
+                value={scopeVal}
+                options={[
+                  ["current_workflow", "仅本工作流"],
+                  ["unit_managed", "单元内受管委托"],
+                ]}
+                onChange={(scope) => onChange({ ...c, scope })}
+              />
+            </Field>
+          </Section>
+        </>
+      );
+    }
     case "securities": {
       return <SecuritiesForm c={c} onChange={onChange} />;
     }
@@ -1250,6 +1332,114 @@ export function NodeForm({
           onChange={onChange}
         />
       );
+    case "cancel": {
+      const unitScope = c.unit_scope ?? "inherit";
+      const ids = c.unit_ids ?? [];
+      const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
+      const sideVal = c.side ?? "all";
+      const orderScope = c.scope ?? "current_workflow";
+      return (
+        <>
+          <Section
+            title="撤单单元范围"
+            aside={unitScope === "fixed" && units.length ? `已选 ${ids.length} / ${units.length}` : undefined}
+          >
+            <Field label="单元范围">
+              <Segmented
+                label="撤单单元范围"
+                value={unitScope}
+                options={[
+                  ["inherit", "沿用输入归属"],
+                  ["fixed", "指定单元"],
+                ]}
+                onChange={(nextScope) =>
+                  onChange({
+                    ...c,
+                    unit_scope: nextScope,
+                    unit_ids: nextScope === "inherit" ? [] : ids,
+                  })
+                }
+              />
+            </Field>
+            {unitScope === "inherit" ? (
+              <p className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                <Layers aria-hidden className="size-3.5 text-faint" />
+                沿用上游股票集合携带的交易单元归属，按股票与单元匹配在途原单。
+              </p>
+            ) : units.length ? (
+              <CheckboxGroup
+                aria-label="撤单目标交易单元"
+                className="flex flex-col gap-1.5"
+                value={ids}
+                onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
+              >
+                {units.map((u) => {
+                  const checked = ids.includes(u.unit_id);
+                  return (
+                    <Label
+                      key={u.unit_id}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
+                        checked
+                          ? "border-primary/35 bg-primary/[.07]"
+                          : "border-border-soft bg-card hover:border-input",
+                      )}
+                    >
+                      <Checkbox className="size-3.5" value={u.unit_id} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">{u.config.name}</span>
+                          <Badge tone={u.environment === "live" ? "live" : "mute"}>
+                            {u.environment === "live" ? "实盘" : "模拟"}
+                          </Badge>
+                        </span>
+                        <span className="block font-mono text-2xs text-faint">
+                          名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
+                        </span>
+                      </span>
+                      {u.archived && <Badge>已归档</Badge>}
+                    </Label>
+                  );
+                })}
+              </CheckboxGroup>
+            ) : (
+              <Empty>尚无交易单元</Empty>
+            )}
+          </Section>
+          <Section title="撤单筛选与范围">
+            <Field label="撤单方向">
+              <Segmented
+                label="撤单方向"
+                value={sideVal}
+                options={[
+                  ["all", "全部"],
+                  ["buy", "仅买单"],
+                  ["sell", "仅卖单"],
+                ]}
+                onChange={(v) => onChange({ ...c, side: v === "all" ? null : v })}
+              />
+            </Field>
+            <Field
+              label="撤单归属范围"
+              hint="默认仅撤本工作流发出的在途委托；选择「单元内受管委托」可显式扩大至指定单元内工作台管理的其他工作流委托。"
+            >
+              <Segmented
+                label="撤单归属范围"
+                value={orderScope}
+                options={[
+                  ["current_workflow", "仅本工作流"],
+                  ["unit_managed", "单元内受管委托"],
+                ]}
+                onChange={(scope) => onChange({ ...c, scope })}
+              />
+            </Field>
+            <p className="rounded-md border border-border-soft bg-inset/60 px-2.5 py-2 text-2xs text-muted-foreground">
+              目标环境交易许可关闭时，撤单节点仅记录预览结果，不会向终端发起撤单；订单管理页的人工主动撤单独立于工作流许可。
+            </p>
+          </Section>
+        </>
+      );
+    }
   }
 }
 

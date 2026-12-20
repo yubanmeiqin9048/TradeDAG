@@ -110,6 +110,7 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   source: "候选",
   watchlist: "入池成员",
   positions: "持仓",
+  open_orders: "在途委托",
   securities: "指定股票",
   compute: "计算结果",
   route: "已分流",
@@ -118,6 +119,24 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   take: "保留",
   watchlist_write: "写入股票池",
   trade: "交易意图",
+  cancel: "撤单",
+};
+
+export const ORDER_SCOPE_LABEL: Record<"current_workflow" | "unit_managed", string> = {
+  current_workflow: "仅本工作流",
+  unit_managed: "单元内受管委托",
+};
+
+export const CANCEL_OUTCOME_LABEL: Record<
+  "preview" | "requested" | "confirmed" | "already_requested" | "rejected" | "unknown",
+  [string, Tone]
+> = {
+  preview: ["仅预览", "mute"],
+  requested: ["已申请撤单", "live"],
+  confirmed: ["已确认撤单", "ok"],
+  already_requested: ["撤单待确认", "warn"],
+  rejected: ["撤单被拒", "fail"],
+  unknown: ["结果未知", "warn"],
 };
 
 export const WATCHLIST_LIFETIME_LABEL: Record<"permanent" | "trading_day", string> = {
@@ -284,6 +303,7 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   source: "候选",
   watchlist: "入池成员",
   positions: "持仓",
+  open_orders: "在途委托",
   securities: "指定股票",
   compute: "计算结果",
   route: "条件分流",
@@ -292,6 +312,7 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   take: "保留",
   watchlist_write: "写入股票池",
   trade: "交易意图",
+  cancel: "撤单",
 };
 
 /**

@@ -13951,7 +13951,10 @@
               "market",
               "source",
               "watchlist",
+              "unit",
               "position",
+              "trade",
+              "open_order",
               "sort",
               "computed"
             ],
@@ -14609,6 +14612,70 @@
           "total_assets_pct",
           "equal_batch",
           "remaining_quota"
+        ]
+      },
+      "CancelActionOutcome": {
+        "type": "string",
+        "enum": [
+          "preview",
+          "requested",
+          "confirmed",
+          "already_requested",
+          "rejected",
+          "unknown"
+        ]
+      },
+      "CancelNode": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "cancel",
+            "title": "Kind"
+          },
+          "unit_scope": {
+            "$ref": "#/components/schemas/CancelUnitScope",
+            "description": "交易单元范围：inherit（沿用输入归属，默认）或 fixed（指定单元）",
+            "default": "inherit"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "unit_scope 为 fixed 时待撤单的交易单元标识列表",
+            "default": []
+          },
+          "side": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Side"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选买卖方向筛选；为空表示双向全部"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/OrderScope",
+            "description": "撤单归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）",
+            "default": "current_workflow"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "CancelNode",
+        "description": "按输入股票、交易单元、方向与工作流范围筛选在途委托并发起撤单；目标环境交易许可关闭时仅预览而不请求终端撤单。"
+      },
+      "CancelUnitScope": {
+        "type": "string",
+        "enum": [
+          "inherit",
+          "fixed"
         ]
       },
       "CapabilitySummaryView": {
@@ -17829,6 +17896,24 @@
               }
             ],
             "description": "来自股票池节点读取时携带的冻结入池快照，供下游比较入池价、名次、评分及命名快照字段"
+          },
+          "open_orders": {
+            "items": {
+              "$ref": "#/components/schemas/MemberOpenOrder"
+            },
+            "type": "array",
+            "title": "Open Orders",
+            "description": "该证券在各交易单元下的未终结在途委托快照，按原单身份去重",
+            "default": []
+          },
+          "cancel_actions": {
+            "items": {
+              "$ref": "#/components/schemas/MemberCancelAction"
+            },
+            "type": "array",
+            "title": "Cancel Actions",
+            "description": "撤单节点针对该证券产生的预览或撤单执行记录",
+            "default": []
           }
         },
         "type": "object",
@@ -17844,6 +17929,107 @@
         ],
         "title": "Member",
         "description": "节点历史成员；按市场和代码确定证券身份，保存来源、各单元持仓、选定快照输出、条件分流求值记录和原名次，不重新抓行情。"
+      },
+      "MemberCancelAction": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "目标本地原单稳定身份"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id",
+            "description": "对应固定计划身份"
+          },
+          "workflow_id": {
+            "type": "string",
+            "title": "Workflow Id",
+            "description": "原单所属工作流身份"
+          },
+          "source_node_id": {
+            "type": "string",
+            "title": "Source Node Id",
+            "description": "原单来源交易节点身份"
+          },
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "所属交易单元标识"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "委托所属交易环境"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "买卖方向"
+          },
+          "order_price": {
+            "type": "string",
+            "title": "Order Price",
+            "description": "委托限价（元/股）"
+          },
+          "order_shares": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Order Shares",
+            "description": "申报股数"
+          },
+          "filled_shares": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Filled Shares",
+            "description": "已成交股数"
+          },
+          "remaining_shares": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Remaining Shares",
+            "description": "发起撤单时的未成交余量股数"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Wait Seconds",
+            "description": "发起撤单时的等待秒数"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/CancelActionOutcome",
+            "description": "撤单处理结果：preview/requested/confirmed/already_requested/rejected/unknown"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "预览、跳过或失败原因说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order_id",
+          "plan_id",
+          "workflow_id",
+          "source_node_id",
+          "unit_id",
+          "environment",
+          "side",
+          "order_price",
+          "order_shares",
+          "filled_shares",
+          "remaining_shares",
+          "wait_seconds",
+          "outcome"
+        ],
+        "title": "MemberCancelAction",
+        "description": "撤单节点针对单笔在途原单产生的预览或撤单执行记录；许可关闭时仅预览而不请求终端撤单。"
       },
       "MemberHolding": {
         "properties": {
@@ -17880,6 +18066,103 @@
         ],
         "title": "MemberHolding",
         "description": "证券在单个交易单元下的持仓快照；跨分支汇合时按交易单元去重保留。"
+      },
+      "MemberOpenOrder": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "本地原单稳定身份"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id",
+            "description": "对应固定计划身份"
+          },
+          "workflow_id": {
+            "type": "string",
+            "title": "Workflow Id",
+            "description": "来源工作流身份"
+          },
+          "source_node_id": {
+            "type": "string",
+            "title": "Source Node Id",
+            "description": "来源交易节点身份"
+          },
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "所属交易单元标识"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "委托所属交易环境"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "买卖方向"
+          },
+          "order_price": {
+            "type": "string",
+            "title": "Order Price",
+            "description": "委托限价（元/股）"
+          },
+          "order_shares": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Order Shares",
+            "description": "申报股数"
+          },
+          "filled_shares": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Filled Shares",
+            "description": "已成交股数"
+          },
+          "remaining_shares": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Remaining Shares",
+            "description": "未成交余量股数"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "委托当前状态"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Submitted At",
+            "description": "委托提交或本地生效时刻"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Wait Seconds",
+            "description": "截至本节点采集时刻的等待秒数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order_id",
+          "plan_id",
+          "workflow_id",
+          "source_node_id",
+          "unit_id",
+          "environment",
+          "side",
+          "order_price",
+          "order_shares",
+          "filled_shares",
+          "remaining_shares",
+          "status",
+          "submitted_at",
+          "wait_seconds"
+        ],
+        "title": "MemberOpenOrder",
+        "description": "证券在单个交易单元下的未终结在途委托快照；保留原单身份、来源交易节点、方向、限价、数量明细、状态与等待时间。"
       },
       "MemberTrace": {
         "properties": {
@@ -18264,6 +18547,9 @@
             "$ref": "#/components/schemas/PositionsNode"
           },
           {
+            "$ref": "#/components/schemas/OpenOrdersNode"
+          },
+          {
             "$ref": "#/components/schemas/SecuritiesNode-Input"
           },
           {
@@ -18286,6 +18572,9 @@
           },
           {
             "$ref": "#/components/schemas/TradeNode-Input"
+          },
+          {
+            "$ref": "#/components/schemas/CancelNode"
           }
         ]
       },
@@ -18302,6 +18591,9 @@
           },
           {
             "$ref": "#/components/schemas/PositionsNode"
+          },
+          {
+            "$ref": "#/components/schemas/OpenOrdersNode"
           },
           {
             "$ref": "#/components/schemas/SecuritiesNode-Output"
@@ -18326,6 +18618,9 @@
           },
           {
             "$ref": "#/components/schemas/TradeNode-Output"
+          },
+          {
+            "$ref": "#/components/schemas/CancelNode"
           }
         ]
       },
@@ -18523,6 +18818,47 @@
         ],
         "title": "NodeType",
         "description": "节点目录；声明节点类型、所属四类菜单、创建预设及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
+      },
+      "OpenOrdersNode": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "open_orders",
+            "title": "Kind"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "待读取在途委托的交易单元标识列表",
+            "default": []
+          },
+          "side": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Side"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选买卖方向筛选；为空表示双向全部"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/OrderScope",
+            "description": "委托归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）",
+            "default": "current_workflow"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "OpenOrdersNode",
+        "description": "读取指定交易单元当前未终结的在途委托；即使股票已离池或尚无成交也能找到原单，并保留原单明细与归属单元。"
       },
       "Order": {
         "properties": {
@@ -18896,6 +19232,13 @@
         ],
         "title": "OrderEvidence",
         "description": "一次可追查的原单证据。只有已证实的状态/成交可用于释放或记账，不接受费用补证。"
+      },
+      "OrderScope": {
+        "type": "string",
+        "enum": [
+          "current_workflow",
+          "unit_managed"
+        ]
       },
       "OrderSummary": {
         "properties": {

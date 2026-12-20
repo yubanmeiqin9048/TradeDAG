@@ -73,6 +73,28 @@ class Book:
             result.append(Position(latest, shares, max(0, sellable - reserved[position]), reserved[position], cost))
         return tuple(result)
 
+    def day_start_positions(
+        self, tx: ReadTx, unit_ids: tuple[str, ...], *, as_of: date | None = None
+    ) -> dict[PositionKey, int]:
+        """
+        返回指定单元在目标北京交易日开盘前的日初持仓股数；盘中首笔成交前自动沿用当前持仓，首笔成交后保持冻结基准。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param unit_ids: 待查询的交易单元身份元组；为空表示全部单元。
+        :param as_of: 北京时间交易日，默认当前时钟日期。
+        :return: PositionKey 到日初持仓股数的映射；未出现在映射中的证券日初持仓为 0。
+        """
+        today = as_of or self.clock.now().astimezone(BEIJING).date()
+        records = self.store.list_units(tx, unit_ids)
+        scoped_ids = tuple(r.unit_id for r in records)
+        if not scoped_ids:
+            return {}
+        active_cycles = {r.unit_id: r.cycle_id for r in records}
+        snapshots = self.store.list_day_start_positions(tx, scoped_ids, trading_date=today, active_cycles=active_cycles)
+        for pos in self.positions(tx, scoped_ids, as_of=today):
+            snapshots.setdefault(pos.position, pos.shares)
+        return snapshots
+
     def _resources(self, tx: ReadTx, account: AccountSnapshot) -> tuple[Decimal, dict[Security, int]]:
         freezes = {f.order_id: f for f in account.order_freezes}
         cash = account.available_cash if account.available_cash is not None else ZERO

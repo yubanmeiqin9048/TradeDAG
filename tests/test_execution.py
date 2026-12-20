@@ -145,6 +145,11 @@ class Books(Ledger):
     def positions(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Position, ...]:
         return self.holdings
 
+    def day_start_positions(
+        self, tx: ReadTx, unit_ids: tuple[str, ...], *, as_of: date | None = None
+    ) -> dict[PositionKey, int]:
+        return {p.position: p.shares for p in self.holdings}
+
     def context(self, *args, **kwargs):
         raise AssertionError("规划不应计算公式上下文")
 

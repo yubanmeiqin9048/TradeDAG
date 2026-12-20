@@ -2,6 +2,7 @@
 P06 同轮收拢、固定计划、可靠发送及结构化原单核对的输入输出，不定义撮合行为。
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -9,9 +10,9 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import PositionKey, Problem, Side
+from .common import PositionKey, Problem, Security, Side
 from .ledger import AccountBaseline, AccountResourceIssue, FeeRule, TradingEnvironment
-from .runtime import WriteTx
+from .runtime import ReadTx, WriteTx
 from .workflows import TradeAction, TradeRule, TradeSizing
 
 
@@ -322,9 +323,36 @@ class OrderEvidence:
         return self.cumulative_shares, self.cumulative_amount
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class OpenOrderSnapshot:
+    """
+    未终结在途委托的结构化只读快照；合并原单进度、固定计划、所属工作流与提交时刻，供交易事实与在途撤单共用。
+    """
+
+    order_id: Annotated[str, Field(description="本地原单稳定身份")]
+    plan_id: Annotated[str, Field(description="对应固定计划身份")]
+    workflow_id: Annotated[str, Field(description="来源工作流身份")]
+    source_node_id: Annotated[str, Field(description="来源交易节点身份")]
+    unit_id: Annotated[str, Field(description="所属交易单元身份")]
+    environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境")]
+    cycle_id: Annotated[str | None, Field(description="模拟周期身份；实盘为空")]
+    security: Annotated[Security, Field(description="委托证券")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    order_price: Annotated[Decimal, Field(description="委托限价（元/股）")]
+    order_shares: Annotated[int, Field(description="申报股数")]
+    filled_shares: Annotated[int, Field(description="已成交股数")]
+    remaining_shares: Annotated[int, Field(description="当前未成交余量股数")]
+    submitted_at: Annotated[datetime, Field(description="委托提交或本地生效时刻")]
+    status: Annotated[str, Field(description="委托当前状态摘要")]
+    reconciliation: Literal["tracking", "needs_evidence", "reconciled"]
+    termination: Literal["unknown", "open", "filled", "remainder_cancelled", "rejected", "not_sent"]
+    cancel_state: Literal["none", "requested", "unknown", "confirmed", "rejected"]
+
+
 class Execution(Protocol):
     """
-    P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内按环境使未发计划失效。
+    P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内按环境使未发计划失效，同时支持查询在途委托、成交事实及发起撤单。
     """
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]: ...
@@ -337,6 +365,24 @@ class Execution(Protocol):
         run_ids: frozenset[str] | None = None,
         environment: TradingEnvironment | None = None,
     ) -> None: ...
+    def open_orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_ids: tuple[str, ...] = (),
+        workflow_id: str | None = None,
+        side: Side | None = None,
+        active_cycles: Mapping[str, str | None] | None = None,
+    ) -> tuple[OpenOrderSnapshot, ...]: ...
+    def trade_fills_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_id: str,
+        environment: TradingEnvironment | None = None,
+        cycle_id: str | None = None,
+    ) -> tuple[FillRecord, ...]: ...
+    def cancel_order(self, order_id: str, key: str) -> Order: ...
 
 
 class TradingTerminal(Protocol):

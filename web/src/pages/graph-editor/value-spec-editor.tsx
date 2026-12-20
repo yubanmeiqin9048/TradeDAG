@@ -72,7 +72,10 @@ const CATEGORY_LABEL: Record<AvailableField["category"], string> = {
   market: "行情",
   source: "来源",
   watchlist: "股票池",
+  unit: "单元",
   position: "持仓",
+  trade: "交易",
+  open_order: "在途",
   sort: "排序",
 };
 
