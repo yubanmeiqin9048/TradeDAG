@@ -693,7 +693,7 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
 
 it("未授权时买入节点显示没有提交及其原因", async () => {
   const node: GraphNode = {
-    node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100 }, rule: RULE },
+    node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE },
   };
   vi.spyOn(api, "runResults").mockResolvedValue({
     items: [{
@@ -722,9 +722,9 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
 
 it("买卖节点区分计算和执行，合并计划也显示在参与节点上", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100 }, rule: RULE } },
-    { node_id: "buy-merged", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100 }, rule: RULE } },
-    { node_id: "sell", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "sell", unit_scope: "inherit", unit_ids: [], sizing: { mode: "all", shares: null }, rule: RULE } },
+    { node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
+    { node_id: "buy-merged", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
+    { node_id: "sell", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "sell", unit_scope: "inherit", unit_ids: [], sizing: { mode: "all", shares: null, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
   ];
   const results: NodeResult[] = nodes.map(({ node_id }) => ({
     result_id: `res-${node_id}`,
@@ -788,7 +788,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
         result_id: r.result_id, node_id: r.node_id, sequence: i,
         position,
         action: r.node_id === "sell" ? ("sell" as const) : ("buy" as const),
-        sizing: r.node_id === "sell" ? { mode: "all" as const, shares: null } : { mode: "fixed_shares" as const, shares: 100 },
+        sizing: r.node_id === "sell" ? { mode: "all" as const, shares: null, direction: "both" as const, min_delta_unit: "amount" as const } : { mode: "fixed_shares" as const, shares: 100, direction: "both" as const, min_delta_unit: "amount" as const },
         rule: RULE, deadline: RUN.deadline, environment: "live" as const,
       })),
     }],
@@ -1102,7 +1102,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
     { ...SORT_NODE, node_id: "n-sort" },
     { node_id: "n-take", x: 200, y: 0, enabled: true, name: "", config: { kind: "take", count: 2 } },
     { ...FILTER_NODE, node_id: "n-filter-2" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100 }, rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
     { ...FILTER_NODE, node_id: "n-filter-pending" },
   ];
   const counts = [8, 8, 8, 2, 2, 2, 0];
@@ -1199,7 +1199,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
   const nodes: GraphNode[] = [
     { node_id: "n-source", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     { ...FILTER_NODE, node_id: "n-main-flt" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100 }, rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
     { ...SORT_NODE, node_id: "n-var-sort" },
     { node_id: "n-var-take", x: 300, y: 120, enabled: true, name: "", config: { kind: "take", count: 2 } },
   ];
@@ -1719,7 +1719,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     y: 0,
     enabled: true,
     name: "",
-    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100 }, rule: RULE },
+    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE },
   };
   const results: NodeResult[] = [
     {
@@ -1849,7 +1849,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
         sequence: 0,
         position,
         action: "buy",
-        sizing: { mode: "fixed_shares", shares: 100 },
+        sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" },
         rule: RULE,
         deadline: RUN.deadline,
         environment: "live",
@@ -2949,7 +2949,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     y: 0,
     enabled: true,
     name: "",
-    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u-live", "u-sim"], sizing: { mode: "fixed_shares", shares: 200 }, rule: RULE },
+    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u-live", "u-sim"], sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" }, rule: RULE },
   };
   const result: NodeResult = {
     result_id: "res-buy-mixed",
@@ -3017,7 +3017,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
             sequence: 0,
             position: livePlan.position,
             action: "buy",
-            sizing: { mode: "fixed_shares", shares: 200 },
+            sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" },
             rule: RULE,
             deadline: RUN.deadline,
             environment: "live",
@@ -3029,7 +3029,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
             sequence: 0,
             position: simPlan.position,
             action: "buy",
-            sizing: { mode: "fixed_shares", shares: 500 },
+            sizing: { mode: "fixed_shares", shares: 500, direction: "both", min_delta_unit: "amount" },
             rule: RULE,
             deadline: RUN.deadline,
             environment: "simulated",

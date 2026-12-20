@@ -115,6 +115,26 @@ def buy_quantity(budget: Decimal, price: Decimal, security: Security, fee: Calla
     return n if minimum <= n <= maximum else 0
 
 
+def max_affordable_buy_shares(
+    budget: Decimal, price: Decimal, security: Security, fee: Callable[[Decimal], Decimal]
+) -> int:
+    """
+    在单笔申报上限内求含费可用资金可买入的最大整步数量，供资源上限校验（不因账户余额大于单笔上限而归零）。
+    """
+    minimum, step, maximum = quantity_rule(security)
+    low = 0
+    high = min(maximum // step, int(max(Decimal(0), budget) // (price * step)))
+    while low < high:
+        mid = (low + high + 1) // 2
+        amount = mid * step * price
+        if amount + fee(amount) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    n = low * step
+    return n if minimum <= n <= maximum else 0
+
+
 def sell_quantity(shares: int, account_balance: int, security: Security) -> bool:
     """
     全部可卖份额须合法，仅清空账户全部零股时可例外最低量和步长。
@@ -140,31 +160,34 @@ def resolve_buy_shares(
     max_additional: int | None,
     security: Security,
     shortage_policy: ShortagePolicy,
-) -> tuple[int, str | None]:
+) -> tuple[int, str | None, str | None]:
     """
-    结合合法步长、含费可买股数、单股仓位上限与不足处理策略计算最终买入股数。
+    结合合法步长、含费可买股数、单股仓位上限与不足处理策略计算最终买入股数，并返回跳过原因或缩量说明。
     """
     minimum, _step, maximum = quantity_rule(security)
     if desired > maximum:
-        return 0, "超过单笔申报上限，不拆单"
+        return 0, "超过单笔申报上限，不拆单", None
     target = legal_buy_shares(desired, security)
     if target == 0:
-        return 0, "无合法可申报数量"
+        return 0, "无合法可申报数量", None
+    notes: list[str] = []
     if max_additional is not None:
         capped_add = legal_buy_shares(min(max_additional, maximum), security) if max_additional >= minimum else 0
         if capped_add < target:
             if shortage_policy == "skip":
-                return 0, "超过单元单股最大仓位上限，按策略跳过"
+                return 0, "超过单元单股最大仓位上限，按策略跳过", None
             target = capped_add
             if target == 0:
-                return 0, "已达或超过单元单股最大仓位上限"
+                return 0, "已达或超过单元单股最大仓位上限", None
+            notes.append(f"受单元单股最大仓位上限约束缩减至 {target} 股")
     if affordable < target:
         if shortage_policy == "skip":
-            return 0, "可用资金不足，按策略跳过"
+            return 0, "可用资金不足，按策略跳过", None
         target = min(target, affordable)
         if target == 0:
-            return 0, "可用资金不足以买入最低申报数量"
-    return target, None
+            return 0, "可用资金不足以买入最低申报数量", None
+        notes.append(f"可用资金不足，已尽量缩减至 {target} 股")
+    return target, None, "；".join(notes) if notes else None
 
 
 def resolve_sell_shares(
@@ -173,24 +196,36 @@ def resolve_sell_shares(
     scope_balance: int,
     security: Security,
     shortage_policy: ShortagePolicy,
-) -> tuple[int, str | None]:
+) -> tuple[int, str | None, str | None]:
     """
-    结合 T+1 可卖股数、申报步长、清仓零股例外与不足处理策略计算最终卖出股数。
+    结合 T+1 可卖股数、申报步长、清仓零股例外与不足处理策略计算最终卖出股数，并返回跳过原因或缩量说明。
     """
     minimum, step, maximum = quantity_rule(security)
     if sellable <= 0:
-        return 0, "当前无可卖股数（受 T+1 或在途冻结约束）"
+        return 0, "当前无可卖股数（受 T+1 或在途冻结约束）", None
     if desired > maximum:
-        return 0, "超过单笔申报上限，不拆单"
-    if shortage_policy == "skip" and sellable < desired:
-        return 0, "可卖数量不足，按策略跳过"
+        return 0, "超过单笔申报上限，不拆单", None
+    desired_legal = (
+        desired
+        if desired == scope_balance and sell_quantity(desired, scope_balance, security)
+        else (desired // step) * step
+    )
+    if desired_legal <= 0 and not (desired == scope_balance and sell_quantity(desired, scope_balance, security)):
+        return 0, "无合法可申报数量", None
+    if shortage_policy == "skip" and sellable < desired_legal:
+        return 0, "可卖数量不足，按策略跳过", None
     cap = min(desired, sellable, maximum)
+    shortage_note: str | None = None
     if cap == scope_balance and sell_quantity(cap, scope_balance, security):
-        return cap, None
+        if cap < desired_legal:
+            shortage_note = f"可卖数量不足，已尽量缩减至 {cap} 股"
+        return cap, None, shortage_note
     floored = (cap // step) * step
     if floored >= minimum and sell_quantity(floored, scope_balance, security):
-        return floored, None
-    return 0, "无合法可申报数量"
+        if floored < desired_legal:
+            shortage_note = f"可卖数量不足，已尽量缩减至 {floored} 股"
+        return floored, None, shortage_note
+    return 0, "无合法可申报数量", None
 
 
 def _valid(value: Decimal | None) -> bool:
