@@ -203,9 +203,7 @@ class WorkflowCommands:
             entries: list[EntryOverview] = []
             for record in records:
                 schedule = record.config.schedule
-                due, reason = (
-                    (None, None) if w.archived or record.paused else next_slot(schedule, now, self.market)
-                )
+                due, reason = (None, None) if w.archived or record.paused else next_slot(schedule, now, self.market)
                 active_run_id = self.store.find_active_run_id(tx, wid, record.entry_id)
                 skip_items, skip_total = self.store.list_skips_page(tx, wid, record.entry_id, offset=0, limit=1)
                 entries.append(
@@ -443,7 +441,9 @@ class WorkflowCommands:
                 deadline_reason = "本轮最长运行期限" if status == "timed_out" else result.deadline_reason
                 self.store.update_result(
                     tx,
-                    replace(result, status=status, problem=problem, ports=updated_ports, deadline_reason=deadline_reason),
+                    replace(
+                        result, status=status, problem=problem, ports=updated_ports, deadline_reason=deadline_reason
+                    ),
                 )
         self.store.finish_run(tx, replace(r, status=status, ended_at=self.clock.now()))
 

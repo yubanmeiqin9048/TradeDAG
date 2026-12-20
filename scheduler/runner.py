@@ -569,9 +569,7 @@ class Round:
                 continue
             if svc.clock.now() >= state.deadline:
                 expired_msg = (
-                    f"收拢前结果已过期（{state.deadline_reason}）"
-                    if state.deadline_reason
-                    else "收拢前结果已过期"
+                    f"收拢前结果已过期（{state.deadline_reason}）" if state.deadline_reason else "收拢前结果已过期"
                 )
                 self._publish(
                     replace(state, status="expired", problem=Problem("expired", expired_msg, node_id=n.node_id)),

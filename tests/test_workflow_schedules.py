@@ -110,7 +110,9 @@ def test_next_slot_reports_calendar_unknown_reason() -> None:
 
 def test_entry_control_has_no_second_layer_workflow_pause_and_aggregates_run_state(workflow_setup) -> None:
     service, uow, sources, _market, _formulas, _ledger, _execution, clock = workflow_setup
-    sources.candidates.side_effect = lambda p, s, d, _dl: SourceResult(p, s, d, "ready", (), clock.now(), snapshot_id="s1")
+    sources.candidates.side_effect = lambda p, s, d, _dl: SourceResult(
+        p, s, d, "ready", (), clock.now(), snapshot_id="s1"
+    )
 
     w = service.create("单层入口控制")
     wid = w.workflow_id
@@ -275,16 +277,45 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
                             ],
                         },
                     },
-                    {"node_id": "buy", "x": 0, "y": 0, "enabled": True, "config": _buy([live_unit, sim_unit], confirmation=confirmation, price=price)},
+                    {
+                        "node_id": "buy",
+                        "x": 0,
+                        "y": 0,
+                        "enabled": True,
+                        "config": _buy([live_unit, sim_unit], confirmation=confirmation, price=price),
+                    },
                 ],
                 "edges": [
-                    {"edge_id": "e1", "source_node_id": "entry", "source_port_id": "start", "target_node_id": "src", "target_port_id": "start", "kind": "start"},
-                    {"edge_id": "e2", "source_node_id": "src", "source_port_id": "out", "target_node_id": "route", "target_port_id": "in", "kind": "data"},
-                    {"edge_id": "e3", "source_node_id": "route", "source_port_id": "r1", "target_node_id": "buy", "target_port_id": "in", "kind": "data"},
+                    {
+                        "edge_id": "e1",
+                        "source_node_id": "entry",
+                        "source_port_id": "start",
+                        "target_node_id": "src",
+                        "target_port_id": "start",
+                        "kind": "start",
+                    },
+                    {
+                        "edge_id": "e2",
+                        "source_node_id": "src",
+                        "source_port_id": "out",
+                        "target_node_id": "route",
+                        "target_port_id": "in",
+                        "kind": "data",
+                    },
+                    {
+                        "edge_id": "e3",
+                        "source_node_id": "route",
+                        "source_port_id": "r1",
+                        "target_node_id": "buy",
+                        "target_port_id": "in",
+                        "kind": "data",
+                    },
                 ],
             }
 
-        rev = s.call("POST", f"{path}/revisions", {"expected_revision_id": wf["revision_id"], "graph": make_graph()})["revision_id"]
+        rev = s.call("POST", f"{path}/revisions", {"expected_revision_id": wf["revision_id"], "graph": make_graph()})[
+            "revision_id"
+        ]
         s.call("POST", f"{path}/entries/entry/resume")
 
         def run_statuses(live_auth: bool, sim_auth: bool) -> dict[str, str]:
@@ -329,7 +360,9 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
             },
         )
         s.call("PUT", f"units/{live_unit}", {"name": "实盘甲改", "max_holdings": 3, "allocation": "equal_batch"})
-        rev = s.call("POST", f"{path}/revisions", {"expected_revision_id": rev, "graph": make_graph(price="10.01")})["revision_id"]
+        rev = s.call("POST", f"{path}/revisions", {"expected_revision_id": rev, "graph": make_graph(price="10.01")})[
+            "revision_id"
+        ]
         s.call("POST", f"{path}/pause")
         s.call("POST", f"{path}/resume")
         scene.clock.at = scene.clock.at + timedelta(days=3)
@@ -409,11 +442,27 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
                 {"node_id": "buy", "x": 0, "y": 0, "enabled": True, "config": buy_cfg},
             ],
             "edges": [
-                {"edge_id": "e1", "source_node_id": "entry", "source_port_id": "start", "target_node_id": "src", "target_port_id": "start", "kind": "start"},
-                {"edge_id": "e2", "source_node_id": "src", "source_port_id": "out", "target_node_id": "buy", "target_port_id": "in", "kind": "data"},
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "entry",
+                    "source_port_id": "start",
+                    "target_node_id": "src",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "src",
+                    "source_port_id": "out",
+                    "target_node_id": "buy",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
             ],
         }
-        rev = s.call("POST", f"{path}/revisions", {"expected_revision_id": wf["revision_id"], "graph": graph})["revision_id"]
+        rev = s.call("POST", f"{path}/revisions", {"expected_revision_id": wf["revision_id"], "graph": graph})[
+            "revision_id"
+        ]
         s.call("POST", f"{path}/entries/entry/resume")
         s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
 

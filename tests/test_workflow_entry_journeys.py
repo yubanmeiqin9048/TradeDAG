@@ -646,7 +646,9 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         }
         graph = {
             "nodes": [
-                node("buy", {"kind": "trigger", "name": "等待来源", "schedule": {"mode": "daily", "times": ["10:00:05"]}}),
+                node(
+                    "buy", {"kind": "trigger", "name": "等待来源", "schedule": {"mode": "daily", "times": ["10:00:05"]}}
+                ),
                 node("sell", {"kind": "trigger", "name": "检查持仓", "schedule": schedule}),
                 node("source", source("auction_long")),
                 node("positions", {"kind": "positions", "unit_ids": [unit]}),

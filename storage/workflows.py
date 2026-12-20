@@ -242,7 +242,9 @@ class WorkflowStore:
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :return: 汇总后的工作流对象元组。
         """
-        rows = _read_conn(tx).execute(f"SELECT {_WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid").fetchall()
+        rows = (
+            _read_conn(tx).execute(f"SELECT {_WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid").fetchall()
+        )
         return tuple(_load(Workflow, row[0]) for row in rows)
 
     def insert_workflow(self, tx: WriteTx, workflow: Workflow) -> None:
