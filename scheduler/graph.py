@@ -446,6 +446,8 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
             found.extend(_iter_value_spec_uses(val))
         if config.sizing.min_delta is not None:
             found.extend(_iter_value_spec_uses(config.sizing.min_delta))
+        if config.rule.pricing.value is not None:
+            found.extend(_iter_value_spec_uses(config.rule.pricing.value))
         return tuple(found)
     return ()
 
@@ -498,6 +500,8 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
         return config.unit_ids if config.unit_scope == "fixed" else ()
     if isinstance(config, TradeNode):
         found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
+        if config.rule.pricing.value is not None:
+            found.extend(_iter_value_spec_unit_ids(config.rule.pricing.value))
         for spec in (trade_sizing_value(config.sizing), config.sizing.min_delta):
             if spec is not None:
                 found.extend(_iter_value_spec_unit_ids(spec))
@@ -1611,21 +1615,83 @@ def analyze(
                     if isinstance(c.max_buy_count, bool) or c.max_buy_count <= 0:
                         invalid("本次最多买入证券数须为正整数", "max_buy_count", k)
                 p = c.rule.pricing
+                if p.offset_mode == "none":
+                    if not p.offset_value.is_finite() or p.offset_value != 0:
+                        invalid("未启用价格偏移时偏移量须为 0", "pricing", k)
+                elif p.offset_mode == "amount":
+                    if not p.offset_value.is_finite():
+                        invalid("金额偏移量无效", "pricing", k)
+                elif not p.offset_value.is_finite() or p.offset_value <= -1:
+                    invalid("比例偏移量须大于 -100%", "pricing", k)
                 if p.mode in ("bid", "ask"):
                     if (
                         p.rank not in (1, 2, 3, 4, 5)
                         or p.price is not None
-                        or p.offset_pct
+                        or p.value is not None
                         or c.rule.pre_submit
                         or c.rule.opening_auction
                         or c.rule.closing_auction
                     ):
                         invalid("盘口定价仅限连续竞价有效档位", "pricing", k)
+                elif p.mode in ("counterparty", "same_side"):
+                    if (
+                        (p.rank is not None and p.rank not in (1, 2, 3, 4, 5))
+                        or p.price is not None
+                        or p.value is not None
+                        or c.rule.pre_submit
+                        or c.rule.opening_auction
+                        or c.rule.closing_auction
+                    ):
+                        invalid("对手方或同侧盘口定价仅限连续竞价 1 至 5 档", "pricing", k)
                 elif p.mode == "fixed":
-                    if p.rank is not None or p.price is None or not p.price.is_finite() or p.price <= 0 or p.offset_pct:
-                        invalid("固定价格须为正且无档位或偏移", "pricing", k)
-                elif p.rank is not None or p.price is not None or not p.offset_pct.is_finite() or p.offset_pct <= -100:
-                    invalid("参考量偏移无效", "pricing", k)
+                    if (
+                        p.rank is not None
+                        or p.value is not None
+                        or p.price is None
+                        or not p.price.is_finite()
+                        or p.price <= 0
+                    ):
+                        invalid("固定价格须为正数", "pricing", k)
+                elif p.mode == "field":
+                    if p.rank is not None or p.price is not None or not isinstance(p.value, FieldRefValue):
+                        invalid("字段定价须选择有效字段引用", "pricing", k)
+                    _validate_operand(
+                        p.value,
+                        k,
+                        None,
+                        ranked=ranked,
+                        scored=scored,
+                        has_holdings=has_holdings,
+                        has_strategy_hit_count=has_strategy_hit_count,
+                        has_watchlist=has_watchlist,
+                        computed_fields=computed_fields,
+                        has_unit_scope=trade_has_unit_scope,
+                        signal_outputs=signal_outputs,
+                        allow_signal=False,
+                    )
+                elif p.mode == "formula":
+                    if (
+                        p.rank is not None
+                        or p.price is not None
+                        or not isinstance(p.value, (FormulaOutputValue, ExpressionValue))
+                    ):
+                        invalid("公式定价须选择有效公式输出或表达式", "pricing", k)
+                    _validate_operand(
+                        p.value,
+                        k,
+                        None,
+                        ranked=ranked,
+                        scored=scored,
+                        has_holdings=has_holdings,
+                        has_strategy_hit_count=has_strategy_hit_count,
+                        has_watchlist=has_watchlist,
+                        computed_fields=computed_fields,
+                        has_unit_scope=trade_has_unit_scope,
+                        signal_outputs=signal_outputs,
+                        allow_signal=False,
+                    )
+                elif p.rank is not None or p.price is not None or p.value is not None:
+                    invalid("参考价定价不能同时填写档位、固定价或动态来源", "pricing", k)
             elif isinstance(c, CancelNode):
                 if trade_eligibility == "restricted":
                     invalid(

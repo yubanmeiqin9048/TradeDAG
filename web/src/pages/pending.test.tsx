@@ -23,7 +23,7 @@ const WAITING: Plan = {
   fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0" },
   rule: {
     priority: 0,
-    pricing: { mode: "fixed", price: "10", rank: null, offset_pct: "0" },
+    pricing: { mode: "fixed", price: "10", rank: null, offset_mode: "none", offset_value: "0" },
     confirmation: "manual",
     shortage_policy: "best_effort",
     opening_auction: false,
@@ -42,6 +42,7 @@ const WAITING: Plan = {
   delta_shares: 100,
   source_node_ids: ["buy"],
   source_actions: ["buy"],
+  pricing_source_kind: "frozen",
 };
 
 const EXPIRED: Plan = {
@@ -673,4 +674,27 @@ it("计划详情展示原意图、目标与差额及多来源合并归属", asyn
   expect(detail.getByText("1,000 → 1,200 股（+200）")).toBeInTheDocument();
   expect(detail.getByText("合并来源")).toBeInTheDocument();
   expect(detail.getByText("n_buy（买入）、n_rebal（调仓）")).toBeInTheDocument();
+});
+
+it("被替换失效的计划保留原价量、显示定价依据与失效原因并提供替代计划入口", async () => {
+  const REPLACED: Plan = {
+    ...WAITING,
+    plan_id: "old-plan-1",
+    status: "invalid",
+    limit_price: "10.05",
+    shares: 200,
+    reason: "已被同来源新计划替换（买入 200 股 → 买入 400 股）",
+    pricing_source_kind: "realtime",
+    replaced_by_plan_id: "new-plan-2",
+  };
+  window.location.hash = "#/pending/plans/old-plan-1";
+  mockQueue([REPLACED]);
+  vi.mocked(api.plan).mockResolvedValue(REPLACED);
+  renderApp();
+
+  expect(await screen.findByText(/已被同来源新计划替换/)).toBeInTheDocument();
+  expect(screen.getByText("10.05")).toBeInTheDocument();
+  expect(screen.getByText("200")).toBeInTheDocument();
+  expect(screen.getByText("实时盘口/行情")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /查看替代计划/ })).toBeInTheDocument();
 });

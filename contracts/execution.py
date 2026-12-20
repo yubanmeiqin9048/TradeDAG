@@ -13,7 +13,7 @@ from pydantic import ConfigDict, Field, with_config
 from .common import PositionKey, Problem, Security, Side
 from .ledger import AccountBaseline, AccountResourceIssue, FeeRule, TradingEnvironment
 from .runtime import ReadTx, WriteTx
-from .workflows import TradeAction, TradeRule, TradeSizing
+from .workflows import PricingSourceKind, TradeAction, TradeRule, TradeSizing
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,26 @@ class Intent:
     deadline: datetime
     environment: Annotated[TradingEnvironment, Field(description="意图所属交易环境：实盘或模拟")] = "live"
     deadline_reason: Annotated[str | None, Field(description="意图继承截止时间的来源说明")] = None
+    resolved_base_price: Annotated[
+        Decimal | None,
+        Field(description="字段或公式定价在工作流节点求值得到的基础价格（元，偏移前）；盘口或行情基础定价为空"),
+    ] = None
+    pricing_input_ids: Annotated[
+        tuple[str, ...],
+        Field(description="字段或公式定价求值使用的行情与输入依据身份"),
+    ] = ()
+    pricing_realtime: Annotated[
+        bool | None,
+        Field(description="字段或公式定价是否依赖实时行情；False 表示已固定的上游字段或静态口径"),
+    ] = None
+    pricing_observed_at: Annotated[
+        datetime | None,
+        Field(description="字段或公式实时定价依据的采集时点；已固定上游字段为空"),
+    ] = None
+    pricing_error: Annotated[
+        str | None,
+        Field(description="字段或公式定价求值失败原因；为空表示无错误"),
+    ] = None
     sizing_value: Annotated[
         Decimal | None,
         Field(description="节点阶段求值固定的数量、金额或比例实值；直接规划常量时可为空"),
@@ -143,6 +163,24 @@ class Plan:
     source_actions: Annotated[
         tuple[TradeAction, ...], Field(description="与 intent_ids 一一对应的原始交易操作列表")
     ] = ()
+    pricing_source_kind: Annotated[
+        PricingSourceKind,
+        Field(
+            description="限价依据性质：realtime（依赖实时盘口或实时行情）或 frozen（固定价、当日静态参考价或已固定上游字段）"
+        ),
+    ] = "realtime"
+    pricing_observed_at: Annotated[
+        datetime | None,
+        Field(description="实时定价依据的采集时点；frozen 定价为空"),
+    ] = None
+    replaced_by_plan_id: Annotated[
+        str | None,
+        Field(description="被同来源新目标替换后的替代计划身份；未被替换时为空"),
+    ] = None
+    replaces_plan_id: Annotated[
+        str | None,
+        Field(description="本计划所替换的同来源旧计划身份；非替换计划时为空"),
+    ] = None
     planned_budget: Annotated[
         Decimal | None, Field(description="规划阶段为本笔分配的含费预算（元）；按金额、资金比例或等权缩减时记录")
     ] = None

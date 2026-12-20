@@ -39,7 +39,7 @@ const SAMPLE_PLAN: Plan = {
   },
   rule: {
     priority: 1,
-    pricing: { mode: "ask", rank: 1, offset_pct: "0" },
+    pricing: { mode: "ask", rank: 1, offset_mode: "none", offset_value: "0" },
     confirmation: "manual",
     shortage_policy: "best_effort",
     opening_auction: false,
@@ -52,6 +52,7 @@ const SAMPLE_PLAN: Plan = {
   status: "submitted",
   reason: null,
   environment: "live",
+  pricing_source_kind: "realtime",
   action: "buy",
   current_shares: 0,
   target_shares: 300,

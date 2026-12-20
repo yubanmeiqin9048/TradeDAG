@@ -4032,6 +4032,32 @@ export interface components {
              */
             deadline_reason?: string | null;
             /**
+             * Resolved Base Price
+             * @description 字段或公式定价在工作流节点求值得到的基础价格（元，偏移前）；盘口或行情基础定价为空
+             */
+            resolved_base_price?: string | null;
+            /**
+             * Pricing Input Ids
+             * @description 字段或公式定价求值使用的行情与输入依据身份
+             * @default []
+             */
+            pricing_input_ids: string[];
+            /**
+             * Pricing Realtime
+             * @description 字段或公式定价是否依赖实时行情；False 表示已固定的上游字段或静态口径
+             */
+            pricing_realtime?: boolean | null;
+            /**
+             * Pricing Observed At
+             * @description 字段或公式实时定价依据的采集时点；已固定上游字段为空
+             */
+            pricing_observed_at?: string | null;
+            /**
+             * Pricing Error
+             * @description 字段或公式定价求值失败原因；为空表示无错误
+             */
+            pricing_error?: string | null;
+            /**
              * Sizing Value
              * @description 节点阶段求值固定的数量、金额或比例实值；直接规划常量时可为空
              */
@@ -6108,6 +6134,26 @@ export interface components {
              */
             source_actions: components["schemas"]["TradeAction"][];
             /**
+             * @description 限价依据性质：realtime（依赖实时盘口或实时行情）或 frozen（固定价、当日静态参考价或已固定上游字段）
+             * @default realtime
+             */
+            pricing_source_kind: components["schemas"]["PricingSourceKind"];
+            /**
+             * Pricing Observed At
+             * @description 实时定价依据的采集时点；frozen 定价为空
+             */
+            pricing_observed_at?: string | null;
+            /**
+             * Replaced By Plan Id
+             * @description 被同来源新目标替换后的替代计划身份；未被替换时为空
+             */
+            replaced_by_plan_id?: string | null;
+            /**
+             * Replaces Plan Id
+             * @description 本计划所替换的同来源旧计划身份；非替换计划时为空
+             */
+            replaces_plan_id?: string | null;
+            /**
              * Planned Budget
              * @description 规划阶段为本笔分配的含费预算（元）；按金额、资金比例或等权缩减时记录
              */
@@ -6653,46 +6699,74 @@ export interface components {
         };
         /**
          * Pricing
-         * @description 盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
-         *     参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
+         * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
          */
         "Pricing-Input": {
+            /** @description 定价方式 */
+            mode: components["schemas"]["PricingMode"];
             /**
-             * Mode
-             * @enum {string}
+             * Rank
+             * @description 盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档
              */
-            mode: "bid" | "ask" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit";
-            /** Rank */
             rank?: number | null;
-            /** Price */
-            price?: number | string | null;
             /**
-             * Offset Pct
+             * Price
+             * @description 固定限价（元）；仅 mode 为 fixed 时使用
+             */
+            price?: number | string | null;
+            /** @description 动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式 */
+            value?: components["schemas"]["ValueSpec-Input"] | null;
+            /**
+             * @description 价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）
+             * @default none
+             */
+            offset_mode: components["schemas"]["PricingOffsetMode"];
+            /**
+             * Offset Value
+             * @description 价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）
              * @default 0
              */
-            offset_pct: number | string;
+            offset_value: number | string;
         };
         /**
          * Pricing
-         * @description 盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
-         *     参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
+         * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
          */
         "Pricing-Output": {
+            /** @description 定价方式 */
+            mode: components["schemas"]["PricingMode"];
             /**
-             * Mode
-             * @enum {string}
+             * Rank
+             * @description 盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档
              */
-            mode: "bid" | "ask" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit";
-            /** Rank */
             rank?: number | null;
-            /** Price */
-            price?: string | null;
             /**
-             * Offset Pct
+             * Price
+             * @description 固定限价（元）；仅 mode 为 fixed 时使用
+             */
+            price?: string | null;
+            /** @description 动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式 */
+            value?: components["schemas"]["ValueSpec-Output"] | null;
+            /**
+             * @description 价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）
+             * @default none
+             */
+            offset_mode: components["schemas"]["PricingOffsetMode"];
+            /**
+             * Offset Value
+             * @description 价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）
              * @default 0
              */
-            offset_pct: string;
+            offset_value: string;
         };
+        /** @enum {string} */
+        PricingMode: "counterparty" | "same_side" | "bid" | "ask" | "last" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit" | "field" | "formula";
+        /** @enum {string} */
+        PricingOffsetMode: "none" | "amount" | "pct";
+        /** @enum {string} */
+        PricingSourceKind: "realtime" | "frozen";
         /**
          * Problem
          * @description HTTP 错误正文亦是此对象；可定位引用冲突、图校验及单对象计算错误。原因须脱敏。
@@ -8059,7 +8133,8 @@ export interface components {
              *       "priority": 0,
              *       "pricing": {
              *         "mode": "previous_close",
-             *         "offset_pct": "0"
+             *         "offset_mode": "none",
+             *         "offset_value": "0"
              *       },
              *       "confirmation": "manual",
              *       "shortage_policy": "best_effort",
@@ -8114,7 +8189,8 @@ export interface components {
              *       "priority": 0,
              *       "pricing": {
              *         "mode": "previous_close",
-             *         "offset_pct": "0"
+             *         "offset_mode": "none",
+             *         "offset_value": "0"
              *       },
              *       "confirmation": "manual",
              *       "shortage_policy": "best_effort",
@@ -8144,7 +8220,8 @@ export interface components {
             /**
              * @default {
              *       "mode": "previous_close",
-             *       "offset_pct": "0"
+             *       "offset_mode": "none",
+             *       "offset_value": "0"
              *     }
              */
             pricing: components["schemas"]["Pricing-Input"];
@@ -8189,7 +8266,8 @@ export interface components {
             /**
              * @default {
              *       "mode": "previous_close",
-             *       "offset_pct": "0"
+             *       "offset_mode": "none",
+             *       "offset_value": "0"
              *     }
              */
             pricing: components["schemas"]["Pricing-Output"];

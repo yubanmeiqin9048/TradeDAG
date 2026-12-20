@@ -397,17 +397,49 @@ class TakeNode:
     count: int
 
 
+type PricingMode = Literal[
+    "counterparty",
+    "same_side",
+    "bid",
+    "ask",
+    "last",
+    "fixed",
+    "previous_close",
+    "open",
+    "upper_limit",
+    "lower_limit",
+    "field",
+    "formula",
+]
+type PricingOffsetMode = Literal["none", "amount", "pct"]
+type PricingSourceKind = Literal["realtime", "frozen"]
+
+
 @dataclass(frozen=True)
 class Pricing:
     """
-    盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
-    参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
+    委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+    支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
     """
 
-    mode: Literal["bid", "ask", "fixed", "previous_close", "open", "upper_limit", "lower_limit"]
-    rank: int | None = None
-    price: Decimal | None = None
-    offset_pct: Decimal = Decimal(0)
+    mode: Annotated[PricingMode, Field(description="定价方式")]
+    rank: Annotated[
+        int | None,
+        Field(description="盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档"),
+    ] = None
+    price: Annotated[Decimal | None, Field(description="固定限价（元）；仅 mode 为 fixed 时使用")] = None
+    value: Annotated[
+        ValueSpec | None,
+        Field(description="动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式"),
+    ] = None
+    offset_mode: Annotated[
+        PricingOffsetMode,
+        Field(description="价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）"),
+    ] = "none"
+    offset_value: Annotated[
+        Decimal,
+        Field(description="价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）"),
+    ] = Decimal(0)
 
 
 type TradeAction = Literal["buy", "sell", "rebalance"]
@@ -437,6 +469,15 @@ type TradeSizingMode = BuySizingMode | SellSizingMode | RebalanceSizingMode
 type RebalanceDirection = Literal["both", "buy_only", "sell_only"]
 type MinDeltaUnit = Literal["shares", "amount", "weight_pct"]
 type ShortagePolicy = Literal["best_effort", "skip"]
+
+
+def default_trade_pricing(action: TradeAction) -> Pricing:
+    """
+    返回指定交易操作的默认定价规则；调仓默认对手一档，买入与卖出默认有效昨收。
+    """
+    if action == "rebalance":
+        return Pricing("counterparty", rank=1)
+    return Pricing("previous_close")
 
 
 @dataclass(frozen=True)

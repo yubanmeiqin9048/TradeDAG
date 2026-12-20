@@ -654,7 +654,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
 
 const RULE: Plan["rule"] = {
   priority: 0,
-  pricing: { mode: "fixed", price: "10", rank: null, offset_pct: "0" },
+  pricing: { mode: "fixed", price: "10", rank: null, offset_mode: "none", offset_value: "0" },
   confirmation: "manual",
   shortage_policy: "best_effort",
   opening_auction: false,
@@ -767,6 +767,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       delta_shares: 100,
       source_node_ids: ["buy", "buy-merged"],
       source_actions: ["buy", "buy"],
+      pricing_source_kind: "frozen",
     },
   ];
   plans.push(
@@ -789,7 +790,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
         position,
         action: r.node_id === "sell" ? ("sell" as const) : ("buy" as const),
         sizing: r.node_id === "sell" ? { mode: "all" as const, shares: null, direction: "both" as const, min_delta_unit: "amount" as const } : { mode: "fixed_shares" as const, shares: 100, direction: "both" as const, min_delta_unit: "amount" as const },
-        rule: RULE, deadline: RUN.deadline, environment: "live" as const,
+        rule: RULE, deadline: RUN.deadline, environment: "live" as const, pricing_input_ids: [],
       })),
     }],
     total: 1,
@@ -1853,6 +1854,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
         rule: RULE,
         deadline: RUN.deadline,
         environment: "live",
+        pricing_input_ids: [],
       }],
     }],
     total: 1,
@@ -2990,6 +2992,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     delta_shares: 200,
     source_node_ids: [buyNode.node_id],
     source_actions: ["buy"],
+    pricing_source_kind: "frozen",
   };
   const simPlan: Plan = {
     ...livePlan,
@@ -3021,6 +3024,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
             rule: RULE,
             deadline: RUN.deadline,
             environment: "live",
+            pricing_input_ids: [],
           },
           {
             intent_id: "i-sim",
@@ -3033,6 +3037,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
             rule: RULE,
             deadline: RUN.deadline,
             environment: "simulated",
+            pricing_input_ids: [],
           },
         ],
       },

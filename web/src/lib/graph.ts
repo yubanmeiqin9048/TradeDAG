@@ -341,15 +341,31 @@ export function defaultRouteRule(portId = "rule-1", name = "满足"): RouteRule 
   };
 }
 
-export function defaultRule(): TradeRule {
+export function defaultPricing(action?: TradeAction): TradeRule["pricing"] {
+  if (action === "rebalance") {
+    return {
+      mode: "counterparty",
+      rank: 1,
+      price: null,
+      value: null,
+      offset_mode: "none",
+      offset_value: "0",
+    };
+  }
+  return {
+    mode: "previous_close",
+    rank: null,
+    price: null,
+    value: null,
+    offset_mode: "none",
+    offset_value: "0",
+  };
+}
+
+export function defaultRule(action?: TradeAction): TradeRule {
   return {
     priority: 0,
-    pricing: {
-      mode: "previous_close",
-      rank: null,
-      price: null,
-      offset_pct: "0",
-    },
+    pricing: defaultPricing(action),
     confirmation: "manual",
     shortage_policy: "best_effort",
     opening_auction: false,
@@ -544,7 +560,7 @@ export function defaultConfig(
         unit_ids: [],
         sizing: defaultTradeSizing(action),
         max_buy_count: null,
-        rule: defaultRule(),
+        rule: defaultRule(action),
       };
     }
     case "cancel":
@@ -2129,40 +2145,60 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
         at("本次最多买入证券数须为正整数", "max_buy_count");
       }
     }
-    const r = c.rule ?? defaultRule();
-    const p = r.pricing ?? defaultRule().pricing!;
+    const r = c.rule ?? defaultRule(c.action);
+    const p = r.pricing ?? defaultPricing(c.action);
     const rank = p.rank ?? null;
     const price = decimal(p.price);
-    const offset = decimal(p.offset_pct) ?? 0;
+    const offsetMode = p.offset_mode ?? "none";
+    const offsetVal = decimal(p.offset_value);
+    if (offsetMode === "none") {
+      if (offsetVal !== null && offsetVal !== 0) {
+        at("未启用价格偏移时偏移量须为 0", "pricing");
+      }
+    } else if (offsetMode === "amount") {
+      if (offsetVal === null || !Number.isFinite(offsetVal)) {
+        at("金额偏移量无效", "pricing");
+      }
+    } else if (offsetVal === null || !Number.isFinite(offsetVal) || offsetVal <= -1) {
+      at("比例偏移量须大于 -100%", "pricing");
+    }
     if (p.mode === "bid" || p.mode === "ask") {
       if (
         rank === null ||
         ![1, 2, 3, 4, 5].includes(rank) ||
         price !== null ||
-        offset !== 0 ||
+        p.value != null ||
         r.pre_submit ||
         r.opening_auction ||
         r.closing_auction
       ) {
         at("盘口定价仅限连续竞价有效档位", "pricing");
       }
-    } else if (p.mode === "fixed") {
+    } else if (p.mode === "counterparty" || p.mode === "same_side") {
       if (
-        rank !== null ||
-        price === null ||
-        !Number.isFinite(price) ||
-        price <= 0 ||
-        offset !== 0
+        (rank !== null && ![1, 2, 3, 4, 5].includes(rank)) ||
+        price !== null ||
+        p.value != null ||
+        r.pre_submit ||
+        r.opening_auction ||
+        r.closing_auction
       ) {
-        at("固定价格须为正且无档位或偏移", "pricing");
+        at("对手方或同侧盘口定价仅限连续竞价 1 至 5 档", "pricing");
       }
-    } else if (
-      rank !== null ||
-      price !== null ||
-      !Number.isFinite(offset) ||
-      offset <= -100
-    ) {
-      at("参考量偏移无效", "pricing");
+    } else if (p.mode === "fixed") {
+      if (rank !== null || p.value != null || price === null || !Number.isFinite(price) || price <= 0) {
+        at("固定价格须为正数", "pricing");
+      }
+    } else if (p.mode === "field") {
+      if (rank !== null || price !== null || p.value?.kind !== "field") {
+        at("字段定价须选择有效字段引用", "pricing");
+      }
+    } else if (p.mode === "formula") {
+      if (rank !== null || price !== null || (p.value?.kind !== "formula" && p.value?.kind !== "expression")) {
+        at("公式定价须选择有效公式输出或表达式", "pricing");
+      }
+    } else if (rank !== null || price !== null || p.value != null) {
+      at("参考价定价不能同时填写档位、固定价或动态来源", "pricing");
     }
   } else if (c.kind === "cancel") {
     const scope = c.unit_scope ?? "inherit";

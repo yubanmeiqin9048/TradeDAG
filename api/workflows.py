@@ -57,6 +57,7 @@ from contracts.workflows import (
     Workflow,
     WorkflowDraft,
     WorkflowDraftState,
+    default_trade_pricing,
     node_ports,
 )
 from scheduler.fields import collect_available_fields
@@ -130,7 +131,7 @@ def node_types() -> tuple[NodeType, ...]:
                 "fixed",
                 (),
                 TradeSizing("target_shares", value=ConstantValue(100.0, "shares")),
-                rule,
+                TradeRule(0, default_trade_pricing("rebalance")),
             ),
             "rebalance",
         ),

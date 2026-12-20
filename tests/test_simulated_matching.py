@@ -933,8 +933,11 @@ def test_auto_submit_odd_lot_sell_clearing_and_confirm_revalidation(tmp_path: Pa
 
         s.asks[STOCK] = (BookLevel(1, Decimal("10.02"), Decimal(1000)),)
         s.clock.at += timedelta(seconds=6)
-        rejected = s.http.post(f"plans/{plans[uid_recheck]['plan_id']}/confirm")
-        assert rejected.is_error and "定价依据已变更" in rejected.json()["message"]
+        confirmed = s.call("POST", f"plans/{plans[uid_recheck]['plan_id']}/confirm")
+        assert confirmed["acceptance"] == "accepted" and confirmed["termination"] == "open"
+        assert Decimal(s.call("GET", f"plans/{plans[uid_recheck]['plan_id']}")["limit_price"]) == Decimal("10.00")
+        assert Decimal(s.call("GET", f"units/{uid_recheck}")["reserved_cash"]) > 0
+        s.call("POST", f"orders/{confirmed['order_id']}/cancel")
         assert Decimal(s.call("GET", f"units/{uid_recheck}")["reserved_cash"]) == 0
 
         s.asks[STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(150)),)
