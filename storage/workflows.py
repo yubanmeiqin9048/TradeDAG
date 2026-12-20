@@ -160,7 +160,7 @@ def install_workflows_tables(conn: Connection) -> None:
         "CREATE TABLE wf_entries (workflow TEXT REFERENCES wf_workflows(id), entry TEXT, name TEXT NOT NULL, paused INTEGER NOT NULL, live_authorized INTEGER NOT NULL, simulated_authorized INTEGER NOT NULL, config TEXT NOT NULL, PRIMARY KEY(workflow,entry))",
         "CREATE TABLE wf_schedule_checks (workflow TEXT NOT NULL REFERENCES wf_workflows(id), entry TEXT NOT NULL, scheduled TEXT NOT NULL, skipped INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(workflow,entry,scheduled))",
         "CREATE INDEX wf_skips ON wf_schedule_checks(workflow,entry,scheduled DESC) WHERE skipped=1",
-        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), entry TEXT NOT NULL, trigger TEXT NOT NULL, active INTEGER NOT NULL, live_permitted INTEGER NOT NULL, simulated_permitted INTEGER NOT NULL, data TEXT NOT NULL)",
+        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), entry TEXT NOT NULL, trigger TEXT NOT NULL, active INTEGER NOT NULL, live_permitted INTEGER NOT NULL, simulated_permitted INTEGER NOT NULL, data TEXT NOT NULL, details_pruned INTEGER NOT NULL DEFAULT 0)",
         "CREATE UNIQUE INDEX wf_trigger_once ON wf_runs(workflow,entry,trigger)",
         "CREATE UNIQUE INDEX wf_one_active ON wf_runs(workflow,entry) WHERE active=1",
         "CREATE TABLE wf_results (id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run,node))",
@@ -879,7 +879,7 @@ class WorkflowStore:
         :param simulated_permitted: 接纳时入口是否允许模拟提交。
         """
         _write_conn(tx).execute(
-            "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 run.run_id,
                 run.workflow_id,
@@ -890,8 +890,70 @@ class WorkflowStore:
                 int(live_permitted),
                 int(simulated_permitted),
                 _dump(run),
+                int(run.details_pruned),
             ),
         )
+
+    def list_prunable_runs(self, tx: ReadTx) -> tuple[Run, ...]:
+        """
+        列出尚未清理普通逐股明细的非活动历史轮次，供保留策略维护筛选过期轮次。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: 非活动且未标记已清理的轮次元组。
+        """
+        rows = (
+            _read_conn(tx)
+            .execute("SELECT data FROM wf_runs WHERE active=0 AND details_pruned=0 ORDER BY rowid")
+            .fetchall()
+        )
+        return tuple(_load(Run, row[0]) for row in rows)
+
+    def prune_run_members(
+        self,
+        tx: WriteTx,
+        run: Run,
+        *,
+        protected_securities: frozenset[tuple[str, str]],
+        pruned_at: datetime,
+    ) -> int:
+        """
+        在单轮写事务内清理指定非活动轮次中不受保护证券的 `wf_members` 行，并仅在实际删除了行时标记 `details_pruned`。
+        绝不删除 `wf_runs`、`wf_results`、`wf_port_results`、`wf_revisions`、`formula_snapshot` 或受保护证券的逐股明细。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param run: 目标非活动历史轮次。
+        :param protected_securities: 须长期保留明细的 `(market, code)` 证券集合。
+        :param pruned_at: 本次清理记录时刻。
+        :return: 实际删除的 `wf_members` 行数。
+        """
+        conn = _write_conn(tx)
+        active_row = conn.execute("SELECT active FROM wf_runs WHERE id=?", (run.run_id,)).fetchone()
+        if active_row is None or int(active_row[0]) != 0:
+            return 0
+        rows = conn.execute(
+            "SELECT m.result, m.port, m.kind, m.ordinal, m.data "
+            "FROM wf_members m JOIN wf_results r ON r.id = m.result "
+            "WHERE r.run=?",
+            (run.run_id,),
+        ).fetchall()
+        to_delete: list[tuple[str, str, str, int]] = []
+        for result_id, port_id, kind, ordinal, raw in rows:
+            member = _load(Member, raw)
+            sec = member.security
+            if (sec.market, sec.code) not in protected_securities:
+                to_delete.append((str(result_id), str(port_id), str(kind), int(ordinal)))
+        if not to_delete:
+            return 0
+        conn.executemany(
+            "DELETE FROM wf_members WHERE result=? AND port=? AND kind=? AND ordinal=?",
+            to_delete,
+        )
+        updated = replace(run, details_pruned=True, details_pruned_at=pruned_at)
+        conn.execute(
+            "UPDATE wf_runs SET data=?,details_pruned=1 WHERE id=? AND active=0",
+            (_dump(updated), run.run_id),
+        )
+        return len(to_delete)
 
     def finish_run(self, tx: WriteTx, run: Run) -> None:
         """
@@ -901,8 +963,8 @@ class WorkflowStore:
         :param run: 已设置终态与结束时间的轮次对象。
         """
         _write_conn(tx).execute(
-            "UPDATE wf_runs SET data=?,active=0 WHERE id=?",
-            (_dump(run), run.run_id),
+            "UPDATE wf_runs SET data=?,active=0,details_pruned=? WHERE id=?",
+            (_dump(run), int(run.details_pruned), run.run_id),
         )
 
     def revoke_entry_runs(
@@ -1407,6 +1469,36 @@ class WorkflowStore:
             (result_id, port_id, kind, limit, offset),
         )
         return tuple(_load(Member, row[0]) for row in rows), total
+
+    def list_all_run_member_entries(self, tx: ReadTx, run_id: str) -> tuple[RunMemberEntry, ...]:
+        """
+        读取指定轮次下全部节点与出口的持久化成员记录，供按股模糊追溯使用，不触发外部数据读取。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :return: 成员持久化记录元组。
+        """
+        rows = (
+            _read_conn(tx)
+            .execute(
+                "SELECT r.node, m.result, m.port, m.kind, m.data "
+                "FROM wf_members m JOIN wf_results r ON r.id = m.result "
+                "WHERE r.run=? "
+                "ORDER BY r.rowid, m.rowid",
+                (run_id,),
+            )
+            .fetchall()
+        )
+        return tuple(
+            RunMemberEntry(
+                node_id=str(node_id),
+                result_id=str(result_id),
+                port_id=str(port_id),
+                kind="skipped" if kind == "skipped" else "delivered",
+                member=_load(Member, raw),
+            )
+            for node_id, result_id, port_id, kind, raw in rows
+        )
 
     def list_run_member_entries(
         self,

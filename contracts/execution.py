@@ -423,6 +423,19 @@ class OpenOrderSnapshot:
     cancel_state: Literal["none", "requested", "unknown", "confirmed", "rejected"]
 
 
+@dataclass(frozen=True)
+class RunTradeEvidence:
+    """
+    指定工作流轮次在执行域中的只读交易证据聚合：供运行追溯回放与保留策略保护使用。
+    """
+
+    plans: tuple[Plan, ...] = ()
+    skips: tuple[tuple[Intent, PlanningSkip], ...] = ()
+    orders: tuple[tuple[Plan, Order], ...] = ()
+    fills: tuple[tuple[Plan, BookedFill], ...] = ()
+    protected_securities: frozenset[tuple[str, str]] = frozenset()
+
+
 class Execution(Protocol):
     """
     P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内按环境使未发计划失效，同时支持查询在途委托、成交事实及发起撤单。

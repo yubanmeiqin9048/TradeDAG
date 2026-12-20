@@ -51,8 +51,11 @@ import {
   type PlanningSkip,
   type Revision,
   type Run,
+  type RunStockTrace,
+  type StockTraceMatch,
   type Subject,
   type TradingEnvironment,
+  type UnitTradeTrace,
   type Workflow,
 } from "@/api/resources";
 import { SecurityLabel, securityText } from "@/components/security-label";
@@ -714,6 +717,11 @@ function WorkflowStudio({
   );
   const fetchedRun = selectedRun.data;
   const latest = runList[0];
+  const [followLatestRun, setFollowLatestRun] = useState(false);
+  useEffect(() => {
+    if (!followLatestRun || !latest || latest.run_id === runId) return;
+    go(id, latest.run_id);
+  }, [followLatestRun, latest?.run_id, runId, id, go]);
   const currentRun = resolveDeepLinkedRun(runId, listedRun, fetchedRun, id);
   const entryList = entries.data?.items ?? [];
   const skipInspectorEntry = skipInspectorEntryId
@@ -1164,6 +1172,7 @@ function WorkflowStudio({
       orphanFilter={orphanFilter}
       onEntryFilterChange={setEntryFilter}
       onSelectRun={(targetRunId) => {
+        setFollowLatestRun(false);
         go(id, targetRunId);
       }}
     />
@@ -1196,7 +1205,18 @@ function WorkflowStudio({
                 kindName={kindName}
                 catalog={catalog}
                 currentRevisionId={wf.revision_id}
-                onClearRun={() => go(id)}
+                followLatest={followLatestRun}
+                latestRunId={latest?.run_id}
+                onToggleFollowLatest={(next) => {
+                  setFollowLatestRun(next);
+                  if (next && latest && latest.run_id !== currentRun.run_id) {
+                    go(id, latest.run_id);
+                  }
+                }}
+                onClearRun={() => {
+                  setFollowLatestRun(false);
+                  go(id);
+                }}
               />
             ) : runId ? (
               <div className="relative grid flex-1 place-items-center p-6">
@@ -3148,6 +3168,12 @@ interface RunViewProps {
   catalog: NodeCatalog;
   /** 工作流当前修订；与轮次原修订不同时在上下文条标出，并提供回到当前修订的入口。 */
   currentRevisionId?: string;
+  /** 是否自动跟随最新正式轮次；关闭时固定在当前查看轮次。 */
+  followLatest?: boolean;
+  /** 当前工作流最新轮次标识，供切换跟随模式时定位。 */
+  latestRunId?: string;
+  /** 切换跟随最新轮次或固定本轮。 */
+  onToggleFollowLatest?: (next: boolean) => void;
   /** 退出轮次视图、回到未选轮次的当前修订画布。 */
   onClearRun?: () => void;
 }
@@ -3243,7 +3269,17 @@ function overlayLabelForResult(
   return result.status === "succeeded" && count ? undefined : defaultLabel;
 }
 
-export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, onClearRun }: RunViewProps & { graph: Revision["graph"] }) {
+export function RunDetail({
+  run,
+  graph,
+  kindName,
+  catalog,
+  currentRevisionId,
+  followLatest = false,
+  latestRunId,
+  onToggleFollowLatest,
+  onClearRun,
+}: RunViewProps & { graph: Revision["graph"] }) {
   const go = useWorkflowNavigation();
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
   const nodes = graph.nodes;
@@ -3310,6 +3346,17 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   }, [runSnapshots]);
   const [tracedSubject, setTracedSubject] = useState<Subject>();
   const tracedKey = tracedSubject ? subjectKey(tracedSubject) : "";
+  const [stockSearchInput, setStockSearchInput] = useState("");
+  const [stockSearchQuery, setStockSearchQuery] = useState("");
+  const stockTracePoll = usePoll(
+    async (s) => {
+      if (!stockSearchQuery) return null;
+      return api.traceRunStock(run.run_id, stockSearchQuery, s);
+    },
+    [run.run_id, stockSearchQuery],
+  );
+  const activeStockTrace: RunStockTrace | undefined =
+    stockSearchQuery && stockTracePoll.data?.run_id === run.run_id ? stockTracePoll.data : undefined;
   const memberTracePoll = usePoll(
     async (s) => {
       if (!tracedSubject) return null;
@@ -3319,6 +3366,19 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   );
   const activeTrace = tracedSubject && memberTracePoll.data?.run_id === run.run_id ? memberTracePoll.data : undefined;
   const pathHighlight = useMemo<PathHighlight | undefined>(() => {
+    if (activeStockTrace && activeStockTrace.matches.length > 0) {
+      const nodeIds = new Set<string>();
+      const portKeys = new Set<string>();
+      const edgeIds = new Set<string>();
+      for (const match of activeStockTrace.matches) {
+        for (const nid of match.visited_node_ids) nodeIds.add(nid);
+        for (const eid of match.traversed_edge_ids) edgeIds.add(eid);
+        for (const hop of match.hops) {
+          if (hop.port_id) portKeys.add(`${hop.node_id}:${hop.port_id}`);
+        }
+      }
+      return { nodeIds, portKeys, edgeIds };
+    }
     if (!activeTrace) return undefined;
     return {
       nodeIds: new Set(activeTrace.node_ids),
@@ -3329,7 +3389,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       ),
       edgeIds: new Set(activeTrace.edge_ids),
     };
-  }, [activeTrace]);
+  }, [activeStockTrace, activeTrace]);
   const branches = useMemo(
     () => extractRunBranches(run.node_ids, nodes, graph.edges),
     [run.node_ids, nodes, graph.edges],
@@ -3625,7 +3685,61 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
           <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
             {runStatusLabel}
           </Badge>
+          {run.details_pruned && (
+            <Badge tone="mute" title="非交易受保护的普通逐股中间明细已按保留天数清理，摘要与交易依据仍保留">
+              已清理
+            </Badge>
+          )}
+          {onToggleFollowLatest && (
+            <Button
+              size="sm"
+              variant={followLatest ? "secondary" : "ghost"}
+              className="h-6 px-2 text-2xs"
+              aria-pressed={followLatest}
+              onClick={() => onToggleFollowLatest(!followLatest)}
+            >
+              {followLatest ? "跟随最新轮次" : latestRunId && latestRunId !== run.run_id ? "已固定本轮 · 切至最新" : "已固定本轮"}
+            </Button>
+          )}
         </h2>
+        <form
+          className="flex items-center gap-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const q = stockSearchInput.trim();
+            setTracedSubject(undefined);
+            setStockSearchQuery(q);
+          }}
+        >
+          <div className="relative flex items-center">
+            <Search aria-hidden className="pointer-events-none absolute left-2 size-3 text-faint" />
+            <Input
+              aria-label="按代码或简称追踪股票"
+              placeholder="代码或简称追踪…"
+              value={stockSearchInput}
+              onChange={(e) => setStockSearchInput(e.target.value)}
+              className="h-6.5 w-36 pl-6.5 pr-2 text-2xs sm:w-44"
+            />
+          </div>
+          <Button type="submit" size="sm" variant="secondary" className="h-6.5 px-2 text-2xs">
+            追踪
+          </Button>
+          {stockSearchQuery && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6.5 px-1.5 text-2xs"
+              aria-label="清除股票追踪"
+              onClick={() => {
+                setStockSearchInput("");
+                setStockSearchQuery("");
+              }}
+            >
+              <X className="size-3" />
+            </Button>
+          )}
+        </form>
         {stale ? (
           <span className="ml-auto flex flex-none items-center gap-2 text-2xs whitespace-nowrap @6xl:order-3 @6xl:pl-2">
             <Tip content={`本轮执行时的修订 ${run.revision_id}；编辑图使用当前修订 ${currentRevisionId}`}>
@@ -3684,7 +3798,151 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             else setDrawerState({ mode: "closed" });
           }}
         />
-        {tracedSubject && (
+        {stockSearchQuery && (
+          <div
+            data-testid="stock-trace-panel"
+            className="pointer-events-auto absolute top-3 left-3 z-20 flex max-h-[calc(100%-24px)] w-[min(420px,calc(100%-24px))] flex-col overflow-hidden rounded-lg border border-border bg-card/95 text-2xs shadow-popover backdrop-blur-xs"
+          >
+            <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-2">
+              <Search aria-hidden className="size-3 text-muted-foreground" />
+              <span className="font-semibold text-foreground">按股追溯：{stockSearchQuery}</span>
+              {stockTracePoll.error ? (
+                <Badge tone="warn">读取失败</Badge>
+              ) : activeStockTrace?.detail_state === "pruned" ? (
+                <Badge tone="mute">已清理</Badge>
+              ) : activeStockTrace?.detail_state === "empty" ? (
+                <Badge tone="mute">当轮为空</Badge>
+              ) : activeStockTrace ? (
+                <Badge tone="live">{activeStockTrace.matches.length} 只命中</Badge>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="ml-auto h-5 px-1.5 text-2xs"
+                onClick={() => {
+                  setStockSearchInput("");
+                  setStockSearchQuery("");
+                }}
+              >
+                <X className="size-3" />
+                关闭
+              </Button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+              {stockTracePoll.loading && !activeStockTrace && !stockTracePoll.error && (
+                <p className="text-muted-foreground">正在按冻结原修订读取轨迹…</p>
+              )}
+              {stockTracePoll.error && (
+                <Banner tone="fail" variant="inline" role="alert">
+                  读取失败：{stockTracePoll.error.problem.message}
+                </Banner>
+              )}
+              {activeStockTrace?.detail_state === "pruned" && (
+                <Banner tone="mute" variant="inline">
+                  已清理：该轮次超过保留期限的非交易逐股中间明细已清理；各节点出口计数、集合统计分母及受保护交易依据仍完整保留。
+                </Banner>
+              )}
+              {activeStockTrace?.detail_state === "empty" && (
+                <Banner tone="mute" variant="inline">
+                  当轮为空：本轮次未命中与「{activeStockTrace.query}」匹配的证券记录。
+                </Banner>
+              )}
+              {activeStockTrace?.matches.map((match: StockTraceMatch) => (
+                <div
+                  key={`${match.security.market}.${match.security.code}`}
+                  className="space-y-2 rounded-md border border-border-soft bg-inset/35 p-2.5"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono font-semibold text-foreground">
+                      <SecurityLabel security={match.security} />
+                    </span>
+                    <span className="font-mono text-faint tabular-nums">
+                      经过 {match.visited_node_ids.length} 节点 · {match.hops.length} 条记录
+                    </span>
+                    {match.protected && <Badge tone="ok">受保护交易依据</Badge>}
+                  </div>
+                  {match.hops.length > 0 && (
+                    <ul className="space-y-1">
+                      {match.hops.map((hop, idx) => (
+                        <li
+                          key={`${hop.result_id}-${hop.port_id ?? "end"}-${idx}`}
+                          className="rounded border border-border-soft/70 bg-card px-2 py-1"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-foreground">
+                              {hop.node_name || kindName(hop.node_kind)}
+                            </span>
+                            {hop.port_id && (
+                              <Badge tone="mute">{outputPortLabel(nodes.find((n) => n.node_id === hop.node_id), hop.port_id)}</Badge>
+                            )}
+                            {hop.rank != null && <span className="font-mono text-muted-foreground">第 {hop.rank} 名</span>}
+                            {hop.score != null && <span className="font-mono text-muted-foreground">分 {hop.score}</span>}
+                            {hop.watchlist_snapshot && (
+                              <span className="font-mono text-muted-foreground">
+                                入池价 {hop.watchlist_snapshot.entry_price ?? "不可算"}
+                                {hop.watchlist_snapshot.entry_rank != null ? ` · 入池第 ${hop.watchlist_snapshot.entry_rank} 名` : ""}
+                              </span>
+                            )}
+                          </div>
+                          {hop.order_event && (
+                            <p className="mt-0.5 font-mono text-muted-foreground">
+                              委托事件：累计成交 {hop.order_event.cumulative_filled_shares} 股
+                            </p>
+                          )}
+                          {hop.problem && <p className="mt-0.5 text-warn-text">{hop.problem.message}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {match.units.length > 0 && (
+                    <div className="space-y-1.5 border-t border-border-soft pt-1.5">
+                      {match.units.map((unit: UnitTradeTrace) => (
+                        <div key={unit.unit_id} className="space-y-1 rounded border border-border-soft bg-card px-2 py-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium text-foreground">{unitLabel(unit.unit_id, catalog)}</span>
+                            <EnvironmentPill environment={unit.environment} />
+                            <span className="font-mono text-faint">
+                              计划 {unit.plans.length} · 原单 {unit.orders.length} · 成交 {unit.fills.length}
+                            </span>
+                          </div>
+                          {unit.plans.map((plan) => (
+                            <p key={plan.plan_id} className="font-mono text-body">
+                              {plan.action} · {plan.side === "buy" ? "买" : "卖"} {plan.shares} 股 @ {plan.limit_price}
+                              （{plan.current_shares} → {plan.target_shares}）· {PLAN_OUTCOME[plan.status]}
+                            </p>
+                          ))}
+                          {unit.skips.map((skip) => (
+                            <p key={skip.intent_id} className="text-muted-foreground">
+                              跳过（{skip.node_name}）：{skip.reason}
+                            </p>
+                          ))}
+                          {unit.orders.map((ord) => (
+                            <p key={ord.order_id} className="font-mono text-muted-foreground">
+                              原单 {shortId(ord.order_id)} · 已成 {ord.filled_shares} 股 · {ord.termination}
+                            </p>
+                          ))}
+                          {unit.fills.map((fill) => (
+                            <p key={fill.fill_id} className="font-mono text-muted-foreground">
+                              成交 {fill.shares} 股 · 金额 {fill.amount}
+                            </p>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {activeStockTrace && activeStockTrace.formula_snapshots.length > 0 && (
+                <div className="border-t border-border-soft pt-2 text-2xs text-muted-foreground">
+                  <span className="font-medium text-foreground">冻结公式快照：</span>
+                  {activeStockTrace.formula_snapshots.map((snap) => snap.definition.name).join("、")}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {!stockSearchQuery && tracedSubject && (
           <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-border-soft bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
             <StatusDot tone="live" />
             <span className="font-medium text-foreground">

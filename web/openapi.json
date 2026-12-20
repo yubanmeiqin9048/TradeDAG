@@ -7834,6 +7834,310 @@
         }
       }
     },
+    "/api/workbench/settings/retention": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Get Retention Settings",
+        "operationId": "get_retention_settings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Set Retention Settings",
+        "operationId": "set_retention_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionSettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/runs/{run_id}/trace": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Trace Run Stock",
+        "operationId": "trace_run_stock",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "按证券代码或证券简称检索",
+              "title": "Query"
+            },
+            "description": "按证券代码或证券简称检索"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStockTrace"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/runs/{run_id}/member-trace": {
       "get": {
         "tags": [
@@ -15221,6 +15525,7 @@
             "description": "券商凭证上的成交编号原文"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "fill_id",
@@ -19867,6 +20172,12 @@
             "$ref": "#/components/schemas/ResultStatus",
             "description": "对应节点结果的执行状态"
           },
+          "node_name": {
+            "type": "string",
+            "title": "Node Name",
+            "description": "原修订中的节点展示名称",
+            "default": ""
+          },
           "port_id": {
             "anyOf": [
               {
@@ -20005,6 +20316,64 @@
             "type": "array",
             "title": "Holdings",
             "description": "该证券在该节点携带的各交易单元持仓快照（含成本、股数与可卖量）",
+            "default": []
+          },
+          "computed_fields": {
+            "items": {
+              "$ref": "#/components/schemas/ComputedValue"
+            },
+            "type": "array",
+            "title": "Computed Fields",
+            "description": "成员在该节点携带的命名计算字段结果",
+            "default": []
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "成员在该节点通过的交易单元标识列表",
+            "default": []
+          },
+          "watchlist_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WatchlistMember-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "成员携带的冻结入池快照"
+          },
+          "order_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderEventFacts-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "成员携带的冻结委托事件事实"
+          },
+          "open_orders": {
+            "items": {
+              "$ref": "#/components/schemas/MemberOpenOrder"
+            },
+            "type": "array",
+            "title": "Open Orders",
+            "description": "成员携带的在途委托快照",
+            "default": []
+          },
+          "cancel_actions": {
+            "items": {
+              "$ref": "#/components/schemas/MemberCancelAction"
+            },
+            "type": "array",
+            "title": "Cancel Actions",
+            "description": "成员在该节点的撤单预览或执行记录",
             "default": []
           },
           "trade_restricted": {
@@ -25481,6 +25850,50 @@
           "failed"
         ]
       },
+      "RetentionSettings": {
+        "properties": {
+          "detail_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Retention Days",
+            "description": "普通逐股中间明细保留天数；为空表示永久保留，默认 30 天",
+            "default": 30
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RetentionSettings",
+        "description": "工作台统一的运行明细保留策略；仅约束非交易受保护的普通逐股中间明细。"
+      },
+      "RetentionSettingsInput": {
+        "properties": {
+          "detail_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Retention Days",
+            "description": "普通逐股中间明细保留天数（正整数）；为空表示永久保留",
+            "default": 30
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RetentionSettingsInput",
+        "description": "更新工作台运行明细保留策略的请求正文。"
+      },
       "ReturnCash": {
         "properties": {
           "amount": {
@@ -25952,6 +26365,25 @@
             "title": "Chain Path",
             "description": "本轮所属派生链经过的入口路径",
             "default": []
+          },
+          "details_pruned": {
+            "type": "boolean",
+            "title": "Details Pruned",
+            "description": "普通逐股中间明细是否已按保留策略清理；受保护交易依据与节点摘要仍长期保留",
+            "default": false
+          },
+          "details_pruned_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details Pruned At",
+            "description": "普通逐股中间明细按保留策略完成清理的时刻；未清理时为空"
           }
         },
         "additionalProperties": false,
@@ -25973,6 +26405,138 @@
         ],
         "title": "Run",
         "description": "同一手动触发身份重复请求返回原 run_id。"
+      },
+      "RunStockTrace": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "轮次标识"
+          },
+          "workflow_id": {
+            "type": "string",
+            "title": "Workflow Id",
+            "description": "所属工作流标识"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id",
+            "description": "轮次执行时冻结的原工作流修订标识"
+          },
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id",
+            "description": "发起本轮的入口节点标识"
+          },
+          "entry_name": {
+            "type": "string",
+            "title": "Entry Name",
+            "description": "原修订中该入口节点的展示名称"
+          },
+          "run_status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "partial",
+              "failed",
+              "timed_out",
+              "interrupted"
+            ],
+            "title": "Run Status",
+            "description": "轮次终态或运行状态"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At",
+            "description": "轮次开始时刻"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At",
+            "description": "轮次结束时刻；运行中为空"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query",
+            "description": "原始搜索词（证券代码或简称）"
+          },
+          "detail_state": {
+            "$ref": "#/components/schemas/TraceDetailState",
+            "description": "明细读取状态：available 已查到记录、pruned 普通明细已按保留期清理、empty 当轮未命中或为空"
+          },
+          "details_pruned": {
+            "type": "boolean",
+            "title": "Details Pruned",
+            "description": "本轮非受保护的普通逐股中间明细是否已清理",
+            "default": false
+          },
+          "details_pruned_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details Pruned At",
+            "description": "本轮普通明细完成清理的时刻"
+          },
+          "node_counts": {
+            "items": {
+              "$ref": "#/components/schemas/TraceNodeSummary"
+            },
+            "type": "array",
+            "title": "Node Counts",
+            "description": "原修订各节点计数、出口统计与集合统计分母",
+            "default": []
+          },
+          "formula_snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/FormulaSnapshot"
+            },
+            "type": "array",
+            "title": "Formula Snapshots",
+            "description": "本轮引用的冻结公式快照列表",
+            "default": []
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/StockTraceMatch"
+            },
+            "type": "array",
+            "title": "Matches",
+            "description": "命中搜索词的全部证券轨迹与分单元交易结果",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "workflow_id",
+          "revision_id",
+          "entry_id",
+          "entry_name",
+          "run_status",
+          "started_at",
+          "ended_at",
+          "query",
+          "detail_state"
+        ],
+        "title": "RunStockTrace",
+        "description": "历史轮次的按股追溯响应：返回原修订冻结节点计数、公式快照、明细保留状态与命中证券的全部路径及交易依据。"
       },
       "SaveDraft": {
         "properties": {
@@ -27314,6 +27878,69 @@
         "title": "Stamp",
         "description": "固定输入身份和采集依据。received_at 是成功接收时点。盘口的 source_time 和 sequence\n仅填写可核实的市场更新时间和当日递增序号，两者均缺失时用 identity_problem 说明。"
       },
+      "StockTraceMatch": {
+        "properties": {
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "命中的证券身份与冻结简称"
+          },
+          "visited_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Visited Node Ids",
+            "description": "该证券实际经过的全部节点标识（覆盖多分支）",
+            "default": []
+          },
+          "traversed_edge_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Traversed Edge Ids",
+            "description": "该证券实际经过的全部数据连线标识",
+            "default": []
+          },
+          "hops": {
+            "items": {
+              "$ref": "#/components/schemas/MemberTraceHop"
+            },
+            "type": "array",
+            "title": "Hops",
+            "description": "按节点顺序排列的逐节点判断、排名、快照与处理依据",
+            "default": []
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/UnitTradeTrace"
+            },
+            "type": "array",
+            "title": "Units",
+            "description": "按交易单元分组的计划、跳过裁决、原单与成交记录",
+            "default": []
+          },
+          "protected": {
+            "type": "boolean",
+            "title": "Protected",
+            "description": "该证券在本轮是否具备受长期保护的交易或撤单依据",
+            "default": false
+          },
+          "has_member_details": {
+            "type": "boolean",
+            "title": "Has Member Details",
+            "description": "该证券在本轮是否仍保留逐节点成员明细",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "security"
+        ],
+        "title": "StockTraceMatch",
+        "description": "按代码或名称命中的单只证券在本轮的完整跨分支轨迹与各交易单元交易结果。"
+      },
       "Strategy": {
         "properties": {
           "plugin_id": {
@@ -27529,6 +28156,213 @@
         ],
         "title": "TerminalRuntimeView",
         "description": "终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。"
+      },
+      "TraceDetailState": {
+        "type": "string",
+        "enum": [
+          "available",
+          "pruned",
+          "empty"
+        ]
+      },
+      "TraceNodeSummary": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "节点稳定标识"
+          },
+          "node_name": {
+            "type": "string",
+            "title": "Node Name",
+            "description": "轮次冻结原修订中的节点展示名称"
+          },
+          "node_kind": {
+            "type": "string",
+            "title": "Node Kind",
+            "description": "轮次冻结原修订中的节点类型"
+          },
+          "result_id": {
+            "type": "string",
+            "title": "Result Id",
+            "description": "对应节点结果标识"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ResultStatus",
+            "description": "节点最终执行状态"
+          },
+          "input_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Input Total",
+            "description": "进入本节点的全部输入成员总数"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "节点交付的有效成员总数"
+          },
+          "skipped_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Skipped Total",
+            "description": "节点不可计算或跳过成员总数"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/PortResult"
+            },
+            "type": "array",
+            "title": "Ports",
+            "description": "全部输出端口（含未连接出口）的交付计数与命中占比",
+            "default": []
+          },
+          "set_stats": {
+            "items": {
+              "$ref": "#/components/schemas/SetStatSummary"
+            },
+            "type": "array",
+            "title": "Set Stats",
+            "description": "本节点求值固定的集合统计值、有效数、缺失数与分母",
+            "default": []
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/Stamp"
+            },
+            "type": "array",
+            "title": "Inputs",
+            "description": "节点使用的原始来源或行情输入依据时间戳",
+            "default": []
+          },
+          "snapshot_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Snapshot Ids",
+            "description": "节点引用的冻结公式快照标识列表",
+            "default": []
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "节点自身执行失败或阻塞原因"
+          },
+          "submission_problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "节点计算完成后交接交易批次受阻原因"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "node_name",
+          "node_kind",
+          "result_id",
+          "status",
+          "input_total",
+          "total",
+          "skipped_total"
+        ],
+        "title": "TraceNodeSummary",
+        "description": "历史轮次中单个节点的冻结汇总：保留原修订节点名称、类型、各出口计数、命中占比、输入时点与集合统计分母。"
+      },
+      "TracePlanningSkip": {
+        "properties": {
+          "intent_id": {
+            "type": "string",
+            "title": "Intent Id",
+            "description": "被跳过的交易意图标识"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "产生该意图的交易节点标识"
+          },
+          "node_name": {
+            "type": "string",
+            "title": "Node Name",
+            "description": "原修订中该交易节点的展示名称"
+          },
+          "action": {
+            "$ref": "#/components/schemas/TradeAction",
+            "description": "交易节点原始操作"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "未生成计划的业务裁决原因"
+          },
+          "blocking_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocking Plan Id",
+            "description": "阻挡本意图的已有未发送计划标识"
+          },
+          "blocking_order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocking Order Id",
+            "description": "阻挡本意图的已有未决原单标识"
+          },
+          "conflicting_intent_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicting Intent Ids",
+            "description": "同批冲突裁决涉及的来源意图标识",
+            "default": []
+          },
+          "conflicting_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicting Node Ids",
+            "description": "同批冲突裁决涉及的来源节点标识",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "intent_id",
+          "node_id",
+          "node_name",
+          "action",
+          "reason"
+        ],
+        "title": "TracePlanningSkip",
+        "description": "指定证券在某一交易单元下未形成计划的规划裁决记录；保留冲突来源或阻挡原单身份。"
       },
       "TradeAction": {
         "type": "string",
@@ -28301,6 +29135,63 @@
         ],
         "title": "UnitConfig",
         "description": "持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。"
+      },
+      "UnitTradeTrace": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "交易单元标识"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "交易单元所属环境：live 实盘或 simulated 模拟"
+          },
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/Plan"
+            },
+            "type": "array",
+            "title": "Plans",
+            "description": "本轮该单元针对该证券生成的固定或预览计划",
+            "default": []
+          },
+          "skips": {
+            "items": {
+              "$ref": "#/components/schemas/TracePlanningSkip"
+            },
+            "type": "array",
+            "title": "Skips",
+            "description": "本轮该单元针对该证券未生成计划的跳过原因",
+            "default": []
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            },
+            "type": "array",
+            "title": "Orders",
+            "description": "由上述计划提交产生的本地原单（含已发未成交原单）",
+            "default": []
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/BookedFill"
+            },
+            "type": "array",
+            "title": "Fills",
+            "description": "上述原单对应的已入账成交明细",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit_id",
+          "environment"
+        ],
+        "title": "UnitTradeTrace",
+        "description": "单只证券在单个交易单元下与本轮关联的完整交易证据链：计划、跳过裁决、原单及成交。"
       },
       "UpdateWatchlistRequest": {
         "properties": {

@@ -52,6 +52,13 @@ export type FeeRule = S["FeeRule-Output"];
 export type Backup = S["Backup"];
 export type BackupEntry = S["BackupEntry"];
 export type Restored = S["Restored"];
+export type RetentionSettings = S["RetentionSettings"];
+export type RunStockTrace = S["RunStockTrace"];
+export type StockTraceMatch = S["StockTraceMatch"];
+export type UnitTradeTrace = S["UnitTradeTrace"];
+export type TraceNodeSummary = S["TraceNodeSummary"];
+export type TracePlanningSkip = S["TracePlanningSkip"];
+export type TraceDetailState = S["TraceDetailState"];
 export type UnitConfig = S["UnitConfig-Output"];
 export type UnitConfigInput = S["UnitConfig-Input"];
 export type TradeAction = S["TradeAction"];
@@ -310,6 +317,12 @@ export const api = {
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
+  traceRunStock: (runId: string, query: string, signal?: AbortSignal) =>
+    get<RunStockTrace>(`/runs/${seg(runId)}/trace`, { query }, signal),
+  retentionSettings: (signal?: AbortSignal) =>
+    get<RetentionSettings>("/settings/retention", undefined, signal),
+  updateRetentionSettings: (detailRetentionDays: number | null) =>
+    write<RetentionSettings>("PUT", "/settings/retention", { detail_retention_days: detailRetentionDays }),
   memberTrace: (runId: string, subject: Subject, signal?: AbortSignal) => {
     const query =
       "security" in subject

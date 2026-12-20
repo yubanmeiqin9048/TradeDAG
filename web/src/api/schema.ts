@@ -1077,6 +1077,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Retention Settings */
+        get: operations["get_retention_settings"];
+        /** Set Retention Settings */
+        put: operations["set_retention_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/runs/{run_id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trace Run Stock */
+        get: operations["trace_run_stock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/runs/{run_id}/member-trace": {
         parameters: {
             query?: never;
@@ -5119,6 +5154,12 @@ export interface components {
             /** @description 对应节点结果的执行状态 */
             result_status: components["schemas"]["ResultStatus"];
             /**
+             * Node Name
+             * @description 原修订中的节点展示名称
+             * @default
+             */
+            node_name: string;
+            /**
              * Port Id
              * @description 成员实际离开的输出端口身份；终端节点为空
              */
@@ -5190,6 +5231,34 @@ export interface components {
              * @default []
              */
             holdings: components["schemas"]["MemberHolding"][];
+            /**
+             * Computed Fields
+             * @description 成员在该节点携带的命名计算字段结果
+             * @default []
+             */
+            computed_fields: components["schemas"]["ComputedValue"][];
+            /**
+             * Unit Ids
+             * @description 成员在该节点通过的交易单元标识列表
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 成员携带的冻结入池快照 */
+            watchlist_snapshot?: components["schemas"]["WatchlistMember-Output"] | null;
+            /** @description 成员携带的冻结委托事件事实 */
+            order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+            /**
+             * Open Orders
+             * @description 成员携带的在途委托快照
+             * @default []
+             */
+            open_orders: components["schemas"]["MemberOpenOrder"][];
+            /**
+             * Cancel Actions
+             * @description 成员在该节点的撤单预览或执行记录
+             * @default []
+             */
+            cancel_actions: components["schemas"]["MemberCancelAction"][];
             /**
              * Trade Restricted
              * @description 成员在该节点离开时是否仍受交易资格限制
@@ -7891,6 +7960,30 @@ export interface components {
         /** @enum {string} */
         ResultStatus: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
         /**
+         * RetentionSettings
+         * @description 工作台统一的运行明细保留策略；仅约束非交易受保护的普通逐股中间明细。
+         */
+        RetentionSettings: {
+            /**
+             * Detail Retention Days
+             * @description 普通逐股中间明细保留天数；为空表示永久保留，默认 30 天
+             * @default 30
+             */
+            detail_retention_days: number | null;
+        };
+        /**
+         * RetentionSettingsInput
+         * @description 更新工作台运行明细保留策略的请求正文。
+         */
+        RetentionSettingsInput: {
+            /**
+             * Detail Retention Days
+             * @description 普通逐股中间明细保留天数（正整数）；为空表示永久保留
+             * @default 30
+             */
+            detail_retention_days: number | null;
+        };
+        /**
          * ReturnCash
          * @description 将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
          */
@@ -8178,6 +8271,101 @@ export interface components {
              * @default []
              */
             chain_path: string[];
+            /**
+             * Details Pruned
+             * @description 普通逐股中间明细是否已按保留策略清理；受保护交易依据与节点摘要仍长期保留
+             * @default false
+             */
+            details_pruned: boolean;
+            /**
+             * Details Pruned At
+             * @description 普通逐股中间明细按保留策略完成清理的时刻；未清理时为空
+             */
+            details_pruned_at?: string | null;
+        };
+        /**
+         * RunStockTrace
+         * @description 历史轮次的按股追溯响应：返回原修订冻结节点计数、公式快照、明细保留状态与命中证券的全部路径及交易依据。
+         */
+        RunStockTrace: {
+            /**
+             * Run Id
+             * @description 轮次标识
+             */
+            run_id: string;
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Revision Id
+             * @description 轮次执行时冻结的原工作流修订标识
+             */
+            revision_id: string;
+            /**
+             * Entry Id
+             * @description 发起本轮的入口节点标识
+             */
+            entry_id: string;
+            /**
+             * Entry Name
+             * @description 原修订中该入口节点的展示名称
+             */
+            entry_name: string;
+            /**
+             * Run Status
+             * @description 轮次终态或运行状态
+             * @enum {string}
+             */
+            run_status: "running" | "succeeded" | "partial" | "failed" | "timed_out" | "interrupted";
+            /**
+             * Started At
+             * Format: date-time
+             * @description 轮次开始时刻
+             */
+            started_at: string;
+            /**
+             * Ended At
+             * @description 轮次结束时刻；运行中为空
+             */
+            ended_at: string | null;
+            /**
+             * Query
+             * @description 原始搜索词（证券代码或简称）
+             */
+            query: string;
+            /** @description 明细读取状态：available 已查到记录、pruned 普通明细已按保留期清理、empty 当轮未命中或为空 */
+            detail_state: components["schemas"]["TraceDetailState"];
+            /**
+             * Details Pruned
+             * @description 本轮非受保护的普通逐股中间明细是否已清理
+             * @default false
+             */
+            details_pruned: boolean;
+            /**
+             * Details Pruned At
+             * @description 本轮普通明细完成清理的时刻
+             */
+            details_pruned_at?: string | null;
+            /**
+             * Node Counts
+             * @description 原修订各节点计数、出口统计与集合统计分母
+             * @default []
+             */
+            node_counts: components["schemas"]["TraceNodeSummary"][];
+            /**
+             * Formula Snapshots
+             * @description 本轮引用的冻结公式快照列表
+             * @default []
+             */
+            formula_snapshots: components["schemas"]["FormulaSnapshot"][];
+            /**
+             * Matches
+             * @description 命中搜索词的全部证券轨迹与分单元交易结果
+             * @default []
+             */
+            matches: components["schemas"]["StockTraceMatch"][];
         };
         /**
          * SaveDraft
@@ -8899,6 +9087,50 @@ export interface components {
             identity_problem?: string | null;
         };
         /**
+         * StockTraceMatch
+         * @description 按代码或名称命中的单只证券在本轮的完整跨分支轨迹与各交易单元交易结果。
+         */
+        StockTraceMatch: {
+            /** @description 命中的证券身份与冻结简称 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Visited Node Ids
+             * @description 该证券实际经过的全部节点标识（覆盖多分支）
+             * @default []
+             */
+            visited_node_ids: string[];
+            /**
+             * Traversed Edge Ids
+             * @description 该证券实际经过的全部数据连线标识
+             * @default []
+             */
+            traversed_edge_ids: string[];
+            /**
+             * Hops
+             * @description 按节点顺序排列的逐节点判断、排名、快照与处理依据
+             * @default []
+             */
+            hops: components["schemas"]["MemberTraceHop"][];
+            /**
+             * Units
+             * @description 按交易单元分组的计划、跳过裁决、原单与成交记录
+             * @default []
+             */
+            units: components["schemas"]["UnitTradeTrace"][];
+            /**
+             * Protected
+             * @description 该证券在本轮是否具备受长期保护的交易或撤单依据
+             * @default false
+             */
+            protected: boolean;
+            /**
+             * Has Member Details
+             * @description 该证券在本轮是否仍保留逐节点成员明细
+             * @default false
+             */
+            has_member_details: boolean;
+        };
+        /**
          * Strategy
          * @description 单个选股来源插件提供的一个外部策略。
          */
@@ -9012,6 +9244,129 @@ export interface components {
              * @description 已保存的终端插件选择或配置与本次启动配置是否不同
              */
             restart_required: boolean;
+        };
+        /** @enum {string} */
+        TraceDetailState: "available" | "pruned" | "empty";
+        /**
+         * TraceNodeSummary
+         * @description 历史轮次中单个节点的冻结汇总：保留原修订节点名称、类型、各出口计数、命中占比、输入时点与集合统计分母。
+         */
+        TraceNodeSummary: {
+            /**
+             * Node Id
+             * @description 节点稳定标识
+             */
+            node_id: string;
+            /**
+             * Node Name
+             * @description 轮次冻结原修订中的节点展示名称
+             */
+            node_name: string;
+            /**
+             * Node Kind
+             * @description 轮次冻结原修订中的节点类型
+             */
+            node_kind: string;
+            /**
+             * Result Id
+             * @description 对应节点结果标识
+             */
+            result_id: string;
+            /** @description 节点最终执行状态 */
+            status: components["schemas"]["ResultStatus"];
+            /**
+             * Input Total
+             * @description 进入本节点的全部输入成员总数
+             */
+            input_total: number;
+            /**
+             * Total
+             * @description 节点交付的有效成员总数
+             */
+            total: number;
+            /**
+             * Skipped Total
+             * @description 节点不可计算或跳过成员总数
+             */
+            skipped_total: number;
+            /**
+             * Ports
+             * @description 全部输出端口（含未连接出口）的交付计数与命中占比
+             * @default []
+             */
+            ports: components["schemas"]["PortResult"][];
+            /**
+             * Set Stats
+             * @description 本节点求值固定的集合统计值、有效数、缺失数与分母
+             * @default []
+             */
+            set_stats: components["schemas"]["SetStatSummary"][];
+            /**
+             * Inputs
+             * @description 节点使用的原始来源或行情输入依据时间戳
+             * @default []
+             */
+            inputs: components["schemas"]["Stamp"][];
+            /**
+             * Snapshot Ids
+             * @description 节点引用的冻结公式快照标识列表
+             * @default []
+             */
+            snapshot_ids: string[];
+            /** @description 节点自身执行失败或阻塞原因 */
+            problem?: components["schemas"]["Problem-Output"] | null;
+            /** @description 节点计算完成后交接交易批次受阻原因 */
+            submission_problem?: components["schemas"]["Problem-Output"] | null;
+        };
+        /**
+         * TracePlanningSkip
+         * @description 指定证券在某一交易单元下未形成计划的规划裁决记录；保留冲突来源或阻挡原单身份。
+         */
+        TracePlanningSkip: {
+            /**
+             * Intent Id
+             * @description 被跳过的交易意图标识
+             */
+            intent_id: string;
+            /**
+             * Node Id
+             * @description 产生该意图的交易节点标识
+             */
+            node_id: string;
+            /**
+             * Node Name
+             * @description 原修订中该交易节点的展示名称
+             */
+            node_name: string;
+            /** @description 交易节点原始操作 */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * Reason
+             * @description 未生成计划的业务裁决原因
+             */
+            reason: string;
+            /**
+             * Blocking Plan Id
+             * @description 阻挡本意图的已有未发送计划标识
+             */
+            blocking_plan_id?: string | null;
+            /**
+             * Blocking Order Id
+             * @description 阻挡本意图的已有未决原单标识
+             */
+            blocking_order_id?: string | null;
+            /**
+             * Conflicting Intent Ids
+             * @description 同批冲突裁决涉及的来源意图标识
+             * @default []
+             */
+            conflicting_intent_ids: string[];
+            /**
+             * Conflicting Node Ids
+             * @description 同批冲突裁决涉及的来源节点标识
+             * @default []
+             */
+            conflicting_node_ids: string[];
         };
         /** @enum {string} */
         TradeAction: "buy" | "sell" | "rebalance";
@@ -9483,6 +9838,43 @@ export interface components {
              * @description 可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限
              */
             max_single_position_pct?: string | null;
+        };
+        /**
+         * UnitTradeTrace
+         * @description 单只证券在单个交易单元下与本轮关联的完整交易证据链：计划、跳过裁决、原单及成交。
+         */
+        UnitTradeTrace: {
+            /**
+             * Unit Id
+             * @description 交易单元标识
+             */
+            unit_id: string;
+            /** @description 交易单元所属环境：live 实盘或 simulated 模拟 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Plans
+             * @description 本轮该单元针对该证券生成的固定或预览计划
+             * @default []
+             */
+            plans: components["schemas"]["Plan"][];
+            /**
+             * Skips
+             * @description 本轮该单元针对该证券未生成计划的跳过原因
+             * @default []
+             */
+            skips: components["schemas"]["TracePlanningSkip"][];
+            /**
+             * Orders
+             * @description 由上述计划提交产生的本地原单（含已发未成交原单）
+             * @default []
+             */
+            orders: components["schemas"]["Order"][];
+            /**
+             * Fills
+             * @description 上述原单对应的已入账成交明细
+             * @default []
+             */
+            fills: components["schemas"]["BookedFill"][];
         };
         /**
          * UpdateWatchlistRequest
@@ -16224,6 +16616,264 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_NodeResult_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    get_retention_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    set_retention_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    trace_run_stock: {
+        parameters: {
+            query: {
+                /** @description 按证券代码或证券简称检索 */
+                query: string;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunStockTrace"];
                 };
             };
             /** @description 正文无法解析 */

@@ -209,7 +209,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
         s.call("POST", f"workflows/{wid}/entries/entry/resume")
 
         first_observed = s.clock.now()
-        run1_id = s.run(wid, rev)
+        run1_id = s.run(wid, rev, advance_clock=False)
         res1 = {item["node_id"]: item for item in s.call("GET", f"runs/{run1_id}/results")["items"]}
 
         assert "idle_sec" not in res1 and "idle_sort" not in res1
@@ -272,7 +272,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
     with scene.open() as s2:
         reopened_rev = s2.call("GET", f"workflows/{wid}/revisions/{rev}")
         assert any(n["node_id"] == "idle_sec" for n in reopened_rev["graph"]["nodes"])
-        run2_id = s2.run(wid, rev)
+        run2_id = s2.run(wid, rev, advance_clock=False)
         res2 = {item["node_id"]: item for item in s2.call("GET", f"runs/{run2_id}/results")["items"]}
         src_a_stamps = res2["src_a1"]["inputs"]
         assert len(src_a_stamps) == 1

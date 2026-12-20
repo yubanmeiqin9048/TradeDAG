@@ -1044,6 +1044,27 @@ class Run:
     event_time: Annotated[datetime | None, Field(description="触发本轮的原始事件发生时刻，非事件轮次为空")] = None
     chain_id: Annotated[str | None, Field(description="本轮所属派生链稳定标识")] = None
     chain_path: Annotated[tuple[str, ...], Field(description="本轮所属派生链经过的入口路径")] = ()
+    details_pruned: Annotated[
+        bool,
+        Field(description="普通逐股中间明细是否已按保留策略清理；受保护交易依据与节点摘要仍长期保留"),
+    ] = False
+    details_pruned_at: Annotated[
+        datetime | None,
+        Field(description="普通逐股中间明细按保留策略完成清理的时刻；未清理时为空"),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class RetentionSettings:
+    """
+    工作台统一的运行明细保留策略；仅约束非交易受保护的普通逐股中间明细。
+    """
+
+    detail_retention_days: Annotated[
+        int | None,
+        Field(ge=1, description="普通逐股中间明细保留天数；为空表示永久保留，默认 30 天"),
+    ] = 30
 
 
 type ResultStatus = Literal[
@@ -1416,6 +1437,7 @@ class MemberTraceHop:
     node_kind: Annotated[str, Field(description="原修订中的节点类型")]
     result_id: Annotated[str, Field(description="对应节点结果标识")]
     result_status: Annotated[ResultStatus, Field(description="对应节点结果的执行状态")]
+    node_name: Annotated[str, Field(description="原修订中的节点展示名称")] = ""
     port_id: Annotated[
         str | None,
         Field(description="成员实际离开的输出端口身份；终端节点为空"),
@@ -1458,6 +1480,30 @@ class MemberTraceHop:
     holdings: Annotated[
         tuple[MemberHolding, ...],
         Field(description="该证券在该节点携带的各交易单元持仓快照（含成本、股数与可卖量）"),
+    ] = ()
+    computed_fields: Annotated[
+        tuple[ComputedValue, ...],
+        Field(description="成员在该节点携带的命名计算字段结果"),
+    ] = ()
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="成员在该节点通过的交易单元标识列表"),
+    ] = ()
+    watchlist_snapshot: Annotated[
+        WatchlistMember | None,
+        Field(description="成员携带的冻结入池快照"),
+    ] = None
+    order_event: Annotated[
+        OrderEventFacts | None,
+        Field(description="成员携带的冻结委托事件事实"),
+    ] = None
+    open_orders: Annotated[
+        tuple[MemberOpenOrder, ...],
+        Field(description="成员携带的在途委托快照"),
+    ] = ()
+    cancel_actions: Annotated[
+        tuple[MemberCancelAction, ...],
+        Field(description="成员在该节点的撤单预览或执行记录"),
     ] = ()
     trade_restricted: Annotated[
         bool,

@@ -11,13 +11,14 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { api, type BackupEntry, type Restored } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CopyableId } from "@/components/ui/copy-button";
 import { CountBadge } from "@/components/ui/count-badge";
 import {
@@ -50,6 +51,48 @@ export function BackupsPanel() {
   const [restoreTarget, setRestoreTarget] = useState<BackupEntry | null>(null);
   const [restored, setRestored] = useState<Restored>();
   const [lastCmd, setLastCmd] = useState<"create" | "verify">("create");
+  const retentionPoll = usePoll((s) => api.retentionSettings(s), [], { polling: false });
+  const saveRetention = useAction((days: number | null) => api.updateRetentionSettings(days));
+  const [permanentRetention, setPermanentRetention] = useState(false);
+  const [retentionDaysInput, setRetentionDaysInput] = useState("30");
+
+  const loadedRetention =
+    retentionPoll.data &&
+    typeof retentionPoll.data === "object" &&
+    "detail_retention_days" in retentionPoll.data
+      ? retentionPoll.data.detail_retention_days
+      : undefined;
+
+  useEffect(() => {
+    if (loadedRetention === undefined) return;
+    if (loadedRetention === null) {
+      setPermanentRetention(true);
+    } else if (typeof loadedRetention === "number") {
+      setPermanentRetention(false);
+      setRetentionDaysInput(String(loadedRetention));
+    }
+  }, [loadedRetention]);
+
+  const handleSaveRetention = async () => {
+    if (permanentRetention) {
+      const saved = await saveRetention.run(null);
+      if (saved) {
+        toast.success("已更新明细保留策略", "永久保留全部运行明细");
+        void retentionPoll.refresh();
+      }
+      return;
+    }
+    const parsed = Number.parseInt(retentionDaysInput, 10);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      toast.error("保留天数无效", "请输入大于等于 1 的正整数，或勾选永久保留");
+      return;
+    }
+    const saved = await saveRetention.run(parsed);
+    if (saved) {
+      toast.success("已更新明细保留策略", `普通逐股中间明细保留最近 ${parsed} 天`);
+      void retentionPoll.refresh();
+    }
+  };
 
   const items = poll.data?.items ?? [];
   const initialLoading = poll.loading && !poll.data;
@@ -96,6 +139,61 @@ export function BackupsPanel() {
           </div>
         }
       />
+
+      <div
+        data-testid="retention-settings-card"
+        className="flex flex-none flex-col gap-2 border-b border-border-soft bg-inset/35 px-4 py-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-foreground">运行明细保留设置</span>
+            <Badge tone={permanentRetention ? "ok" : "mute"}>
+              {permanentRetention ? "永久保留" : `保留 ${retentionDaysInput || "30"} 天`}
+            </Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-2xs text-body">
+              <Checkbox
+                aria-label="永久保留运行明细"
+                checked={permanentRetention}
+                onCheckedChange={(checked) => setPermanentRetention(Boolean(checked))}
+              />
+              <span>永久保留</span>
+            </label>
+            {!permanentRetention && (
+              <div className="inline-flex items-center gap-1.5 text-2xs text-body">
+                <Label htmlFor="retention-days-input" className="text-2xs text-muted-foreground">
+                  保留天数
+                </Label>
+                <Input
+                  id="retention-days-input"
+                  aria-label="运行明细保留天数"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={retentionDaysInput}
+                  onChange={(e) => setRetentionDaysInput(e.target.value)}
+                  className="h-7 w-20 px-2 font-mono text-xs tabular-nums"
+                />
+                <span>天</span>
+              </div>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              pending={saveRetention.pending}
+              pendingText="保存中…"
+              onClick={() => void handleSaveRetention()}
+            >
+              保存保留设置
+            </Button>
+          </div>
+        </div>
+        <p className="text-2xs text-muted-foreground">
+          正式轮次摘要、出口计数与集合统计分母，以及实盘和模拟的计划、委托（含已发未成交）、撤单、成交、账本及对应原修订与公式快照始终永久受保护；其余普通逐股中间明细按上述天数清理。
+        </p>
+        <ErrorBanner error={saveRetention.error} />
+      </div>
 
       <div className="flex flex-none flex-col gap-2 px-4 pt-3 empty:hidden">
         <ErrorBanner error={activeError} />

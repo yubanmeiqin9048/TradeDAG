@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -24,7 +24,7 @@ from contracts.execution import (
 )
 from contracts.formulas import Formulas, FormulaSnapshot
 from contracts.ledger import Ledger
-from contracts.runtime import UnitOfWork, WriteTx
+from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.sources import Sources
 from contracts.watchlists import WatchlistDiff
 from contracts.workflows import (
@@ -87,11 +87,25 @@ class WorkflowService(WorkflowCommands):
         *,
         store: WorkflowStore | None = None,
         watchlists: WatchlistService | None = None,
+        read_setting: Callable[[ReadTx, str], str | None] | None = None,
+        write_setting: Callable[[WriteTx, str, str], None] | None = None,
         max_chain_depth: int = _DEFAULT_MAX_CHAIN_DEPTH,
         high_freq_window_seconds: int = _DEFAULT_HIGH_FREQ_WINDOW_SECONDS,
         high_freq_max_events: int = _DEFAULT_HIGH_FREQ_MAX_EVENTS,
     ) -> None:
-        super().__init__(uow, sources, market, formulas, ledger, execution, clock, store=store, watchlists=watchlists)
+        super().__init__(
+            uow,
+            sources,
+            market,
+            formulas,
+            ledger,
+            execution,
+            clock,
+            store=store,
+            watchlists=watchlists,
+            read_setting=read_setting,
+            write_setting=write_setting,
+        )
         self._lock = RLock()
         self._workers: dict[str, tuple[Thread, Round]] = {}
         self._closed = False

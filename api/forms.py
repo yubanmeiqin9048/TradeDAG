@@ -35,6 +35,18 @@ from contracts.workflows import (
 )
 
 
+class RetentionSettingsInput(Form):
+    """
+    更新工作台运行明细保留策略的请求正文。
+    """
+
+    detail_retention_days: StrictInt | None = Field(
+        default=30,
+        ge=1,
+        description="普通逐股中间明细保留天数（正整数）；为空表示永久保留",
+    )
+
+
 class SaveGraph(Form):
     """
     预期修订与整份草稿；保存时在同一事务校验修订身份，成功仅清理对应版本的草稿。

@@ -188,6 +188,7 @@ describe("WatchlistsPage", () => {
       ended_at: "2026-11-20T09:35:02+08:00",
       status: "failed",
       chain_path: [],
+      details_pruned: false,
     };
     const graph: Revision["graph"] = {
       nodes: [

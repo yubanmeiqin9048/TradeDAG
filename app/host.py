@@ -25,7 +25,7 @@ from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
-from contracts.common import Clock, Rejected
+from contracts.common import BEIJING, Clock, Rejected
 from contracts.workbench import ServiceStatus
 from diagnostics import logger
 from diagnostics.writer import workbench_logs
@@ -184,6 +184,8 @@ def open_workbench(
                 formulas.store.save_definition(tx, LIMIT_STATUS)
         workflows.recover()
         execution.recover()
+        workflows.prune_expired_details(clock.now())
+        last_prune_day = clock.now().astimezone(BEIJING).date()
         stop = Event()
         reconciliation_wake = Event()
 
@@ -254,7 +256,12 @@ def open_workbench(
                     return
 
         def tick() -> datetime:
+            nonlocal last_prune_day
             now = clock.now()
+            today = now.astimezone(BEIJING).date()
+            if today != last_prune_day:
+                workflows.prune_expired_details(now)
+                last_prune_day = today
             execution.settle_simulated_sessions(now)
             if (
                 execution.has_simulated_work()

@@ -181,6 +181,16 @@ class FormulaService:
         """
         return dependencies(select(definition, use))
 
+    def get_snapshot_in_tx(self, tx: ReadTx, snapshot_id: str) -> FormulaSnapshot | None:
+        """
+        在调用方只读事务内按快照标识读取历史轮次公式快照，不按当前定义重建。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param snapshot_id: 轮次公式快照标识。
+        :return: 找到时返回历史轮次固定的公式快照，缺失时返回 None。
+        """
+        return self.store.get_snapshot(tx, snapshot_id)
+
     def get_snapshot(self, snapshot_id: str) -> FormulaSnapshot:
         """
         读取历史依据，不按当前定义重建。

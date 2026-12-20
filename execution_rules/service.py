@@ -19,6 +19,7 @@ from contracts.execution import (
     Batch,
     BookedFill,
     FillRecord,
+    Intent,
     OpenOrderSnapshot,
     Order,
     OrderEvidence,
@@ -28,6 +29,7 @@ from contracts.execution import (
     Plan,
     PlanCancellationConflict,
     PlanningSkip,
+    RunTradeEvidence,
     SimulatedMatch,
     TradingTerminal,
 )
@@ -1661,6 +1663,42 @@ class WorkbenchExecution(Planner):
             return apply_result(order_id, evidence)
         finally:
             self._finish_order_action(order_id)
+
+    def run_trade_evidence_in_tx(self, tx: ReadTx, run_id: str) -> RunTradeEvidence:
+        """
+        在调用方只读事务快照内汇总指定工作流轮次的计划、跳过裁决、原单、成交及受长期保护证券集合。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 工作流轮次标识。
+        :return: 本轮在执行域的完整交易证据汇总。
+        """
+        plans: list[Plan] = []
+        skips: list[tuple[Intent, PlanningSkip]] = []
+        orders: list[tuple[Plan, Order]] = []
+        fills: list[tuple[Plan, BookedFill]] = []
+        protected: set[tuple[str, str]] = set()
+        for batch in self.store.list_batches(tx, run_id=run_id):
+            intents_by_id = {intent.intent_id: intent for intent in batch.intents}
+            for plan in self.store.list_plans(tx, batch_id=batch.batch_id):
+                plans.append(plan)
+                sec = plan.position.security
+                order = self.store.find_order_by_plan(tx, plan.plan_id)
+                if plan.status != "preview" or order is not None:
+                    protected.add((sec.market, sec.code))
+                if order is not None:
+                    orders.append((plan, order))
+                    fills.extend((plan, fill) for fill in self.store.list_fills(tx, order_id=order.order_id))
+            for skip in self.store.list_batch_skips(tx, batch.batch_id, exclude_reason=PLANNED_REASON):
+                intent = intents_by_id.get(skip.intent_id)
+                if intent is not None:
+                    skips.append((intent, skip))
+        return RunTradeEvidence(
+            plans=tuple(plans),
+            skips=tuple(skips),
+            orders=tuple(orders),
+            fills=tuple(fills),
+            protected_securities=frozenset(protected),
+        )
 
     def open_orders_in_tx(
         self,

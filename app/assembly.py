@@ -22,6 +22,7 @@ from storage.account import AccountStore
 from storage.execution import ExecutionStore
 from storage.formulas import FormulaStore
 from storage.portfolio import PortfolioStore
+from storage.registry import get_workbench_setting, set_workbench_setting
 from storage.watchlists import WatchlistStore
 from storage.workflows import WorkflowStore
 
@@ -106,6 +107,8 @@ def assemble(
         clock,
         store=workflow_store,
         watchlists=watchlists,
+        read_setting=get_workbench_setting,
+        write_setting=set_workbench_setting,
     )
     return Workbench(
         workflows, watchlists, formulas, ledger, account, execution, collection, orchestrator, sources, market

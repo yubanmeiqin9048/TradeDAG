@@ -15,6 +15,7 @@ from api.forms import (
     Name,
     NodeType,
     Permission,
+    RetentionSettingsInput,
     SaveDraft,
     SaveGraph,
     Trigger,
@@ -24,6 +25,7 @@ from api.http import Key
 from contracts.common import EntryImpact, Page, PositionKey, Security, Side
 from contracts.dry_run import DryRunResetResult, DryRunResponse, EventSamplesResponse
 from contracts.formulas import ConstantValue
+from contracts.trace import RunStockTrace
 from contracts.workflows import (
     CancelNode,
     ComputeNode,
@@ -45,6 +47,7 @@ from contracts.workflows import (
     PortResult,
     PositionsNode,
     Pricing,
+    RetentionSettings,
     Revision,
     RouteNode,
     RouteRule,
@@ -418,6 +421,25 @@ def get_run(service: WorkflowsDep, run_id: str) -> Run:
 @router.get("/runs/{run_id}/results", operation_id="node_results")
 def node_results(service: WorkflowsDep, run_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[NodeResult]:
     return service.results(run_id, offset, limit)
+
+
+@router.get("/settings/retention", operation_id="get_retention_settings")
+def get_retention_settings(service: WorkflowsDep) -> RetentionSettings:
+    return service.get_retention_settings()
+
+
+@router.put("/settings/retention", operation_id="set_retention_settings")
+def set_retention_settings(service: WorkflowsDep, body: RetentionSettingsInput) -> RetentionSettings:
+    return service.set_retention_settings(body.detail_retention_days)
+
+
+@router.get("/runs/{run_id}/trace", operation_id="trace_run_stock")
+def trace_run_stock(
+    service: WorkflowsDep,
+    run_id: str,
+    query: Annotated[str, Query(min_length=1, description="按证券代码或证券简称检索")],
+) -> RunStockTrace:
+    return service.trace_run_stock(run_id, query)
 
 
 @router.get("/runs/{run_id}/member-trace", operation_id="member_trace")

@@ -4,17 +4,29 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Literal
 
-from contracts.common import Clock, EntryImpact, Page, Problem, Rejected, Subject
+from pydantic import ValidationError
+
+from contracts.common import Clock, EntryImpact, Page, Problem, Rejected, Security, Subject
 from contracts.data import MarketData
-from contracts.execution import Execution
-from contracts.formulas import Dependencies, Formulas
+from contracts.execution import BookedFill, Execution, Intent, Order, Plan, RunTradeEvidence
+from contracts.formulas import Dependencies, Formulas, FormulaSnapshot
 from contracts.ledger import Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.sources import Sources
+from contracts.trace import (
+    RunStockTrace,
+    StockTraceMatch,
+    TraceDetailState,
+    TraceNodeSummary,
+    TracePlanningSkip,
+    UnitTradeTrace,
+)
 from contracts.workflows import (
     Entry,
     EntryEvent,
@@ -25,10 +37,12 @@ from contracts.workflows import (
     Member,
     MemberTrace,
     MemberTraceHop,
+    Node,
     NodeResult,
     OpenOrdersNode,
     PortResult,
     PositionsNode,
+    RetentionSettings,
     Revision,
     Run,
     SavedRevision,
@@ -52,6 +66,9 @@ from scheduler.schedules import next_slot
 from scheduler.store import dump, identity
 from scheduler.watchlists import WatchlistService
 from storage.workflows import RunMemberEntry, WorkflowStore
+
+DEFAULT_DETAIL_RETENTION_DAYS = 30
+_RETENTION_SETTING_KEY = "detail_retention_days"
 
 
 def _expected(w: Workflow, rid: str) -> None:
@@ -82,6 +99,8 @@ class WorkflowCommands:
         *,
         store: WorkflowStore | None = None,
         watchlists: WatchlistService | None = None,
+        read_setting: Callable[[ReadTx, str], str | None] | None = None,
+        write_setting: Callable[[WriteTx, str, str], None] | None = None,
     ) -> None:
         self.uow = uow
         self.sources = sources
@@ -92,6 +111,9 @@ class WorkflowCommands:
         self.clock = clock
         self.store = store if store is not None else WorkflowStore()
         self.watchlists = watchlists
+        self._read_setting = read_setting
+        self._write_setting = write_setting
+        self._memory_settings: dict[str, str] = {}
 
     def _require_workflow(self, tx: ReadTx, wid: str) -> Workflow:
         w = self.store.get_workflow(tx, wid)
@@ -906,22 +928,91 @@ class WorkflowCommands:
             )
             return Page(items, total, self.clock.now())
 
-    def member_trace(self, run_id: str, subject: Subject) -> MemberTrace:
-        """
-        基于指定轮次的原修订与持久化出口成员记录，反向重构单个成员的实际流转路径、经过连线与逐节点判断树，
-        不触发任何行情、来源或公式重算。
+    def _node_display_name(self, node: Node) -> str:
+        if node.name.strip():
+            return node.name.strip()
+        if isinstance(node.config, TriggerNode) and node.config.name.strip():
+            return node.config.name.strip()
+        return node.node_id
 
-        :param run_id: 轮次标识。
-        :param subject: 待追溯的证券或持仓主体。
-        :return: 成员实际路径与逐节点判断轨迹。
-        :raises Rejected: 轮次或对应原修订不存在时抛出 `not_found`。
-        """
-        with self.uow.read() as tx:
-            run = self._require_run(tx, run_id)
-            rev = self._require_revision(tx, run.workflow_id, run.revision_id)
-            results_by_node = {r.node_id: r for r in self.store.list_run_results(tx, run_id)}
-            entries = self.store.list_run_member_entries(tx, run_id, subject)
+    def _require_frozen_revision(self, tx: ReadTx, run: Run) -> Revision:
+        try:
+            rev = self.store.get_revision(tx, run.workflow_id, run.revision_id)
+        except (ValueError, ValidationError) as exc:
+            raise Rejected(
+                Problem(
+                    "read_failed",
+                    "历史轮次应保留的原修订损坏，无法读取",
+                    workflow_id=run.workflow_id,
+                    current_run_id=run.run_id,
+                    revision_id=run.revision_id,
+                )
+            ) from exc
+        if rev is None:
+            raise Rejected(
+                Problem(
+                    "read_failed",
+                    "历史轮次应保留的原修订缺失，无法读取",
+                    workflow_id=run.workflow_id,
+                    current_run_id=run.run_id,
+                    revision_id=run.revision_id,
+                )
+            )
+        return rev
 
+    def _load_frozen_formula_snapshots(
+        self, tx: ReadTx, run: Run, results: Sequence[NodeResult]
+    ) -> tuple[FormulaSnapshot, ...]:
+        reader = getattr(self.formulas, "get_snapshot_in_tx", None)
+        if not callable(reader):
+            return ()
+        seen: set[str] = set()
+        snapshots: list[FormulaSnapshot] = []
+        for res in results:
+            for sid in res.snapshot_ids:
+                if sid in seen:
+                    continue
+                seen.add(sid)
+                try:
+                    snap = reader(tx, sid)
+                except (ValueError, ValidationError) as exc:
+                    raise Rejected(
+                        Problem(
+                            "read_failed",
+                            "历史轮次应保留的原公式快照损坏，无法读取",
+                            workflow_id=run.workflow_id,
+                            current_run_id=run.run_id,
+                            field="snapshot_id",
+                        )
+                    ) from exc
+                if not isinstance(snap, FormulaSnapshot):
+                    raise Rejected(
+                        Problem(
+                            "read_failed",
+                            "历史轮次应保留的原公式快照缺失，无法读取",
+                            workflow_id=run.workflow_id,
+                            current_run_id=run.run_id,
+                            field="snapshot_id",
+                        )
+                    )
+                snapshots.append(snap)
+        return tuple(snapshots)
+
+    def _read_run_trade_evidence(self, tx: ReadTx, run_id: str) -> RunTradeEvidence:
+        reader = getattr(self.execution, "run_trade_evidence_in_tx", None)
+        if callable(reader):
+            result = reader(tx, run_id)
+            if isinstance(result, RunTradeEvidence):
+                return result
+        return RunTradeEvidence()
+
+    def _build_member_path(
+        self,
+        run: Run,
+        rev: Revision,
+        results_by_node: Mapping[str, NodeResult],
+        entries: Sequence[RunMemberEntry],
+    ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[MemberTraceHop, ...], Subject | None]:
         nodes_by_id = {n.node_id: n for n in rev.graph.nodes}
         incoming_data: dict[str, list[tuple[str, str]]] = {}
         for edge in rev.graph.edges:
@@ -938,6 +1029,15 @@ class WorkflowCommands:
         hops: list[MemberTraceHop] = []
         persisted_subject: Subject | None = None
 
+        origin_configs = (
+            SourceNode,
+            PositionsNode,
+            OpenOrdersNode,
+            SecuritiesNode,
+            WatchlistNode,
+            TriggerNode,
+        )
+
         for node_id in run.node_ids:
             node = nodes_by_id.get(node_id)
             res = results_by_node.get(node_id)
@@ -950,7 +1050,7 @@ class WorkflowCommands:
             if delivered_rows:
                 chosen_rows = delivered_rows
             elif skipped_rows and (
-                isinstance(node.config, (SourceNode, PositionsNode, OpenOrdersNode, SecuritiesNode))
+                isinstance(node.config, origin_configs)
                 or any(src in delivered_ports for src in incoming_data.get(node_id, ()))
             ):
                 chosen_rows = [skipped_rows[0]]
@@ -959,6 +1059,7 @@ class WorkflowCommands:
 
             visited_nodes.append(node_id)
             visited_set.add(node_id)
+            node_name = self._node_display_name(node)
             for item in chosen_rows:
                 member = item.member
                 if persisted_subject is None and member.security.name:
@@ -969,6 +1070,7 @@ class WorkflowCommands:
                     MemberTraceHop(
                         node_id=node_id,
                         node_kind=node.config.kind,
+                        node_name=node_name,
                         result_id=item.result_id,
                         result_status=res.status,
                         port_id=item.port_id or None,
@@ -984,6 +1086,12 @@ class WorkflowCommands:
                         strategy_hit_count=member.strategy_hit_count,
                         source_ids=member.source_ids,
                         holdings=member.holdings,
+                        computed_fields=member.computed_fields,
+                        unit_ids=member.unit_ids,
+                        watchlist_snapshot=member.watchlist_snapshot,
+                        order_event=member.order_event,
+                        open_orders=member.open_orders,
+                        cancel_actions=member.cancel_actions,
                         trade_restricted=member.trade_restricted,
                         problem=member.problem,
                     )
@@ -996,11 +1104,327 @@ class WorkflowCommands:
             and (edge.source_node_id, edge.source_port_id) in delivered_ports
             and edge.target_node_id in visited_set
         )
+        return tuple(visited_nodes), edge_ids, tuple(hops), persisted_subject
+
+    def member_trace(self, run_id: str, subject: Subject) -> MemberTrace:
+        """
+        基于指定轮次的原修订与持久化出口成员记录，反向重构单个成员的实际流转路径、经过连线与逐节点判断树，
+        不触发任何行情、来源或公式重算。
+
+        :param run_id: 轮次标识。
+        :param subject: 待追溯的证券或持仓主体。
+        :return: 成员实际路径与逐节点判断轨迹。
+        :raises Rejected: 轮次不存在时抛出 `not_found`；原修订或公式快照缺失损坏时抛出 `read_failed`。
+        """
+        with self.uow.read() as tx:
+            run = self._require_run(tx, run_id)
+            rev = self._require_frozen_revision(tx, run)
+            results = self.store.list_run_results(tx, run_id)
+            results_by_node = {r.node_id: r for r in results}
+            entries = self.store.list_run_member_entries(tx, run_id, subject)
+
+        visited_nodes, edge_ids, hops, persisted_subject = self._build_member_path(run, rev, results_by_node, entries)
         return MemberTrace(
             run_id=run_id,
             revision_id=run.revision_id,
             subject=persisted_subject or subject,
-            node_ids=tuple(visited_nodes),
+            node_ids=visited_nodes,
             edge_ids=edge_ids,
-            hops=tuple(hops),
+            hops=hops,
         )
+
+    def trace_run_stock(self, run_id: str, query: str) -> RunStockTrace:
+        """
+        按证券代码或简称在指定历史轮次中检索全部匹配证券，返回原修订冻结的节点计数、公式快照、
+        跨分支完整路径与各交易单元的计划、跳过裁决、原单及成交依据，不触发外部行情重算。
+
+        :param run_id: 轮次标识。
+        :param query: 证券代码（如 000001 / SZ.000001）或证券简称关键词。
+        :return: 历史轮次按股追溯结果，并显式区分 available / pruned / empty 明细状态。
+        :raises Rejected: 搜索词为空时抛出 `invalid`；轮次不存在时抛出 `not_found`；原修订或公式快照缺失损坏时抛出 `read_failed`。
+        """
+        normalized = query.strip()
+        if not normalized:
+            raise Rejected(Problem("invalid", "请输入证券代码或简称进行追溯", field="query"))
+        needle = normalized.lower()
+
+        def matches_security(sec: Security) -> bool:
+            if needle in sec.code.lower():
+                return True
+            if needle in f"{sec.market}.{sec.code}".lower() or needle in f"{sec.market}{sec.code}".lower():
+                return True
+            return bool(sec.name and needle in sec.name.lower())
+
+        with self.uow.read() as tx:
+            run = self._require_run(tx, run_id)
+            rev = self._require_frozen_revision(tx, run)
+            try:
+                results = self.store.list_run_results(tx, run_id)
+            except (ValueError, ValidationError) as exc:
+                raise Rejected(
+                    Problem(
+                        "read_failed",
+                        "历史轮次节点结果损坏，无法读取",
+                        workflow_id=run.workflow_id,
+                        current_run_id=run_id,
+                    )
+                ) from exc
+            formula_snapshots = self._load_frozen_formula_snapshots(tx, run, results)
+            try:
+                all_entries = self.store.list_all_run_member_entries(tx, run_id)
+            except (ValueError, ValidationError) as exc:
+                raise Rejected(
+                    Problem(
+                        "read_failed",
+                        "历史轮次成员明细损坏，无法读取",
+                        workflow_id=run.workflow_id,
+                        current_run_id=run_id,
+                    )
+                ) from exc
+
+            evidence = self._read_run_trade_evidence(tx, run_id)
+            plans_by_key: dict[tuple[str, str], list[Plan]] = {}
+            skips_by_key: dict[tuple[str, str], list[tuple[Intent, TracePlanningSkip]]] = {}
+            orders_by_key: dict[tuple[str, str], list[tuple[str, TradingEnvironment, Order]]] = {}
+            fills_by_key: dict[tuple[str, str], list[tuple[str, TradingEnvironment, BookedFill]]] = {}
+            securities_by_key: dict[tuple[str, str], Security] = {}
+
+            nodes_by_id = {n.node_id: n for n in rev.graph.nodes}
+
+            def register_security(sec: Security) -> tuple[str, str]:
+                key = (sec.market, sec.code)
+                existing = securities_by_key.get(key)
+                if existing is None or (not existing.name and sec.name):
+                    securities_by_key[key] = sec
+                return key
+
+            entries_by_key: dict[tuple[str, str], list[RunMemberEntry]] = {}
+            for entry in all_entries:
+                key = register_security(entry.member.security)
+                entries_by_key.setdefault(key, []).append(entry)
+
+            for plan in evidence.plans:
+                key = register_security(plan.position.security)
+                plans_by_key.setdefault(key, []).append(plan)
+            for plan, order in evidence.orders:
+                key = register_security(plan.position.security)
+                orders_by_key.setdefault(key, []).append((plan.position.unit_id, plan.environment, order))
+            for plan, fill in evidence.fills:
+                key = register_security(plan.position.security)
+                fills_by_key.setdefault(key, []).append((plan.position.unit_id, plan.environment, fill))
+            for intent, skip in evidence.skips:
+                key = register_security(intent.position.security)
+                node = nodes_by_id.get(intent.node_id)
+                node_name = self._node_display_name(node) if node is not None else intent.node_id
+                skips_by_key.setdefault(key, []).append(
+                    (
+                        intent,
+                        TracePlanningSkip(
+                            intent_id=skip.intent_id,
+                            node_id=intent.node_id,
+                            node_name=node_name,
+                            action=intent.action,
+                            reason=skip.reason,
+                            blocking_plan_id=skip.blocking_plan_id,
+                            blocking_order_id=skip.blocking_order_id,
+                            conflicting_intent_ids=skip.conflicting_intent_ids,
+                            conflicting_node_ids=skip.conflicting_node_ids,
+                        ),
+                    )
+                )
+
+        results_by_node = {r.node_id: r for r in results}
+        entry_node = nodes_by_id.get(run.entry_id)
+        entry_name = self._node_display_name(entry_node) if entry_node is not None else run.entry_id
+
+        node_counts: list[TraceNodeSummary] = []
+        for node_id in run.node_ids:
+            res = results_by_node.get(node_id)
+            node = nodes_by_id.get(node_id)
+            if res is None or node is None:
+                continue
+            node_counts.append(
+                TraceNodeSummary(
+                    node_id=node_id,
+                    node_name=self._node_display_name(node),
+                    node_kind=node.config.kind,
+                    result_id=res.result_id,
+                    status=res.status,
+                    input_total=res.input_total,
+                    total=res.total,
+                    skipped_total=res.skipped_total,
+                    ports=res.ports,
+                    set_stats=res.set_stats,
+                    inputs=res.inputs,
+                    snapshot_ids=res.snapshot_ids,
+                    problem=res.problem,
+                    submission_problem=res.submission_problem,
+                )
+            )
+
+        matched_keys = [key for key, sec in sorted(securities_by_key.items()) if matches_security(sec)]
+        matches: list[StockTraceMatch] = []
+        for key in matched_keys:
+            sec = securities_by_key[key]
+            sec_entries = entries_by_key.get(key, ())
+            visited_nodes, edge_ids, hops, _ = self._build_member_path(run, rev, results_by_node, sec_entries)
+
+            unit_plans: dict[str, list[Plan]] = {}
+            unit_skips: dict[str, list[TracePlanningSkip]] = {}
+            unit_orders: dict[str, list[Order]] = {}
+            unit_fills: dict[str, list[BookedFill]] = {}
+            unit_envs: dict[str, TradingEnvironment] = {}
+
+            for plan in plans_by_key.get(key, ()):
+                uid = plan.position.unit_id
+                unit_envs[uid] = plan.environment
+                unit_plans.setdefault(uid, []).append(plan)
+            for intent, skip in skips_by_key.get(key, ()):
+                uid = intent.position.unit_id
+                unit_envs.setdefault(uid, intent.environment)
+                unit_skips.setdefault(uid, []).append(skip)
+            for uid, env, order in orders_by_key.get(key, ()):
+                unit_envs.setdefault(uid, env)
+                unit_orders.setdefault(uid, []).append(order)
+            for uid, env, fill in fills_by_key.get(key, ()):
+                unit_envs.setdefault(uid, env)
+                unit_fills.setdefault(uid, []).append(fill)
+
+            unit_traces = tuple(
+                UnitTradeTrace(
+                    unit_id=uid,
+                    environment=unit_envs[uid],
+                    plans=tuple(unit_plans.get(uid, ())),
+                    skips=tuple(unit_skips.get(uid, ())),
+                    orders=tuple(unit_orders.get(uid, ())),
+                    fills=tuple(unit_fills.get(uid, ())),
+                )
+                for uid in sorted(unit_envs)
+            )
+
+            has_non_preview_plan = any(p.status != "preview" for p in plans_by_key.get(key, ()))
+            has_order_or_fill = bool(orders_by_key.get(key) or fills_by_key.get(key))
+            has_non_preview_cancel = any(
+                action.outcome != "preview" for entry in sec_entries for action in entry.member.cancel_actions
+            )
+            protected = has_non_preview_plan or has_order_or_fill or has_non_preview_cancel
+
+            matches.append(
+                StockTraceMatch(
+                    security=sec,
+                    visited_node_ids=visited_nodes,
+                    traversed_edge_ids=edge_ids,
+                    hops=hops,
+                    units=unit_traces,
+                    protected=protected,
+                    has_member_details=bool(hops),
+                )
+            )
+
+        detail_state: TraceDetailState = "available" if matches else ("pruned" if run.details_pruned else "empty")
+        return RunStockTrace(
+            run_id=run.run_id,
+            workflow_id=run.workflow_id,
+            revision_id=run.revision_id,
+            entry_id=run.entry_id,
+            entry_name=entry_name,
+            run_status=run.status,
+            started_at=run.started_at,
+            ended_at=run.ended_at,
+            query=normalized,
+            detail_state=detail_state,
+            details_pruned=run.details_pruned,
+            details_pruned_at=run.details_pruned_at,
+            node_counts=tuple(node_counts),
+            formula_snapshots=formula_snapshots,
+            matches=tuple(matches),
+        )
+
+    def get_retention_settings(self) -> RetentionSettings:
+        """
+        读取工作台统一的运行明细保留设置；未显式配置时默认保留最近 30 天。
+
+        :return: 当前明细保留设置。
+        """
+        if self._read_setting is not None:
+            with self.uow.read() as tx:
+                raw = self._read_setting(tx, _RETENTION_SETTING_KEY)
+        else:
+            raw = self._memory_settings.get(_RETENTION_SETTING_KEY)
+        if raw is None:
+            return RetentionSettings(detail_retention_days=DEFAULT_DETAIL_RETENTION_DAYS)
+        value = json.loads(raw)
+        if value is None:
+            return RetentionSettings(detail_retention_days=None)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise Rejected(Problem("read_failed", "运行明细保留天数配置无效，无法读取", field="detail_retention_days"))
+        return RetentionSettings(detail_retention_days=value)
+
+    def set_retention_settings(self, detail_retention_days: int | None) -> RetentionSettings:
+        """
+        更新工作台统一的运行明细保留天数；传入 None 表示永久保留，正整数表示保留天数。
+
+        :param detail_retention_days: 保留天数（正整数）或 None（永久保留）。
+        :return: 保存后的明细保留设置。
+        :raises Rejected: 传入非正整数或布尔值时抛出 `invalid`。
+        """
+        if detail_retention_days is not None and (
+            isinstance(detail_retention_days, bool)
+            or not isinstance(detail_retention_days, int)
+            or detail_retention_days < 1
+        ):
+            raise Rejected(
+                Problem("invalid", "运行明细保留天数须为正整数，或留空表示永久保留", field="detail_retention_days")
+            )
+        encoded = json.dumps(detail_retention_days)
+        if self._write_setting is not None:
+            with self.uow.write() as tx:
+                self._write_setting(tx, _RETENTION_SETTING_KEY, encoded)
+        else:
+            self._memory_settings[_RETENTION_SETTING_KEY] = encoded
+        return RetentionSettings(detail_retention_days=detail_retention_days)
+
+    def prune_expired_details(self, now: datetime | None = None) -> tuple[int, int]:
+        """
+        按工作台统一的 `detail_retention_days` 策略清理已过期非活动轮次的非受保护普通逐股中间明细。
+        永久保留摘要、出口统计、集合统计分母、原修订、公式快照，以及全部实盘/模拟计划、原单（含已发未成交）、
+        撤单、成交、账本及正在使用的活动轮次依据。
+
+        :param now: 当前参考时刻；省略时取工作台时钟当前时刻。
+        :return: `(实际清理轮次数, 实际清理成员明细行数)`。
+        """
+        at = now if now is not None else self.clock.now()
+        settings = self.get_retention_settings()
+        if settings.detail_retention_days is None:
+            return (0, 0)
+        cutoff = at - timedelta(days=settings.detail_retention_days)
+        with self.uow.read() as tx:
+            candidates = self.store.list_prunable_runs(tx)
+
+        pruned_runs = 0
+        pruned_members = 0
+        for run in candidates:
+            if run.status == "running" or run.details_pruned:
+                continue
+            reference_time = run.ended_at or run.started_at
+            if reference_time >= cutoff:
+                continue
+            with self.uow.write() as tx:
+                current = self.store.get_run(tx, run.run_id)
+                if current is None or current.status == "running" or current.details_pruned:
+                    continue
+                protected = set(self._read_run_trade_evidence(tx, current.run_id).protected_securities)
+                for entry in self.store.list_all_run_member_entries(tx, current.run_id):
+                    if any(action.outcome != "preview" for action in entry.member.cancel_actions):
+                        sec = entry.member.security
+                        protected.add((sec.market, sec.code))
+                deleted = self.store.prune_run_members(
+                    tx,
+                    current,
+                    protected_securities=frozenset(protected),
+                    pruned_at=at,
+                )
+                if deleted > 0:
+                    pruned_runs += 1
+                    pruned_members += deleted
+        return (pruned_runs, pruned_members)
