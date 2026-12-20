@@ -24,6 +24,11 @@ export type ConstantValue = S["ConstantValue"];
 export type FieldRefValue = S["FieldRefValue-Input"];
 export type ExpressionValue = S["ExpressionValue-Input"];
 export type FormulaOutputValue = S["FormulaOutputValue-Input"];
+export type SetStatKind = S["SetStatKind"];
+export type SetStatValue = S["SetStatValue-Input"];
+export type SetStatSummary = S["SetStatSummary"];
+export type SortNode = Extract<NodeConfig, { kind: "sort" }>;
+export type TakeNode = Extract<NodeConfig, { kind: "take" }>;
 export type ComputeFieldSpec = S["ComputeFieldSpec-Input"];
 export type ComputedField = S["ComputedField-Input"];
 export type ComputedFormulaOutputs = S["ComputedFormulaOutputs-Input"];
@@ -157,6 +162,51 @@ export function formulaOperand(
 
 export function scalarOperand(value: "score" | "rank" | "strategy_hit_count"): FieldRefValue {
   return fieldRefOperand(value === "strategy_hit_count" ? "source" : "sort", value);
+}
+
+export const SET_STAT_LABELS: Record<SetStatKind, string> = {
+  count: "成员数",
+  match_count: "满足条件数",
+  match_ratio: "满足条件占比",
+  sum: "合计",
+  avg: "平均值",
+  max: "最大值",
+  min: "最小值",
+  share_of_sum: "个体占总和比例",
+};
+
+export function setStatOperand(
+  stat: SetStatKind = "count",
+  opts: {
+    target?: ValueSpec | null;
+    condition?: ConditionGroup | null;
+    fallback?: ValueSpec | number | null;
+  } = {},
+): SetStatValue {
+  if (stat === "count") {
+    return { kind: "set_stat", stat, target: null, condition: null, fallback: opts.fallback ?? null };
+  }
+  if (stat === "match_count" || stat === "match_ratio") {
+    const defaultCond: ConditionGroup = opts.condition ?? {
+      kind: "group",
+      combine: "all",
+      items: [
+        {
+          kind: "compare",
+          left: fieldRefOperand("market", "change_pct"),
+          comparison: { operator: "gt", threshold: constantOperand(0, "percent"), upper: null },
+        },
+      ],
+    };
+    return { kind: "set_stat", stat, target: null, condition: defaultCond, fallback: opts.fallback ?? null };
+  }
+  return {
+    kind: "set_stat",
+    stat,
+    target: opts.target ?? fieldRefOperand("market", "last"),
+    condition: null,
+    fallback: opts.fallback ?? null,
+  };
 }
 
 export function defaultComputedField(name = "指标1"): ComputedField {
@@ -490,6 +540,7 @@ export function defaultConfig(
         kind,
         method: "single",
         terms: [{ use: emptyUse(), direction: "descending", weight: 1 }],
+        top_n: null,
       };
     case "take":
       return { kind, count: 5 };
@@ -1319,6 +1370,13 @@ function operandIsReal(
     return true;
   }
   if (op.kind === "expression") return Boolean(op.text.trim());
+  if (op.kind === "set_stat") {
+    if (op.stat === "count") return false;
+    if (op.stat === "match_count" || op.stat === "match_ratio") {
+      return Boolean(op.condition && op.condition.items.length > 0);
+    }
+    return Boolean(op.target && operandIsReal(op.target, rankDataBacked, formulas));
+  }
   return !isConstantOnlyFormulaUse(op.use, formulas);
 }
 
@@ -1556,9 +1614,35 @@ function validateOperand(
   at: (message: string, field: string, port_id?: string) => void,
   formulas: ReadonlyMap<string, FormulaCatalogEntry>,
   allowSignal = true,
+  rejectUnscopedPosition = false,
 ) {
   if (op.kind === "constant") {
     if (!finite(op.value)) at("常量数值无效", "comparisons", portId);
+    return;
+  }
+  if (op.kind === "set_stat") {
+    if (op.stat === "count") {
+      if (op.target != null || op.condition != null) {
+        at("成员数统计不需要目标值或条件", "stat", portId);
+      }
+    } else if (op.stat === "match_count" || op.stat === "match_ratio") {
+      if (op.target != null) at("条件计数与占比统计不能指定数值目标", "target", portId);
+      if (!op.condition) {
+        at("条件计数与占比统计必须配置条件组", "condition", portId);
+      } else {
+        validateConditionGroup(op.condition, portId, prev, at, formulas);
+      }
+    } else {
+      if (op.condition != null) at("数值集合统计不能指定条件组", "condition", portId);
+      if (!op.target) {
+        at("数值集合统计必须指定目标值来源", "target", portId);
+      } else {
+        validateOperand(op.target, portId, prev, at, formulas, true, rejectUnscopedPosition);
+      }
+    }
+    if (op.fallback != null && typeof op.fallback !== "number") {
+      validateOperand(op.fallback, portId, prev, at, formulas, false, rejectUnscopedPosition);
+    }
     return;
   }
   if (op.kind === "field") {
@@ -1584,6 +1668,8 @@ function validateOperand(
     if (op.namespace === "position") {
       if (op.unit_scope === "fixed") {
         if (!op.unit_id?.trim()) at("固定引用单元时必须指定交易单元", "comparisons", portId);
+      } else if (rejectUnscopedPosition) {
+        at("多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值", "terms", portId);
       } else if (!prev.hasHoldings && prev.holdingUnitIds.size === 0) {
         at("当前输入缺少明确交易单元归属，请先接入持仓或在筛选中指定交易单元", "comparisons", portId);
       }
@@ -1600,7 +1686,7 @@ function validateOperand(
       }
     }
     if (op.fallback != null && typeof op.fallback !== "number") {
-      validateOperand(op.fallback, portId, prev, at, formulas, false);
+      validateOperand(op.fallback, portId, prev, at, formulas, false, rejectUnscopedPosition);
     }
     return;
   }
@@ -1608,11 +1694,14 @@ function validateOperand(
     if (!op.text.trim()) {
       at("表达式不能为空", "text", portId);
     }
+    if (rejectUnscopedPosition && /(持仓股数|可卖股数|持仓成本|持仓收益率|持有交易日数|买入以来最高价|POSITION_)/i.test(op.text)) {
+      at("多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值", "terms", portId);
+    }
     if (op.security && !isMarketReferenceCode(op.security.market, op.security.code)) {
       at(`参考证券 ${op.security.market}.${op.security.code} 不受支持`, "security", portId);
     }
     if (op.fallback != null && typeof op.fallback !== "number") {
-      validateOperand(op.fallback, portId, prev, at, formulas, false);
+      validateOperand(op.fallback, portId, prev, at, formulas, false, rejectUnscopedPosition);
     }
     return;
   }
@@ -1886,6 +1975,9 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
       validateConditionGroup(rule.condition, rule.port_id, routeStep, at, formulas);
     }
   } else if (c.kind === "sort") {
+    if (c.top_n != null && (!Number.isInteger(c.top_n) || c.top_n < 0)) {
+      at("截取数量不能为负", "top_n");
+    }
     if (
       !c.terms.length ||
       (c.method === "single" && c.terms.length !== 1) ||
@@ -1894,6 +1986,7 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
     ) {
       at("排序项、方向或权重无效", "terms");
     }
+    const rejectUnscoped = prev.holdingUnitIds.size > 1;
     for (const t of c.terms) {
       const val = sortTermValue(t);
       if (!val) {
@@ -1908,11 +2001,11 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
         }
         for (const paramVal of Object.values(val.use.parameters ?? {})) {
           if (typeof paramVal !== "number") {
-            validateOperand(paramVal, "out", prev, at, formulas, false);
+            validateOperand(paramVal, "out", prev, at, formulas, false, rejectUnscoped);
           }
         }
       } else {
-        validateOperand(val, "out", prev, at, formulas, true);
+        validateOperand(val, "out", prev, at, formulas, true, rejectUnscoped);
       }
     }
   } else if (c.kind === "take") {

@@ -21,6 +21,8 @@ from contracts.formulas import (
     FormulaSnapshot,
     FormulaUse,
     PositionContext,
+    SetStatSummary,
+    SetStatValue,
     ValueSpec,
 )
 from contracts.ledger import Position
@@ -126,6 +128,27 @@ def _value_spec_uses_position(spec: ValueSpec) -> bool:
         for p in spec.use.parameters.values():
             if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
                 return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_uses_position(spec.fallback)
+    if isinstance(spec, SetStatValue):
+        if spec.target is not None and _value_spec_uses_position(spec.target):
+            return True
+        if spec.condition is not None:
+            for cond in iter_conditions(spec.condition):
+                if isinstance(cond, CompareCondition):
+                    if _value_spec_uses_position(cond.left) or _value_spec_uses_position(cond.comparison.threshold):
+                        return True
+                    if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
+                        return True
+                else:
+                    for p in cond.use.parameters.values():
+                        if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
+                            return True
+                    for comp in cond.comparisons.values():
+                        if _value_spec_uses_position(comp.threshold):
+                            return True
+                        if comp.upper is not None and _value_spec_uses_position(comp.upper):
+                            return True
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
             return _value_spec_uses_position(spec.fallback)
     return False
@@ -248,6 +271,28 @@ class RouteCalculation:
     upstream_skipped: tuple[Member, ...]
     skipped_by_port: dict[str, tuple[Member, ...]]
     gating: RouteGatingInput | None = None
+    set_stats: tuple[SetStatSummary, ...] = ()
+
+
+@dataclass(frozen=True)
+class ComputeCalculation:
+    """
+    计算节点单次求值的成员结果与集合统计汇总。
+    """
+
+    members: tuple[Member, ...]
+    set_stats: tuple[SetStatSummary, ...] = ()
+
+
+@dataclass(frozen=True)
+class SortCalculation:
+    """
+    排序节点单次求值的有序成员、集合统计汇总及全员不可计算阻断标识。
+    """
+
+    members: tuple[Member, ...]
+    all_incomputable: bool = False
+    set_stats: tuple[SetStatSummary, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -301,9 +346,15 @@ class _BatchEvaluator:
         evidence: Evidence,
         ttl: int,
         check: Callable[[], None],
+        *,
+        raw_input_rows: tuple[Member, ...] | None = None,
+        per_unit: bool = False,
     ) -> None:
         self.service = service
         self.node_id = node_id
+        self.all_rows = rows
+        self.raw_input_rows = rows if raw_input_rows is None else raw_input_rows
+        self.per_unit = per_unit
         self.round_cache = cache
         self.evidence = evidence
         self.ttl = ttl
@@ -316,6 +367,17 @@ class _BatchEvaluator:
         self.member_evidence: dict[Subject, Evidence] = {
             m.subject: Evidence(evidence.deadline, deadline_reason=evidence.deadline_reason) for m in rows
         }
+        for m in self.raw_input_rows:
+            self.member_evidence.setdefault(
+                m.subject, Evidence(evidence.deadline, deadline_reason=evidence.deadline_reason)
+            )
+        self._set_stats: dict[str, SetStatSummary] = {}
+
+    def record_set_stat(self, key: str, summary: SetStatSummary) -> None:
+        self._set_stats[key] = summary
+
+    def set_stat_summaries(self) -> tuple[SetStatSummary, ...]:
+        return tuple(self._set_stats.values())
 
     def _formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float | str], ...]]:
         cached = self.round_cache.formula_keys.get(snap.snapshot_id)
@@ -970,6 +1032,7 @@ class _OperandResult:
     value: float | None = None
     problem: Problem | None = None
     data_backed: bool = False
+    stat_summary: SetStatSummary | None = None
 
 
 @dataclass(frozen=True)
@@ -1084,20 +1147,22 @@ def _apply_missing_fallback(
     *,
     rank_data_backed: bool,
     local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+    fallback_codes: frozenset[str] = frozenset({"missing_input"}),
 ) -> dict[Subject, _OperandResult]:
     if fallback is None:
         return out
     missing_members = [
         res.member
         for m in members
-        if (res := out[m.subject]).problem is not None and res.problem.code == "missing_input"
+        if (res := out[m.subject]).problem is not None and res.problem.code in fallback_codes
     ]
     if not missing_members:
         return out
     if isinstance(fallback, (int, float)):
         val = float(fallback)
         for m in missing_members:
-            out[m.subject] = _OperandResult(out[m.subject].member, value=val, data_backed=False)
+            prev = out[m.subject]
+            out[m.subject] = _OperandResult(prev.member, value=val, data_backed=False, stat_summary=prev.stat_summary)
         return out
     fb_map = _evaluate_operand(
         fallback,
@@ -1108,7 +1173,9 @@ def _apply_missing_fallback(
         local_computed=local_computed,
     )
     for m in missing_members:
-        out[m.subject] = fb_map[m.subject]
+        prev = out[m.subject]
+        fb = fb_map[m.subject]
+        out[m.subject] = replace(fb, stat_summary=prev.stat_summary) if prev.stat_summary is not None else fb
     return out
 
 
@@ -1467,6 +1534,330 @@ def _evaluate_expression_value(
     return out
 
 
+def _compute_set_stat_slice(
+    op: SetStatValue,
+    base_rows: tuple[Member, ...],
+    latest_by_subject: Mapping[Subject, Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+    label: str,
+) -> tuple[SetStatSummary, dict[Subject, _OperandResult], bool]:
+    input_total = len(base_rows)
+    base_active: list[Member] = []
+    upstream_skipped_count = 0
+    for m in base_rows:
+        if m.problem is not None or m.subject in evaluator.skipped:
+            upstream_skipped_count += 1
+        else:
+            base_active.append(latest_by_subject.get(m.subject, m))
+
+    if op.stat == "count":
+        valid_count = len(base_active)
+        if input_total == 0:
+            val: float | None = 0.0
+            prob: Problem | None = None
+        elif valid_count == 0:
+            val = None
+            prob = Problem("missing_input", "当前集合无确定归属成员，成员数不可计算", node_id=evaluator.node_id)
+        else:
+            val = float(valid_count)
+            prob = None
+        summary = SetStatSummary(
+            stat="count",
+            valid_count=valid_count,
+            missing_count=upstream_skipped_count,
+            input_total=input_total,
+            label=label,
+            value=val,
+            problem=prob,
+        )
+        return summary, {}, False
+
+    if op.stat in ("match_count", "match_ratio"):
+        assert op.condition is not None
+        if base_active:
+            outcomes = _eval_condition_node(
+                op.condition,
+                base_active,
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
+            )
+            matched_count = sum(1 for o in outcomes.values() if o.evaluation.status == "matched")
+            not_matched_count = sum(1 for o in outcomes.values() if o.evaluation.status == "not_matched")
+            incomp_count = sum(1 for o in outcomes.values() if o.evaluation.status == "not_computable")
+            valid_count = matched_count + not_matched_count
+            missing_count = upstream_skipped_count + incomp_count
+            any_real = any(o.data_backed for o in outcomes.values())
+            for sub in outcomes:
+                proof = evaluator.member_evidence.get(sub)
+                if proof is not None:
+                    evaluator.evidence.merge(proof)
+        else:
+            matched_count = 0
+            valid_count = 0
+            missing_count = upstream_skipped_count
+            any_real = False
+
+        if op.stat == "match_count":
+            if input_total == 0:
+                val = 0.0
+                prob = None
+            elif valid_count == 0:
+                val = None
+                prob = Problem("missing_input", "无有效条件判断样本，条件计数不可计算", node_id=evaluator.node_id)
+            else:
+                val = float(matched_count)
+                prob = None
+            summary = SetStatSummary(
+                stat="match_count",
+                valid_count=valid_count,
+                missing_count=missing_count,
+                input_total=input_total,
+                label=label,
+                matched_count=matched_count,
+                denominator=None,
+                value=val,
+                problem=prob,
+            )
+        else:
+            denom = float(valid_count)
+            if valid_count == 0:
+                val = None
+                prob = Problem("division_by_zero", "条件占比分母为 0（无有效判断样本）", node_id=evaluator.node_id)
+            else:
+                val = matched_count / valid_count
+                prob = None
+            summary = SetStatSummary(
+                stat="match_ratio",
+                valid_count=valid_count,
+                missing_count=missing_count,
+                input_total=input_total,
+                label=label,
+                matched_count=matched_count,
+                denominator=denom,
+                value=val,
+                problem=prob,
+            )
+        return summary, {}, any_real
+
+    assert op.target is not None
+    target_map: dict[Subject, _OperandResult] = {}
+    valid_vals: list[float] = []
+    any_real = False
+    if base_active:
+        target_map = _evaluate_operand(
+            op.target,
+            base_active,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
+        for sub, res in target_map.items():
+            proof = evaluator.member_evidence.get(sub)
+            if proof is not None:
+                evaluator.evidence.merge(proof)
+            if res.problem is None and res.value is not None and math.isfinite(res.value):
+                valid_vals.append(res.value)
+                any_real = any_real or res.data_backed
+    valid_count = len(valid_vals)
+    missing_count = upstream_skipped_count + (len(base_active) - valid_count)
+
+    if valid_count == 0:
+        prob = Problem("missing_input", "当前集合无有效数值样本，统计不可计算", node_id=evaluator.node_id)
+        summary = SetStatSummary(
+            stat=op.stat,
+            valid_count=0,
+            missing_count=missing_count,
+            input_total=input_total,
+            label=label,
+            denominator=0.0 if op.stat in ("avg", "share_of_sum") else None,
+            value=None,
+            problem=prob,
+        )
+        return summary, target_map, False
+
+    total_sum = math.fsum(valid_vals)
+    if op.stat == "share_of_sum":
+        if not math.isfinite(total_sum) or total_sum == 0.0:
+            prob = Problem("division_by_zero", "有效样本总和为 0，个体占比不可计算", node_id=evaluator.node_id)
+            summary = SetStatSummary(
+                stat="share_of_sum",
+                valid_count=valid_count,
+                missing_count=missing_count,
+                input_total=input_total,
+                label=label,
+                denominator=0.0,
+                value=None,
+                problem=prob,
+            )
+            return summary, target_map, False
+        summary = SetStatSummary(
+            stat="share_of_sum",
+            valid_count=valid_count,
+            missing_count=missing_count,
+            input_total=input_total,
+            label=label,
+            denominator=total_sum,
+            value=None,
+            problem=None,
+        )
+        return summary, target_map, any_real
+
+    if op.stat == "sum":
+        val = total_sum
+        denom = None
+    elif op.stat == "avg":
+        val = total_sum / valid_count
+        denom = float(valid_count)
+    elif op.stat == "max":
+        val = max(valid_vals)
+        denom = None
+    else:
+        val = min(valid_vals)
+        denom = None
+    summary = SetStatSummary(
+        stat=op.stat,
+        valid_count=valid_count,
+        missing_count=missing_count,
+        input_total=input_total,
+        label=label,
+        denominator=denom,
+        value=val,
+        problem=None,
+    )
+    return summary, target_map, any_real
+
+
+def _evaluate_set_stat(
+    op: SetStatValue,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
+    stat_label: str = "",
+) -> dict[Subject, _OperandResult]:
+    stat_key = stat_label or dump(op)
+    latest_by_sub = {m.subject: m for m in members}
+
+    if evaluator.per_unit and _value_spec_uses_position(op):
+        by_unit: dict[str, list[Member]] = {}
+        for m in evaluator.all_rows:
+            uid = m.subject.unit_id if isinstance(m.subject, PositionKey) else (m.unit_ids[0] if m.unit_ids else "")
+            by_unit.setdefault(uid, []).append(m)
+        out: dict[Subject, _OperandResult] = {}
+        for uid, unit_rows in by_unit.items():
+            unit_label = f"{stat_label}({uid})" if stat_label and uid else (stat_label or uid)
+            summary, target_map, any_real = _compute_set_stat_slice(
+                op,
+                tuple(unit_rows),
+                latest_by_sub,
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
+                label=unit_label,
+            )
+            evaluator.record_set_stat(f"{stat_key}:{uid}", summary)
+            for m in members:
+                m_uid = (
+                    m.subject.unit_id if isinstance(m.subject, PositionKey) else (m.unit_ids[0] if m.unit_ids else "")
+                )
+                if m_uid != uid:
+                    continue
+                resolved = evaluator.resolved_member(m)
+                if summary.problem is not None:
+                    out[m.subject] = _OperandResult(
+                        resolved, problem=summary.problem, data_backed=False, stat_summary=summary
+                    )
+                elif op.stat == "share_of_sum":
+                    t_res = target_map.get(m.subject)
+                    if t_res is None or t_res.problem is not None or t_res.value is None or not summary.denominator:
+                        prob = (
+                            t_res.problem
+                            if t_res is not None and t_res.problem is not None
+                            else Problem(
+                                "missing_input", "个体目标值缺失", node_id=evaluator.node_id, subject=m.subject
+                            )
+                        )
+                        out[m.subject] = _OperandResult(resolved, problem=prob, data_backed=False, stat_summary=summary)
+                    else:
+                        out[m.subject] = _OperandResult(
+                            resolved,
+                            value=t_res.value / summary.denominator,
+                            data_backed=t_res.data_backed,
+                            stat_summary=summary,
+                        )
+                else:
+                    out[m.subject] = _OperandResult(
+                        resolved, value=summary.value, data_backed=any_real, stat_summary=summary
+                    )
+        return _apply_missing_fallback(
+            op.fallback,
+            out,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+            fallback_codes=frozenset({"missing_input", "division_by_zero"}),
+        )
+
+    base_rows = evaluator.raw_input_rows if evaluator.per_unit else evaluator.all_rows
+    summary, target_map, any_real = _compute_set_stat_slice(
+        op,
+        base_rows,
+        latest_by_sub,
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
+        label=stat_label,
+    )
+    evaluator.record_set_stat(stat_key, summary)
+    target_by_sec = {sub.security if isinstance(sub, PositionKey) else sub: res for sub, res in target_map.items()}
+    out = {}
+    for m in members:
+        resolved = evaluator.resolved_member(m)
+        if summary.problem is not None:
+            out[m.subject] = _OperandResult(resolved, problem=summary.problem, data_backed=False, stat_summary=summary)
+        elif op.stat == "share_of_sum":
+            t_res = target_map.get(m.subject) or target_by_sec.get(m.security)
+            if t_res is None or t_res.problem is not None or t_res.value is None or not summary.denominator:
+                prob = (
+                    t_res.problem
+                    if t_res is not None and t_res.problem is not None
+                    else Problem("missing_input", "个体目标值缺失", node_id=evaluator.node_id, subject=m.subject)
+                )
+                out[m.subject] = _OperandResult(resolved, problem=prob, data_backed=False, stat_summary=summary)
+            else:
+                out[m.subject] = _OperandResult(
+                    resolved,
+                    value=t_res.value / summary.denominator,
+                    data_backed=t_res.data_backed,
+                    stat_summary=summary,
+                )
+        else:
+            out[m.subject] = _OperandResult(resolved, value=summary.value, data_backed=any_real, stat_summary=summary)
+    return _apply_missing_fallback(
+        op.fallback,
+        out,
+        members,
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
+        fallback_codes=frozenset({"missing_input", "division_by_zero"}),
+    )
+
+
 def _evaluate_operand(
     op: ValueSpec,
     members: list[Member],
@@ -1475,7 +1866,18 @@ def _evaluate_operand(
     *,
     rank_data_backed: bool,
     local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
+    stat_label: str = "",
 ) -> dict[Subject, _OperandResult]:
+    if isinstance(op, SetStatValue):
+        return _evaluate_set_stat(
+            op,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+            stat_label=stat_label,
+        )
     if not members:
         return {}
     if isinstance(op, ConstantValue):
@@ -1553,6 +1955,7 @@ def _evaluate_comparison(
     snapshots: dict[str, FormulaSnapshot],
     *,
     rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
 ) -> dict[Subject, _ComparisonOutcome]:
     current_member = {sub: left_map[sub].member for sub in subjects}
     const_right = float(comparison.threshold.value) if isinstance(comparison.threshold, ConstantValue) else None
@@ -1569,6 +1972,7 @@ def _evaluate_comparison(
         evaluator,
         snapshots,
         rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
     )
     for sub, res in right_map.items():
         current_member[sub] = res.member
@@ -1582,6 +1986,7 @@ def _evaluate_comparison(
             evaluator,
             snapshots,
             rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
         )
         for sub, res in upper_map.items():
             current_member[sub] = res.member
@@ -1596,7 +2001,12 @@ def _evaluate_comparison(
             outcomes[sub] = _ComparisonOutcome(
                 current_member[sub],
                 "not_computable",
-                ComparisonMeasurement(left_value=None, right_value=const_right, upper_value=const_upper),
+                ComparisonMeasurement(
+                    left_value=None,
+                    right_value=const_right,
+                    upper_value=const_upper,
+                    left_stat=left_res.stat_summary,
+                ),
                 problem=prob,
                 data_backed=False,
             )
@@ -1609,7 +2019,13 @@ def _evaluate_comparison(
             outcomes[sub] = _ComparisonOutcome(
                 current_member[sub],
                 "not_computable",
-                ComparisonMeasurement(left_value=left_res.value, right_value=None, upper_value=const_upper),
+                ComparisonMeasurement(
+                    left_value=left_res.value,
+                    right_value=None,
+                    upper_value=const_upper,
+                    left_stat=left_res.stat_summary,
+                    right_stat=right_res.stat_summary,
+                ),
                 problem=prob,
                 data_backed=False,
             )
@@ -1622,7 +2038,13 @@ def _evaluate_comparison(
                 outcomes[sub] = _ComparisonOutcome(
                     current_member[sub],
                     "not_computable",
-                    ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=None),
+                    ComparisonMeasurement(
+                        left_value=left_res.value,
+                        right_value=right_res.value,
+                        upper_value=None,
+                        left_stat=left_res.stat_summary,
+                        right_stat=right_res.stat_summary,
+                    ),
                     problem=prob,
                     data_backed=False,
                 )
@@ -1635,7 +2057,13 @@ def _evaluate_comparison(
                 outcomes[sub] = _ComparisonOutcome(
                     current_member[sub],
                     "not_computable",
-                    ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=None),
+                    ComparisonMeasurement(
+                        left_value=left_res.value,
+                        right_value=right_res.value,
+                        upper_value=None,
+                        left_stat=left_res.stat_summary,
+                        right_stat=right_res.stat_summary,
+                    ),
                     problem=prob,
                     data_backed=False,
                 )
@@ -1647,7 +2075,13 @@ def _evaluate_comparison(
         outcomes[sub] = _ComparisonOutcome(
             current_member[sub],
             "matched" if matched else "not_matched",
-            ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=upper_val),
+            ComparisonMeasurement(
+                left_value=left_res.value,
+                right_value=right_res.value,
+                upper_value=upper_val,
+                left_stat=left_res.stat_summary,
+                right_stat=right_res.stat_summary,
+            ),
             problem=None,
             data_backed=left_res.data_backed or right_res.data_backed or upper_real,
         )
@@ -1661,14 +2095,28 @@ def _eval_condition_node(
     snapshots: dict[str, FormulaSnapshot],
     *,
     rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
 ) -> dict[Subject, _EvalOutcome]:
     if not members:
         return {}
     if isinstance(node, CompareCondition):
         subjects = [m.subject for m in members]
-        left_map = _evaluate_operand(node.left, members, evaluator, snapshots, rank_data_backed=rank_data_backed)
+        left_map = _evaluate_operand(
+            node.left,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
         cmp_map = _evaluate_comparison(
-            subjects, left_map, node.comparison, evaluator, snapshots, rank_data_backed=rank_data_backed
+            subjects,
+            left_map,
+            node.comparison,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
         )
         return {
             sub: _EvalOutcome(
@@ -1687,7 +2135,7 @@ def _eval_condition_node(
     if isinstance(node, FormulaCondition):
         snap = snapshots[dump(node.use)]
         param_values, updated_members = _resolve_dynamic_params(
-            node.use, members, evaluator, snapshots, rank_data_backed=rank_data_backed, local_computed={}
+            node.use, members, evaluator, snapshots, rank_data_backed=rank_data_backed, local_computed=local_computed
         )
         has_dyn = any(bool(pv) for pv in param_values.values())
         if not node.use.outputs:
@@ -1753,6 +2201,7 @@ def _eval_condition_node(
                 evaluator,
                 snapshots,
                 rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
             )
             next_active: list[Subject] = []
             for sub in active_subjects:
@@ -1834,6 +2283,7 @@ def _eval_condition_node(
             evaluator,
             snapshots,
             rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
         )
         next_active = []
         for sub in active_subjects:
@@ -1972,7 +2422,9 @@ def calculate_route(
     else:
         eval_rows = rows
 
-    evaluator = _BatchEvaluator(service, node_id, eval_rows, cache, evidence, ttl, check)
+    evaluator = _BatchEvaluator(
+        service, node_id, eval_rows, cache, evidence, ttl, check, raw_input_rows=rows, per_unit=per_unit
+    )
     upstream_skipped = dict(evaluator.skipped)
     undecided = [m for m in eval_rows if m.subject not in upstream_skipped]
     decisions = {member.subject: _RouteDecision(member) for member in undecided}
@@ -2100,6 +2552,7 @@ def calculate_route(
             upstream_skipped=_collapse_by_security(upstream_skipped.values()),
             skipped_by_port={port_id: _collapse_by_security(items) for port_id, items in skipped_by_port.items()},
             gating=gating_input,
+            set_stats=evaluator.set_stat_summaries(),
         )
     return RouteCalculation(
         by_port={port_id: tuple(members) for port_id, members in routed.items()},
@@ -2108,10 +2561,11 @@ def calculate_route(
         upstream_skipped=tuple(upstream_skipped.values()),
         skipped_by_port={port_id: tuple(items) for port_id, items in skipped_by_port.items()},
         gating=gating_input,
+        set_stats=evaluator.set_stat_summaries(),
     )
 
 
-def calculate_compute(
+def calculate_compute_detailed(
     service: WorkflowCommands,
     node_id: str,
     node_name: str,
@@ -2124,9 +2578,9 @@ def calculate_compute(
     check: Callable[[], None],
     *,
     rank_data_backed: bool = True,
-) -> tuple[Member, ...]:
+) -> ComputeCalculation:
     """
-    顺序求值计算节点的命名字段与多输出公式，固定计算时点与结果到成员上；单股字段缺失保留原因，公共失败阻断节点。
+    顺序求值计算节点的命名字段与多输出公式，固定计算时点与结果到成员上，并返回集合统计汇总。
     """
     evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
     computed_at = service.clock.now()
@@ -2145,6 +2599,7 @@ def calculate_compute(
                 snapshots,
                 rank_data_backed=rank_data_backed,
                 local_computed=local_computed,
+                stat_label=field_name,
             )
             for m in active:
                 res = evaluated[m.subject]
@@ -2157,6 +2612,7 @@ def calculate_compute(
                     unit=item.unit,
                     computed_at=computed_at,
                     problem=res.problem,
+                    stat_summary=res.stat_summary,
                 )
         else:
             snap = snapshots[dump(item.use)]
@@ -2229,10 +2685,42 @@ def calculate_compute(
             merged[(cv.source_node_id, cv.name)] = cv
         ordered_fields = tuple(merged[key] for key in sorted(merged))
         result.append(replace(cur, computed_fields=ordered_fields))
-    return tuple(result)
+    return ComputeCalculation(tuple(result), evaluator.set_stat_summaries())
 
 
-def calculate(
+def calculate_compute(
+    service: WorkflowCommands,
+    node_id: str,
+    node_name: str,
+    config: ComputeNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> tuple[Member, ...]:
+    """
+    顺序求值计算节点的命名字段与多输出公式，固定计算时点与结果到成员上；单股字段缺失保留原因，公共失败阻断节点。
+    """
+    return calculate_compute_detailed(
+        service,
+        node_id,
+        node_name,
+        config,
+        rows,
+        snapshots,
+        cache,
+        evidence,
+        ttl,
+        check,
+        rank_data_backed=rank_data_backed,
+    ).members
+
+
+def calculate_sort(
     service: WorkflowCommands,
     node_id: str,
     config: SortNode,
@@ -2244,9 +2732,9 @@ def calculate(
     check: Callable[[], None],
     *,
     rank_data_backed: bool = True,
-) -> tuple[Member, ...]:
+) -> SortCalculation:
     """
-    为排序节点固定输入并完成整批计算后交付；单成员不可计算单独留据，公共失败仍抛出。缓存由单轮独占。
+    为排序节点固定输入、完成整批排序并应用可选内联前 N 截取；未知成员不占前 N 名额，非空全不可计算标记阻断。
     """
     active_terms = [t for t in config.terms if t.weight]
     all_legacy_formula = all(
@@ -2264,7 +2752,14 @@ def calculate(
         valid = evaluator.run_snapshots(undecided, active)
         evaluator.finalize_evidence(m.subject for m in valid)
         computed = rank(node_id, config, tuple(valid), snapshots)
-        return computed + tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+        if config.top_n is not None:
+            computed = computed[: config.top_n]
+        skipped_rows = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+        return SortCalculation(
+            members=computed + skipped_rows,
+            all_incomputable=bool(rows) and not valid and bool(skipped_rows),
+            set_stats=evaluator.set_stat_summaries(),
+        )
 
     current_member = {m.subject: m for m in undecided}
     term_values: dict[Subject, list[float]] = {m.subject: [] for m in undecided}
@@ -2286,7 +2781,44 @@ def calculate(
     valid = [current_member[m.subject] for m in undecided if m.subject not in evaluator.skipped]
     evaluator.finalize_evidence(m.subject for m in valid)
     computed = rank(node_id, config, tuple(valid), snapshots, term_values=term_values)
-    return computed + tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+    if config.top_n is not None:
+        computed = computed[: config.top_n]
+    skipped_rows = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+    return SortCalculation(
+        members=computed + skipped_rows,
+        all_incomputable=bool(rows) and not valid and bool(skipped_rows),
+        set_stats=evaluator.set_stat_summaries(),
+    )
+
+
+def calculate(
+    service: WorkflowCommands,
+    node_id: str,
+    config: SortNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> tuple[Member, ...]:
+    """
+    为排序节点固定输入并完成整批计算后交付；单成员不可计算单独留据，公共失败仍抛出。缓存由单轮独占。
+    """
+    return calculate_sort(
+        service,
+        node_id,
+        config,
+        rows,
+        snapshots,
+        cache,
+        evidence,
+        ttl,
+        check,
+        rank_data_backed=rank_data_backed,
+    ).members
 
 
 @dataclass(frozen=True)
@@ -2327,6 +2859,12 @@ def _value_spec_is_realtime(
                 return True
         except Rejected:
             pass
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
+        return False
+    if isinstance(spec, SetStatValue):
+        if spec.target is not None and _value_spec_is_realtime(spec.target, snapshots, service, computed_names):
+            return True
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
             return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
         return False

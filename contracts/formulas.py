@@ -4,6 +4,7 @@ P03 当前公式、统一值规范及其对 P04 暴露的纯计算接口。实�
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -16,6 +17,7 @@ from .data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityF
 from .runtime import ReadTx, WriteTx
 
 type ValueUnit = Literal["number", "percent", "yuan", "shares", "days", "seconds"]
+type SetStatKind = Literal["count", "match_count", "match_ratio", "sum", "avg", "max", "min", "share_of_sum"]
 type FieldNamespace = Literal[
     "market",
     "source",
@@ -175,8 +177,131 @@ class FormulaOutputValue:
     kind: Literal["formula"] = "formula"
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class Comparison:
+    """
+    一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
+    """
+
+    operator: Annotated[Literal["eq", "ne", "gt", "ge", "lt", "le", "between"], Field(description="比较运算符")]
+    threshold: Annotated[
+        ValueSpec,
+        Field(description="右操作数（阈值或闭区间下限，可为常量、字段、表达式、公式输出或集合统计）"),
+    ]
+    upper: Annotated[
+        ValueSpec | None,
+        Field(description="闭区间上限操作数；仅 between 运算符允许非空"),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class FormulaCondition:
+    """
+    命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
+    """
+
+    use: Annotated[FormulaUse, Field(description="共用参数与输入的公式引用")]
+    comparisons: Annotated[dict[str, Comparison], Field(description="输出名到比较规则；仅筛选公式为空")]
+    combine: Annotated[Literal["all", "any"], Field(description="所选输出全部或任一满足；仅筛选公式固定为 all")]
+    kind: Literal["formula"] = "formula"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class CompareCondition:
+    """
+    统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
+    """
+
+    left: Annotated[ValueSpec, Field(description="左侧数值操作数")]
+    comparison: Annotated[Comparison, Field(description="比较运算符与右侧（及闭区间上限）数值操作数")]
+    kind: Literal["compare"] = "compare"
+
+
+type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
+type ConditionNode = Annotated[
+    FormulaCondition | CompareCondition | ConditionGroup,
+    Field(discriminator="kind"),
+]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConditionGroup:
+    """
+    可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
+    """
+
+    combine: Annotated[Literal["all", "any"], Field(description="组内各项全部满足（且）或任一满足（或）")] = "all"
+    items: Annotated[
+        tuple[ConditionNode, ...],
+        Field(description="按配置顺序排列的条件项或子条件组，至少一项"),
+    ] = ()
+    kind: Literal["group"] = "group"
+
+
+def iter_conditions(group: ConditionGroup) -> Iterator[Condition]:
+    """
+    按配置深度优先顺序遍历条件组及其全部嵌套子组中的叶子条件。
+
+    :param group: 待遍历的条件组。
+    :return: 按配置顺序产出的叶子条件迭代器。
+    """
+    for item in group.items:
+        if isinstance(item, ConditionGroup):
+            yield from iter_conditions(item)
+        else:
+            yield item
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class SetStatValue:
+    """
+    面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。
+    """
+
+    stat: Annotated[
+        SetStatKind,
+        Field(description="集合统计类型：成员数、条件计数/占比、合计、均值、极值或个体占总和比例"),
+    ]
+    target: Annotated[
+        ValueSpec | None,
+        Field(description="合计、均值、极值或个体占比的目标值来源"),
+    ] = None
+    condition: Annotated[
+        ConditionGroup | None,
+        Field(description="条件计数与条件占比使用的条件组"),
+    ] = None
+    fallback: Annotated[
+        ValueSpec | float | None,
+        Field(description="统计结果不可计算时的显式替代值；不得掩盖公共读取故障"),
+    ] = None
+    kind: Literal["set_stat"] = "set_stat"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class SetStatSummary:
+    """
+    集合统计在轮次求值时的有效样本数、缺失数、分母与汇总值快照，供节点结果与计算字段追溯。
+    """
+
+    stat: Annotated[SetStatKind, Field(description="集合统计类型")]
+    valid_count: Annotated[int, Field(ge=0, description="参与统计的有效样本数；条件占比以此为分母")]
+    missing_count: Annotated[int, Field(ge=0, description="因输入缺失或不可计算未纳入统计的样本数")]
+    input_total: Annotated[int, Field(ge=0, description="当前节点输入集合总样本数")]
+    label: Annotated[str, Field(description="字段名或统计展示名称")] = ""
+    matched_count: Annotated[int | None, Field(ge=0, description="条件计数或条件占比中满足条件的样本数")] = None
+    denominator: Annotated[float | None, Field(description="占比或均值统计使用的实际分母")] = None
+    value: Annotated[float | None, Field(description="整批标量统计值；个体占比或不可计算时为空")] = None
+    problem: Annotated[Problem | None, Field(description="统计不可计算时的原因；成功时为空")] = None
+
+
 type ValueSpec = Annotated[
-    ConstantValue | FieldRefValue | ExpressionValue | FormulaOutputValue,
+    ConstantValue | FieldRefValue | ExpressionValue | FormulaOutputValue | SetStatValue,
     Field(discriminator="kind"),
 ]
 

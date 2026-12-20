@@ -14067,7 +14067,7 @@
           "comparison"
         ],
         "title": "CompareCondition",
-        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。"
+        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。"
       },
       "CompareCondition-Output": {
         "properties": {
@@ -14093,7 +14093,7 @@
           "comparison"
         ],
         "title": "CompareCondition",
-        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。"
+        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。"
       },
       "Comparison-Input": {
         "properties": {
@@ -14113,7 +14113,7 @@
           },
           "threshold": {
             "$ref": "#/components/schemas/ValueSpec-Input",
-            "description": "右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出）"
+            "description": "右操作数（阈值或闭区间下限，可为常量、字段、表达式、公式输出或集合统计）"
           },
           "upper": {
             "anyOf": [
@@ -14154,7 +14154,7 @@
           },
           "threshold": {
             "$ref": "#/components/schemas/ValueSpec-Output",
-            "description": "右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出）"
+            "description": "右操作数（阈值或闭区间下限，可为常量、字段、表达式、公式输出或集合统计）"
           },
           "upper": {
             "anyOf": [
@@ -14214,6 +14214,28 @@
             ],
             "title": "Upper Value",
             "description": "闭区间上限实测值；非 between 或未求值时为空"
+          },
+          "left_stat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetStatSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "左侧为集合统计时的有效数、缺失数与分母快照"
+          },
+          "right_stat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetStatSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "右侧为集合统计时的有效数、缺失数与分母快照"
           }
         },
         "additionalProperties": false,
@@ -14516,6 +14538,17 @@
               }
             ],
             "description": "单股字段不可计算原因；成功时为空"
+          },
+          "stat_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetStatSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "集合统计字段的有效样本数、缺失数与分母快照"
           }
         },
         "additionalProperties": false,
@@ -17648,6 +17681,15 @@
             ],
             "title": "Deadline Reason",
             "description": "当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）"
+          },
+          "set_stats": {
+            "items": {
+              "$ref": "#/components/schemas/SetStatSummary"
+            },
+            "type": "array",
+            "title": "Set Stats",
+            "description": "本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）",
+            "default": []
           }
         },
         "type": "object",
@@ -21113,6 +21155,25 @@
             "title": "Skipped Total",
             "description": "本出口随带保留的不可计算成员数，用于下游三态集合运算，不计入有效成员",
             "default": 0
+          },
+          "input_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Input Total",
+            "description": "本节点全部输入成员总数（出口命中占比分母）",
+            "default": 0
+          },
+          "hit_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hit Ratio",
+            "description": "本出口命中占比（total / input_total）；全部输入数为 0 或节点未成功发布时为空"
           }
         },
         "type": "object",
@@ -22850,6 +22911,225 @@
         "title": "SetNode",
         "description": "集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。"
       },
+      "SetStatKind": {
+        "type": "string",
+        "enum": [
+          "count",
+          "match_count",
+          "match_ratio",
+          "sum",
+          "avg",
+          "max",
+          "min",
+          "share_of_sum"
+        ]
+      },
+      "SetStatSummary": {
+        "properties": {
+          "stat": {
+            "$ref": "#/components/schemas/SetStatKind",
+            "description": "集合统计类型"
+          },
+          "valid_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Valid Count",
+            "description": "参与统计的有效样本数；条件占比以此为分母"
+          },
+          "missing_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Missing Count",
+            "description": "因输入缺失或不可计算未纳入统计的样本数"
+          },
+          "input_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Input Total",
+            "description": "当前节点输入集合总样本数"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "字段名或统计展示名称",
+            "default": ""
+          },
+          "matched_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Count",
+            "description": "条件计数或条件占比中满足条件的样本数"
+          },
+          "denominator": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denominator",
+            "description": "占比或均值统计使用的实际分母"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "整批标量统计值；个体占比或不可计算时为空"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "统计不可计算时的原因；成功时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stat",
+          "valid_count",
+          "missing_count",
+          "input_total"
+        ],
+        "title": "SetStatSummary",
+        "description": "集合统计在轮次求值时的有效样本数、缺失数、分母与汇总值快照，供节点结果与计算字段追溯。"
+      },
+      "SetStatValue-Input": {
+        "properties": {
+          "stat": {
+            "$ref": "#/components/schemas/SetStatKind",
+            "description": "集合统计类型：成员数、条件计数/占比、合计、均值、极值或个体占总和比例"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "合计、均值、极值或个体占比的目标值来源"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConditionGroup-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "条件计数与条件占比使用的条件组"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "统计结果不可计算时的显式替代值；不得掩盖公共读取故障"
+          },
+          "kind": {
+            "type": "string",
+            "const": "set_stat",
+            "title": "Kind",
+            "default": "set_stat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stat"
+        ],
+        "title": "SetStatValue",
+        "description": "面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。"
+      },
+      "SetStatValue-Output": {
+        "properties": {
+          "stat": {
+            "$ref": "#/components/schemas/SetStatKind",
+            "description": "集合统计类型：成员数、条件计数/占比、合计、均值、极值或个体占总和比例"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "合计、均值、极值或个体占比的目标值来源"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConditionGroup-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "条件计数与条件占比使用的条件组"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "统计结果不可计算时的显式替代值；不得掩盖公共读取故障"
+          },
+          "kind": {
+            "type": "string",
+            "const": "set_stat",
+            "title": "Kind",
+            "default": "set_stat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stat"
+        ],
+        "title": "SetStatValue",
+        "description": "面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。"
+      },
       "ShortagePolicy": {
         "type": "string",
         "enum": [
@@ -23281,6 +23561,18 @@
             },
             "type": "array",
             "title": "Terms"
+          },
+          "top_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top N",
+            "description": "可选内联截取前 N 只；为空表示保留全部有序成员，等效于排序后立即接截取节点"
           }
         },
         "additionalProperties": false,
@@ -23291,7 +23583,7 @@
           "terms"
         ],
         "title": "SortNode",
-        "description": "单项、逐条件或当前完整集合归一化加权。"
+        "description": "单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。"
       },
       "SortNode-Output": {
         "properties": {
@@ -23315,6 +23607,18 @@
             },
             "type": "array",
             "title": "Terms"
+          },
+          "top_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top N",
+            "description": "可选内联截取前 N 只；为空表示保留全部有序成员，等效于排序后立即接截取节点"
           }
         },
         "additionalProperties": false,
@@ -23325,7 +23629,7 @@
           "terms"
         ],
         "title": "SortNode",
-        "description": "单项、逐条件或当前完整集合归一化加权。"
+        "description": "单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。"
       },
       "SortTerm-Input": {
         "properties": {
@@ -24542,6 +24846,9 @@
           },
           {
             "$ref": "#/components/schemas/FormulaOutputValue-Input"
+          },
+          {
+            "$ref": "#/components/schemas/SetStatValue-Input"
           }
         ],
         "discriminator": {
@@ -24550,7 +24857,8 @@
             "constant": "#/components/schemas/ConstantValue",
             "expression": "#/components/schemas/ExpressionValue-Input",
             "field": "#/components/schemas/FieldRefValue-Input",
-            "formula": "#/components/schemas/FormulaOutputValue-Input"
+            "formula": "#/components/schemas/FormulaOutputValue-Input",
+            "set_stat": "#/components/schemas/SetStatValue-Input"
           }
         }
       },
@@ -24567,6 +24875,9 @@
           },
           {
             "$ref": "#/components/schemas/FormulaOutputValue-Output"
+          },
+          {
+            "$ref": "#/components/schemas/SetStatValue-Output"
           }
         ],
         "discriminator": {
@@ -24575,7 +24886,8 @@
             "constant": "#/components/schemas/ConstantValue",
             "expression": "#/components/schemas/ExpressionValue-Output",
             "field": "#/components/schemas/FieldRefValue-Output",
-            "formula": "#/components/schemas/FormulaOutputValue-Output"
+            "formula": "#/components/schemas/FormulaOutputValue-Output",
+            "set_stat": "#/components/schemas/SetStatValue-Output"
           }
         }
       },

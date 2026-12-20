@@ -1417,7 +1417,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   const sortNode = reopened.container.querySelector("[data-canvas-node='n-sort']") as HTMLElement;
   fireEvent.pointerDown(sortNode, { button: 0, clientX: 460, clientY: 140 });
   fireEvent.pointerUp(sortNode, { button: 0, clientX: 460, clientY: 140 });
-  fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "逐条件" }));
+  fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "同值再比" }));
 
   const issueRegion = await reopened.findByRole("region", { name: "校验问题" });
   expect(issueRegion).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);
@@ -1458,7 +1458,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   fireEvent.pointerUp(routeIn, { button: 0, clientX: 640, clientY: 140 });
   fireEvent.pointerDown(sortNode, { button: 0, clientX: 460, clientY: 140 });
   fireEvent.pointerUp(sortNode, { button: 0, clientX: 460, clientY: 140 });
-  fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "加权" }));
+  fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "加权评分" }));
 
   await waitFor(() => expect(reopened.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument());
   expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeEnabled();

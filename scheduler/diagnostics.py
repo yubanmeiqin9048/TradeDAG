@@ -18,6 +18,7 @@ from contracts.formulas import (
     FieldRefValue,
     FormulaOutputValue,
     FormulaUse,
+    SetStatValue,
     ValueSpec,
 )
 from contracts.workflows import (
@@ -209,6 +210,13 @@ def _canonical_operand_key(op: ValueSpec) -> str | None:
             return None
         return json.dumps(
             ["expr", to_jsonable_python(op)],
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    if isinstance(op, SetStatValue):
+        return json.dumps(
+            ["set_stat", to_jsonable_python(op)],
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
