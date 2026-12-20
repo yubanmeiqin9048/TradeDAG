@@ -661,6 +661,7 @@ export function ValueSpecEditor({
   defaultUnit = "number",
   allowSignal = true,
   showFallback = true,
+  allowedKinds,
   onChange,
 }: {
   value: ValueSpec;
@@ -670,6 +671,7 @@ export function ValueSpecEditor({
   defaultUnit?: ValueUnit;
   allowSignal?: boolean;
   showFallback?: boolean;
+  allowedKinds?: readonly ValueSpec["kind"][];
   onChange: (next: ValueSpec) => void;
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
@@ -726,22 +728,28 @@ export function ValueSpecEditor({
     }
   };
 
+  const kindOptions: [ValueSpec["kind"], string][] = (
+    [
+      ["constant", "固定值"],
+      ["field", "引用字段"],
+      ["expression", "内联表达式"],
+      ["formula", "公式输出"],
+    ] as [ValueSpec["kind"], string][]
+  ).filter(([k]) => !allowedKinds || allowedKinds.includes(k));
+
   return (
     <div className="flex flex-col gap-2">
-      <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-        值来源
-        <SimpleSelect
-          ariaLabel={`${prefix}值来源`}
-          value={value.kind}
-          options={[
-            ["constant", "固定值"],
-            ["field", "引用字段"],
-            ["expression", "内联表达式"],
-            ["formula", "公式输出"],
-          ]}
-          onChange={switchKind}
-        />
-      </label>
+      {kindOptions.length > 1 && (
+        <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+          值来源
+          <SimpleSelect
+            ariaLabel={`${prefix}值来源`}
+            value={value.kind}
+            options={kindOptions}
+            onChange={switchKind}
+          />
+        </label>
+      )}
 
       {value.kind === "constant" && (
         <div className="grid grid-cols-[minmax(0,1fr)_108px] gap-2">

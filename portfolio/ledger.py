@@ -704,11 +704,11 @@ class WorkbenchLedger(ExternalSettlement):
                     "同一账户同股存在反向原单占用" if account is not None else "本模拟单元同股存在反向原单占用",
                 )
             )
+        if any(r.position == pos for r in rs):
+            raise Rejected(Problem("blocked", "本单元同股已有在途委托占用"))
         holding = next((p for p in self.positions(tx, (key,)) if p.position == pos), None)
         cash, shares = ZERO, 0
         if side == "buy":
-            if any(r.position == pos for r in rs):
-                raise Rejected(Problem("blocked", "本单元同股已有在途委托占用"))
             if not holding:
                 quota = unit.occupied_holding_quota - bool(own and own.cash)
                 if quota >= unit.config.max_holdings:

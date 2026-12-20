@@ -16507,6 +16507,64 @@
             ],
             "title": "Deadline Reason",
             "description": "意图继承截止时间的来源说明"
+          },
+          "resolved_base_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Base Price",
+            "description": "字段或公式定价在工作流节点求值得到的基础价格（元，偏移前）；盘口或行情基础定价为空"
+          },
+          "pricing_input_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pricing Input Ids",
+            "description": "字段或公式定价求值使用的行情与输入依据身份",
+            "default": []
+          },
+          "pricing_realtime": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricing Realtime",
+            "description": "字段或公式定价是否依赖实时行情；False 表示已固定的上游字段或静态口径"
+          },
+          "pricing_observed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricing Observed At",
+            "description": "字段或公式实时定价依据的采集时点；已固定上游字段为空"
+          },
+          "pricing_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricing Error",
+            "description": "字段或公式定价求值失败原因；为空表示无错误"
           }
         },
         "type": "object",
@@ -19981,6 +20039,48 @@
             "title": "Source Actions",
             "description": "与 intent_ids 一一对应的原始交易操作列表",
             "default": []
+          },
+          "pricing_source_kind": {
+            "$ref": "#/components/schemas/PricingSourceKind",
+            "description": "限价依据性质：realtime（依赖实时盘口或实时行情）或 frozen（固定价、当日静态参考价或已固定上游字段）",
+            "default": "realtime"
+          },
+          "pricing_observed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricing Observed At",
+            "description": "实时定价依据的采集时点；frozen 定价为空"
+          },
+          "replaced_by_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By Plan Id",
+            "description": "被同来源新目标替换后的替代计划身份；未被替换时为空"
+          },
+          "replaces_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces Plan Id",
+            "description": "本计划所替换的同来源旧计划身份；非替换计划时为空"
           }
         },
         "additionalProperties": false,
@@ -21058,17 +21158,8 @@
       "Pricing-Input": {
         "properties": {
           "mode": {
-            "type": "string",
-            "enum": [
-              "bid",
-              "ask",
-              "fixed",
-              "previous_close",
-              "open",
-              "upper_limit",
-              "lower_limit"
-            ],
-            "title": "Mode"
+            "$ref": "#/components/schemas/PricingMode",
+            "description": "定价方式"
           },
           "rank": {
             "anyOf": [
@@ -21079,7 +21170,8 @@
                 "type": "null"
               }
             ],
-            "title": "Rank"
+            "title": "Rank",
+            "description": "盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档"
           },
           "price": {
             "anyOf": [
@@ -21093,9 +21185,26 @@
                 "type": "null"
               }
             ],
-            "title": "Price"
+            "title": "Price",
+            "description": "固定限价（元）；仅 mode 为 fixed 时使用"
           },
-          "offset_pct": {
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式"
+          },
+          "offset_mode": {
+            "$ref": "#/components/schemas/PricingOffsetMode",
+            "description": "价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）",
+            "default": "none"
+          },
+          "offset_value": {
             "anyOf": [
               {
                 "type": "number"
@@ -21104,7 +21213,8 @@
                 "type": "string"
               }
             ],
-            "title": "Offset Pct",
+            "title": "Offset Value",
+            "description": "价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）",
             "default": "0"
           }
         },
@@ -21114,22 +21224,13 @@
           "mode"
         ],
         "title": "Pricing",
-        "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。\n参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。"
+        "description": "委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；\n支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。"
       },
       "Pricing-Output": {
         "properties": {
           "mode": {
-            "type": "string",
-            "enum": [
-              "bid",
-              "ask",
-              "fixed",
-              "previous_close",
-              "open",
-              "upper_limit",
-              "lower_limit"
-            ],
-            "title": "Mode"
+            "$ref": "#/components/schemas/PricingMode",
+            "description": "定价方式"
           },
           "rank": {
             "anyOf": [
@@ -21140,7 +21241,8 @@
                 "type": "null"
               }
             ],
-            "title": "Rank"
+            "title": "Rank",
+            "description": "盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档"
           },
           "price": {
             "anyOf": [
@@ -21151,11 +21253,29 @@
                 "type": "null"
               }
             ],
-            "title": "Price"
+            "title": "Price",
+            "description": "固定限价（元）；仅 mode 为 fixed 时使用"
           },
-          "offset_pct": {
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式"
+          },
+          "offset_mode": {
+            "$ref": "#/components/schemas/PricingOffsetMode",
+            "description": "价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）",
+            "default": "none"
+          },
+          "offset_value": {
             "type": "string",
-            "title": "Offset Pct",
+            "title": "Offset Value",
+            "description": "价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）",
             "default": "0"
           }
         },
@@ -21165,7 +21285,39 @@
           "mode"
         ],
         "title": "Pricing",
-        "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。\n参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。"
+        "description": "委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；\n支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。"
+      },
+      "PricingMode": {
+        "type": "string",
+        "enum": [
+          "counterparty",
+          "same_side",
+          "bid",
+          "ask",
+          "last",
+          "fixed",
+          "previous_close",
+          "open",
+          "upper_limit",
+          "lower_limit",
+          "field",
+          "formula"
+        ]
+      },
+      "PricingOffsetMode": {
+        "type": "string",
+        "enum": [
+          "none",
+          "amount",
+          "pct"
+        ]
+      },
+      "PricingSourceKind": {
+        "type": "string",
+        "enum": [
+          "realtime",
+          "frozen"
+        ]
       },
       "Problem": {
         "properties": {
@@ -23496,7 +23648,8 @@
               "priority": 0,
               "pricing": {
                 "mode": "previous_close",
-                "offset_pct": "0"
+                "offset_mode": "none",
+                "offset_value": "0"
               },
               "confirmation": "manual",
               "shortage_policy": "best_effort",
@@ -23554,7 +23707,8 @@
               "priority": 0,
               "pricing": {
                 "mode": "previous_close",
-                "offset_pct": "0"
+                "offset_mode": "none",
+                "offset_value": "0"
               },
               "confirmation": "manual",
               "shortage_policy": "best_effort",
@@ -23585,7 +23739,8 @@
             "$ref": "#/components/schemas/Pricing-Input",
             "default": {
               "mode": "previous_close",
-              "offset_pct": "0"
+              "offset_mode": "none",
+              "offset_value": "0"
             }
           },
           "confirmation": {
@@ -23635,7 +23790,8 @@
             "$ref": "#/components/schemas/Pricing-Output",
             "default": {
               "mode": "previous_close",
-              "offset_pct": "0"
+              "offset_mode": "none",
+              "offset_value": "0"
             }
           },
           "confirmation": {

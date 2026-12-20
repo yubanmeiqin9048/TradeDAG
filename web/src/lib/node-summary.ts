@@ -70,27 +70,66 @@ function countConditionLeaves(
 }
 
 const PRICE_MODE_SHORT: Record<string, string> = {
-  previous_close: "昨收",
-  open: "开盘",
+  counterparty: "对手",
+  same_side: "同侧",
   bid: "买",
   ask: "卖",
+  last: "最新",
+  previous_close: "昨收",
+  open: "开盘",
   upper_limit: "涨停",
   lower_limit: "跌停",
   fixed: "固定",
+  field: "字段",
+  formula: "公式",
 };
+
+function pricingOffsetShort(p: TradeRule["pricing"]): string | null {
+  const mode = p.offset_mode ?? "none";
+  if (mode === "none") return null;
+  const raw = String(p.offset_value ?? "0").trim();
+  const num = Number(raw);
+  if (!raw || !Number.isFinite(num) || num === 0) return null;
+  if (mode === "amount") return `${num > 0 ? "+" : ""}${raw} 元`;
+  const pct = Number((num * 100).toPrecision(10));
+  return `${pct > 0 ? "+" : ""}${pct}%`;
+}
 
 function pricingShortLabel(p: TradeRule["pricing"]): string {
   const mode = PRICE_MODE_SHORT[p.mode] ?? p.mode;
-  if (p.mode === "bid" || p.mode === "ask") return `${mode} ${p.rank ?? 1} 档`;
-  if (p.mode === "fixed") return p.price ? `固定 ${p.price} 元` : "固定未填";
-  const o = Number(p.offset_pct ?? 0);
-  if (!o || Number.isNaN(o)) return `${mode}价`;
-  return `${mode} ${o > 0 ? "+" : ""}${o}%`;
+  let base: string;
+  if (p.mode === "counterparty" || p.mode === "same_side" || p.mode === "bid" || p.mode === "ask") {
+    base = `${mode} ${p.rank ?? 1} 档`;
+  } else if (p.mode === "fixed") {
+    base = p.price ? `固定 ${p.price} 元` : "固定未填";
+  } else if (p.mode === "field") {
+    base = p.value?.kind === "field" ? `字段 ${p.value.field}` : "字段定价";
+  } else if (p.mode === "formula") {
+    base =
+      p.value?.kind === "formula"
+        ? `公式 ${p.value.output ?? p.value.use.formula_id}`
+        : p.value?.kind === "expression"
+          ? `表达式 ${p.value.text || "未填"}`
+          : "公式定价";
+  } else {
+    base = `${mode}价`;
+  }
+  const offset = pricingOffsetShort(p);
+  return offset ? `${base} ${offset}` : base;
 }
 
 function tradeRuleSummaryParts(rule: TradeRule): string[] {
   const parts: string[] = [
-    pricingShortLabel(rule.pricing ?? { mode: "previous_close" }),
+    pricingShortLabel(
+      rule.pricing ?? {
+        mode: "previous_close",
+        rank: null,
+        price: null,
+        value: null,
+        offset_mode: "none",
+        offset_value: "0",
+      },
+    ),
     rule.confirmation === "auto" ? "自动提交" : "人工确认",
   ];
   if ((rule.priority ?? 0) !== 0) parts.push(`优先级 ${rule.priority}`);

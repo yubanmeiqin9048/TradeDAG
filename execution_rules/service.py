@@ -54,10 +54,10 @@ from .rules import (
     cancellable,
     initial_waiting_reason,
     phase_end,
-    price_at,
     quantity_rule,
     sell_quantity,
     tracks_stable_orders,
+    verify_plan_submission_price,
 )
 
 CANCELLED_REASON = "用户已取消计划"
@@ -745,9 +745,7 @@ class WorkbenchExecution(Planner):
         self.account_submission_check(tx, p)
         phase_end(now, p.rule)
         sec = p.position.security
-        price, _ = price_at(sec, p.rule, *data, now)
-        if price != p.limit_price:
-            raise Rejected(Problem("blocked", "定价依据已变更，不能修改原计划限价"))
+        verify_plan_submission_price(sec, p, *data, now)
         self._require_execution_quantity_rule(p, account)
 
     @staticmethod
@@ -914,9 +912,7 @@ class WorkbenchExecution(Planner):
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment="simulated")
                 phase_end(now, p.rule)
                 sec = p.position.security
-                price, _ = price_at(sec, p.rule, *data, now)
-                if price != p.limit_price:
-                    raise Rejected(Problem("blocked", "定价依据已变更，不能修改原计划限价"))
+                verify_plan_submission_price(sec, p, *data, now)
                 if p.side == "buy":
                     minimum, step, maximum = quantity_rule(sec)
                     if not minimum <= p.shares <= maximum or p.shares % step:

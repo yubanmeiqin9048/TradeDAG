@@ -41,10 +41,12 @@ from market.calendar import closed_session_cutoff
 from scheduler.calculation import (
     Evidence,
     RoundCache,
+    TradePriceEvaluation,
     _collapse_by_security,
     calculate,
     calculate_compute,
     calculate_route,
+    calculate_trade_pricing,
 )
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
@@ -117,7 +119,13 @@ def _rejudge_incomputable_delivery(delivery: PortDelivery) -> tuple[Member, ...]
     return rejudged + delivery.skipped
 
 
-def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member) -> tuple[Intent, ...]:
+def _trade_intents(
+    node: Node,
+    state: NodeResult,
+    sequence: int,
+    member: Member,
+    pricing_by_pos: dict[tuple[str, PositionKey], TradePriceEvaluation] | None = None,
+) -> tuple[Intent, ...]:
     cfg = node.config
     assert isinstance(cfg, TradeNode)
     if cfg.unit_scope == "fixed":
@@ -130,21 +138,30 @@ def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member)
         target_units = (member.subject.unit_id,)
     else:
         return ()
-    return tuple(
-        Intent(
-            identity(),
-            state.result_id,
-            node.node_id,
-            sequence,
-            PositionKey(uid, member.security),
-            cfg.action,
-            cfg.sizing,
-            cfg.rule,
-            state.deadline,
-            deadline_reason=state.deadline_reason,
+    intents: list[Intent] = []
+    for uid in target_units:
+        pos = PositionKey(uid, member.security)
+        ev = pricing_by_pos.get((node.node_id, pos)) if pricing_by_pos is not None else None
+        intents.append(
+            Intent(
+                identity(),
+                state.result_id,
+                node.node_id,
+                sequence,
+                pos,
+                cfg.action,
+                cfg.sizing,
+                cfg.rule,
+                state.deadline,
+                deadline_reason=state.deadline_reason,
+                resolved_base_price=ev.base_price if ev is not None else None,
+                pricing_input_ids=ev.input_ids if ev is not None else (),
+                pricing_realtime=ev.realtime if ev is not None else None,
+                pricing_observed_at=ev.observed_at if ev is not None else None,
+                pricing_error=ev.error if ev is not None else None,
+            )
         )
-        for uid in target_units
-    )
+    return tuple(intents)
 
 
 @dataclass(frozen=True)
@@ -290,6 +307,7 @@ class Round:
     source_deadlines: dict[str, tuple[datetime, str]] = field(default_factory=dict)
     _rank_backed: dict[tuple[str, str], bool] = field(default_factory=dict)
     _source_snapshots: dict[str, frozenset[Security]] = field(default_factory=dict)
+    _trade_pricing: dict[tuple[str, PositionKey], TradePriceEvaluation] = field(default_factory=dict)
 
     def _port_status(self, node_id: str, port_id: str) -> ResultStatus:
         state = self.states[node_id]
@@ -313,6 +331,7 @@ class Round:
         r = self.run
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         self._rank_backed.clear()
+        self._trade_pricing.clear()
         self._source_snapshots.clear()
         cache = RoundCache()
         plans = _RoundPlans(self.steps)
@@ -611,7 +630,7 @@ class Round:
             for sequence, m in enumerate(
                 (m for m in rows[n.node_id, ""] if m.problem is None and not m.trade_restricted), 1
             ):
-                intents.extend(_trade_intents(n, state, sequence, m))
+                intents.extend(_trade_intents(n, state, sequence, m, self._trade_pricing))
         if intents:
             unit_ids = tuple(dict.fromkeys(intent.position.unit_id for intent in intents))
             with svc.uow.read() as tx:
@@ -926,6 +945,25 @@ class Round:
                 if m.problem is None and m.trade_restricted
             )
             skipped = tuple(m for m in fetched if m.problem is not None) + restricted + missing_units
+            if result and s.node.config.rule.pricing.mode in ("field", "formula"):
+                evaluated = calculate_trade_pricing(
+                    self.service,
+                    s.node.node_id,
+                    s.node.config,
+                    result,
+                    self.snapshots,
+                    cache,
+                    e,
+                    self.run.result_seconds,
+                    lambda: self._check(e),
+                    rank_data_backed=(
+                        self._rank_backed.get((s.inputs[0].source_node_id, s.inputs[0].source_port_id), False)
+                        if s.inputs
+                        else False
+                    ),
+                )
+                for pos, ev in evaluated.items():
+                    self._trade_pricing[s.node.node_id, pos] = ev
         else:
             skipped = tuple(m for m in fetched if m.problem is not None)
             result = tuple(m for m in fetched if m.problem is None)

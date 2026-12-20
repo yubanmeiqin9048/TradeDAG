@@ -99,7 +99,7 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
         (Pricing("ask", 1), 9, 27, {"pre_submit": True}, None),
         (Pricing("fixed", price=D(10)), 9, 27, {}, None),
         (Pricing("open"), 9, 27, {"pre_submit": True}, None),
-        (Pricing("previous_close", offset_pct=D(1)), 9, 27, {"pre_submit": True}, D("10.10")),
+        (Pricing("previous_close", offset_mode="pct", offset_value=D("0.01")), 9, 27, {"pre_submit": True}, D("10.10")),
         (Pricing("upper_limit"), 9, 15, {"opening_auction": True}, D(15)),
         (Pricing("lower_limit"), 14, 57, {"closing_auction": True}, D(8)),
         (Pricing("lower_limit"), 15, 0, {"closing_auction": True}, None),
@@ -127,7 +127,7 @@ def test_price_and_phase_contract(
         phase_end(clock.now(), rule)
         return price_at(
             security, rule, market.quote(security, clock.now()), market.facts(security, clock.now()), clock.now()
-        )[0]
+        ).price
 
     if expected is None:
         with pytest.raises(Rejected):

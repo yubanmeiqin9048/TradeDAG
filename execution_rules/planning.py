@@ -2,6 +2,7 @@
 单账户同轮收拢、统一目标仓位换算与对称优先级裁决。行情读取在事务外，规划读取同一事务中的最新单元资源。
 """
 
+import json
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
@@ -11,12 +12,14 @@ from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
+from pydantic_core import to_jsonable_python
+
 from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
 from contracts.ledger import FeeRule, Ledger, Position, TradingEnvironment, Unit
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from contracts.workflows import SubmissionPermissions, TradeAction, TradeRule, WorkflowGate
+from contracts.workflows import PricingSourceKind, SubmissionPermissions, TradeAction, TradeRule, WorkflowGate
 from storage.execution import ExecutionStore, PlanningDecision
 
 from .rules import buy_quantity, phase_end, price_at, resolve_buy_shares, resolve_sell_shares
@@ -45,8 +48,9 @@ def _conflict_scope(unit_id: str, environment: TradingEnvironment | None) -> Con
 
 
 def _execution_key(rule: TradeRule) -> tuple[object, ...]:
+    pricing_key = json.dumps(to_jsonable_python(rule.pricing), sort_keys=True, separators=(",", ":"))
     return (
-        rule.pricing,
+        pricing_key,
         rule.confirmation,
         rule.shortage_policy,
         rule.opening_auction,
@@ -106,10 +110,13 @@ class _UnitCandidate:
     side: Side
     price: Decimal
     input_ids: tuple[str, ...]
+    pricing_source_kind: PricingSourceKind
+    pricing_observed_at: datetime | None
     fee_rule: FeeRule
     deadline: datetime
     deadline_reason: str
     order_shares: int
+    replacing_plan: Plan | None = None
 
 
 class Planner:
@@ -219,18 +226,19 @@ class Planner:
             env = u.environment if u is not None else (environment or "live")
             return _conflict_scope(unit_id, env)
 
-        position_blockers: dict[PositionKey, tuple[str | None, str | None, Side]] = {}
-        scope_side_blockers: dict[tuple[ConflictScope, Security, Side], tuple[str | None, str | None]] = {}
+        unsent_by_pos: dict[PositionKey, tuple[Plan, str]] = {}
+        order_by_pos: dict[PositionKey, tuple[str, Side]] = {}
+        scope_unsent: dict[tuple[ConflictScope, Security, Side], list[Plan]] = defaultdict(list)
+        scope_orders: dict[tuple[ConflictScope, Security, Side], str] = {}
         for p in self.store.list_unsent_plans(tx):
-            position_blockers[p.position] = (p.plan_id, None, p.side)
-            scope_side_blockers.setdefault(
-                (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), (p.plan_id, None)
-            )
+            old_wf = self.store.get_batch(tx, p.batch_id).workflow_id
+            unsent_by_pos[p.position] = (p, old_wf)
+            scope_unsent[scope_of(p.position.unit_id, p.environment), p.position.security, p.side].append(p)
         for order in self.store.list_unreconciled_orders(tx):
             p = self.store.get_plan(tx, order.plan_id)
-            position_blockers[p.position] = (None, order.order_id, p.side)
-            scope_side_blockers.setdefault(
-                (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), (None, order.order_id)
+            order_by_pos[p.position] = (order.order_id, p.side)
+            scope_orders.setdefault(
+                (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), order.order_id
             )
 
         scope_holdings: Counter[tuple[ConflictScope, Security]] = Counter()
@@ -239,7 +247,8 @@ class Planner:
             scope_holdings[scope_of(p.position.unit_id), p.position.security] += p.shares
             unit_positions[p.position.unit_id].append(p)
 
-        unit_candidates: list[_UnitCandidate] = []
+        staged_eval: list[tuple[PositionKey, Unit, tuple[_ConvertedIntent, ...], Plan | None]] = []
+        replaced_plan_ids: set[str] = set()
         for pos, sources in by_position.items():
             unit = units.get(pos.unit_id)
             if not unit or unit.archived:
@@ -248,6 +257,78 @@ class Planner:
             winning = self._arbitrate_same_unit(tx, batch, pos, sources, positions)
             if winning is None:
                 continue
+            lead = winning[0]
+            win_sources = tuple(c.intent for c in winning)
+            order_blocker = order_by_pos.get(pos)
+            if order_blocker is not None:
+                order_id, blocked_side = order_blocker
+                if lead.side is None:
+                    reason = "已有未决原单"
+                else:
+                    direction = "同向" if blocked_side == lead.side else "反向"
+                    reason = f"已有{direction}未决原单"
+                self._record_decision(tx, batch, win_sources, reason, blocking_order_id=order_id)
+                continue
+
+            replacing_plan: Plan | None = None
+            existing_entry = unsent_by_pos.get(pos)
+            if existing_entry is not None:
+                old_plan, old_wf = existing_entry
+                old_nodes = frozenset(old_plan.source_node_ids or (old_plan.main_node_id,))
+                new_nodes = frozenset(c.intent.node_id for c in winning)
+                same_source = old_wf == batch.workflow_id and old_nodes == new_nodes
+                if same_source:
+                    target_changed = lead.target_shares != old_plan.target_shares or lead.side != old_plan.side
+                    if not target_changed:
+                        self._record_decision(
+                            tx,
+                            batch,
+                            win_sources,
+                            "同来源已有同向计划且目标未变，保留原计划限价与期限",
+                            blocking_plan_id=old_plan.plan_id,
+                        )
+                        continue
+                    replaced_plan_ids.add(old_plan.plan_id)
+                    if lead.delta_shares == 0 or lead.side is None:
+                        self.store.save_plan(
+                            tx,
+                            replace(
+                                old_plan,
+                                status="invalid",
+                                reason=f"同来源新轮目标变更为当前持仓（{lead.target_shares} 股），原计划已失效",
+                                replaced_by_plan_id=None,
+                            ),
+                        )
+                        self._record_decision(
+                            tx,
+                            batch,
+                            win_sources,
+                            f"当前持仓已达目标 {lead.target_shares} 股，已使原计划失效",
+                        )
+                        continue
+                    replacing_plan = old_plan
+                else:
+                    if lead.delta_shares == 0 or lead.side is None:
+                        reason = (
+                            f"当前持仓已达目标 {lead.target_shares} 股，无需交易"
+                            if lead.intent.action == "rebalance"
+                            else "当前无持仓可卖"
+                        )
+                        self._record_decision(tx, batch, win_sources, reason)
+                        continue
+                    direction = "同向" if old_plan.side == lead.side else "反向"
+                    self._record_decision(
+                        tx,
+                        batch,
+                        win_sources,
+                        f"已有{direction}计划",
+                        blocking_plan_id=old_plan.plan_id,
+                    )
+                    continue
+            staged_eval.append((pos, unit, winning, replacing_plan))
+
+        unit_candidates: list[_UnitCandidate] = []
+        for pos, unit, winning, replacing_plan in staged_eval:
             candidate = self._evaluate_candidate(
                 tx,
                 batch,
@@ -261,8 +342,10 @@ class Planner:
                 positions,
                 unit_positions[unit.unit_id],
                 scope_holdings,
-                position_blockers,
-                scope_side_blockers,
+                scope_unsent,
+                scope_orders,
+                replaced_plan_ids,
+                replacing_plan,
             )
             if candidate is not None:
                 unit_candidates.append(candidate)
@@ -317,6 +400,14 @@ class Planner:
         )
         return None
 
+    def _invalidate_replaced_plan(self, tx: WriteTx, old_plan: Plan | None, reason: str) -> None:
+        if old_plan is None:
+            return
+        self.store.save_plan(
+            tx,
+            replace(old_plan, status="invalid", reason=reason, replaced_by_plan_id=None),
+        )
+
     def _evaluate_candidate(
         self,
         tx: WriteTx,
@@ -331,8 +422,10 @@ class Planner:
         positions: dict[PositionKey, Position],
         held_positions: list[Position],
         scope_holdings: Counter[tuple[ConflictScope, Security]],
-        position_blockers: dict[PositionKey, tuple[str | None, str | None, Side]],
-        scope_side_blockers: dict[tuple[ConflictScope, Security, Side], tuple[str | None, str | None]],
+        scope_unsent: dict[tuple[ConflictScope, Security, Side], list[Plan]],
+        scope_orders: dict[tuple[ConflictScope, Security, Side], str],
+        replaced_plan_ids: set[str],
+        replacing_plan: Plan | None,
     ) -> _UnitCandidate | None:
         sources = tuple(c.intent for c in winning)
         lead = winning[0]
@@ -342,23 +435,25 @@ class Planner:
                 reason = f"当前持仓已达目标 {lead.target_shares} 股，无需交易"
             else:
                 reason = "当前无持仓可卖"
+            self._invalidate_replaced_plan(tx, replacing_plan, f"同来源目标变更且无需交易：{reason}")
             self._record_decision(tx, batch, sources, reason)
             return None
         side = lead.side
         sec = pos.security
 
-        same_pos_blocker = position_blockers.get(pos)
-        if same_pos_blocker is not None:
-            plan_id, order_id, blocked_side = same_pos_blocker
-            direction = "同向" if blocked_side == side else "反向"
-            reason = f"已有{direction}{'未决原单' if order_id else '计划'}"
-            self._record_decision(tx, batch, sources, reason, blocking_plan_id=plan_id, blocking_order_id=order_id)
+        opp_order_id = scope_orders.get((scope, sec, _opposite_side(side)))
+        if opp_order_id is not None:
+            reason = "已有反向未决原单"
+            self._invalidate_replaced_plan(tx, replacing_plan, f"同来源目标变更但新目标被阻挡：{reason}")
+            self._record_decision(tx, batch, sources, reason, blocking_order_id=opp_order_id)
             return None
-        opp_blocker = scope_side_blockers.get((scope, sec, _opposite_side(side)))
-        if opp_blocker is not None:
-            plan_id, order_id = opp_blocker
-            reason = f"已有反向{'未决原单' if order_id else '计划'}"
-            self._record_decision(tx, batch, sources, reason, blocking_plan_id=plan_id, blocking_order_id=order_id)
+        opp_plans = [
+            p for p in scope_unsent.get((scope, sec, _opposite_side(side)), ()) if p.plan_id not in replaced_plan_ids
+        ]
+        if opp_plans:
+            reason = "已有反向计划"
+            self._invalidate_replaced_plan(tx, replacing_plan, f"同来源目标变更但新目标被阻挡：{reason}")
+            self._record_decision(tx, batch, sources, reason, blocking_plan_id=opp_plans[0].plan_id)
             return None
 
         try:
@@ -375,7 +470,21 @@ class Planner:
             data = inputs[sec]
             if isinstance(data, Problem):
                 raise Rejected(data)
-            price, input_ids = price_at(sec, main.rule, *data, now)
+            if main.pricing_error is not None:
+                raise Rejected(Problem("missing_input", main.pricing_error))
+            resolved = price_at(
+                sec,
+                main.rule,
+                *data,
+                now,
+                side=side,
+                resolved_base_price=main.resolved_base_price,
+                resolved_input_ids=main.pricing_input_ids,
+                resolved_realtime=main.pricing_realtime,
+                resolved_observed_at=main.pricing_observed_at,
+            )
+            price = resolved.price
+            input_ids = resolved.input_ids
             if side == "buy":
                 if lead.current_shares == 0 and unit.occupied_holding_quota >= unit.config.max_holdings:
                     raise Rejected(Problem("blocked", "交易单元剩余持股名额不足"))
@@ -399,6 +508,9 @@ class Planner:
             if not shares:
                 raise Rejected(Problem("insufficient_assets", skip_reason or "无合法可申报数量"))
         except Rejected as exc:
+            self._invalidate_replaced_plan(
+                tx, replacing_plan, f"同来源目标变更但新目标未形成计划：{exc.problem.message}"
+            )
             self._record_decision(tx, batch, sources, exc.problem.message)
             return None
 
@@ -414,10 +526,13 @@ class Planner:
             side=side,
             price=price,
             input_ids=input_ids,
+            pricing_source_kind=resolved.source_kind,
+            pricing_observed_at=resolved.observed_at,
             fee_rule=fee,
             deadline=end,
             deadline_reason=deadline_reason,
             order_shares=shares,
+            replacing_plan=replacing_plan,
         )
 
     def _arbitrate_cross_unit(
@@ -450,6 +565,10 @@ class Planner:
                 reason = (
                     f"同实盘账户同股存在更高优先级{_SIDE_LABEL[winning_side]}意图（优先级 {best_priority}：{desc}）"
                 )
+                for loser in losers:
+                    self._invalidate_replaced_plan(
+                        tx, loser.replacing_plan, f"同来源目标变更但新目标未通过跨单元裁决：{reason}"
+                    )
                 self._record_decision(
                     tx,
                     batch,
@@ -463,6 +582,10 @@ class Planner:
             conflict_nodes = tuple(dict.fromkeys(i.node_id for c in top for i in c.sources))
             detail = "；".join(f"{c.unit.config.name}/{c.main.node_id}（{_SIDE_LABEL[c.side]}）" for c in top)
             reason = f"同实盘账户同股最高优先级（{best_priority}）存在双向冲突，已跳过：{detail}"
+            for cand in group:
+                self._invalidate_replaced_plan(
+                    tx, cand.replacing_plan, f"同来源目标变更但新目标未通过跨单元裁决：{reason}"
+                )
             self._record_decision(
                 tx,
                 batch,
@@ -498,6 +621,9 @@ class Planner:
                     cand.current_shares == 0
                     and selected_new_slots[unit.unit_id] >= unit.config.max_holdings - unit.occupied_holding_quota
                 ):
+                    self._invalidate_replaced_plan(
+                        tx, cand.replacing_plan, "同来源目标变更但新目标未形成计划：交易单元剩余持股名额不足"
+                    )
                     self._record_decision(tx, batch, cand.sources, "交易单元剩余持股名额不足")
                     continue
                 affordable = buy_quantity(
@@ -513,7 +639,11 @@ class Planner:
                     cand.delta_shares, affordable, max_add, sec, cand.main.rule.shortage_policy
                 )
                 if not shares:
-                    self._record_decision(tx, batch, cand.sources, skip_reason or "无合法可申报数量")
+                    reason = skip_reason or "无合法可申报数量"
+                    self._invalidate_replaced_plan(
+                        tx, cand.replacing_plan, f"同来源目标变更但新目标未形成计划：{reason}"
+                    )
+                    self._record_decision(tx, batch, cand.sources, reason)
                     continue
                 amount = cand.price * shares
                 cost = self.ledger.cumulative_fee(fee, "buy", amount)
@@ -535,6 +665,7 @@ class Planner:
                 plan_status = "preview"
                 plan_reason = f"未获{env_name}提交授权，仅供预览"
 
+            old_plan = cand.replacing_plan
             plan = Plan(
                 uuid4().hex,
                 batch.batch_id,
@@ -561,8 +692,22 @@ class Planner:
                 delta_shares=cand.delta_shares,
                 source_node_ids=tuple(dict.fromkeys(i.node_id for i in cand.sources)),
                 source_actions=tuple(i.action for i in cand.sources),
+                pricing_source_kind=cand.pricing_source_kind,
+                pricing_observed_at=cand.pricing_observed_at,
+                replaces_plan_id=old_plan.plan_id if old_plan is not None and plan_status != "preview" else None,
             )
             self.store.save_plan(tx, plan)
+            if old_plan is not None:
+                replacement_id = plan.plan_id if plan_status != "preview" else None
+                replace_reason = (
+                    f"已被同来源新计划替换（{_SIDE_LABEL[old_plan.side]} {old_plan.shares} 股 → {_SIDE_LABEL[plan.side]} {plan.shares} 股）"
+                    if replacement_id is not None
+                    else "同来源新目标已生成预览，原计划已失效"
+                )
+                self.store.save_plan(
+                    tx,
+                    replace(old_plan, status="invalid", reason=replace_reason, replaced_by_plan_id=replacement_id),
+                )
             plans.append(plan)
             self._record_decision(tx, batch, cand.sources, PLANNED_REASON)
         return tuple(plans)

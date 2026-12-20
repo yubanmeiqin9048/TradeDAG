@@ -43,6 +43,7 @@ from contracts.workflows import (
     RouteNode,
     RuleEvaluation,
     SortNode,
+    TradeNode,
     iter_conditions,
     sort_term_value,
 )
@@ -2285,3 +2286,162 @@ def calculate(
     evaluator.finalize_evidence(m.subject for m in valid)
     computed = rank(node_id, config, tuple(valid), snapshots, term_values=term_values)
     return computed + tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+
+
+@dataclass(frozen=True)
+class TradePriceEvaluation:
+    """
+    交易节点字段或公式定价的逐位置求值结果。
+    """
+
+    base_price: Decimal | None
+    input_ids: tuple[str, ...]
+    realtime: bool
+    observed_at: datetime | None
+    error: str | None = None
+
+
+def _value_spec_is_realtime(
+    spec: ValueSpec,
+    snapshots: dict[str, FormulaSnapshot],
+    service: WorkflowCommands,
+    computed_names: frozenset[str],
+) -> bool:
+    if isinstance(spec, ConstantValue):
+        return False
+    if isinstance(spec, FieldRefValue):
+        if spec.namespace == "market" and spec.field in _LIVE_QUOTE_FIELDS:
+            return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
+        return False
+    if isinstance(spec, ExpressionValue):
+        try:
+            sel = compile_expression(
+                spec.text,
+                spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                external_variables=set(BUILTIN_EXPRESSION_FIELD_MAP) | set(computed_names),
+            )
+            if set(sel.deps.current_fields) & _LIVE_QUOTE_FIELDS:
+                return True
+        except Rejected:
+            pass
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
+        return False
+    snap = snapshots[dump(spec.use)]
+    deps = service.formulas.dependencies(snap.definition, snap.use)
+    if isinstance(deps, Dependencies) and (set(deps.current_fields) & _LIVE_QUOTE_FIELDS):
+        return True
+    for param in spec.use.parameters.values():
+        if not isinstance(param, (int, float)) and _value_spec_is_realtime(param, snapshots, service, computed_names):
+            return True
+    if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
+    return False
+
+
+def _trade_member_units(config: TradeNode, member: Member) -> tuple[str, ...]:
+    if config.unit_scope == "fixed":
+        return tuple(uid for uid in config.unit_ids if uid in member.unit_ids) if member.unit_ids else config.unit_ids
+    if member.unit_ids:
+        return member.unit_ids
+    if member.holdings:
+        return tuple(dict.fromkeys(holding.unit_id for holding in member.holdings))
+    if isinstance(member.subject, PositionKey):
+        return (member.subject.unit_id,)
+    return ()
+
+
+def calculate_trade_pricing(
+    service: WorkflowCommands,
+    node_id: str,
+    config: TradeNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> dict[PositionKey, TradePriceEvaluation]:
+    """
+    为采用字段或公式定价的交易节点求值基础价格，并区分实时行情定价与已固定的上游字段。
+    """
+    spec = config.rule.pricing.value
+    if config.rule.pricing.mode not in ("field", "formula") or spec is None or not rows:
+        return {}
+    computed_names = frozenset(cv.name for m in rows for cv in m.computed_fields)
+    is_realtime = _value_spec_is_realtime(spec, snapshots, service, computed_names)
+    per_unit = _value_spec_uses_position(spec)
+    eval_rows: list[Member] = []
+    pos_to_subject: list[tuple[PositionKey, Subject]] = []
+    seen_subjects: set[Subject] = set()
+    for m in rows:
+        target_units = _trade_member_units(config, m)
+        if not target_units:
+            continue
+        if per_unit:
+            by_uid = {h.unit_id: h for h in m.holdings}
+            for uid in target_units:
+                pos = PositionKey(uid, m.security)
+                pos_to_subject.append((pos, pos))
+                if pos not in seen_subjects:
+                    seen_subjects.add(pos)
+                    holding = by_uid.get(uid)
+                    eval_rows.append(
+                        replace(
+                            m,
+                            subject=pos,
+                            unit_ids=(uid,),
+                            holdings=(holding,) if holding is not None else (),
+                            shares=holding.shares if holding is not None else None,
+                        )
+                    )
+        else:
+            if m.subject not in seen_subjects:
+                seen_subjects.add(m.subject)
+                eval_rows.append(m)
+            pos_to_subject.extend((PositionKey(uid, m.security), m.subject) for uid in target_units)
+
+    if not eval_rows:
+        return {}
+    evaluator = _BatchEvaluator(service, node_id, tuple(eval_rows), cache, evidence, ttl, check)
+    active = [m for m in eval_rows if m.subject not in evaluator.skipped]
+    evaluated = _evaluate_operand(spec, active, evaluator, snapshots, rank_data_backed=rank_data_backed)
+    evaluator.finalize_evidence(sub for sub, res in evaluated.items() if res.problem is None)
+
+    by_subject: dict[Subject, TradePriceEvaluation] = {}
+    now = service.clock.now()
+    for m in eval_rows:
+        sub = m.subject
+        if sub in evaluator.skipped:
+            prob = evaluator.skipped[sub].problem
+            by_subject[sub] = TradePriceEvaluation(
+                None, (), is_realtime, None, prob.message if prob else "定价依据缺失"
+            )
+            continue
+        res = evaluated[sub]
+        if res.problem is not None or res.value is None:
+            by_subject[sub] = TradePriceEvaluation(
+                None,
+                (),
+                is_realtime,
+                None,
+                res.problem.message if res.problem else "字段或公式定价结果缺失",
+            )
+            continue
+        if not math.isfinite(res.value) or res.value <= 0:
+            by_subject[sub] = TradePriceEvaluation(None, (), is_realtime, None, "字段或公式定价结果非正数或无效")
+            continue
+        proof = evaluator.member_evidence[sub]
+        input_ids = tuple(proof.stamps.keys())
+        observed_at = min((stamp.received_at for stamp in proof.stamps.values()), default=now) if is_realtime else None
+        by_subject[sub] = TradePriceEvaluation(
+            Decimal(str(res.value)),
+            input_ids,
+            is_realtime,
+            observed_at,
+        )
+    return {pos: by_subject[sub] for pos, sub in pos_to_subject if sub in by_subject}

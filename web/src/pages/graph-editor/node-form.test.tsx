@@ -1194,7 +1194,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     sizing: { mode: "fixed_shares", shares: 200 },
     rule: {
       priority: 0,
-      pricing: { mode: "ask", rank: 1, price: null, offset_pct: "0" },
+      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1377,4 +1377,49 @@ it("筛选节点支持确认方式（连续次数/持续秒数）、放行方式
   expect(latest.kind === "route" && latest.match_mode).toBe("independent");
   expect(latest.kind === "route" && latest.rules).toHaveLength(2);
   expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("rising_edge");
+});
+
+it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，调仓默认对手一档", () => {
+  let latest: NodeConfig = {
+    kind: "trade",
+    action: "buy",
+    unit_scope: "fixed",
+    unit_ids: ["u1"],
+    sizing: { mode: "fixed_shares", shares: 200 },
+    rule: {
+      priority: 0,
+      pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      confirmation: "manual",
+      shortage_policy: "best_effort",
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+  };
+  function Harness() {
+    const [config, setConfig] = useState<NodeConfig>(latest);
+    latest = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Harness />);
+
+  fireEvent.click(screen.getByRole("radio", { name: "调仓" }));
+  expect(latest.kind === "trade" && latest.rule.pricing.mode).toBe("counterparty");
+  expect(latest.kind === "trade" && latest.rule.pricing.rank).toBe(1);
+  expect(screen.getByText("对手盘口 第 1 档")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "按比例（%）" }));
+  const pctInput = screen.getByLabelText("比例偏移（%）");
+  fireEvent.change(pctInput, { target: { value: "2" } });
+  expect(latest.kind === "trade" && latest.rule.pricing.offset_mode).toBe("pct");
+  expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.02");
+  expect(screen.getByText("偏移 +2%")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("radio", { name: "按金额（元）" }));
+  const amtInput = screen.getByLabelText("金额偏移（元）");
+  fireEvent.change(amtInput, { target: { value: "0.05" } });
+  expect(latest.kind === "trade" && latest.rule.pricing.offset_mode).toBe("amount");
+  expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.05");
+  expect(screen.getByText("偏移 +0.05 元")).toBeInTheDocument();
 });

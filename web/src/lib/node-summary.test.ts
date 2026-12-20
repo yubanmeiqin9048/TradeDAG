@@ -76,7 +76,7 @@ describe("nodeSummary", () => {
       sizing: { mode: "fixed_shares", shares: 200 },
       rule: {
         priority: 0,
-        pricing: { mode: "ask", rank: 1, price: null, offset_pct: "0" },
+        pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
         confirmation: "manual",
         shortage_policy: "best_effort",
         opening_auction: false,
@@ -101,7 +101,7 @@ describe("nodeSummary", () => {
       sizing: { mode: "fixed_shares", shares: 300 },
       rule: {
         priority: 3,
-        pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "2" },
+        pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "pct", offset_value: "0.02" },
         confirmation: "auto",
         shortage_policy: "skip",
         opening_auction: true,
@@ -111,7 +111,7 @@ describe("nodeSummary", () => {
     };
     const advText = nodeSummary(advancedBuy, CATALOG);
     expect(advText).toContain("主仓");
-    expect(advText).toContain("昨收 +2%");
+    expect(advText).toContain("昨收价 +2%");
     expect(advText).toContain("自动提交");
     expect(advText).toContain("优先级 3");
     expect(advText).toContain("不足跳过");
@@ -126,7 +126,7 @@ describe("nodeSummary", () => {
       sizing: { mode: "all", shares: null },
       rule: {
         priority: 2,
-        pricing: { mode: "fixed", rank: null, price: "12.50", offset_pct: "0" },
+        pricing: { mode: "fixed", rank: null, price: "12.50", value: null, offset_mode: "none", offset_value: "0" },
         confirmation: "auto",
         shortage_policy: "best_effort",
         opening_auction: false,
@@ -150,7 +150,7 @@ describe("nodeSummary", () => {
       sizing: { mode: "target_shares", shares: 1200 },
       rule: {
         priority: 0,
-        pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "0" },
+        pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
         confirmation: "manual",
         shortage_policy: "best_effort",
         opening_auction: false,

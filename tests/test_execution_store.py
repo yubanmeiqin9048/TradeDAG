@@ -760,10 +760,10 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
                 "quote",
                 lambda security, deadline: replace(
                     orig_quote(security, deadline),
-                    asks=tuple(replace(lv, price=lv.price + D("0.50")) for lv in orig_quote(security, deadline).asks),
+                    upper_limit=plan2.limit_price - D("0.10"),
                 ),
             )
-            with pytest.raises(Rejected, match="定价依据已变更"):
+            with pytest.raises(Rejected, match="涨跌停"):
                 execution.confirm_plan(plan2.plan_id)
             assert len(ctrl.commands) == 1
             assert execution.get_plan(plan2.plan_id).status == "invalid"

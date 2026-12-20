@@ -408,6 +408,8 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
             if val is not None:
                 found.extend(_iter_value_spec_uses(val))
         return tuple(found)
+    if isinstance(config, TradeNode) and config.rule.pricing.value is not None:
+        return tuple(_iter_value_spec_uses(config.rule.pricing.value))
     return ()
 
 
@@ -420,14 +422,34 @@ def _iter_condition_operands(cond: Condition) -> Iterator[ValueSpec]:
         yield from _comparison_operands(comparison)
 
 
+def _iter_value_spec_unit_ids(spec: ValueSpec) -> Iterator[str]:
+    if isinstance(spec, FieldRefValue):
+        if spec.unit_scope == "fixed" and spec.unit_id:
+            yield spec.unit_id
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_unit_ids(spec.fallback)
+    elif isinstance(spec, ExpressionValue):
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_unit_ids(spec.fallback)
+    elif isinstance(spec, FormulaOutputValue):
+        for param in spec.use.parameters.values():
+            if not isinstance(param, (int, float)):
+                yield from _iter_value_spec_unit_ids(param)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_unit_ids(spec.fallback)
+
+
 def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     """
     返回持仓、固定单元交易或筛选节点显式选择及固定引用的交易单元。
     """
     if isinstance(config, PositionsNode):
         return config.unit_ids
-    if isinstance(config, TradeNode) and config.unit_scope == "fixed":
-        return config.unit_ids
+    if isinstance(config, TradeNode):
+        found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
+        if config.rule.pricing.value is not None:
+            found.extend(_iter_value_spec_unit_ids(config.rule.pricing.value))
+        return tuple(dict.fromkeys(found))
     if isinstance(config, RouteNode):
         found: list[str] = list(config.unit_ids)
         for rule in config.rules:
@@ -1256,21 +1278,81 @@ def analyze(
                 elif s.mode != "target_shares" or s.shares is None or isinstance(s.shares, bool) or s.shares < 0:
                     invalid("调仓目标股数须为非负整数", "sizing", k)
                 p = c.rule.pricing
+                if p.offset_mode == "none":
+                    if not p.offset_value.is_finite() or p.offset_value != 0:
+                        invalid("未启用价格偏移时偏移量须为 0", "pricing", k)
+                elif p.offset_mode == "amount":
+                    if not p.offset_value.is_finite():
+                        invalid("金额偏移量无效", "pricing", k)
+                elif not p.offset_value.is_finite() or p.offset_value <= -1:
+                    invalid("比例偏移量须大于 -100%", "pricing", k)
                 if p.mode in ("bid", "ask"):
                     if (
                         p.rank not in (1, 2, 3, 4, 5)
                         or p.price is not None
-                        or p.offset_pct
+                        or p.value is not None
                         or c.rule.pre_submit
                         or c.rule.opening_auction
                         or c.rule.closing_auction
                     ):
                         invalid("盘口定价仅限连续竞价有效档位", "pricing", k)
+                elif p.mode in ("counterparty", "same_side"):
+                    if (
+                        (p.rank is not None and p.rank not in (1, 2, 3, 4, 5))
+                        or p.price is not None
+                        or p.value is not None
+                        or c.rule.pre_submit
+                        or c.rule.opening_auction
+                        or c.rule.closing_auction
+                    ):
+                        invalid("对手方或同侧盘口定价仅限连续竞价 1 至 5 档", "pricing", k)
                 elif p.mode == "fixed":
-                    if p.rank is not None or p.price is None or not p.price.is_finite() or p.price <= 0 or p.offset_pct:
-                        invalid("固定价格须为正且无档位或偏移", "pricing", k)
-                elif p.rank is not None or p.price is not None or not p.offset_pct.is_finite() or p.offset_pct <= -100:
-                    invalid("参考量偏移无效", "pricing", k)
+                    if (
+                        p.rank is not None
+                        or p.value is not None
+                        or p.price is None
+                        or not p.price.is_finite()
+                        or p.price <= 0
+                    ):
+                        invalid("固定价格须为正数", "pricing", k)
+                elif p.mode == "field":
+                    if p.rank is not None or p.price is not None or not isinstance(p.value, FieldRefValue):
+                        invalid("字段定价须选择有效字段引用", "pricing", k)
+                    _validate_operand(
+                        p.value,
+                        k,
+                        None,
+                        ranked=ranked,
+                        scored=scored,
+                        has_holdings=has_holdings,
+                        has_strategy_hit_count=has_strategy_hit_count,
+                        computed_fields=computed_fields,
+                        has_unit_scope=bool(holding_unit_ids) or (c.unit_scope == "fixed" and bool(c.unit_ids)),
+                        signal_outputs=signal_outputs,
+                        allow_signal=False,
+                    )
+                elif p.mode == "formula":
+                    if (
+                        p.rank is not None
+                        or p.price is not None
+                        or not isinstance(p.value, (FormulaOutputValue, ExpressionValue))
+                    ):
+                        invalid("公式定价须选择有效公式输出或表达式", "pricing", k)
+                    _validate_operand(
+                        p.value,
+                        k,
+                        None,
+                        ranked=ranked,
+                        scored=scored,
+                        has_holdings=has_holdings,
+                        has_strategy_hit_count=has_strategy_hit_count,
+                        computed_fields=computed_fields,
+                        has_unit_scope=bool(holding_unit_ids) or (c.unit_scope == "fixed" and bool(c.unit_ids)),
+                        signal_outputs=signal_outputs,
+                        allow_signal=False,
+                    )
+                elif p.rank is not None or p.price is not None or p.value is not None:
+                    invalid("参考价定价不能同时填写档位、固定价或动态来源", "pricing", k)
 
         context: Context = "position" if (has_holdings or bool(holding_unit_ids)) else "candidate"
         output_ports = tuple(

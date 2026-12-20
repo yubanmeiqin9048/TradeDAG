@@ -84,24 +84,62 @@ export const ACCEPTANCE: Record<Order["acceptance"], string> = {
   rejected: "已拒绝",
 };
 
+export const PRICING_SOURCE_KIND: Record<"realtime" | "frozen", string> = {
+  realtime: "实时盘口/行情",
+  frozen: "已固定依据",
+};
+
 const PRICING_MODE: Record<Pricing["mode"], string> = {
+  counterparty: "对手盘口",
+  same_side: "同侧盘口",
   bid: "买价",
   ask: "卖价",
+  last: "最新价",
   fixed: "固定价",
   previous_close: "有效昨收",
   open: "当日开盘",
   upper_limit: "涨停价",
   lower_limit: "跌停价",
+  field: "引用字段",
+  formula: "公式定价",
 };
 
-/** 定价规则的一句话描述，例如“买 1 价 · 偏移 +2%”。偏移为 0 时不显示。 */
+export function pricingOffsetLabel(p: {
+  offset_mode?: Pricing["offset_mode"];
+  offset_value?: string | number | null;
+}): string | null {
+  const mode = p.offset_mode ?? "none";
+  if (mode === "none") return null;
+  const raw = String(p.offset_value ?? "0").trim();
+  const num = Number(raw);
+  if (!raw || !Number.isFinite(num) || num === 0) return null;
+  if (mode === "amount") {
+    return `${num > 0 ? "+" : ""}${raw} 元`;
+  }
+  const pct = Number((num * 100).toPrecision(10));
+  return `${pct > 0 ? "+" : ""}${pct}%`;
+}
+
+/** 定价规则的一句话描述，例如“对手 1 档 · 偏移 +2%”。未启用偏移时不显示。 */
 export function pricingText(p: Pricing): string {
   let base = PRICING_MODE[p.mode];
-  if ((p.mode === "bid" || p.mode === "ask") && p.rank) base = `${base.slice(0, 1)} ${p.rank} 价`;
-  if (p.mode === "fixed" && p.price) base = `固定价 ${p.price}`;
-  const offset = p.offset_pct.trim();
-  if (!offset || /^-?0+(\.0+)?$/.test(offset)) return base;
-  return `${base} · 偏移 ${offset.startsWith("-") ? offset : `+${offset}`}%`;
+  if (p.mode === "counterparty") base = `对手 ${p.rank ?? 1} 档`;
+  else if (p.mode === "same_side") base = `同侧 ${p.rank ?? 1} 档`;
+  else if ((p.mode === "bid" || p.mode === "ask") && p.rank) base = `${base.slice(0, 1)} ${p.rank} 价`;
+  else if (p.mode === "fixed" && p.price) base = `固定价 ${p.price}`;
+  else if (p.mode === "field") {
+    base = p.value?.kind === "field" ? `字段 ${p.value.field}` : "引用字段";
+  } else if (p.mode === "formula") {
+    if (p.value?.kind === "formula") {
+      base = `公式 ${p.value.output ?? p.value.use.formula_id}`;
+    } else if (p.value?.kind === "expression") {
+      base = `表达式 ${p.value.text || "未填"}`;
+    } else {
+      base = "公式定价";
+    }
+  }
+  const offset = pricingOffsetLabel(p);
+  return offset ? `${base} · 偏移 ${offset}` : base;
 }
 
 /** 各节点类型 total 计数的名词，用于结果面板替代裸数字。 */
