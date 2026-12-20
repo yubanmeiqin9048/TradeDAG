@@ -4,7 +4,11 @@ on: [push, pull_request]
 
 jobs:
   verify:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: utf-8

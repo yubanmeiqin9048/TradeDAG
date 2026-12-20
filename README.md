@@ -2,7 +2,7 @@
 
 TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图编排多来源选股、具名股票池跟踪、通达信表达式与公式计算，以及买入、卖出和调仓策略。工作台以统一股票集合贯穿画布，将交易操作统一换算为本次目标仓位，跟踪原单，并按成交更新交易单元账本。
 
-`Windows` · `Python 3.14+` · `FastAPI + React` · `Web 界面仅限本机访问`
+`Windows / Linux` · `Python 3.14+` · `FastAPI + React` · `Web 界面仅限本机访问`
 
 [核心特性](#核心特性) · [架构概览](#架构概览) · [快速开始](#快速开始) · [插件机制](#插件机制) · [文档导航](#文档导航) · [本地开发](#本地开发)
 
@@ -54,7 +54,7 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
 
 | 目录 / 文件 | 职责 |
 | --- | --- |
-| `main.py` / `start-tradedag.cmd` | Windows 正式启动入口与脚本 |
+| `main.py` / `start-tradedag.cmd` / `start-tradedag.sh` | Windows / Linux 正式启动入口与脚本 |
 | `app/` | 宿主生命周期装配、通用插件加载框架与 `app.plugin_api` 公开契约 |
 | `contracts/` | 宿主跨模块共享的业务接口、领域模型、数值与错误定义 |
 | `diagnostics/` | 结构化日志入口、上下文传递、脱敏、异步写入与轮转 |
@@ -76,12 +76,12 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
 
 ### 环境要求
 
-- Windows，Python **3.14** 或更新版本
+- Windows 或 Linux，Python **3.14** 或更新版本
 - 仓库已内置 `web/static` 静态构建产物，日常运行**无需**安装 Node.js
 
 ### 安装与启动
 
-在源码根目录的 PowerShell 中执行：
+Windows（源码根目录 PowerShell）：
 
 ```powershell
 py -3.14 -m venv .venv
@@ -89,22 +89,33 @@ py -3.14 -m venv .venv
 .\start-tradedag.cmd
 ```
 
+Linux（源码根目录终端）：
+
+```bash
+python3.14 -m venv .venv
+./.venv/bin/python -m pip install -e .
+./start-tradedag.sh
+```
+
 启动后在浏览器打开 <http://127.0.0.1:8765>。
 
-- 默认数据目录为 `%USERPROFILE%\.config\tradedag`，可用 `--data-dir` 与 `--port` 指定自定义路径和本机回环端口：
+- 默认数据目录为 `%USERPROFILE%\.config\tradedag`（Windows）或 `~/.config/tradedag`（Linux），可用 `--data-dir` 与 `--port` 指定自定义路径和本机回环端口：
   ```powershell
   .\start-tradedag.cmd --data-dir (Join-Path $PWD 'config') --port 8765
   ```
-- 退出请使用 `Ctrl+C` 并等待进程正常结束，切勿手动删除目录同级的 `.workbench.lock` 锁文件。
+  ```bash
+  ./start-tradedag.sh --data-dir "$PWD/config" --port 8765
+  ```
+- 退出请使用 `Ctrl+C`（Linux 也支持 `SIGTERM`）并等待进程正常结束，切勿手动删除目录同级的 `.workbench.lock` 锁文件。
 - 完整的盘前配置、工作流编排、提交核对与并行人工交易说明见 **[使用指南](docs/user-guide.md)**。
 
 ### 运行日志
 
-工作台将业务记录保存在 SQLite，另在数据目录的 `logs/` 下异步写入 UTF-8 JSON Lines 诊断日志。默认目录为 `%USERPROFILE%\.config\tradedag\logs`，跟随 `--data-dir`。时间为北京时间，精确到毫秒。
+工作台将业务记录保存在 SQLite，另在数据目录的 `logs/` 下异步写入 UTF-8 JSON Lines 诊断日志。默认目录为 `%USERPROFILE%\.config\tradedag\logs`（Windows）或 `~/.config/tradedag/logs`（Linux），跟随 `--data-dir`。时间为北京时间，精确到毫秒。
 
 - `tradedag.log` 记录 INFO 及以上事件，单文件 20 MiB。
 - `error.log` 同步收录 ERROR 事件，单文件 10 MiB。两类文件各保留 10 份轮转备份。
-- 在 PowerShell 中设置 `$env:TRADEDAG_LOG_LEVEL = 'DEBUG'` 后启动工作台，可额外查看缓存复用等调试事件。
+- 启动前设置日志级别为 `DEBUG`（PowerShell：`$env:TRADEDAG_LOG_LEVEL = 'DEBUG'`；Linux：`TRADEDAG_LOG_LEVEL=DEBUG ./start-tradedag.sh`），可额外查看缓存复用等调试事件。
 
 排查轮次时，在主日志及其轮转文件中按 `run_id` 查找事件，结合 `node_id` 查看输入数量、各出口交付数量和失败阶段。异常栈只保留最内层 32 帧的文件名、函数名和行号。
 
@@ -129,6 +140,11 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 .\.venv\Scripts\python.exe -m app.plugin_api check plugins\<plugin_id>
 ```
 
+```bash
+./.venv/bin/python -m pip install "plugins/<plugin_id>"
+./.venv/bin/python -m app.plugin_api check "plugins/<plugin_id>"
+```
+
 单个插件导入或启动失败仅隔离该插件自身，不阻塞宿主或其他插件；终端插件不可用时保留未决委托与预占。完整的安装、生命周期与能力接口规范见 **[通用插件安装与开发指南](docs/plugin-development.md)**，最小离线示例见 [终端接入](examples/terminal_plugins/demo/__init__.py)、[选股来源](examples/source_plugins/demo/__init__.py) 与 [行情来源](examples/market_plugins/demo/__init__.py)。
 
 ## 文档导航
@@ -143,18 +159,28 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 
 ## 本地开发
 
-后端 API 前缀为 `/api/workbench`，执行 `.\.venv\Scripts\python.exe -m api.application` 可直接输出当前 OpenAPI JSON 合同。
+后端 API 前缀为 `/api/workbench`，执行 `.\.venv\Scripts\python.exe -m api.application`（Linux 为 `./.venv/bin/python -m api.application`）可直接输出当前 OpenAPI JSON 合同。
 
 ### 安装开发依赖与运行检查
 
 ```powershell
-# 后端依赖、静态检查与测试
+# Windows：后端依赖、静态检查与测试
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
 $targets = 'account app contracts diagnostics execution_rules factors api market portfolio scheduler sources storage web/__init__.py main.py tests'.Split(' ')
 .\.venv\Scripts\ruff.exe check @targets
 .\.venv\Scripts\ruff.exe format --check @targets
 .\.venv\Scripts\ty.exe check --python .\.venv\Scripts\python.exe @targets
 .\.venv\Scripts\python.exe -m pytest -q
+```
+
+```bash
+# Linux：后端依赖、静态检查与测试
+./.venv/bin/python -m pip install -e '.[dev]'
+targets=(account app contracts diagnostics execution_rules factors api market portfolio scheduler sources storage web/__init__.py main.py tests)
+./.venv/bin/ruff check "${targets[@]}"
+./.venv/bin/ruff format --check "${targets[@]}"
+./.venv/bin/ty check --python ./.venv/bin/python "${targets[@]}"
+./.venv/bin/python -m pytest -q
 
 # 前端依赖、类型检查、测试与构建（同步更新 web/static）
 npm --prefix web ci
@@ -168,5 +194,5 @@ npm --prefix web run build
 ### 测试边界说明
 
 - 工作台离线测试仅使用内存替身插件，CI 无需检出任何外部插件或安装外部驱动。
-- [三条离线主线](tests/test_trading_journeys.py)通过真实 HTTP API 驱动业务层与 SQLite，仅替换时钟与内存替身插件；[Windows 进程测试](tests/test_windows_process.py)验证真实回环套接字、静态文件与启动入口。
+- [三条离线主线](tests/test_trading_journeys.py)通过真实 HTTP API 驱动业务层与 SQLite，仅替换时钟与内存替身插件；[进程测试](tests/test_windows_process.py)验证真实回环套接字、静态文件与启动入口。
 - 离线验证不替代真实券商终端的窗口布局、历史查询、预提交或跨日撤单能力验证；外部插件的协议与驱动测试在各自仓库独立运行。

@@ -22,6 +22,12 @@
    .\.venv\Scripts\python.exe -m app.plugin_api check plugins\<plugin_id> --config C:\本机配置\<plugin_id>.json
    ```
 
+   ```bash
+   ./.venv/bin/python -m pip install "plugins/<plugin_id>"
+   ./.venv/bin/python -m app.plugin_api check "plugins/<plugin_id>"
+   ./.venv/bin/python -m app.plugin_api check "plugins/<plugin_id>" --config "/path/to/<plugin_id>.json"
+   ```
+
 3. 启动工作台，在左侧导航底部打开 **设置 → 插件与终端**（`#/plugins`）：
    - 按插件编辑一份跨能力共享的配置表单（保存时立即调用插件校验；`secret` 敏感项保存后仅显示"已设置/未设置"，留空或未提交保留原值，清空须显式操作）；
    - 按能力选择策略为 `terminal`（单选）、`sources`（多选）、`market`（单选）选用插件。
@@ -152,6 +158,10 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -c plugins\<plugin_id>\pyproject.toml plugins\<plugin_id>\tests -q
+```
+
+```bash
+./.venv/bin/python -m pytest -c "plugins/<plugin_id>/pyproject.toml" "plugins/<plugin_id>/tests" -q
 ```
 
 离线检查与单元测试通过不等于完成真实外部服务或券商终端现场验收；现场验收结果另行记录。

@@ -18,6 +18,7 @@ def _isolated_env(profile: Path) -> dict[str, str]:
     return {
         **os.environ,
         "PYTHONUTF8": "1",
+        "HOME": str(profile),
         "USERPROFILE": str(profile),
         "LOCALAPPDATA": str(profile / "AppData/Local"),
     }
@@ -83,8 +84,11 @@ print(json.dumps(results, ensure_ascii=False))
 def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_path: Path) -> None:
     source = tmp_path / "source checkout"
     source.mkdir()
-    launcher = source / "start-tradedag.cmd"
-    shutil.copyfile(ROOT / launcher.name, launcher)
+    is_windows = sys.platform == "win32"
+    launcher = source / ("start-tradedag.cmd" if is_windows else "start-tradedag.sh")
+    shutil.copy2(ROOT / launcher.name, launcher)
+    if not is_windows:
+        assert os.access(ROOT / launcher.name, os.X_OK)
     stub = (
         "import os, sys\nfrom pathlib import Path\n"
         "assert sys.argv[1] == '--data-dir'\n"
@@ -93,43 +97,76 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
     )
     (source / "main.py").write_text(stub, encoding="utf-8")
 
-    def launch(name: str, exit_code: int = 0) -> tuple[subprocess.CompletedProcess[str], Path]:
+    def launch(
+        name: str,
+        exit_code: int = 0,
+        *,
+        entry: Path | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
         data_dir = tmp_path / f"isolated data {name}"
         env = {**_isolated_env(tmp_path / f"profile {name}"), "LAUNCHER_TEST_EXIT_CODE": str(exit_code)}
+        target = entry or launcher
+        command = (
+            ["cmd.exe", "/d", "/c", "call", str(target), "--data-dir", str(data_dir)]
+            if is_windows
+            else [str(target), "--data-dir", str(data_dir)]
+        )
         completed = subprocess.run(
-            ["cmd.exe", "/d", "/c", "call", str(launcher), "--data-dir", str(data_dir)],
+            command,
             cwd=tmp_path,
             env=env,
             capture_output=True,
             encoding="utf-8",
-            input="\n",
+            input="\n" if is_windows else None,
             timeout=15,
             check=False,
         )
         return completed, data_dir
 
     missing_venv, missing_venv_dir = launch("missing-venv")
-    assert missing_venv.returncode == 1 and "未找到项目虚拟环境" in missing_venv.stdout
-    assert "按任意键退出" in missing_venv.stdout
+    missing_output = missing_venv.stdout if is_windows else missing_venv.stderr
+    assert missing_venv.returncode == 1 and "未找到项目虚拟环境" in missing_output
+    if is_windows:
+        assert "按任意键退出" in missing_venv.stdout
     assert not missing_venv_dir.exists()
 
     venv = source / ".venv"
+    if not is_windows:
+        fake_python = venv / "bin" / "python"
+        fake_python.parent.mkdir(parents=True)
+        fake_python.write_text("#!/usr/bin/env sh\nexit 1\n", encoding="utf-8")
+        fake_python.chmod(0o755)
+        bad_python, bad_python_dir = launch("bad-python")
+        assert bad_python.returncode == 1 and "项目虚拟环境不可用" in bad_python.stderr
+        assert not bad_python_dir.exists()
+        shutil.rmtree(venv)
+
     EnvBuilder(with_pip=False).create(venv)
 
     for exit_code in (0, 17):
         ready, ready_dir = launch(f"exit-{exit_code}", exit_code=exit_code)
         assert ready.returncode == exit_code, (ready.stdout, ready.stderr)
-        assert ("按任意键退出" in ready.stdout) == (exit_code != 0)
+        if is_windows:
+            assert ("按任意键退出" in ready.stdout) == (exit_code != 0)
         assert ready_dir.is_dir()
+
+    if not is_windows:
+        symlink = tmp_path / "run-tradedag"
+        symlink.symlink_to(launcher)
+        via_link, via_link_dir = launch("symlink", exit_code=0, entry=symlink)
+        assert via_link.returncode == 0, (via_link.stdout, via_link.stderr)
+        assert via_link_dir.is_dir()
 
     (source / "main.py").write_text("import missing_runtime_dependency\n", encoding="utf-8")
     missing_deps, missing_deps_dir = launch("missing-deps")
     assert missing_deps.returncode == 1
     assert "ModuleNotFoundError: No module named 'missing_runtime_dependency'" in missing_deps.stderr
-    assert "按任意键退出" in missing_deps.stdout
+    if is_windows:
+        assert "按任意键退出" in missing_deps.stdout
     assert not missing_deps_dir.exists()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows cmd.exe 启动脚本按键等待")
 def test_source_launcher_keeps_failure_visible_until_input(tmp_path: Path) -> None:
     launcher = tmp_path / "start-tradedag.cmd"
     shutil.copyfile(ROOT / launcher.name, launcher)

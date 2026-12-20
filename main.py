@@ -1,5 +1,5 @@
 """
-Windows 源码入口：在同一运行生命周期内恢复核心、开放本机 Web 并收尾。
+源码入口：在同一运行生命周期内恢复核心、开放本机 Web 并收尾。
 """
 
 import argparse
@@ -54,11 +54,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             def stop(signum: int, frame: object) -> None:
                 server.should_exit = True
 
-            previous = signal.signal(signal.SIGBREAK, stop)
+            stop_signal = signal.SIGBREAK if sys.platform == "win32" else signal.SIGTERM
+            previous = signal.signal(stop_signal, stop)
             try:
                 server.run()
             finally:
-                signal.signal(signal.SIGBREAK, previous)
+                signal.signal(stop_signal, previous)
             return 0 if server.started else 1
     except KeyboardInterrupt:
         return 0

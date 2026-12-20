@@ -1,3 +1,4 @@
 web/index.html text eol=lf
 web/static/index.html text eol=lf
 start-tradedag.cmd text eol=crlf
+start-tradedag.sh text eol=lf

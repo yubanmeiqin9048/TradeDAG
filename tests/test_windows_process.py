@@ -20,7 +20,13 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
     home = tmp_path / "user profile"
     directory = home / ".config" / "tradedag"
     args = ["--port", str(port)]
-    env = {**os.environ, "PYTHONUTF8": "1", "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "AppData/Local")}
+    env = {
+        **os.environ,
+        "PYTHONUTF8": "1",
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "LOCALAPPDATA": str(home / "AppData/Local"),
+    }
     harness = """
 import importlib.abc
 import signal
@@ -44,8 +50,9 @@ app.host.open_workbench = partial(app.host.open_workbench, plugins=(), synchrono
 run_server = uvicorn.Server.run
 
 def run_with_stop(server, *args, **kwargs):
-    # 入口完成依赖加载及信号注册后才阻塞读取管道，避免卡住 Windows 原生依赖初始化。
-    Thread(target=lambda: (sys.stdin.readline(), signal.raise_signal(signal.SIGBREAK)), daemon=True).start()
+    # 入口完成依赖加载及信号注册后才阻塞读取管道，避免卡住平台原生依赖初始化。
+    stop_signal = signal.SIGBREAK if sys.platform == "win32" else signal.SIGTERM
+    Thread(target=lambda: (sys.stdin.readline(), signal.raise_signal(stop_signal)), daemon=True).start()
     return run_server(server, *args, **kwargs)
 
 uvicorn.Server.run = run_with_stop
@@ -87,6 +94,7 @@ sys.exit(main())
             other_env = {
                 **os.environ,
                 "PYTHONUTF8": "1",
+                "HOME": str(other_home),
                 "USERPROFILE": str(other_home),
                 "LOCALAPPDATA": str(other_home / "AppData/Local"),
             }
