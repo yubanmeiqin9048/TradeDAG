@@ -20,6 +20,7 @@ from api.forms import (
 )
 from api.http import Key
 from contracts.common import EntryImpact, Page, PositionKey, Security
+from contracts.formulas import ConstantValue
 from contracts.workflows import (
     ComputeNode,
     ConditionGroup,
@@ -99,7 +100,9 @@ def node_types() -> tuple[NodeType, ...]:
             "买入",
             "action",
             stocks,
-            TradeNode("trade", "buy", "fixed", (), TradeSizing("fixed_shares", 100), rule),
+            TradeNode(
+                "trade", "buy", "fixed", (), TradeSizing("fixed_shares", value=ConstantValue(100.0, "shares")), rule
+            ),
             "buy",
         ),
         (
@@ -120,7 +123,7 @@ def node_types() -> tuple[NodeType, ...]:
                 "rebalance",
                 "fixed",
                 (),
-                TradeSizing("target_shares", 100),
+                TradeSizing("target_shares", value=ConstantValue(100.0, "shares")),
                 TradeRule(0, default_trade_pricing("rebalance")),
             ),
             "rebalance",

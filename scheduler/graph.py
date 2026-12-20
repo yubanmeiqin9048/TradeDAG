@@ -57,6 +57,7 @@ from contracts.workflows import (
     iter_conditions,
     node_ports,
     sort_term_value,
+    trade_sizing_value,
 )
 from factors.language import IDENT, RESERVED
 from factors.validation import compile_expression
@@ -408,8 +409,16 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
             if val is not None:
                 found.extend(_iter_value_spec_uses(val))
         return tuple(found)
-    if isinstance(config, TradeNode) and config.rule.pricing.value is not None:
-        return tuple(_iter_value_spec_uses(config.rule.pricing.value))
+    if isinstance(config, TradeNode):
+        found = []
+        val = trade_sizing_value(config.sizing)
+        if val is not None:
+            found.extend(_iter_value_spec_uses(val))
+        if config.sizing.min_delta is not None:
+            found.extend(_iter_value_spec_uses(config.sizing.min_delta))
+        if config.rule.pricing.value is not None:
+            found.extend(_iter_value_spec_uses(config.rule.pricing.value))
+        return tuple(found)
     return ()
 
 
@@ -449,6 +458,9 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
         found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
         if config.rule.pricing.value is not None:
             found.extend(_iter_value_spec_unit_ids(config.rule.pricing.value))
+        for spec in (trade_sizing_value(config.sizing), config.sizing.min_delta):
+            if spec is not None:
+                found.extend(_iter_value_spec_unit_ids(spec))
         return tuple(dict.fromkeys(found))
     if isinstance(config, RouteNode):
         found: list[str] = list(config.unit_ids)
@@ -1266,17 +1278,105 @@ def analyze(
                 ):
                     invalid("须明确选择不同的交易单元", "unit_ids", k)
                 s = c.sizing
-                if c.action == "buy":
-                    if s.mode != "fixed_shares" or s.shares is None or isinstance(s.shares, bool) or s.shares <= 0:
-                        invalid("买入数量须为正整数股数", "sizing", k)
-                elif c.action == "sell":
-                    if s.mode == "all":
-                        if s.shares is not None:
-                            invalid("全部卖出不能同时填写固定股数", "sizing", k)
-                    elif s.mode != "fixed_shares" or s.shares is None or isinstance(s.shares, bool) or s.shares <= 0:
-                        invalid("卖出数量须为全部卖出或正整数股数", "sizing", k)
-                elif s.mode != "target_shares" or s.shares is None or isinstance(s.shares, bool) or s.shares < 0:
-                    invalid("调仓目标股数须为非负整数", "sizing", k)
+                trade_has_unit_scope = (
+                    has_holdings or bool(holding_unit_ids) or (c.unit_scope == "fixed" and bool(c.unit_ids))
+                )
+                buy_modes = frozenset(
+                    {
+                        "fixed_shares",
+                        "fixed_amount",
+                        "available_cash_pct",
+                        "total_assets_pct",
+                        "equal_batch",
+                        "remaining_quota",
+                    }
+                )
+                sell_modes = frozenset({"all", "fixed_shares", "fixed_amount", "position_pct", "sellable_pct"})
+                rebalance_modes = frozenset(
+                    {"target_shares", "target_value", "target_weight_pct", "equal_weight_batch"}
+                )
+                if c.action == "buy" and s.mode not in buy_modes:
+                    invalid("买入节点不支持当前数量方式", "sizing", k)
+                elif c.action == "sell" and s.mode not in sell_modes:
+                    invalid("卖出节点不支持当前数量方式", "sizing", k)
+                elif c.action == "rebalance" and s.mode not in rebalance_modes:
+                    invalid("调仓节点不支持当前数量方式", "sizing", k)
+
+                val_spec = trade_sizing_value(s)
+                if s.mode in ("all", "remaining_quota"):
+                    if s.shares is not None or s.value is not None:
+                        invalid("全部卖出与按剩余名额分配无需填写数值", "sizing", k)
+                else:
+                    if val_spec is None:
+                        invalid("请填写交易数量、金额或比例", "sizing", k)
+                    _validate_operand(
+                        val_spec,
+                        k,
+                        None,
+                        ranked=ranked,
+                        scored=scored,
+                        has_holdings=has_holdings,
+                        has_strategy_hit_count=has_strategy_hit_count,
+                        computed_fields=computed_fields,
+                        has_unit_scope=trade_has_unit_scope,
+                        signal_outputs=signal_outputs,
+                        allow_signal=False,
+                    )
+                    if isinstance(val_spec, ConstantValue):
+                        v = val_spec.value
+                        if isinstance(v, bool) or not isfinite(v):
+                            invalid("交易数量或比例须为有限数值", "sizing", k)
+                        if s.mode == "fixed_shares" and (v <= 0 or not float(v).is_integer()):
+                            invalid("固定股数须为正整数", "sizing", k)
+                        elif s.mode == "fixed_amount" and v <= 0:
+                            invalid("固定金额须大于 0", "sizing", k)
+                        elif s.mode in (
+                            "available_cash_pct",
+                            "total_assets_pct",
+                            "equal_batch",
+                            "position_pct",
+                            "sellable_pct",
+                            "equal_weight_batch",
+                        ) and (v <= 0 or v > 1):
+                            invalid("比例须在 0% 到 100% 之间（不含 0%）", "sizing", k)
+                        elif s.mode == "target_shares" and (v < 0 or not float(v).is_integer()):
+                            invalid("调仓目标股数须为非负整数", "sizing", k)
+                        elif s.mode == "target_value" and v < 0:
+                            invalid("调仓目标市值不能为负", "sizing", k)
+                        elif s.mode == "target_weight_pct" and (v < 0 or v > 1):
+                            invalid("目标仓位比例须在 0% 到 100% 之间", "sizing", k)
+
+                if c.action != "rebalance":
+                    if s.direction != "both":
+                        invalid("仅调仓节点可限制调仓方向", "sizing", k)
+                    if s.min_delta is not None:
+                        invalid("仅调仓节点可设置最小调整差额", "sizing", k)
+                elif s.min_delta is not None:
+                    _validate_operand(
+                        s.min_delta,
+                        k,
+                        None,
+                        ranked=ranked,
+                        scored=scored,
+                        has_holdings=has_holdings,
+                        has_strategy_hit_count=has_strategy_hit_count,
+                        computed_fields=computed_fields,
+                        has_unit_scope=trade_has_unit_scope,
+                        signal_outputs=signal_outputs,
+                        allow_signal=False,
+                    )
+                    if isinstance(s.min_delta, ConstantValue):
+                        mv = s.min_delta.value
+                        if isinstance(mv, bool) or not isfinite(mv) or mv <= 0:
+                            invalid("最小调整差额阈值须大于 0", "sizing", k)
+                        if s.min_delta_unit == "weight_pct" and mv > 1:
+                            invalid("最小调整仓位比例须在 0% 到 100% 之间", "sizing", k)
+
+                if c.max_buy_count is not None:
+                    if c.action != "buy":
+                        invalid("仅买入节点可设置本次最多买入证券数", "max_buy_count", k)
+                    if isinstance(c.max_buy_count, bool) or c.max_buy_count <= 0:
+                        invalid("本次最多买入证券数须为正整数", "max_buy_count", k)
                 p = c.rule.pricing
                 if p.offset_mode == "none":
                     if not p.offset_value.is_finite() or p.offset_value != 0:

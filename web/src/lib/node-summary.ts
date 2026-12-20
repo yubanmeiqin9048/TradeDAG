@@ -5,7 +5,14 @@
  */
 import type { GraphNode, StrategyGroup, Unit } from "@/api/resources";
 import { shortId } from "@/lib/format";
-import type { DraftNode, NodeConfig, TradeRule } from "@/lib/graph";
+import {
+  tradeSizingValue,
+  type DraftNode,
+  type NodeConfig,
+  type TradeRule,
+  type TradeSizing,
+  type ValueSpec,
+} from "@/lib/graph";
 import { ENVIRONMENT_LABEL, TRADE_ACTION_LABEL } from "@/lib/labels";
 import { confirmationSummary } from "@/lib/route-rules";
 import { formatSourceIdLabel, formatSourceRefLabel, type SourceRef } from "@/lib/source-catalog";
@@ -116,6 +123,61 @@ function pricingShortLabel(p: TradeRule["pricing"]): string {
   }
   const offset = pricingOffsetShort(p);
   return offset ? `${base} ${offset}` : base;
+}
+
+function formatPctRatio(ratio: number): string {
+  const pct = Number((ratio * 100).toFixed(4));
+  return `${pct}%`;
+}
+
+function shortValueSpecLabel(spec: ValueSpec | null, kind: "shares" | "yuan" | "percent"): string {
+  if (!spec) return "未填";
+  if (spec.kind === "constant") {
+    if (kind === "percent") return formatPctRatio(spec.value);
+    if (kind === "yuan") return `${spec.value} 元`;
+    return `${spec.value} 股`;
+  }
+  if (spec.kind === "field") return spec.field;
+  if (spec.kind === "expression") return spec.text.trim() ? `表达式(${spec.text.trim().slice(0, 12)})` : "表达式";
+  return spec.output ? `公式(${spec.output})` : "公式";
+}
+
+function tradeSizingSummaryParts(
+  action: "buy" | "sell" | "rebalance",
+  sizing: TradeSizing | undefined,
+  maxBuyCount?: number | null,
+): string[] {
+  const parts: string[] = [];
+  const mode = sizing?.mode;
+  const val = tradeSizingValue(sizing);
+  if (action === "buy") {
+    if (mode === "fixed_amount") parts.push(`买入 ${shortValueSpecLabel(val, "yuan")}`);
+    else if (mode === "available_cash_pct") parts.push(`可用资金 ${shortValueSpecLabel(val, "percent")}`);
+    else if (mode === "total_assets_pct") parts.push(`总资产 ${shortValueSpecLabel(val, "percent")}`);
+    else if (mode === "equal_batch") parts.push(`等额分配可用资金 ${shortValueSpecLabel(val, "percent")}`);
+    else if (mode === "remaining_quota") parts.push("按剩余名额分配");
+    else parts.push(`买 ${shortValueSpecLabel(val, "shares")}`);
+    if (maxBuyCount != null) parts.push(`限买 ${maxBuyCount} 只`);
+  } else if (action === "sell") {
+    if (mode === "all") parts.push("全部卖出");
+    else if (mode === "fixed_amount") parts.push(`卖出 ${shortValueSpecLabel(val, "yuan")}`);
+    else if (mode === "position_pct") parts.push(`持仓 ${shortValueSpecLabel(val, "percent")}`);
+    else if (mode === "sellable_pct") parts.push(`可卖 ${shortValueSpecLabel(val, "percent")}`);
+    else parts.push(`卖 ${shortValueSpecLabel(val, "shares")}`);
+  } else {
+    if (mode === "target_value") parts.push(`目标市值 ${shortValueSpecLabel(val, "yuan")}`);
+    else if (mode === "target_weight_pct") parts.push(`目标仓位 ${shortValueSpecLabel(val, "percent")}`);
+    else if (mode === "equal_weight_batch") parts.push(`本批等权 ${shortValueSpecLabel(val, "percent")}`);
+    else parts.push(`目标 ${shortValueSpecLabel(val, "shares")}`);
+    if (sizing?.direction === "buy_only") parts.push("仅买入");
+    else if (sizing?.direction === "sell_only") parts.push("仅卖出");
+    if (sizing?.min_delta) {
+      const unitKind =
+        sizing.min_delta_unit === "shares" ? "shares" : sizing.min_delta_unit === "weight_pct" ? "percent" : "yuan";
+      parts.push(`差额≥${shortValueSpecLabel(sizing.min_delta, unitKind)}`);
+    }
+  }
+  return parts;
 }
 
 function tradeRuleSummaryParts(rule: TradeRule): string[] {
@@ -256,16 +318,8 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
             : ids.length <= 2
               ? ids.map((id) => unitLabel(id, catalog)).join("、")
               : `${ids.length} 个单元`;
-      const sizing = c.sizing;
-      const sizingText =
-        c.action === "buy"
-          ? `买 ${sizing?.shares ?? 0} 股`
-          : c.action === "sell"
-            ? sizing?.mode === "all"
-              ? "全部卖出"
-              : `卖 ${sizing?.shares ?? 0} 股`
-            : `目标 ${sizing?.shares ?? 0} 股`;
-      return [`${actionLabel} · ${target}`, sizingText, ...tradeRuleSummaryParts(c.rule ?? {})].join(" · ");
+      const sizingParts = tradeSizingSummaryParts(c.action, c.sizing, c.max_buy_count);
+      return [`${actionLabel} · ${target}`, ...sizingParts, ...tradeRuleSummaryParts(c.rule ?? {})].join(" · ");
     }
   }
 }

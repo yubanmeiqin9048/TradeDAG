@@ -1191,7 +1191,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     action: "buy",
     unit_scope: "fixed",
     unit_ids: [],
-    sizing: { mode: "fixed_shares", shares: 200 },
+    sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
       pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
@@ -1242,6 +1242,71 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
   expect(screen.getByText("模拟")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: /模拟对照/ }));
   expect(savedPositions).toMatchObject({ kind: "positions", unit_ids: ["u-live", "u-sim"] });
+});
+
+it("交易节点支持切换全部数量方式、调仓方向与最小差额，且更多设置折叠后展示限买上限摘要", async () => {
+  let latest: NodeConfig = {
+    kind: "trade",
+    action: "buy",
+    unit_scope: "fixed",
+    unit_ids: ["u1"],
+    sizing: { mode: "fixed_shares", shares: 200, value: { kind: "constant", value: 200, unit: "shares" }, direction: "both", min_delta_unit: "amount" },
+    max_buy_count: null,
+    rule: {
+      priority: 0,
+      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      confirmation: "manual",
+      shortage_policy: "best_effort",
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+  };
+  function Harness() {
+    const [config, setConfig] = useState<NodeConfig>(latest);
+    latest = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  const { unmount } = render(<Harness />);
+
+  await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "本批等额分配");
+  expect(latest).toMatchObject({
+    kind: "trade",
+    action: "buy",
+    sizing: { mode: "equal_batch", value: { kind: "constant", unit: "percent" } },
+  });
+
+  await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "按剩余名额分配");
+  expect(latest).toMatchObject({
+    kind: "trade",
+    action: "buy",
+    sizing: { mode: "remaining_quota", value: null },
+  });
+
+  const moreTrigger = screen.getByRole("button", { name: /更多设置/ });
+  expect(moreTrigger).toHaveTextContent("默认");
+  fireEvent.click(moreTrigger);
+  const maxBuyInput = screen.getByLabelText("本次最多买入（只）");
+  fireEvent.change(maxBuyInput, { target: { value: "3" } });
+  expect(latest).toMatchObject({ kind: "trade", action: "buy", max_buy_count: 3 });
+  fireEvent.click(moreTrigger);
+  expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent("限买 3 只");
+
+  fireEvent.click(screen.getByRole("radio", { name: "调仓" }));
+  expect(latest).toMatchObject({ kind: "trade", action: "rebalance", max_buy_count: null });
+  await selectOption(screen.getByRole("combobox", { name: "调仓方式" }), "本批等权");
+  fireEvent.click(screen.getByRole("radio", { name: "仅买入" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "启用最小调整差额" }));
+  expect(latest).toMatchObject({
+    kind: "trade",
+    action: "rebalance",
+    sizing: {
+      mode: "equal_weight_batch",
+      direction: "buy_only",
+    },
+  });
+  expect(latest.kind === "trade" && latest.sizing.min_delta).not.toBeNull();
+  unmount();
 });
 
 it("指定股票表单支持添加、去重校验和移除，条件分流按上游来源能力开放来源策略命中数", () => {
@@ -1385,7 +1450,7 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
     action: "buy",
     unit_scope: "fixed",
     unit_ids: ["u1"],
-    sizing: { mode: "fixed_shares", shares: 200 },
+    sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
       pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },

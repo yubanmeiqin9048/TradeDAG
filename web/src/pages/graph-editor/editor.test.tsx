@@ -362,7 +362,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
             action: "sell",
             unit_scope: "inherit",
             unit_ids: [],
-            sizing: { mode: "all", shares: null },
+            sizing: { mode: "all", shares: null, direction: "both", min_delta_unit: "amount" },
             rule: {
               priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
@@ -949,7 +949,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
             action: "sell",
             unit_scope: "inherit",
             unit_ids: [],
-            sizing: { mode: "all", shares: null },
+            sizing: { mode: "all", shares: null, direction: "both", min_delta_unit: "amount" },
             rule: {
               priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
