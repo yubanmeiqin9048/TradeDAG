@@ -359,6 +359,7 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         assert by_kind["trigger"] == "trigger"
         assert by_kind["source"] == "fetch"
         assert by_kind["positions"] == "fetch"
+        assert by_kind["open_orders"] == "fetch"
         assert by_kind["route"] == "process"
         assert by_kind["set"] == "process"
         assert by_kind["sort"] == "process"
@@ -370,6 +371,7 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
             ("trade", "买入", "buy"),
             ("trade", "卖出", "sell"),
             ("trade", "调仓", "rebalance"),
+            ("cancel", "撤单", None),
         ]
 
         wf = http.post("workflows", json={"name": "草稿工坊"}).json()

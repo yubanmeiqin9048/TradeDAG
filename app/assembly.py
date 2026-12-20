@@ -82,6 +82,7 @@ def assemble(
     )
     collection = AccountCollection(execution, ledger, terminal, account, readiness=readiness)
     orchestrator = WorkbenchOrchestrator(uow, clock, account, execution, collection)
+    execution.cancel_reconciler = orchestrator.reconcile_order
     terminal.submission_permit = execution.permit_send
     terminal.on_dispatch = execution.mark_dispatched
     terminal.account_identity_failed = readiness.identity_failed

@@ -11,6 +11,7 @@ from typing import cast
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
+from contracts.execution import FillRecord, OpenOrderSnapshot
 from contracts.formulas import (
     ConstantValue,
     Dependencies,
@@ -23,7 +24,7 @@ from contracts.formulas import (
     PositionContext,
     ValueSpec,
 )
-from contracts.ledger import Position
+from contracts.ledger import Position, Unit
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
@@ -40,6 +41,7 @@ from contracts.workflows import (
     FormulaCondition,
     Member,
     MemberHolding,
+    MemberOpenOrder,
     RouteNode,
     RuleEvaluation,
     SortNode,
@@ -56,7 +58,11 @@ from scheduler.condition_history import RawRouteDecision, RouteGatingInput
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
     MARKET_FIELDS_BY_NAME,
+    OPEN_ORDER_FIELDS_BY_NAME,
     POSITION_FIELDS_BY_NAME,
+    TRADE_FIELDS_BY_NAME,
+    UNIT_FIELDS_BY_NAME,
+    UNIT_SCOPED_NAMESPACES,
 )
 from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.store import dump, identity
@@ -87,6 +93,10 @@ class RoundCache:
     closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = field(default_factory=dict)
     boards: dict[date, DragonBoard] = field(default_factory=dict)
     unit_positions: dict[str, tuple[dict[Security, Position], Stamp]] = field(default_factory=dict)
+    units: dict[str, tuple[Unit | None, Stamp]] = field(default_factory=dict)
+    unit_day_start: dict[tuple[str, date], tuple[dict[Security, int], Stamp]] = field(default_factory=dict)
+    unit_trade_fills: dict[str, tuple[tuple[FillRecord, ...], Stamp]] = field(default_factory=dict)
+    unit_open_orders: dict[str, tuple[tuple[OpenOrderSnapshot, ...], Stamp]] = field(default_factory=dict)
 
 
 def _position_subject(member: Member) -> PositionKey | None:
@@ -96,12 +106,14 @@ def _position_subject(member: Member) -> PositionKey | None:
         return PositionKey(member.unit_ids[0], member.security)
     if len(member.holdings) == 1:
         return PositionKey(member.holdings[0].unit_id, member.security)
+    if len(member.open_orders) == 1:
+        return PositionKey(member.open_orders[0].unit_id, member.security)
     return None
 
 
 def _value_spec_uses_position(spec: ValueSpec) -> bool:
     if isinstance(spec, FieldRefValue):
-        if spec.namespace == "position" and spec.unit_scope == "current":
+        if spec.namespace in UNIT_SCOPED_NAMESPACES and spec.unit_scope == "current":
             return True
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
             return _value_spec_uses_position(spec.fallback)
@@ -113,7 +125,10 @@ def _value_spec_uses_position(spec: ValueSpec) -> bool:
                 spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
                 external_variables=set(BUILTIN_EXPRESSION_FIELD_MAP),
             )
-            if sel.deps.position_fields or any(v in {"持仓股数", "可卖股数"} for v in sel.deps.variable_fields):
+            if sel.deps.position_fields or any(
+                v in BUILTIN_EXPRESSION_FIELD_MAP and BUILTIN_EXPRESSION_FIELD_MAP[v][0] in UNIT_SCOPED_NAMESPACES
+                for v in sel.deps.variable_fields
+            ):
                 return True
         except Rejected:
             pass
@@ -168,6 +183,13 @@ def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
             for holding in item.holdings:
                 by_unit.setdefault(holding.unit_id, holding)
         holdings = tuple(by_unit[uid] for uid in sorted(by_unit) if not passing_units or uid in passing_units)
+        by_order: dict[str, MemberOpenOrder] = {}
+        for item in items:
+            for order in item.open_orders:
+                by_order.setdefault(order.order_id, order)
+        open_orders = tuple(
+            by_order[oid] for oid in sorted(by_order) if not passing_units or by_order[oid].unit_id in passing_units
+        )
         by_comp: dict[tuple[str, str], ComputedValue] = {}
         for item in items:
             for cv in item.computed_fields:
@@ -178,6 +200,7 @@ def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
                 first,
                 subject=replace(sec, name=next((item.security.name for item in items if item.security.name), sec.name)),
                 holdings=holdings,
+                open_orders=open_orders,
                 computed_fields=computed_fields,
                 unit_ids=passing_units,
                 shares=sum(h.shares for h in holdings) if holdings else None,
@@ -432,6 +455,121 @@ class _BatchEvaluator:
         by_sec, stamp = self.round_cache.unit_positions[unit_id]
         proof.add(stamp, self.ttl)
         return by_sec
+
+    def _get_unit(self, unit_id: str, proof: Evidence) -> Unit | None:
+        if unit_id not in self.round_cache.units:
+            self.check()
+            try:
+                with self.service.uow.read() as tx:
+                    found = self.service.ledger.units(tx, (unit_id,))
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.units")
+            self.round_cache.units[unit_id] = (found[0] if found else None, stamp)
+        unit, stamp = self.round_cache.units[unit_id]
+        proof.add(stamp, self.ttl)
+        return unit
+
+    def _get_unit_day_start(self, unit_id: str, proof: Evidence) -> dict[Security, int]:
+        key = (unit_id, self.day)
+        if key not in self.round_cache.unit_day_start:
+            self.check()
+            try:
+                with self.service.uow.read() as tx:
+                    baseline = self.service.ledger.day_start_positions(tx, (unit_id,), as_of=self.day)
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.day_start")
+            self.round_cache.unit_day_start[key] = ({pk.security: shares for pk, shares in baseline.items()}, stamp)
+        by_sec, stamp = self.round_cache.unit_day_start[key]
+        proof.add(stamp, self.ttl)
+        return by_sec
+
+    def _get_unit_trade_fills(self, unit_id: str, proof: Evidence) -> tuple[FillRecord, ...]:
+        if unit_id not in self.round_cache.unit_trade_fills:
+            self.check()
+            unit = self._get_unit(unit_id, proof)
+            if unit is None:
+                fills: tuple[FillRecord, ...] = ()
+            else:
+                try:
+                    with self.service.uow.read() as tx:
+                        fills = self.service.execution.trade_fills_in_tx(
+                            tx,
+                            unit_id=unit.unit_id,
+                            environment=unit.environment,
+                            cycle_id=unit.cycle_id,
+                        )
+                except Rejected as exc:
+                    raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "execution.fills")
+            self.round_cache.unit_trade_fills[unit_id] = (fills, stamp)
+        fills, stamp = self.round_cache.unit_trade_fills[unit_id]
+        proof.add(stamp, self.ttl)
+        return fills
+
+    def _get_unit_open_orders(self, unit_id: str, proof: Evidence) -> tuple[OpenOrderSnapshot, ...]:
+        if unit_id not in self.round_cache.unit_open_orders:
+            self.check()
+            unit = self._get_unit(unit_id, proof)
+            if unit is None:
+                orders: tuple[OpenOrderSnapshot, ...] = ()
+            else:
+                try:
+                    with self.service.uow.read() as tx:
+                        orders = self.service.execution.open_orders_in_tx(
+                            tx,
+                            unit_ids=(unit.unit_id,),
+                            active_cycles={unit.unit_id: unit.cycle_id},
+                        )
+                except Rejected as exc:
+                    raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "execution.open_orders")
+            self.round_cache.unit_open_orders[unit_id] = (orders, stamp)
+        orders, stamp = self.round_cache.unit_open_orders[unit_id]
+        proof.add(stamp, self.ttl)
+        return orders
+
+    def _compute_unit_valuation(
+        self, unit_id: str, proof: Evidence
+    ) -> tuple[Decimal | None, Decimal | None, Problem | None]:
+        unit = self._get_unit(unit_id, proof)
+        if unit is None:
+            return None, None, Problem("missing_input", f"交易单元 {unit_id} 不存在", node_id=self.node_id)
+        positions = self._get_unit_positions(unit_id, proof)
+        if not positions:
+            return Decimal(0), unit.cash, None
+        need_set = frozenset(("last",))
+        missing_secs = tuple(sec for sec in positions if self._lookup_quote(sec, need_set) is None)
+        if missing_secs:
+            self.check()
+            try:
+                collected = self.service.market.quote_many(missing_secs, self.evidence.deadline, fields=("last",))
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            for sec, q_val in collected.items():
+                self._store_quote(sec, need_set, q_val)
+        total_mv = Decimal(0)
+        for sec, pos in positions.items():
+            q = self._lookup_quote(sec, need_set)
+            if isinstance(q, Problem):
+                if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                    raise Rejected(replace(q, node_id=self.node_id, field="last"))
+                return None, None, replace(q, node_id=self.node_id)
+            if q is None or q.last is None or not q.last.is_finite() or q.last <= 0:
+                return (
+                    None,
+                    None,
+                    Problem(
+                        "missing_input",
+                        f"单元持仓 {sec.market}.{sec.code} 缺少有效最新价，无法计算单元市值与总资产",
+                        node_id=self.node_id,
+                        field="last",
+                    ),
+                )
+            proof.add(q.stamp, self.ttl)
+            total_mv += q.last * pos.shares
+        return total_mv, unit.cash + total_mv, None
 
     def _classify_input_error(
         self, snap: FormulaSnapshot, member: Member, exc: Rejected, output: str | None = None
@@ -1295,12 +1433,78 @@ def _evaluate_field_ref(
                 out[m.subject] = _OperandResult(updated, value=float(shares), data_backed=True)
         return out
 
+    if op.namespace == "unit":
+        if op.field not in UNIT_FIELDS_BY_NAME:
+            raise Rejected(
+                Problem("invalid", f"不支持的单元字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            pos_key = (
+                PositionKey(op.unit_id, m.security) if op.unit_scope == "fixed" and op.unit_id else _position_subject(m)
+            )
+            if pos_key is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        "缺少明确交易单元归属",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            unit = evaluator._get_unit(pos_key.unit_id, proof)
+            if unit is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        f"交易单元 {pos_key.unit_id} 不存在",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            if op.field == "available_cash":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(max(Decimal(0), unit.cash - unit.reserved_cash)), data_backed=True
+                )
+            elif op.field == "holding_count":
+                positions = evaluator._get_unit_positions(unit.unit_id, proof)
+                out[m.subject] = _OperandResult(updated, value=float(len(positions)), data_backed=True)
+            elif op.field == "remaining_holding_quota":
+                rem = max(0, unit.config.max_holdings - unit.occupied_holding_quota)
+                out[m.subject] = _OperandResult(updated, value=float(rem), data_backed=True)
+            else:
+                mv, total_assets, prob = evaluator._compute_unit_valuation(unit.unit_id, proof)
+                val_dec = mv if op.field == "market_value" else total_assets
+                if prob is not None or val_dec is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=replace(prob, subject=m.subject, field=op.field)
+                        if prob is not None
+                        else Problem(
+                            "missing_input",
+                            f"无法计算单元字段 {op.field}",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(val_dec), data_backed=True)
+        return out
+
     if op.namespace == "position":
         if op.field not in POSITION_FIELDS_BY_NAME:
             raise Rejected(
                 Problem("invalid", f"不支持的持仓字段 {op.field}", node_id=evaluator.node_id, field=op.field)
             )
-        if op.field == "return_pct":
+        if op.field in ("return_pct", "market_value", "position_pct"):
             evaluator._fetch_quotes_batch(members, ("last",))
         for m in members:
             updated = evaluator.resolved_member(m)
@@ -1320,6 +1524,10 @@ def _evaluate_field_ref(
                 )
                 continue
             proof = evaluator.member_evidence[m.subject]
+            if op.field == "day_start_shares":
+                baseline = evaluator._get_unit_day_start(pos_key.unit_id, proof)
+                out[m.subject] = _OperandResult(updated, value=float(baseline.get(m.security, 0)), data_backed=True)
+                continue
             unit_positions = evaluator._get_unit_positions(pos_key.unit_id, proof)
             pos = unit_positions.get(m.security)
             if op.field == "shares":
@@ -1330,6 +1538,73 @@ def _evaluate_field_ref(
             if op.field == "sellable_shares":
                 out[m.subject] = _OperandResult(
                     updated, value=float(pos.sellable_shares if pos is not None else 0), data_backed=True
+                )
+                continue
+            if op.field == "market_value":
+                if pos is None:
+                    out[m.subject] = _OperandResult(updated, value=0.0, data_backed=True)
+                    continue
+                q = evaluator._lookup_quote(m.security, frozenset(("last",)))
+                if isinstance(q, Problem):
+                    if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(q, node_id=evaluator.node_id, subject=m.subject, field="last"))
+                    out[m.subject] = _OperandResult(updated, problem=q)
+                    continue
+                if q is None or q.last is None or not q.last.is_finite() or q.last <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "缺少有效最新价，无法计算持仓市值",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                    continue
+                proof.add(q.stamp, evaluator.ttl)
+                out[m.subject] = _OperandResult(updated, value=float(q.last * pos.shares), data_backed=True)
+                continue
+            if op.field == "position_pct":
+                _mv, total_assets, prob = evaluator._compute_unit_valuation(pos_key.unit_id, proof)
+                if prob is not None or total_assets is None or total_assets <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=replace(prob, subject=m.subject, field=op.field)
+                        if prob is not None
+                        else Problem(
+                            "division_by_zero" if total_assets is not None else "missing_input",
+                            "单元总资产无效或为零，无法计算持仓占比",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                    continue
+                if pos is None:
+                    out[m.subject] = _OperandResult(updated, value=0.0, data_backed=True)
+                    continue
+                q = evaluator._lookup_quote(m.security, frozenset(("last",)))
+                if isinstance(q, Problem):
+                    if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(q, node_id=evaluator.node_id, subject=m.subject, field="last"))
+                    out[m.subject] = _OperandResult(updated, problem=q)
+                    continue
+                if q is None or q.last is None or not q.last.is_finite() or q.last <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "缺少有效最新价，无法计算持仓占比",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                    continue
+                proof.add(q.stamp, evaluator.ttl)
+                out[m.subject] = _OperandResult(
+                    updated, value=float((q.last * pos.shares) / total_assets), data_backed=True
                 )
                 continue
             if pos is None:
@@ -1392,6 +1667,184 @@ def _evaluate_field_ref(
                 out[m.subject] = _OperandResult(updated, value=float(raw_val), data_backed=True)
         return out
 
+    if op.namespace == "trade":
+        if op.field not in TRADE_FIELDS_BY_NAME:
+            raise Rejected(
+                Problem("invalid", f"不支持的交易事实字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            pos_key = (
+                PositionKey(op.unit_id, m.security) if op.unit_scope == "fixed" and op.unit_id else _position_subject(m)
+            )
+            if pos_key is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        "缺少明确交易单元归属",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            unit_fills = evaluator._get_unit_trade_fills(pos_key.unit_id, proof)
+            sec_fills = [f for f in unit_fills if f.position.security == m.security and f.shares > 0]
+            today_fills = [f for f in sec_fills if f.trading_date == evaluator.day]
+            if op.field == "today_buy_shares":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(sum(f.shares for f in today_fills if f.side == "buy")), data_backed=True
+                )
+            elif op.field == "today_buy_amount":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(sum((f.amount for f in today_fills if f.side == "buy"), Decimal(0))),
+                    data_backed=True,
+                )
+            elif op.field == "today_buy_count":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(len({f.order_id for f in today_fills if f.side == "buy"})),
+                    data_backed=True,
+                )
+            elif op.field == "today_sell_shares":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(sum(f.shares for f in today_fills if f.side == "sell")), data_backed=True
+                )
+            elif op.field == "today_sell_amount":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(sum((f.amount for f in today_fills if f.side == "sell"), Decimal(0))),
+                    data_backed=True,
+                )
+            elif op.field == "today_sell_count":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(len({f.order_id for f in today_fills if f.side == "sell"})),
+                    data_backed=True,
+                )
+            else:
+                target_side = (
+                    "buy"
+                    if op.field in ("last_buy_price", "last_buy_elapsed_seconds")
+                    else "sell"
+                    if op.field in ("last_sell_price", "last_sell_elapsed_seconds")
+                    else None
+                )
+                latest = next((f for f in sec_fills if target_side is None or f.side == target_side), None)
+                if latest is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"交易单元 {pos_key.unit_id} 无对应成交记录，{op.field} 不可计算",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                elif op.field.endswith("_price"):
+                    out[m.subject] = _OperandResult(updated, value=float(latest.price), data_backed=True)
+                elif latest.filled_at is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"最近成交缺少成交时间记录，{op.field} 不可计算",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                else:
+                    elapsed = max(0.0, (evaluator.now - latest.filled_at).total_seconds())
+                    out[m.subject] = _OperandResult(updated, value=elapsed, data_backed=True)
+        return out
+
+    if op.namespace == "open_order":
+        if op.field not in OPEN_ORDER_FIELDS_BY_NAME:
+            raise Rejected(
+                Problem("invalid", f"不支持的在途委托字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            pos_key = (
+                PositionKey(op.unit_id, m.security) if op.unit_scope == "fixed" and op.unit_id else _position_subject(m)
+            )
+            if pos_key is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        "缺少明确交易单元归属",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            unit_orders = evaluator._get_unit_open_orders(pos_key.unit_id, proof)
+            sec_orders = [o for o in unit_orders if o.security == m.security]
+            if op.field == "inflight_buy_shares":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(sum(o.remaining_shares for o in sec_orders if o.side == "buy")),
+                    data_backed=True,
+                )
+            elif op.field == "inflight_sell_shares":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(sum(o.remaining_shares for o in sec_orders if o.side == "sell")),
+                    data_backed=True,
+                )
+            elif op.field == "has_inflight_buy":
+                out[m.subject] = _OperandResult(
+                    updated, value=1.0 if any(o.side == "buy" for o in sec_orders) else 0.0, data_backed=True
+                )
+            elif op.field == "has_inflight_sell":
+                out[m.subject] = _OperandResult(
+                    updated, value=1.0 if any(o.side == "sell" for o in sec_orders) else 0.0, data_backed=True
+                )
+            else:
+                attached = (
+                    next((o for o in m.open_orders if o.unit_id == pos_key.unit_id), None)
+                    if op.unit_scope == "current"
+                    else None
+                )
+                active_order = attached if attached is not None else (sec_orders[0] if sec_orders else None)
+                if active_order is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"交易单元 {pos_key.unit_id} 当前无在途委托，{op.field} 不可计算",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                elif op.field == "order_price":
+                    out[m.subject] = _OperandResult(updated, value=float(active_order.order_price), data_backed=True)
+                elif op.field == "order_shares":
+                    out[m.subject] = _OperandResult(updated, value=float(active_order.order_shares), data_backed=True)
+                elif op.field == "filled_shares":
+                    out[m.subject] = _OperandResult(updated, value=float(active_order.filled_shares), data_backed=True)
+                elif op.field == "remaining_shares":
+                    out[m.subject] = _OperandResult(
+                        updated, value=float(active_order.remaining_shares), data_backed=True
+                    )
+                else:
+                    wait_s = (
+                        active_order.wait_seconds
+                        if isinstance(active_order, MemberOpenOrder)
+                        else max(0.0, (evaluator.now - active_order.submitted_at).total_seconds())
+                    )
+                    out[m.subject] = _OperandResult(updated, value=wait_s, data_backed=True)
+        return out
+
     raise Rejected(Problem("invalid", f"不支持的字段命名空间 {op.namespace}", node_id=evaluator.node_id))
 
 
@@ -1430,6 +1883,18 @@ def _evaluate_expression_value(
         current_fields,
         security_override=op.security,
     )
+    builtin_var_values: dict[str, dict[Subject, _OperandResult]] = {}
+    for var_name in dep.variable_fields:
+        mapped = BUILTIN_EXPRESSION_FIELD_MAP.get(var_name)
+        if mapped is not None:
+            ns, fld = mapped
+            builtin_var_values[var_name] = _evaluate_field_ref(
+                FieldRefValue(ns, fld),
+                [m for m in members if m.subject not in member_problems],
+                evaluator,
+                rank_data_backed=True,
+                local_computed=local_computed,
+            )
     for m in members:
         if m.subject in member_problems:
             continue
@@ -1437,7 +1902,16 @@ def _evaluate_expression_value(
             attached = evaluator._attach_live_inputs(
                 m, fixed[m.subject], dep, need_field_set, security_override=op.security
             )
-            fixed[m.subject] = replace(attached, variables=_member_expression_variables(m, local_computed))
+            vars_map = _member_expression_variables(m, local_computed)
+            for var_name, res_map in builtin_var_values.items():
+                res = res_map.get(m.subject)
+                if res is None:
+                    continue
+                if res.problem is not None:
+                    vars_map[var_name] = res.problem
+                elif res.value is not None:
+                    vars_map[var_name] = res.value
+            fixed[m.subject] = replace(attached, variables=vars_map)
         except Rejected as exc:
             if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
                 raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc
@@ -1955,12 +2429,14 @@ def calculate_route(
                 by_uid = {h.unit_id: h for h in m.holdings}
                 for uid in target_units:
                     holding = by_uid.get(uid)
+                    uid_orders = tuple(o for o in m.open_orders if o.unit_id == uid)
                     expanded.append(
                         replace(
                             m,
                             subject=PositionKey(uid, m.security),
                             unit_ids=(uid,),
                             holdings=(holding,) if holding is not None else (),
+                            open_orders=uid_orders,
                             shares=holding.shares if holding is not None else None,
                         )
                     )

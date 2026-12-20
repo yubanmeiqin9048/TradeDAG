@@ -21,6 +21,7 @@ from api.forms import (
 from api.http import Key
 from contracts.common import EntryImpact, Page, PositionKey, Security
 from contracts.workflows import (
+    CancelNode,
     ComputeNode,
     ConditionGroup,
     Entry,
@@ -31,6 +32,7 @@ from contracts.workflows import (
     MemberTrace,
     NodeConfig,
     NodeResult,
+    OpenOrdersNode,
     PortResult,
     PositionsNode,
     Pricing,
@@ -80,6 +82,7 @@ def node_types() -> tuple[NodeType, ...]:
         ("trigger", "触发入口", "trigger", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual")), None),
         ("source", "选股来源", "fetch", (), SourceNode("source", "", ""), None),
         ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ()), None),
+        ("open_orders", "在途委托", "fetch", (), OpenOrdersNode("open_orders", (), None, "current_workflow"), None),
         ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ()), None),
         (
             "route",
@@ -116,6 +119,14 @@ def node_types() -> tuple[NodeType, ...]:
             stocks,
             TradeNode("trade", "rebalance", "fixed", (), TradeSizing("target_shares", 100), rule),
             "rebalance",
+        ),
+        (
+            "cancel",
+            "撤单",
+            "action",
+            stocks,
+            CancelNode("cancel", "inherit", (), None, "current_workflow"),
+            None,
         ),
     )
     return tuple(

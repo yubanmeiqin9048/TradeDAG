@@ -34,6 +34,9 @@ def _build_workflow_setup(
     )
     market.trading_day.return_value = "open"
     market.cached_name.return_value = None
+    ledger.day_start_positions.return_value = {}
+    execution.open_orders_in_tx.return_value = ()
+    execution.trade_fills_in_tx.return_value = ()
     configure_batches(market)
     service = WorkflowService(db, sources, market, formulas, ledger, execution, clock)
     return service, db, sources, market, formulas, ledger, execution, clock

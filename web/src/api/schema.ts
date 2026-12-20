@@ -2132,7 +2132,7 @@ export interface components {
              * @description 业务分组
              * @enum {string}
              */
-            category: "market" | "source" | "position" | "sort" | "computed";
+            category: "market" | "source" | "unit" | "position" | "trade" | "open_order" | "sort" | "computed";
             /** @description 展示与输入单位提示 */
             unit: components["schemas"]["ValueUnit"];
             /**
@@ -2454,6 +2454,39 @@ export interface components {
              */
             broker_fill_id: string;
         };
+        /** @enum {string} */
+        CancelActionOutcome: "preview" | "requested" | "confirmed" | "already_requested" | "rejected" | "unknown";
+        /**
+         * CancelNode
+         * @description 按输入股票、交易单元、方向与工作流范围筛选在途委托并发起撤单；目标环境交易许可关闭时仅预览而不请求终端撤单。
+         */
+        CancelNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "cancel";
+            /**
+             * @description 交易单元范围：inherit（沿用输入归属，默认）或 fixed（指定单元）
+             * @default inherit
+             */
+            unit_scope: components["schemas"]["CancelUnitScope"];
+            /**
+             * Unit Ids
+             * @description unit_scope 为 fixed 时待撤单的交易单元标识列表
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 可选买卖方向筛选；为空表示双向全部 */
+            side?: components["schemas"]["Side"] | null;
+            /**
+             * @description 撤单归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）
+             * @default current_workflow
+             */
+            scope: components["schemas"]["OrderScope"];
+        };
+        /** @enum {string} */
+        CancelUnitScope: "inherit" | "fixed";
         /**
          * CapabilitySummaryView
          * @description 宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
@@ -4079,6 +4112,85 @@ export interface components {
              * @default []
              */
             unit_ids: string[];
+            /**
+             * Open Orders
+             * @description 该证券在各交易单元下的未终结在途委托快照，按原单身份去重
+             * @default []
+             */
+            open_orders: components["schemas"]["MemberOpenOrder"][];
+            /**
+             * Cancel Actions
+             * @description 撤单节点针对该证券产生的预览或撤单执行记录
+             * @default []
+             */
+            cancel_actions: components["schemas"]["MemberCancelAction"][];
+        };
+        /**
+         * MemberCancelAction
+         * @description 撤单节点针对单笔在途原单产生的预览或撤单执行记录；许可关闭时仅预览而不请求终端撤单。
+         */
+        MemberCancelAction: {
+            /**
+             * Order Id
+             * @description 目标本地原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 对应固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Workflow Id
+             * @description 原单所属工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 原单来源交易节点身份
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Order Price
+             * @description 委托限价（元/股）
+             */
+            order_price: string;
+            /**
+             * Order Shares
+             * @description 申报股数
+             */
+            order_shares: number;
+            /**
+             * Filled Shares
+             * @description 已成交股数
+             */
+            filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 发起撤单时的未成交余量股数
+             */
+            remaining_shares: number;
+            /**
+             * Wait Seconds
+             * @description 发起撤单时的等待秒数
+             */
+            wait_seconds: number;
+            /** @description 撤单处理结果：preview/requested/confirmed/already_requested/rejected/unknown */
+            outcome: components["schemas"]["CancelActionOutcome"];
+            /**
+             * Reason
+             * @description 预览、跳过或失败原因说明
+             */
+            reason?: string | null;
         };
         /**
          * MemberHolding
@@ -4105,6 +4217,77 @@ export interface components {
              * @description 当前含费持仓成本（元/股）
              */
             cost_price: string;
+        };
+        /**
+         * MemberOpenOrder
+         * @description 证券在单个交易单元下的未终结在途委托快照；保留原单身份、来源交易节点、方向、限价、数量明细、状态与等待时间。
+         */
+        MemberOpenOrder: {
+            /**
+             * Order Id
+             * @description 本地原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 对应固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Workflow Id
+             * @description 来源工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 来源交易节点身份
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Order Price
+             * @description 委托限价（元/股）
+             */
+            order_price: string;
+            /**
+             * Order Shares
+             * @description 申报股数
+             */
+            order_shares: number;
+            /**
+             * Filled Shares
+             * @description 已成交股数
+             */
+            filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 未成交余量股数
+             */
+            remaining_shares: number;
+            /**
+             * Status
+             * @description 委托当前状态
+             */
+            status: string;
+            /**
+             * Submitted At
+             * Format: date-time
+             * @description 委托提交或本地生效时刻
+             */
+            submitted_at: string;
+            /**
+             * Wait Seconds
+             * @description 截至本节点采集时刻的等待秒数
+             */
+            wait_seconds: number;
         };
         /**
          * MemberTrace
@@ -4309,8 +4492,8 @@ export interface components {
              */
             name: string;
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["TradeNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["TradeNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["TradeNode-Input"] | components["schemas"]["CancelNode"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["TradeNode-Output"] | components["schemas"]["CancelNode"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -4399,6 +4582,30 @@ export interface components {
              * @description 同一节点类型的创建预设标识；例如交易节点（trade）提供 buy、sell、rebalance 三个创建入口
              */
             preset?: string | null;
+        };
+        /**
+         * OpenOrdersNode
+         * @description 读取指定交易单元当前未终结的在途委托；即使股票已离池或尚无成交也能找到原单，并保留原单明细与归属单元。
+         */
+        OpenOrdersNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "open_orders";
+            /**
+             * Unit Ids
+             * @description 待读取在途委托的交易单元标识列表
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 可选买卖方向筛选；为空表示双向全部 */
+            side?: components["schemas"]["Side"] | null;
+            /**
+             * @description 委托归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）
+             * @default current_workflow
+             */
+            scope: components["schemas"]["OrderScope"];
         };
         /**
          * Order
@@ -4555,6 +4762,8 @@ export interface components {
              */
             resource_rejected: boolean;
         };
+        /** @enum {string} */
+        OrderScope: "current_workflow" | "unit_managed";
         /**
          * OrderSummary
          * @description 原单按核对状态与发送结果未知项聚合的计数摘要，避免前端为渲染标签角标并发发起多次分页查询。

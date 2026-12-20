@@ -18,6 +18,7 @@ from contracts.workflows import (
     FormulaCondition,
     Member,
     MemberHolding,
+    MemberOpenOrder,
     SetNode,
     SortNode,
 )
@@ -39,6 +40,14 @@ def _merge_holdings(members: Sequence[Member]) -> tuple[MemberHolding, ...]:
         for holding in member.holdings:
             by_unit.setdefault(holding.unit_id, holding)
     return tuple(by_unit[uid] for uid in sorted(by_unit))
+
+
+def _merge_open_orders(members: Sequence[Member]) -> tuple[MemberOpenOrder, ...]:
+    by_order: dict[str, MemberOpenOrder] = {}
+    for member in members:
+        for order in member.open_orders:
+            by_order.setdefault(order.order_id, order)
+    return tuple(by_order[oid] for oid in sorted(by_order))
 
 
 def _merge_computed_fields(members: Sequence[Member]) -> tuple[ComputedValue, ...]:
@@ -130,8 +139,11 @@ def combine(
             else:
                 chosen = primary
             holdings = _merge_holdings((primary,))
+            open_orders = _merge_open_orders((primary,))
             computed = _merge_computed_fields((primary,))
-            unit_ids_out = primary.unit_ids or tuple(h.unit_id for h in holdings)
+            unit_ids_out = primary.unit_ids or tuple(
+                sorted({h.unit_id for h in holdings} | {o.unit_id for o in open_orders})
+            )
             source_ids = primary.source_ids
             hit_count = primary.strategy_hit_count if chosen.problem is None else None
             restricted = primary.trade_restricted
@@ -152,9 +164,14 @@ def combine(
                 chosen, merged, restricted = _select_union_members(valid, unknown)
                 attr_members = merged
             holdings = _merge_holdings(attr_members)
+            open_orders = _merge_open_orders(attr_members)
             computed = _merge_computed_fields(attr_members)
             unit_ids_out = tuple(
-                sorted({uid for m in attr_members for uid in m.unit_ids} | {h.unit_id for h in holdings})
+                sorted(
+                    {uid for m in attr_members for uid in m.unit_ids}
+                    | {h.unit_id for h in holdings}
+                    | {o.unit_id for o in open_orders}
+                )
             )
             all_sources = {s for m in attr_members for s in m.source_ids}
             if chosen.problem is not None:
@@ -177,6 +194,7 @@ def combine(
                 subject=subject,
                 source_ids=source_ids,
                 holdings=holdings,
+                open_orders=open_orders,
                 computed_fields=computed,
                 unit_ids=unit_ids_out,
                 shares=sum(h.shares for h in holdings) if holdings else None,

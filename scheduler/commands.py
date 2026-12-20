@@ -24,6 +24,7 @@ from contracts.workflows import (
     MemberTrace,
     MemberTraceHop,
     NodeResult,
+    OpenOrdersNode,
     PortResult,
     PositionsNode,
     Revision,
@@ -812,7 +813,7 @@ class WorkflowCommands:
             if delivered_rows:
                 chosen_rows = delivered_rows
             elif skipped_rows and (
-                isinstance(node.config, (SourceNode, PositionsNode, SecuritiesNode))
+                isinstance(node.config, (SourceNode, PositionsNode, OpenOrdersNode, SecuritiesNode))
                 or any(src in delivered_ports for src in incoming_data.get(node_id, ()))
             ):
                 chosen_rows = [skipped_rows[0]]

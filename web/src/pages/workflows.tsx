@@ -126,11 +126,13 @@ import {
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, type SummaryCatalog } from "@/lib/node-summary";
 import { routeSummary } from "@/lib/route-rules";
 import {
+  CANCEL_OUTCOME_LABEL,
   calcPortRatioPercent,
   ENVIRONMENT_LABEL,
   formatPortRatio,
   formatValueWithUnit,
   isNodeFailureStatus,
+  ORDER_SCOPE_LABEL,
   pipelineStepLabel,
   pricingText,
   RESULT_STATUS,
@@ -2730,6 +2732,15 @@ function nodeConfigDetails(
         heading: "持仓范围",
         items: c.unit_ids.map((id) => unitLabelWithType(id, catalog)),
       };
+    case "open_orders":
+      return {
+        heading: "在途委托范围",
+        items: [
+          `单元：${(c.unit_ids ?? []).length ? (c.unit_ids ?? []).map((id) => unitLabelWithType(id, catalog)).join("、") : "未选单元"}`,
+          `方向：${c.side ? SIDE[c.side] : "全部"}`,
+          `归属：${ORDER_SCOPE_LABEL[c.scope ?? "current_workflow"]}`,
+        ],
+      };
     case "securities":
       return {
         heading: "指定股票",
@@ -2834,6 +2845,22 @@ function nodeConfigDetails(
           `定价：${pricingText(c.rule.pricing)}`,
           c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
           `优先级 ${c.rule.priority}`,
+        ],
+      };
+    }
+    case "cancel": {
+      const unitDesc =
+        (c.unit_scope ?? "inherit") === "inherit"
+          ? "沿用输入归属"
+          : (c.unit_ids ?? []).length
+            ? (c.unit_ids ?? []).map((id) => unitLabelWithType(id, catalog)).join("、")
+            : "未选单元";
+      return {
+        heading: "撤单规则",
+        items: [
+          `单元：${unitDesc}`,
+          `方向：${c.side ? SIDE[c.side] : "全部"}`,
+          `归属：${ORDER_SCOPE_LABEL[c.scope ?? "current_workflow"]}`,
         ],
       };
     }
@@ -4351,6 +4378,7 @@ function memberTabLabel(
     trigger: "入口",
     source: "候选",
     positions: "持仓",
+    open_orders: "在途委托",
     securities: "指定股票",
     compute: "计算结果",
     route: "已分流",
@@ -4358,6 +4386,7 @@ function memberTabLabel(
     sort: "已排序",
     take: "保留",
     trade: "交易意图",
+    cancel: "撤单",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
 }
@@ -4579,6 +4608,8 @@ function Members({
     score: sortConfig?.method !== "lexicographic" && list.some((m) => m.score !== null),
     hitCount: list.some((m) => m.strategy_hit_count != null),
     holdings: list.some((m) => (m.holdings?.length ?? 0) > 0),
+    openOrders: list.some((m) => (m.open_orders?.length ?? 0) > 0),
+    cancelActions: list.some((m) => (m.cancel_actions?.length ?? 0) > 0),
     shares: list.some((m) => m.shares !== null && (m.holdings?.length ?? 0) === 0),
     sources: list.some((m) => (m.source_ids?.length ?? 0) > 0),
     sequence: isTrade || nodeKind === "take",
@@ -4870,6 +4901,8 @@ function Members({
                   </th>
                 ))}
                 {memberColumns.holdings && <th className="!text-left">各单元持仓</th>}
+                {memberColumns.openOrders && <th className="!text-left">在途委托明细</th>}
+                {memberColumns.cancelActions && <th className="!text-left">撤单处理</th>}
                 {memberColumns.shares && <th>股数</th>}
                 {hasProblem && <th className="!text-left">原因</th>}
               </tr>
@@ -5064,6 +5097,43 @@ function Members({
                               {unitLabelWithType(h.unit_id, catalog)} · {shares(h.shares)}股(可卖{shares(h.sellable_shares)}) · 成本{h.cost_price}
                             </span>
                           ))}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
+                  {memberColumns.openOrders && (
+                    <td className="!text-left text-2xs text-muted-foreground">
+                      {(m.open_orders?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 font-mono tabular-nums">
+                          {(m.open_orders ?? []).map((o) => (
+                            <span key={o.order_id} className="rounded bg-inset px-1.5 py-0.5">
+                              {unitLabelWithType(o.unit_id, catalog)} · {SIDE[o.side]} {o.order_price}元 · 成{shares(o.filled_shares)}/报{shares(o.order_shares)}/余{shares(o.remaining_shares)} · 等待{Math.round(o.wait_seconds)}s · {shortId(o.order_id, "O-")}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
+                  {memberColumns.cancelActions && (
+                    <td className="!text-left text-2xs text-muted-foreground">
+                      {(m.cancel_actions?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 font-mono tabular-nums">
+                          {(m.cancel_actions ?? []).map((act) => {
+                            const [label, tone] = CANCEL_OUTCOME_LABEL[act.outcome];
+                            return (
+                              <span key={act.order_id} className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5">
+                                <Badge tone={tone}>{label}</Badge>
+                                <span>
+                                  {unitLabelWithType(act.unit_id, catalog)} · {SIDE[act.side]} 余{shares(act.remaining_shares)}股 · {shortId(act.order_id, "O-")}
+                                </span>
+                                {act.reason && <span className="text-faint">({act.reason})</span>}
+                              </span>
+                            );
+                          })}
                         </div>
                       ) : (
                         "—"

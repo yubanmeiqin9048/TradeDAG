@@ -518,7 +518,7 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
       shares: null,
       holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false, computed_fields: [],
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
   const sortMembers: Member[] = [
@@ -533,7 +533,7 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
       shares: null,
       holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false, computed_fields: [],
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
 
@@ -607,7 +607,7 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
       status: "matched",
       condition: { kind: "group", status: "matched", combine: "all", items: [{ kind: "formula", status: "matched", combine: "all", items: [], outputs: { 涨幅: "matched" }, problem: null }], outputs: {}, problem: null },
     }],
-    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [],
+    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   }], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
@@ -632,7 +632,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
     subject: { market: "SZ", code: String(i).padStart(6, "0"), name: `成员${i}` }, source_ids: [],
-    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [],
+    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
   vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100 }) => {
@@ -1069,7 +1069,7 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
         shares: null,
         holdings: [], unit_ids: [],
         problem: null,
-        trade_restricted: false, computed_fields: [],
+        trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
       },
     ],
     total: 1,
@@ -1141,7 +1141,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       shares: null,
       holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false, computed_fields: [],
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
     {
       subject: { market: "SH", code: "600000", name: "浦发银行" },
@@ -1154,7 +1154,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       shares: null,
       holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false, computed_fields: [],
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
 
@@ -1780,7 +1780,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       shares: null,
       holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false, computed_fields: [],
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
     {
       subject: { market: "SH", code: "601919", name: "中远海控" },
@@ -1807,7 +1807,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       shares: null,
       holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false, computed_fields: [],
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
   const buyMembers: Member[] = [
@@ -1822,7 +1822,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       shares: null,
       holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false, computed_fields: [],
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
   const position: Plan["position"] = { unit_id: "u1", security: { market: "SH", code: "600059" } };
@@ -1956,7 +1956,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SH", code: "600000", name: "浦发银行" }, source_ids: [],
-          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [],
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
         }],
         total: 1,
         refreshed_at: NOW,
@@ -1966,7 +1966,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SZ", code: "000002", name: "万科A" }, source_ids: [],
-          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [],
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
         }],
         total: 1,
         refreshed_at: NOW,
@@ -2028,7 +2028,7 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
       shares: null,
       holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false, computed_fields: [],
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     }],
     total: 1,
     refreshed_at: NOW,
@@ -2085,7 +2085,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             shares: null,
             holdings: [], unit_ids: [],
             problem: { code: "history_short", message: "历史 K 线不足 60 根" },
-            trade_restricted: true, computed_fields: [],
+            trade_restricted: true, computed_fields: [], open_orders: [], cancel_actions: [],
           },
           {
             subject: { market: "SH", code: "600002", name: "齐鲁石化" },
@@ -2098,7 +2098,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             shares: null,
             holdings: [], unit_ids: [],
             problem: { code: "history_short", message: "历史 K 线不足 60 根" },
-            trade_restricted: true, computed_fields: [],
+            trade_restricted: true, computed_fields: [], open_orders: [], cancel_actions: [],
           },
         ],
         total: 2,
@@ -2252,7 +2252,7 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
             shares: null,
             holdings: [], unit_ids: [],
             problem: null,
-            trade_restricted: false, computed_fields: [],
+            trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
           },
         ],
         total: 1,
@@ -2514,7 +2514,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     shares: null,
     holdings: [], unit_ids: [],
     problem: null,
-    trade_restricted: false, computed_fields: [],
+    trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   };
 
   vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
@@ -2838,7 +2838,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     shares: null,
     holdings: [], unit_ids: [],
     problem: null,
-    trade_restricted: false, computed_fields: [],
+    trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   };
   if (independent) {
     const second = structuredClone(m1.evaluations[0]!);
