@@ -10,7 +10,6 @@ from contracts.formulas import Definition, Dependencies, FormulaSnapshot, Formul
 from contracts.ledger import Position
 from contracts.sources import SourceResult
 from contracts.workflows import (
-    BuyNode,
     CompareCondition,
     Comparison,
     ConditionGroup,
@@ -27,7 +26,9 @@ from contracts.workflows import (
     RouteRule,
     SecuritiesNode,
     SourceNode,
+    TradeNode,
     TradeRule,
+    TradeSizing,
     TriggerNode,
 )
 from tests.test_workflow_service import _finished, _ready
@@ -397,7 +398,17 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
                         ),
                     ),
                 ),
-                _n("buy", BuyNode("buy", ("uA",), TradeRule(0, Pricing("ask", rank=1)))),
+                _n(
+                    "buy",
+                    TradeNode(
+                        "trade",
+                        "buy",
+                        "fixed",
+                        ("uA",),
+                        TradeSizing("fixed_shares", 100),
+                        TradeRule(0, Pricing("ask", rank=1)),
+                    ),
+                ),
             ),
             (Edge("e1", "secs", "out", "r", "in", "data"), Edge("e2", "r", "once", "buy", "in", "data")),
         ),

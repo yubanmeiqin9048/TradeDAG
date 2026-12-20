@@ -25,6 +25,7 @@ const WAITING: Plan = {
     priority: 0,
     pricing: { mode: "fixed", price: "10", rank: null, offset_pct: "0" },
     confirmation: "manual",
+    shortage_policy: "best_effort",
     opening_auction: false,
     closing_auction: false,
     pre_submit: false,
@@ -35,6 +36,12 @@ const WAITING: Plan = {
   status: "authorized",
   reason: "等待有效账户证据",
   environment: "live",
+  action: "buy",
+  current_shares: 0,
+  target_shares: 100,
+  delta_shares: 100,
+  source_node_ids: ["buy"],
+  source_actions: ["buy"],
 };
 
 const EXPIRED: Plan = {
@@ -435,7 +442,7 @@ it("待确认预览区分实盘交易与模拟交易，展示方向、单元、�
   const units: Unit[] = [
     {
       unit_id: "u-live",
-      config: { name: "实盘一号", max_holdings: 2, allocation: "remaining_holding_quota" },
+      config: { name: "实盘一号", max_holdings: 2, max_single_position_pct: null },
       archived: false,
       cash: "10000",
       reserved_cash: "0",
@@ -446,7 +453,7 @@ it("待确认预览区分实盘交易与模拟交易，展示方向、单元、�
     },
     {
       unit_id: "u-sim",
-      config: { name: "模拟一号", max_holdings: 2, allocation: "remaining_holding_quota" },
+      config: { name: "模拟一号", max_holdings: 2, max_single_position_pct: null },
       archived: false,
       cash: "20000",
       reserved_cash: "0",
@@ -534,7 +541,7 @@ it("盘中执行页支持全部/实盘/模拟筛选、使用后端全范围统�
   const units: Unit[] = [
     {
       unit_id: "u-live",
-      config: { name: "实盘主仓", max_holdings: 2, allocation: "equal_batch" },
+      config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null },
       archived: false,
       cash: "50000.00",
       reserved_cash: "0.00",
@@ -545,7 +552,7 @@ it("盘中执行页支持全部/实盘/模拟筛选、使用后端全范围统�
     },
     {
       unit_id: "u-sim",
-      config: { name: "模拟策略仓", max_holdings: 2, allocation: "equal_batch" },
+      config: { name: "模拟策略仓", max_holdings: 2, max_single_position_pct: null },
       archived: false,
       cash: "120000.00",
       reserved_cash: "0.00",
@@ -640,4 +647,30 @@ it("需补证据原单在盘中执行页可直接滑出补录抽屉原地完成�
   const detail = within(await screen.findByRole("complementary"));
   fireEvent.click(await detail.findByRole("button", { name: "补录券商证据" }));
   expect(await screen.findByRole("heading", { name: "补录券商证据" })).toBeInTheDocument();
+});
+
+it("计划详情展示原意图、目标与差额及多来源合并归属", async () => {
+  const MERGED: Plan = {
+    ...WAITING,
+    plan_id: "merged-plan",
+    status: "pending",
+    action: "rebalance",
+    side: "buy",
+    shares: 200,
+    current_shares: 1000,
+    target_shares: 1200,
+    delta_shares: 200,
+    source_node_ids: ["n_buy", "n_rebal"],
+    source_actions: ["buy", "rebalance"],
+  };
+  mockQueue([MERGED]);
+  renderPending();
+
+  const detail = within(await screen.findByRole("complementary"));
+  expect(await detail.findByText("原意图")).toBeInTheDocument();
+  expect(detail.getByText("调仓")).toBeInTheDocument();
+  expect(detail.getByText("目标与差额")).toBeInTheDocument();
+  expect(detail.getByText("1,000 → 1,200 股（+200）")).toBeInTheDocument();
+  expect(detail.getByText("合并来源")).toBeInTheDocument();
+  expect(detail.getByText("n_buy（买入）、n_rebal（调仓）")).toBeInTheDocument();
 });

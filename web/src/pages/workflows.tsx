@@ -136,6 +136,7 @@ import {
   resultCountText,
   sessionsText,
   SIDE,
+  TRADE_ACTION_LABEL,
   type Tone,
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -2766,28 +2767,34 @@ function nodeConfigDetails(
       };
     case "take":
       return { heading: "截取规则", items: [`保留前 ${c.count} 只`] };
-    case "buy":
+    case "trade": {
+      const actionLabel = TRADE_ACTION_LABEL[c.action];
+      const unitDesc =
+        c.unit_scope === "inherit"
+          ? "沿用输入归属"
+          : c.unit_ids.length
+            ? c.unit_ids.map((id) => unitLabelWithType(id, catalog)).join("、")
+            : "未选单元";
+      const sizingDesc =
+        c.action === "buy"
+          ? `固定买入 ${c.sizing.shares ?? 0} 股`
+          : c.action === "sell"
+            ? c.sizing.mode === "all"
+              ? "全部卖出"
+              : `固定卖出 ${c.sizing.shares ?? 0} 股`
+            : `目标持仓 ${c.sizing.shares ?? 0} 股`;
       return {
-        heading: "买入规则",
+        heading: `${actionLabel}规则`,
         items: [
-          `单元：${c.unit_ids.length ? c.unit_ids.map((id) => unitLabelWithType(id, catalog)).join("、") : "未选单元"}`,
+          `单元：${unitDesc}`,
+          `数量：${sizingDesc}`,
           `时段：${sessionsText(c.rule)}`,
           `定价：${pricingText(c.rule.pricing)}`,
           c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
           `优先级 ${c.rule.priority}`,
         ],
       };
-    case "sell":
-      return {
-        heading: "卖出规则",
-        items: [
-          "沿用原持仓单元",
-          `时段：${sessionsText(c.rule)}`,
-          `定价：${pricingText(c.rule.pricing)}`,
-          c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
-          `优先级 ${c.rule.priority}`,
-        ],
-      };
+    }
   }
 }
 
@@ -3052,7 +3059,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     { topics: ["runs"] },
   );
   const entry = nodes.find(n=>n.node_id===run.entry_id)?.config;
-  const hasTrades = nodes.some((n) => run.node_ids.includes(n.node_id) && (n.config.kind === "buy" || n.config.kind === "sell"));
+  const hasTrades = nodes.some((n) => run.node_ids.includes(n.node_id) && n.config.kind === "trade");
   const execution = usePoll(async (signal) => {
     if (!hasTrades) return undefined;
     const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
@@ -3151,9 +3158,12 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       const [label, tone] = RESULT_STATUS[r.status];
       const known = r.status === "succeeded" || r.status === "partial";
       const nodeFailed = isNodeFailureStatus(r.status);
-      const trade = n.config.kind === "buy" || n.config.kind === "sell";
+      const trade = n.config.kind === "trade";
       const independent = n.config.kind === "route" && n.config.match_mode === "independent";
-      const count = known ? resultCountText(n.config.kind, r, independent ? "不可计算" : undefined) : undefined;
+      const tradeAction = n.config.kind === "trade" ? n.config.action : undefined;
+      const count = known
+        ? resultCountText(n.config.kind, r, independent ? "不可计算" : undefined, tradeAction)
+        : undefined;
       const tradeResultCompleted = trade && r.status === "succeeded";
       const showLabel = overlayLabelForResult(r, tradeResultCompleted, count, label);
       const incompPort = r.ports.find((p) => p.port_id === ROUTE_INCOMPUTABLE_PORT_ID);
@@ -3192,7 +3202,9 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   const nodeOf = (nodeId: string) => nodes.find((x) => x.node_id === nodeId);
   const kindOf = (nodeId: string) => {
     const n = nodeOf(nodeId);
-    return n ? kindName(n.config.kind) : "节点";
+    if (!n) return "节点";
+    if (n.config.kind === "trade") return TRADE_ACTION_LABEL[n.config.action];
+    return kindName(n.config.kind);
   };
   const [label, tone] = RUN_STATUS[run.status];
   const [drawerState, setDrawerState] = useState<RunDrawerState>({ mode: "closed" });
@@ -3211,13 +3223,17 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   };
   const branchLabel = (branch: RunBranch, idx: number) => {
     const leaf = nodeOf(branch.leafNodeId);
-    const kind = leaf?.config.kind;
     const outlet = branchRouteOutlet(branch);
-    if (kind === "buy" || kind === "sell") {
-      const sameKindCount = branches.filter((b) => nodeOf(b.leafNodeId)?.config.kind === kind).length;
-      const base = kind === "buy" ? "买入链路" : "卖出链路";
-      if (sameKindCount <= 1) return base;
-      return outlet ? `${kind === "buy" ? "买入" : "卖出"} · ${outlet.label}` : `${base} ${idx + 1}`;
+    if (leaf?.config.kind === "trade") {
+      const action = leaf.config.action;
+      const sameActionCount = branches.filter((b) => {
+        const cfg = nodeOf(b.leafNodeId)?.config;
+        return cfg?.kind === "trade" && cfg.action === action;
+      }).length;
+      const label = TRADE_ACTION_LABEL[action];
+      const base = `${label}链路`;
+      if (sameActionCount <= 1) return base;
+      return outlet ? `${label} · ${outlet.label}` : `${base} ${idx + 1}`;
     }
     if (outlet) {
       return `${outlet.label} → ${kindOf(branch.leafNodeId)}`;
@@ -3337,8 +3353,9 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     const known = r.status === "succeeded" || r.status === "partial";
     const node = nodeOf(r.node_id);
     const kind = node?.config.kind;
+    const tradeAction = node?.config.kind === "trade" ? node.config.action : undefined;
     const independent = node?.config.kind === "route" && node.config.match_mode === "independent";
-    const trade = kind === "buy" || kind === "sell";
+    const trade = kind === "trade";
     let outcome = r.problem?.message;
     let outcomeTone: "mute" | "ok" | "warn" | "info" | "fail" = r.problem ? "fail" : "mute";
     if (trade && known) {
@@ -3366,6 +3383,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       badgeTone,
       known,
       node,
+      tradeAction,
       kind,
       independent,
       trade,
@@ -3581,7 +3599,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           {step.portResult && step.portKnown
                             ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
                             : meta.known && meta.kind
-                              ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined)}`
+                              ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined, meta.tradeAction)}`
                               : ""}
                           {" · "}截止 {beijingTime(r.deadline)}
                           {r.deadline_reason ? `（${r.deadline_reason}）` : ""}
@@ -3610,7 +3628,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           <span className="max-w-[136px] truncate">{step.portLabel}</span>
                         </>
                       ) : (
-                        <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id))}</span>
+                        <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id), meta.tradeAction)}</span>
                       )}
                       <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
                         {step.countText}
@@ -3770,10 +3788,15 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                 <>
                                   <span className="text-2xs font-semibold text-foreground">
                                     {meta.kind
-                                      ? resultCountText(meta.kind, {
-                                          total: r.total,
-                                          skipped_total: 0,
-                                        })
+                                      ? resultCountText(
+                                          meta.kind,
+                                          {
+                                            total: r.total,
+                                            skipped_total: 0,
+                                          },
+                                          undefined,
+                                          meta.tradeAction,
+                                        )
                                       : r.total}
                                   </span>
                                   {!!r.skipped_total && (
@@ -3977,7 +4000,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                     <span className="max-w-[136px] truncate">{step.portLabel}</span>
                                   </>
                                 ) : (
-                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
+                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id), itemMeta.tradeAction)}</span>
                                 )}
                                 <span className="font-mono text-2xs font-semibold tabular-nums">
                                   {step.countText}
@@ -4160,11 +4183,20 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                               {unitLabel(plan.position.unit_id, catalog)}
                             </span>
                             <span className="text-body">
-                              {SIDE[plan.side]} <SecurityLabel security={plan.position.security} />
+                              {TRADE_ACTION_LABEL[plan.action ?? plan.side]}→{SIDE[plan.side]}{" "}
+                              <SecurityLabel security={plan.position.security} />
                             </span>
                             <span className="font-mono text-muted-foreground">
-                              {decimal(plan.limit_price)} 元 × {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
+                              {shares(plan.current_shares ?? 0)}→{shares(plan.target_shares ?? plan.shares)} 股（差额{" "}
+                              {(plan.delta_shares ?? 0) >= 0 ? "+" : ""}
+                              {shares(plan.delta_shares ?? plan.shares)}） · {decimal(plan.limit_price)} 元 ×{" "}
+                              {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
                             </span>
+                            {(plan.source_node_ids?.length ?? 0) > 1 && (
+                              <span className="text-2xs text-muted-foreground">
+                                合并来源：{plan.source_node_ids.join("、")}
+                              </span>
+                            )}
                             <Badge
                               tone={
                                 plan.status === "submitted"
@@ -4282,8 +4314,7 @@ function memberTabLabel(
     set: "结果",
     sort: "已排序",
     take: "保留",
-    buy: "买入意图",
-    sell: "卖出意图",
+    trade: "交易意图",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
 }
@@ -4397,7 +4428,7 @@ function Members({
   const nodeKind = node?.config.kind;
   const isRoute = nodeKind === "route";
   const isSort = nodeKind === "sort";
-  const isTrade = nodeKind === "buy" || nodeKind === "sell";
+  const isTrade = nodeKind === "trade";
   const routeConfig = node?.config.kind === "route" ? node.config : undefined;
   const activeRouteRule =
     routeConfig?.rules.find((r) => r.port_id === resolvedPortId) ??

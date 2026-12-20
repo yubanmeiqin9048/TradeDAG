@@ -12,13 +12,13 @@ from pydantic import ConfigDict, Field, with_config
 from .common import PositionKey, Problem, Side
 from .ledger import AccountBaseline, AccountResourceIssue, FeeRule, TradingEnvironment
 from .runtime import WriteTx
-from .workflows import TradeRule
+from .workflows import TradeAction, TradeRule, TradeSizing
 
 
 @dataclass(frozen=True)
 class Intent:
     """
-    同轮成功路径的有序意图；源节点、原结果与最早期限随意图传递。
+    同轮成功路径的有序交易意图；保留原操作、数量表达、源节点、原结果与最早期限。
     """
 
     intent_id: str
@@ -26,7 +26,8 @@ class Intent:
     node_id: str
     sequence: int
     position: PositionKey
-    side: Side
+    action: Annotated[TradeAction, Field(description="交易节点原始操作：buy（买入）、sell（卖出）、rebalance（调仓）")]
+    sizing: Annotated[TradeSizing, Field(description="交易节点原始数量表达")]
     rule: TradeRule
     deadline: datetime
     environment: Annotated[TradingEnvironment, Field(description="意图所属交易环境：实盘或模拟")] = "live"
@@ -50,13 +51,19 @@ class Batch:
 @dataclass(frozen=True)
 class PlanningSkip:
     """
-    本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。
+    本批一项命中意图未生成计划的原因。阻挡或冲突来源身份固定到裁决时的计划、原单或同批意图。
     """
 
     intent_id: Annotated[str, Field(description="本交易批次内被跳过的意图身份")]
     reason: Annotated[str, Field(description="未生成计划的原因")]
     blocking_plan_id: Annotated[str | None, Field(description="阻挡本意图的未发送计划身份")]
     blocking_order_id: Annotated[str | None, Field(description="阻挡本意图的未决原单身份")]
+    conflicting_intent_ids: Annotated[
+        tuple[str, ...], Field(description="同批冲突或更高优先级裁决中涉及的来源意图身份列表")
+    ] = ()
+    conflicting_node_ids: Annotated[
+        tuple[str, ...], Field(description="同批冲突或更高优先级裁决中涉及的来源交易节点身份列表")
+    ] = ()
 
 
 @dataclass(frozen=True)
@@ -107,6 +114,14 @@ class Plan:
     cycle_id: Annotated[str | None, Field(description="固定计划所属模拟周期，实盘为空")] = None
     environment: Annotated[TradingEnvironment, Field(description="固定计划所属交易环境：实盘或模拟")] = "live"
     deadline_reason: Annotated[str | None, Field(description="固定计划生效截止时间的来源说明")] = None
+    action: Annotated[TradeAction, Field(description="主来源原始交易操作：buy、sell 或 rebalance")] = "buy"
+    current_shares: Annotated[int, Field(description="规划时本单元该证券当前持仓股数")] = 0
+    target_shares: Annotated[int, Field(description="规划时换算得到的目标持仓股数")] = 0
+    delta_shares: Annotated[int, Field(description="目标与当前持仓之差（正为买入，负为卖出）")] = 0
+    source_node_ids: Annotated[tuple[str, ...], Field(description="合并归入本计划的全部来源交易节点标识")] = ()
+    source_actions: Annotated[
+        tuple[TradeAction, ...], Field(description="与 intent_ids 一一对应的原始交易操作列表")
+    ] = ()
 
 
 @dataclass(frozen=True)

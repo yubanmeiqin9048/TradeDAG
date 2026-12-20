@@ -45,6 +45,9 @@ DEFAULT_SIMULATION_FEE = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.0000
 def _check_config(config: UnitConfig) -> None:
     if not config.name.strip() or config.max_holdings < 1:
         raise Rejected(Problem("invalid", "单元名称或持股名额无效"))
+    pct = config.max_single_position_pct
+    if pct is not None and (not pct.is_finite() or pct <= ZERO or pct > Decimal(1)):
+        raise Rejected(Problem("invalid", "单股最大仓位上限须在 0 到 100% 之间（不含 0%）"))
 
 
 class WorkbenchLedger(ExternalSettlement):
@@ -704,9 +707,12 @@ class WorkbenchLedger(ExternalSettlement):
         holding = next((p for p in self.positions(tx, (key,)) if p.position == pos), None)
         cash, shares = ZERO, 0
         if side == "buy":
-            quota = unit.occupied_holding_quota - bool(own and own.cash)
-            if holding or any(r.position == pos for r in rs) or quota >= unit.config.max_holdings:
-                raise Rejected(Problem("blocked", "不得加仓或超过单元持股名额"))
+            if any(r.position == pos for r in rs):
+                raise Rejected(Problem("blocked", "本单元同股已有在途委托占用"))
+            if not holding:
+                quota = unit.occupied_holding_quota - bool(own and own.cash)
+                if quota >= unit.config.max_holdings:
+                    raise Rejected(Problem("blocked", "超过单元持股名额"))
             cash = amount + plan.estimated_fee
             available_cash = account.available_cash if account is not None else unit.cash
             if available_cash is None:

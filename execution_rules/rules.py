@@ -8,7 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from contracts.common import BEIJING, Problem, Rejected, Security, market_for
 from contracts.data import Quote, SecurityFacts, Stamp, continuous_session_start
-from contracts.workflows import TradeRule
+from contracts.workflows import ShortagePolicy, TradeRule
 
 CENT = Decimal("0.01")
 
@@ -121,6 +121,76 @@ def sell_quantity(shares: int, account_balance: int, security: Security) -> bool
     """
     minimum, step, maximum = quantity_rule(security)
     return 0 < shares <= maximum and (shares >= minimum and shares % step == 0 or shares == account_balance)
+
+
+def legal_buy_shares(desired: int, security: Security) -> int:
+    """
+    将期望买入股数按证券申报起点与步长向下取整；超过单笔上限或低于起点返回零（不拆单）。
+    """
+    minimum, step, maximum = quantity_rule(security)
+    if desired < minimum or desired > maximum:
+        return 0
+    floored = (desired // step) * step
+    return floored if floored >= minimum else 0
+
+
+def resolve_buy_shares(
+    desired: int,
+    affordable: int,
+    max_additional: int | None,
+    security: Security,
+    shortage_policy: ShortagePolicy,
+) -> tuple[int, str | None]:
+    """
+    结合合法步长、含费可买股数、单股仓位上限与不足处理策略计算最终买入股数。
+    """
+    minimum, _step, maximum = quantity_rule(security)
+    if desired > maximum:
+        return 0, "超过单笔申报上限，不拆单"
+    target = legal_buy_shares(desired, security)
+    if target == 0:
+        return 0, "无合法可申报数量"
+    if max_additional is not None:
+        capped_add = legal_buy_shares(min(max_additional, maximum), security) if max_additional >= minimum else 0
+        if capped_add < target:
+            if shortage_policy == "skip":
+                return 0, "超过单元单股最大仓位上限，按策略跳过"
+            target = capped_add
+            if target == 0:
+                return 0, "已达或超过单元单股最大仓位上限"
+    if affordable < target:
+        if shortage_policy == "skip":
+            return 0, "可用资金不足，按策略跳过"
+        target = min(target, affordable)
+        if target == 0:
+            return 0, "可用资金不足以买入最低申报数量"
+    return target, None
+
+
+def resolve_sell_shares(
+    desired: int,
+    sellable: int,
+    scope_balance: int,
+    security: Security,
+    shortage_policy: ShortagePolicy,
+) -> tuple[int, str | None]:
+    """
+    结合 T+1 可卖股数、申报步长、清仓零股例外与不足处理策略计算最终卖出股数。
+    """
+    minimum, step, maximum = quantity_rule(security)
+    if sellable <= 0:
+        return 0, "当前无可卖股数（受 T+1 或在途冻结约束）"
+    if desired > maximum:
+        return 0, "超过单笔申报上限，不拆单"
+    if shortage_policy == "skip" and sellable < desired:
+        return 0, "可卖数量不足，按策略跳过"
+    cap = min(desired, sellable, maximum)
+    if cap == scope_balance and sell_quantity(cap, scope_balance, security):
+        return cap, None
+    floored = (cap // step) * step
+    if floored >= minimum and sell_quantity(floored, scope_balance, security):
+        return floored, None
+    return 0, "无合法可申报数量"
 
 
 def _valid(value: Decimal | None) -> bool:

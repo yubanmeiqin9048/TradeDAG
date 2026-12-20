@@ -1,11 +1,12 @@
 """
-单账户同轮收拢与规划。行情读取在事务外，规划读取同一事务中的最新单元资源。
+单账户同轮收拢、统一目标仓位换算与对称优先级裁决。行情读取在事务外，规划读取同一事务中的最新单元资源。
 """
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
+from decimal import Decimal
 from threading import Lock
 from typing import Literal
 from uuid import uuid4
@@ -13,16 +14,26 @@ from uuid import uuid4
 from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
-from contracts.ledger import Ledger, Position, TradingEnvironment
+from contracts.ledger import FeeRule, Ledger, Position, TradingEnvironment, Unit
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from contracts.workflows import SubmissionPermissions, WorkflowGate
+from contracts.workflows import SubmissionPermissions, TradeAction, TradeRule, WorkflowGate
 from storage.execution import ExecutionStore, PlanningDecision
 
-from .rules import buy_quantity, phase_end, price_at, sell_quantity
+from .rules import buy_quantity, phase_end, price_at, resolve_buy_shares, resolve_sell_shares
 
 EXPIRED_REASON = "固定计划已过期"
 PLANNED_REASON = "已规划"
 type ConflictScope = tuple[Literal["live"]] | tuple[Literal["simulated"], str]
+
+_ACTION_LABEL: dict[TradeAction, str] = {
+    "buy": "买入",
+    "sell": "卖出",
+    "rebalance": "调仓",
+}
+_SIDE_LABEL: dict[Side, str] = {
+    "buy": "买入",
+    "sell": "卖出",
+}
 
 
 def _opposite_side(side: Side) -> Side:
@@ -33,9 +44,77 @@ def _conflict_scope(unit_id: str, environment: TradingEnvironment | None) -> Con
     return ("live",) if environment == "live" else ("simulated", unit_id)
 
 
+def _execution_key(rule: TradeRule) -> tuple[object, ...]:
+    return (
+        rule.pricing,
+        rule.confirmation,
+        rule.shortage_policy,
+        rule.opening_auction,
+        rule.closing_auction,
+        rule.pre_submit,
+    )
+
+
+def _convert_target(intent: Intent, current_shares: int) -> tuple[int, int, Side | None]:
+    sizing = intent.sizing
+    if intent.action == "buy":
+        delta = sizing.shares or 0
+        return current_shares + delta, delta, "buy" if delta > 0 else None
+    if intent.action == "sell":
+        if sizing.mode == "all":
+            return 0, -current_shares, "sell" if current_shares > 0 else None
+        requested = sizing.shares or 0
+        target = max(0, current_shares - requested)
+        delta = target - current_shares
+        return target, delta, "sell" if delta < 0 else None
+    target = sizing.shares if sizing.shares is not None else current_shares
+    delta = target - current_shares
+    if delta > 0:
+        return target, delta, "buy"
+    if delta < 0:
+        return target, delta, "sell"
+    return target, 0, None
+
+
+def _describe_intent(intent: Intent, target_shares: int) -> str:
+    return f"{intent.node_id}（{_ACTION_LABEL[intent.action]}→目标 {target_shares} 股）"
+
+
+@dataclass(frozen=True)
+class _ConvertedIntent:
+    intent: Intent
+    current_shares: int
+    target_shares: int
+    delta_shares: int
+    side: Side | None
+
+    @property
+    def signature(self) -> tuple[int, tuple[object, ...]]:
+        return (self.target_shares, _execution_key(self.intent.rule))
+
+
+@dataclass(frozen=True)
+class _UnitCandidate:
+    position: PositionKey
+    unit: Unit
+    scope: ConflictScope
+    sources: tuple[Intent, ...]
+    main: Intent
+    current_shares: int
+    target_shares: int
+    delta_shares: int
+    side: Side
+    price: Decimal
+    input_ids: tuple[str, ...]
+    fee_rule: FeeRule
+    deadline: datetime
+    deadline_reason: str
+    order_shares: int
+
+
 class Planner:
     """
-    计算固定计划，不预占资产。每实例绑定一个账户工作队列，不跨图比较节点优先级。
+    计算固定计划，不预占资产。每实例绑定一个账户工作队列，按统一目标仓位与显式优先级对称裁决。
     """
 
     def __init__(
@@ -72,12 +151,35 @@ class Planner:
             if intent.deadline > now:
                 sec = intent.position.security
                 deadlines[sec] = max(deadlines.get(sec, intent.deadline), intent.deadline)
+        extra_valuation_secs: dict[Security, datetime] = {}
+        if deadlines:
+            target_uids = tuple(dict.fromkeys(i.position.unit_id for i in batch.intents if i.deadline > now))
+            max_deadline = max(deadlines.values())
+            with self.uow.read() as tx:
+                capped_uids = tuple(
+                    u.unit_id
+                    for u in self.ledger.units(tx, target_uids)
+                    if u.config.max_single_position_pct is not None
+                )
+                if capped_uids:
+                    for pos in self.ledger.positions(tx, capped_uids):
+                        if pos.position.security not in deadlines:
+                            extra_valuation_secs[pos.position.security] = max_deadline
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem] = {}
         for sec, end in deadlines.items():
             try:
                 inputs[sec] = self._market_inputs(sec, end)
             except Rejected as exc:
                 inputs[sec] = exc.problem
+        valuation_quotes: dict[Security, Quote] = {}
+        for sec, data in inputs.items():
+            if isinstance(data, tuple):
+                valuation_quotes[sec] = data[0]
+        for sec, end in extra_valuation_secs.items():
+            try:
+                valuation_quotes[sec] = self.market.quote(sec, end)
+            except Rejected:
+                continue
         named_intents = []
         for intent in batch.intents:
             data = inputs.get(intent.position.security)
@@ -91,20 +193,21 @@ class Planner:
             if not deadlines:
                 self._record_decision(tx, batch, batch.intents, "交易意图已到期")
                 return ()
-            return self._allocate(tx, batch, inputs, perms)
+            return self._allocate(tx, batch, inputs, valuation_quotes, perms)
 
     def _allocate(
         self,
         tx: WriteTx,
         batch: Batch,
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem],
+        valuation_quotes: dict[Security, Quote],
         perms: SubmissionPermissions,
     ) -> tuple[Plan, ...]:
         now = self.clock.now()
-        groups: dict[tuple[PositionKey, Side], list[Intent]] = defaultdict(list)
+        by_position: dict[PositionKey, list[Intent]] = defaultdict(list)
         for item in sorted(batch.intents, key=lambda i: (i.rule.priority, i.node_id, i.sequence, i.intent_id)):
             if now < item.deadline:
-                groups[item.position, item.side].append(item)
+                by_position[item.position].append(item)
             else:
                 self._record_decision(tx, batch, (item,), "交易意图已到期")
         self._expire(tx, now)
@@ -116,135 +219,380 @@ class Planner:
             env = u.environment if u is not None else (environment or "live")
             return _conflict_scope(unit_id, env)
 
-        same_side_blockers: dict[tuple[PositionKey, Side], tuple[str | None, str | None]] = {}
+        position_blockers: dict[PositionKey, tuple[str | None, str | None, Side]] = {}
         scope_side_blockers: dict[tuple[ConflictScope, Security, Side], tuple[str | None, str | None]] = {}
         for p in self.store.list_unsent_plans(tx):
-            same_side_blockers[p.position, p.side] = p.plan_id, None
+            position_blockers[p.position] = (p.plan_id, None, p.side)
             scope_side_blockers.setdefault(
                 (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), (p.plan_id, None)
             )
         for order in self.store.list_unreconciled_orders(tx):
             p = self.store.get_plan(tx, order.plan_id)
-            same_side_blockers[p.position, p.side] = None, order.order_id
+            position_blockers[p.position] = (None, order.order_id, p.side)
             scope_side_blockers.setdefault(
                 (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), (None, order.order_id)
             )
+
         scope_holdings: Counter[tuple[ConflictScope, Security]] = Counter()
+        unit_positions: dict[str, list[Position]] = defaultdict(list)
         for p in positions.values():
             scope_holdings[scope_of(p.position.unit_id), p.position.security] += p.shares
-        sells_by_scope = {(scope_of(pos.unit_id), pos.security) for pos, side in groups if side == "sell"}
-        selected: Counter[str] = Counter()
-        chosen: list[list[Intent]] = []
-        for (pos, side), sources in groups.items():
-            u = units.get(pos.unit_id)
-            scope = scope_of(pos.unit_id, sources[0].environment)
-            if side == "buy" and (scope, pos.security) in sells_by_scope:
-                self._record_decision(tx, batch, sources, "本批含同证券卖出意图")
-                continue
-            same = same_side_blockers.get((pos, side))
-            blocker = same or scope_side_blockers.get((scope, pos.security, _opposite_side(side)))
-            if blocker:
-                plan_id, order_id = blocker
-                direction = "同向" if same else "反向"
-                reason = f"已有{direction}{'未决原单' if order_id else '计划'}"
-                self._record_decision(tx, batch, sources, reason, blocking_plan_id=plan_id, blocking_order_id=order_id)
-                continue
-            if not u or u.archived:
+            unit_positions[p.position.unit_id].append(p)
+
+        unit_candidates: list[_UnitCandidate] = []
+        for pos, sources in by_position.items():
+            unit = units.get(pos.unit_id)
+            if not unit or unit.archived:
                 self._record_decision(tx, batch, sources, "交易单元不存在或已归档")
                 continue
-            if side == "buy":
-                if pos in positions and positions[pos].shares > 0:
-                    self._record_decision(tx, batch, sources, "交易单元已持有该证券")
-                    continue
-                if selected[u.unit_id] >= u.config.max_holdings - u.occupied_holding_quota:
-                    self._record_decision(tx, batch, sources, "交易单元剩余持股名额不足")
-                    continue
-                selected[u.unit_id] += 1
-            chosen.append(sources)
-        plans = []
-        for sources in chosen:
-            main = sources[0]
-            pos, side = main.position, main.side
-            u = units[pos.unit_id]
-            sec = pos.security
-            scope = scope_of(pos.unit_id, u.environment)
-            reason = PLANNED_REASON
-            try:
-                fee = u.fee_rule or self.ledger.fee_rule(tx)
-                earliest_intent = min(sources, key=lambda i: i.deadline)
-                end, deadline_reason = min(
-                    (
-                        (deadline_after(now, batch.plan_seconds), "计划有效期"),
-                        (earliest_intent.deadline, earliest_intent.deadline_reason or "实时结果有效期"),
-                        (phase_end(now, main.rule), "当前交易时段截止"),
-                    ),
-                    key=lambda item: item[0],
-                )
-                data = inputs[sec]
-                if isinstance(data, Problem):
-                    raise Rejected(data)
-                price, ids = price_at(sec, main.rule, *data, now)
-                if side == "buy":
-                    divisor = (
-                        selected[u.unit_id]
-                        if u.config.allocation == "equal_batch"
-                        else u.config.max_holdings - u.occupied_holding_quota
-                    )
-                    budget = (u.cash - u.reserved_cash) / divisor
-                    shares = buy_quantity(
-                        budget, price, sec, lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt)
-                    )
-                else:
-                    shares = self._scope_limited_sell_shares(pos, positions, scope_holdings, scope, sec)
-                if not shares:
-                    raise Rejected(Problem("insufficient_assets", "无合法可申报数量"))
-                amount = price * shares
-                cost = self.ledger.cumulative_fee(fee, side, amount)
-                if perms.allows(u.environment):
-                    plan_status = "pending" if main.rule.confirmation == "manual" else "authorized"
-                    plan_reason = None
-                else:
-                    env_name = "实盘" if u.environment == "live" else "模拟"
-                    plan_status = "preview"
-                    plan_reason = f"未获{env_name}提交授权，仅供预览"
-                plan = Plan(
-                    uuid4().hex,
-                    batch.batch_id,
-                    tuple(i.intent_id for i in sources),
-                    main.node_id,
-                    pos,
-                    side,
-                    price,
-                    shares,
-                    cost,
-                    fee,
-                    main.rule,
-                    ids,
-                    now,
-                    end,
-                    plan_status,
-                    plan_reason,
-                    cycle_id=u.cycle_id,
-                    environment=u.environment,
-                    deadline_reason=deadline_reason,
-                )
-                self.store.save_plan(tx, plan)
-                plans.append(plan)
-            except Rejected as exc:
-                reason = exc.problem.message
+            winning = self._arbitrate_same_unit(tx, batch, pos, sources, positions)
+            if winning is None:
+                continue
+            candidate = self._evaluate_candidate(
+                tx,
+                batch,
+                now,
+                pos,
+                unit,
+                scope_of(pos.unit_id, unit.environment),
+                winning,
+                inputs,
+                valuation_quotes,
+                positions,
+                unit_positions[unit.unit_id],
+                scope_holdings,
+                position_blockers,
+                scope_side_blockers,
+            )
+            if candidate is not None:
+                unit_candidates.append(candidate)
+
+        surviving = self._arbitrate_cross_unit(tx, batch, unit_candidates)
+        return self._build_plans(tx, batch, now, surviving, valuation_quotes, unit_positions, perms)
+
+    def _arbitrate_same_unit(
+        self,
+        tx: WriteTx,
+        batch: Batch,
+        pos: PositionKey,
+        sources: list[Intent],
+        positions: dict[PositionKey, Position],
+    ) -> tuple[_ConvertedIntent, ...] | None:
+        current_shares = positions[pos].shares if pos in positions else 0
+        converted = tuple(
+            _ConvertedIntent(item, current_shares, *_convert_target(item, current_shares)) for item in sources
+        )
+        signatures = {c.signature for c in converted}
+        if len(signatures) == 1:
+            return converted
+        best_priority = min(c.intent.rule.priority for c in converted)
+        top = tuple(c for c in converted if c.intent.rule.priority == best_priority)
+        lower = tuple(c for c in converted if c.intent.rule.priority > best_priority)
+        top_signatures = {c.signature for c in top}
+        if len(top_signatures) == 1:
+            top_nodes = tuple(dict.fromkeys(c.intent.node_id for c in top))
+            top_ids = tuple(c.intent.intent_id for c in top)
+            summary = "、".join(_describe_intent(c.intent, c.target_shares) for c in top)
+            self._record_decision(
+                tx,
+                batch,
+                (c.intent for c in lower),
+                f"同单元同股存在更高优先级意图（优先级 {best_priority}：{summary}）",
+                conflicting_intent_ids=top_ids,
+                conflicting_node_ids=top_nodes,
+            )
+            return top
+        top_nodes = tuple(dict.fromkeys(c.intent.node_id for c in top))
+        top_ids = tuple(c.intent.intent_id for c in top)
+        detail = "；".join(_describe_intent(c.intent, c.target_shares) for c in top)
+        diff_kind = "目标仓位" if len({c.target_shares for c in top}) > 1 else "执行要求"
+        reason = f"同单元同股最高优先级（{best_priority}）存在{diff_kind}冲突，已跳过：{detail}"
+        self._record_decision(
+            tx,
+            batch,
+            (c.intent for c in converted),
+            reason,
+            conflicting_intent_ids=top_ids,
+            conflicting_node_ids=top_nodes,
+        )
+        return None
+
+    def _evaluate_candidate(
+        self,
+        tx: WriteTx,
+        batch: Batch,
+        now: datetime,
+        pos: PositionKey,
+        unit: Unit,
+        scope: ConflictScope,
+        winning: tuple[_ConvertedIntent, ...],
+        inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem],
+        valuation_quotes: dict[Security, Quote],
+        positions: dict[PositionKey, Position],
+        held_positions: list[Position],
+        scope_holdings: Counter[tuple[ConflictScope, Security]],
+        position_blockers: dict[PositionKey, tuple[str | None, str | None, Side]],
+        scope_side_blockers: dict[tuple[ConflictScope, Security, Side], tuple[str | None, str | None]],
+    ) -> _UnitCandidate | None:
+        sources = tuple(c.intent for c in winning)
+        lead = winning[0]
+        main = lead.intent
+        if lead.delta_shares == 0 or lead.side is None:
+            if main.action == "rebalance":
+                reason = f"当前持仓已达目标 {lead.target_shares} 股，无需交易"
+            else:
+                reason = "当前无持仓可卖"
             self._record_decision(tx, batch, sources, reason)
+            return None
+        side = lead.side
+        sec = pos.security
+
+        same_pos_blocker = position_blockers.get(pos)
+        if same_pos_blocker is not None:
+            plan_id, order_id, blocked_side = same_pos_blocker
+            direction = "同向" if blocked_side == side else "反向"
+            reason = f"已有{direction}{'未决原单' if order_id else '计划'}"
+            self._record_decision(tx, batch, sources, reason, blocking_plan_id=plan_id, blocking_order_id=order_id)
+            return None
+        opp_blocker = scope_side_blockers.get((scope, sec, _opposite_side(side)))
+        if opp_blocker is not None:
+            plan_id, order_id = opp_blocker
+            reason = f"已有反向{'未决原单' if order_id else '计划'}"
+            self._record_decision(tx, batch, sources, reason, blocking_plan_id=plan_id, blocking_order_id=order_id)
+            return None
+
+        try:
+            fee = unit.fee_rule or self.ledger.fee_rule(tx)
+            earliest_intent = min(sources, key=lambda i: i.deadline)
+            end, deadline_reason = min(
+                (
+                    (deadline_after(now, batch.plan_seconds), "计划有效期"),
+                    (earliest_intent.deadline, earliest_intent.deadline_reason or "实时结果有效期"),
+                    (phase_end(now, main.rule), "当前交易时段截止"),
+                ),
+                key=lambda item: item[0],
+            )
+            data = inputs[sec]
+            if isinstance(data, Problem):
+                raise Rejected(data)
+            price, input_ids = price_at(sec, main.rule, *data, now)
+            if side == "buy":
+                if lead.current_shares == 0 and unit.occupied_holding_quota >= unit.config.max_holdings:
+                    raise Rejected(Problem("blocked", "交易单元剩余持股名额不足"))
+                affordable = buy_quantity(
+                    unit.cash - unit.reserved_cash,
+                    price,
+                    sec,
+                    lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt),
+                )
+                max_add = self._single_position_max_additional(
+                    unit, sec, lead.current_shares, price, held_positions, valuation_quotes
+                )
+                shares, skip_reason = resolve_buy_shares(
+                    lead.delta_shares, affordable, max_add, sec, main.rule.shortage_policy
+                )
+            else:
+                sellable = positions[pos].sellable_shares if pos in positions else 0
+                shares, skip_reason = resolve_sell_shares(
+                    -lead.delta_shares, sellable, scope_holdings[scope, sec], sec, main.rule.shortage_policy
+                )
+            if not shares:
+                raise Rejected(Problem("insufficient_assets", skip_reason or "无合法可申报数量"))
+        except Rejected as exc:
+            self._record_decision(tx, batch, sources, exc.problem.message)
+            return None
+
+        return _UnitCandidate(
+            position=pos,
+            unit=unit,
+            scope=scope,
+            sources=sources,
+            main=main,
+            current_shares=lead.current_shares,
+            target_shares=lead.target_shares,
+            delta_shares=lead.delta_shares,
+            side=side,
+            price=price,
+            input_ids=input_ids,
+            fee_rule=fee,
+            deadline=end,
+            deadline_reason=deadline_reason,
+            order_shares=shares,
+        )
+
+    def _arbitrate_cross_unit(
+        self,
+        tx: WriteTx,
+        batch: Batch,
+        candidates: list[_UnitCandidate],
+    ) -> list[_UnitCandidate]:
+        by_scope_sec: dict[tuple[ConflictScope, Security], list[_UnitCandidate]] = defaultdict(list)
+        for cand in candidates:
+            by_scope_sec[cand.scope, cand.position.security].append(cand)
+        surviving: list[_UnitCandidate] = []
+        for group in by_scope_sec.values():
+            sides = {c.side for c in group}
+            if len(sides) < 2:
+                surviving.extend(group)
+                continue
+            best_priority = min(c.main.rule.priority for c in group)
+            top = [c for c in group if c.main.rule.priority == best_priority]
+            top_sides = {c.side for c in top}
+            if len(top_sides) == 1:
+                winning_side = next(iter(top_sides))
+                winners = [c for c in group if c.side == winning_side]
+                losers = [c for c in group if c.side != winning_side]
+                surviving.extend(winners)
+                top_winners = [c for c in top if c.side == winning_side]
+                conflict_ids = tuple(i.intent_id for c in top_winners for i in c.sources)
+                conflict_nodes = tuple(dict.fromkeys(i.node_id for c in top_winners for i in c.sources))
+                desc = "、".join(f"{c.unit.config.name}/{c.main.node_id}" for c in top_winners)
+                reason = (
+                    f"同实盘账户同股存在更高优先级{_SIDE_LABEL[winning_side]}意图（优先级 {best_priority}：{desc}）"
+                )
+                self._record_decision(
+                    tx,
+                    batch,
+                    (i for c in losers for i in c.sources),
+                    reason,
+                    conflicting_intent_ids=conflict_ids,
+                    conflicting_node_ids=conflict_nodes,
+                )
+                continue
+            conflict_ids = tuple(i.intent_id for c in top for i in c.sources)
+            conflict_nodes = tuple(dict.fromkeys(i.node_id for c in top for i in c.sources))
+            detail = "；".join(f"{c.unit.config.name}/{c.main.node_id}（{_SIDE_LABEL[c.side]}）" for c in top)
+            reason = f"同实盘账户同股最高优先级（{best_priority}）存在双向冲突，已跳过：{detail}"
+            self._record_decision(
+                tx,
+                batch,
+                (i for c in group for i in c.sources),
+                reason,
+                conflicting_intent_ids=conflict_ids,
+                conflicting_node_ids=conflict_nodes,
+            )
+        surviving.sort(key=lambda c: (c.main.rule.priority, c.main.node_id, c.main.sequence, c.main.intent_id))
+        return surviving
+
+    def _build_plans(
+        self,
+        tx: WriteTx,
+        batch: Batch,
+        now: datetime,
+        candidates: list[_UnitCandidate],
+        valuation_quotes: dict[Security, Quote],
+        unit_positions: dict[str, list[Position]],
+        perms: SubmissionPermissions,
+    ) -> tuple[Plan, ...]:
+        remaining_cash: dict[str, Decimal] = {}
+        selected_new_slots: Counter[str] = Counter()
+        plans: list[Plan] = []
+        for cand in candidates:
+            unit = cand.unit
+            sec = cand.position.security
+            fee = cand.fee_rule
+            if unit.unit_id not in remaining_cash:
+                remaining_cash[unit.unit_id] = unit.cash - unit.reserved_cash
+            if cand.side == "buy":
+                if (
+                    cand.current_shares == 0
+                    and selected_new_slots[unit.unit_id] >= unit.config.max_holdings - unit.occupied_holding_quota
+                ):
+                    self._record_decision(tx, batch, cand.sources, "交易单元剩余持股名额不足")
+                    continue
+                affordable = buy_quantity(
+                    remaining_cash[unit.unit_id],
+                    cand.price,
+                    sec,
+                    lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt),
+                )
+                max_add = self._single_position_max_additional(
+                    unit, sec, cand.current_shares, cand.price, unit_positions[unit.unit_id], valuation_quotes
+                )
+                shares, skip_reason = resolve_buy_shares(
+                    cand.delta_shares, affordable, max_add, sec, cand.main.rule.shortage_policy
+                )
+                if not shares:
+                    self._record_decision(tx, batch, cand.sources, skip_reason or "无合法可申报数量")
+                    continue
+                amount = cand.price * shares
+                cost = self.ledger.cumulative_fee(fee, "buy", amount)
+                remaining_cash[unit.unit_id] -= amount + cost
+                if cand.current_shares == 0:
+                    selected_new_slots[unit.unit_id] += 1
+            else:
+                shares = cand.order_shares
+                amount = cand.price * shares
+                cost = self.ledger.cumulative_fee(fee, "sell", amount)
+
+            if perms.allows(unit.environment):
+                plan_status: Literal["preview", "pending", "authorized"] = (
+                    "pending" if cand.main.rule.confirmation == "manual" else "authorized"
+                )
+                plan_reason = None
+            else:
+                env_name = "实盘" if unit.environment == "live" else "模拟"
+                plan_status = "preview"
+                plan_reason = f"未获{env_name}提交授权，仅供预览"
+
+            plan = Plan(
+                uuid4().hex,
+                batch.batch_id,
+                tuple(i.intent_id for i in cand.sources),
+                cand.main.node_id,
+                cand.position,
+                cand.side,
+                cand.price,
+                shares,
+                cost,
+                fee,
+                cand.main.rule,
+                cand.input_ids,
+                now,
+                cand.deadline,
+                plan_status,
+                plan_reason,
+                cycle_id=unit.cycle_id,
+                environment=unit.environment,
+                deadline_reason=cand.deadline_reason,
+                action=cand.main.action,
+                current_shares=cand.current_shares,
+                target_shares=cand.target_shares,
+                delta_shares=cand.delta_shares,
+                source_node_ids=tuple(dict.fromkeys(i.node_id for i in cand.sources)),
+                source_actions=tuple(i.action for i in cand.sources),
+            )
+            self.store.save_plan(tx, plan)
+            plans.append(plan)
+            self._record_decision(tx, batch, cand.sources, PLANNED_REASON)
         return tuple(plans)
 
     @staticmethod
-    def _scope_limited_sell_shares(
-        pos: PositionKey,
-        positions: dict[PositionKey, Position],
-        scope_holdings: Counter[tuple[ConflictScope, Security]],
-        scope: ConflictScope,
+    def _single_position_max_additional(
+        unit: Unit,
         security: Security,
-    ) -> int:
-        shares = positions[pos].sellable_shares if pos in positions else 0
-        return shares if sell_quantity(shares, scope_holdings[scope, security], security) else 0
+        current_shares: int,
+        price: Decimal,
+        held_positions: list[Position],
+        valuation_quotes: dict[Security, Quote],
+    ) -> int | None:
+        pct = unit.config.max_single_position_pct
+        if pct is None:
+            return None
+        market_value = Decimal(0)
+        for held in held_positions:
+            q = valuation_quotes.get(held.position.security)
+            val_price = (
+                (q.last if q and q.last is not None else None)
+                or (q.previous_close if q and q.previous_close is not None else None)
+                or (price if held.position.security == security else held.cost_price)
+            )
+            market_value += val_price * held.shares
+        total_assets = unit.cash + market_value
+        max_value = total_assets * pct
+        current_value = price * current_shares
+        room = max(Decimal(0), max_value - current_value)
+        return int(room // price)
 
     def _record_decision(
         self,
@@ -255,12 +603,22 @@ class Planner:
         *,
         blocking_plan_id: str | None = None,
         blocking_order_id: str | None = None,
+        conflicting_intent_ids: tuple[str, ...] = (),
+        conflicting_node_ids: tuple[str, ...] = (),
     ) -> None:
         self.store.insert_decisions(
             tx,
             batch.batch_id,
             tuple(
-                PlanningDecision(intent.intent_id, reason, blocking_plan_id, blocking_order_id) for intent in sources
+                PlanningDecision(
+                    intent.intent_id,
+                    reason,
+                    blocking_plan_id,
+                    blocking_order_id,
+                    conflicting_intent_ids,
+                    conflicting_node_ids,
+                )
+                for intent in sources
             ),
         )
 

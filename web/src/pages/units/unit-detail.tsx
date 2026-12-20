@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { api, type Unit, type UnitConfig } from "@/api/resources";
+import { api, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -56,11 +56,11 @@ import { cn } from "@/lib/utils";
 import { SimulationPanel } from "./simulation-panel";
 import {
   ACCOUNT_CHANGES,
-  ALLOCATION_META,
   Field,
   Figure,
   Table,
   TableSkeleton,
+  formatSinglePositionPct,
   type BasicPoll,
   type Unassigned,
 } from "./shared";
@@ -89,7 +89,7 @@ export function UnitConfigDialog({
   title: string;
   description: string;
   submitLabel: string;
-  action?: (config: UnitConfig) => Promise<Unit>;
+  action?: (config: UnitConfigInput) => Promise<Unit>;
   onDone: (unit: Unit) => void;
 }) {
   return (
@@ -128,17 +128,21 @@ function ConfigForm({
   copyFrom?: Unit;
   initial?: UnitConfig;
   submitLabel: string;
-  action?: (config: UnitConfig) => Promise<Unit>;
+  action?: (config: UnitConfigInput) => Promise<Unit>;
   onDone: (unit: Unit) => void;
   onCancel?: () => void;
 }) {
   const base = initial ?? copyFrom?.config;
+  const initialPctText =
+    base?.max_single_position_pct != null && Number.isFinite(Number(base.max_single_position_pct))
+      ? String(Number((Number(base.max_single_position_pct) * 100).toFixed(2)))
+      : "";
   const [name, setName] = useState(copyFrom ? copyFrom.config.name + " 副本" : initial?.name ?? "");
   const [max, setMax] = useState(String(base?.max_holdings ?? 5));
-  const [allocation, setAllocation] = useState<UnitConfig["allocation"]>(base?.allocation ?? "equal_batch");
+  const [maxPctText, setMaxPctText] = useState(initialPctText);
   const [environment, setEnvironment] = useState<Unit["environment"] | "">("");
   const [cash, setCash] = useState("1000000");
-  const save = useAction(async (config: UnitConfig) => {
+  const save = useAction(async (config: UnitConfigInput) => {
     if (action) return action(config);
     if (!environment) return;
     const target = { name: config.name, environment, ...(environment === "simulated" && { initial_cash: cash }) };
@@ -147,16 +151,29 @@ function ConfigForm({
   });
   const ready = !!initial || environment === "live" || (environment === "simulated" && CENT_DEC.test(cash));
   const maxN = Number(max);
-  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1;
+  const trimmedPct = maxPctText.trim();
+  const parsedPct = trimmedPct === "" ? null : Number(trimmedPct);
+  const pctValid = parsedPct === null || (Number.isFinite(parsedPct) && parsedPct > 0 && parsedPct <= 100);
+  const normalizedPct = parsedPct === null ? null : String(Number((parsedPct / 100).toFixed(4)));
+  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid;
+  const initialNormalizedPct =
+    initial?.max_single_position_pct != null ? String(Number(initial.max_single_position_pct)) : null;
   const dirty =
-    !initial || name.trim() !== initial.name || maxN !== initial.max_holdings || allocation !== initial.allocation;
+    !initial ||
+    name.trim() !== initial.name ||
+    maxN !== initial.max_holdings ||
+    normalizedPct !== initialNormalizedPct;
 
   return (
     <form
       className="flex flex-col gap-3.5"
       onSubmit={async (e) => {
         e.preventDefault();
-        const unit = await save.run({ name: name.trim(), max_holdings: maxN, allocation });
+        const unit = await save.run({
+          name: name.trim(),
+          max_holdings: maxN,
+          max_single_position_pct: normalizedPct,
+        });
         if (unit) onDone(unit);
       }}
     >
@@ -196,40 +213,23 @@ function ConfigForm({
         </Field>
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <span className="text-2xs font-medium text-muted-foreground">资金分配方式</span>
-        <RadioGroup
-          aria-label="资金分配方式"
+      <Field label="单股最大仓位上限（%，选填）">
+        <Input
+          aria-label="单股最大仓位上限"
+          inputMode="decimal"
           disabled={!!copyFrom}
-          value={allocation}
-          onValueChange={setAllocation}
-          className="grid grid-cols-2 gap-2.5"
-        >
-          {(Object.keys(ALLOCATION_META) as UnitConfig["allocation"][]).map((k) => {
-            const meta = ALLOCATION_META[k];
-            return (
-              <RadioGroupItem
-                key={k}
-                value={k}
-                className="group flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-checked:border-border-soft data-checked:bg-inset data-checked:shadow-[inset_0_0_0_1px_var(--info)]"
-              >
-                <span className="flex w-full items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground group-data-checked:text-foreground">
-                    {meta.label}
-                  </span>
-                  <RadioGroupIndicator>
-                    <Check aria-hidden className="size-3.5 text-foreground" />
-                  </RadioGroupIndicator>
-                </span>
-                <span className="text-2xs leading-relaxed text-faint">{meta.desc}</span>
-              </RadioGroupItem>
-            );
-          })}
-        </RadioGroup>
-      </div>
+          value={maxPctText}
+          onChange={(e) => setMaxPctText(e.target.value)}
+          placeholder="留空表示不限，例如 30 表示 30%"
+          className="font-mono"
+        />
+        <p className="text-2xs text-faint">仅约束主动增持；资金分配方式在工作流的交易节点内设置。</p>
+      </Field>
 
-      {!valid && (name !== "" || max !== "") && (
-        <p className="text-2xs text-body">单元名称不能为空，持股名额上限需为大于等于 1 的整数。</p>
+      {!valid && (name !== "" || max !== "" || trimmedPct !== "") && (
+        <p className="text-2xs text-body">
+          单元名称不能为空，持股名额上限需为大于等于 1 的整数，单股最大仓位需留空或填 0 到 100 之间的数值。
+        </p>
       )}
 
       <ErrorBanner error={save.error} />
@@ -282,7 +282,7 @@ export function UnitDetail({
   const [posSearch, setPosSearch] = useState("");
   const [onlyActiveRes, setOnlyActiveRes] = useState(false);
 
-  const update = (config: UnitConfig) => api.updateUnit(id, config);
+  const update = (config: UnitConfigInput) => api.updateUnit(id, config);
   const max = unit.config.max_holdings;
   const freeSlots = Math.max(0, max - unit.occupied_holding_quota);
   const slotPct = max > 0 ? Math.min(100, Math.round((unit.occupied_holding_quota / max) * 100)) : 0;
@@ -330,9 +330,9 @@ export function UnitDetail({
               {!!unit.blockers.length && <Badge tone="warn">受阻</Badge>}
             </div>
             <p className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-faint">
-              <Tip content={ALLOCATION_META[unit.config.allocation].desc}>
+              <Tip content="单股最大仓位上限仅约束主动买入或加仓；资金分配在交易节点设置。">
                 <span className="cursor-default rounded bg-overlay/[.04] px-1.5 py-0.5 font-medium text-muted-foreground">
-                  {ALLOCATION_META[unit.config.allocation].label}
+                  {formatSinglePositionPct(unit.config.max_single_position_pct)}
                 </span>
               </Tip>
               <span>· 最多持有 {max} 只</span>
@@ -712,7 +712,7 @@ export function UnitDetail({
         onOpenChange={setEditOpen}
         initial={unit.config}
         title={`修改配置 · ${unit.config.name}`}
-        description="调整单元名称、持股名额上限或资金分配方式；变更对后续生成的交易计划生效。"
+        description="调整单元名称、持股名额上限或单股最大仓位上限；变更对后续生成的交易计划生效。"
         submitLabel="保存配置"
         action={update}
         onDone={(saved) => {

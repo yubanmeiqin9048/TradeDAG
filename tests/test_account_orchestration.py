@@ -38,6 +38,7 @@ from contracts.workflows import (
     Run,
     SourceNode,
     TradeRule,
+    TradeSizing,
     TriggerNode,
     Workflow,
 )
@@ -115,7 +116,7 @@ def test_account_module_replaces_execution_collection_without_callback_attribute
     for forbidden in ("block_rejected_resource", "check_resources", "resolve_resource_rejection"):
         assert not hasattr(wb.execution, forbidden)
 
-    unit = wb.ledger.create_unit(UnitConfig("编排归属", 2, "equal_batch"))
+    unit = wb.ledger.create_unit(UnitConfig("编排归属", 2))
     wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
     refreshed = wb.orchestrator.refresh_account()
     assert refreshed.complete and refreshed.snapshot is not None
@@ -158,7 +159,7 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
     )
     wb = assemble(scene.db, scene.clock, sources=cast(Sources, object()), market=scene.market, terminal=terminal)
     wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
-    unit = wb.ledger.create_unit(UnitConfig("分阶段单元", 2, "equal_batch"))
+    unit = wb.ledger.create_unit(UnitConfig("分阶段单元", 2))
 
     initial = wb.orchestrator.refresh_account()
     assert initial.complete and initial.snapshot is not None
@@ -280,7 +281,7 @@ def test_external_capture_wait_allows_concurrent_local_writes_and_rejects_stale_
         TerminalSession(BlockingTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     wb = assemble(scene.db, scene.clock, sources=cast(Sources, object()), market=scene.market, terminal=terminal)
-    unit = wb.ledger.create_unit(UnitConfig("并发写单元", 2, "equal_batch"))
+    unit = wb.ledger.create_unit(UnitConfig("并发写单元", 2))
     initial = wb.orchestrator.refresh_account()
     assert initial.complete and initial.snapshot is not None
     preview = wb.account.preview_allocation(
@@ -353,7 +354,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
         wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
-        unit = wb.ledger.create_unit(UnitConfig("外层编排单元", 2, "equal_batch"))
+        unit = wb.ledger.create_unit(UnitConfig("外层编排单元", 2))
 
         snap = wb.orchestrator.refresh_account().snapshot
         assert snap is not None
@@ -385,6 +386,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
             0,
             PositionKey(unit.unit_id, Security("SH", "600001")),
             "buy",
+            TradeSizing("fixed_shares", 200),
             rule,
             fake_clock.now() + timedelta(minutes=2),
         )
@@ -410,6 +412,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
             0,
             PositionKey(unit.unit_id, Security("SH", "600002")),
             "buy",
+            TradeSizing("fixed_shares", 200),
             rule,
             fake_clock.now() + timedelta(seconds=30),
         )
@@ -481,7 +484,7 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
     )
     wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
     wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
-    unit = wb.ledger.create_unit(UnitConfig("查询不触发核对", 2, "equal_batch"))
+    unit = wb.ledger.create_unit(UnitConfig("查询不触发核对", 2))
 
     snap = wb.orchestrator.refresh_account().snapshot
     assert snap is not None
@@ -499,6 +502,7 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
         0,
         PositionKey(unit.unit_id, Security("SH", "600001")),
         "buy",
+        TradeSizing("fixed_shares", 200),
         rule,
         fake_clock.now() + timedelta(minutes=2),
     )
@@ -593,7 +597,7 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
         wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
-        unit = wb.ledger.create_unit(UnitConfig("拒单超时不吞全核对", 2, "equal_batch"))
+        unit = wb.ledger.create_unit(UnitConfig("拒单超时不吞全核对", 2))
 
         snap = wb.orchestrator.refresh_account().snapshot
         assert snap is not None
@@ -611,6 +615,7 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
             0,
             PositionKey(unit.unit_id, Security("SH", "600001")),
             "buy",
+            TradeSizing("fixed_shares", 200),
             rule,
             fake_clock.now() + timedelta(minutes=2),
         )
@@ -734,7 +739,7 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt(
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
         wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
-        unit = wb.ledger.create_unit(UnitConfig("回执丢失保留重试阻断", 2, "equal_batch"))
+        unit = wb.ledger.create_unit(UnitConfig("回执丢失保留重试阻断", 2))
 
         snap = wb.orchestrator.refresh_account().snapshot
         assert snap is not None
@@ -752,6 +757,7 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt(
             0,
             PositionKey(unit.unit_id, Security("SH", "600001")),
             "buy",
+            TradeSizing("fixed_shares", 200),
             rule,
             fake_clock.now() + timedelta(minutes=2),
         )

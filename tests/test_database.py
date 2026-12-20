@@ -177,14 +177,14 @@ def test_extended_change_topics_cover_account_workflows_formulas_and_status(tmp_
     account = AccountStore()
 
     with pytest.raises(RuntimeError), db.write() as tx:
-        portfolio.create_unit(tx, "u1", UnitConfig("甲", 2, "equal_batch"))
+        portfolio.create_unit(tx, "u1", UnitConfig("甲", 2))
         raise RuntimeError
     with db.write() as tx:
-        portfolio.update_unit_config(tx, "missing", UnitConfig("不存在", 2, "equal_batch"))
+        portfolio.update_unit_config(tx, "missing", UnitConfig("不存在", 2))
     assert published == []
 
     with db.write() as tx:
-        portfolio.create_unit(tx, "u1", UnitConfig("甲", 2, "equal_batch"))
+        portfolio.create_unit(tx, "u1", UnitConfig("甲", 2))
     with db.write() as tx:
         workflows.insert_workflow(
             tx,

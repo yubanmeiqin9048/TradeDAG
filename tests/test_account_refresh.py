@@ -83,7 +83,7 @@ def test_projected_cash_merges_measured_freeze_and_applies_late_fill_and_release
     scene.plugin = FrozenPlugin
     with scene.open():
         unit = scene.setup_unit("甲", 4000)
-        scene.run(*scene.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
+        scene.run(*scene.graph({"s": source("auction_long"), "b": trade(unit, shares=300)}, [("s", "b")]))
         (plan,) = scene.call("GET", "plans")["items"]
         assert plan["shares"] == 300
         order = scene.call("POST", f"plans/{plan['plan_id']}/confirm")

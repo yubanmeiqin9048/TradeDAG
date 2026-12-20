@@ -22,12 +22,13 @@ from contracts.workflows import (
     Pricing,
     RouteNode,
     RouteRule,
-    SellNode,
     SetNode,
     SortNode,
     SortTerm,
     TakeNode,
+    TradeNode,
     TradeRule,
+    TradeSizing,
 )
 from factors.engine import evaluate
 from factors.validation import dependencies, select
@@ -451,7 +452,7 @@ def test_independent_rule_order_and_unknown_rule_do_not_change_quote_reads_or_va
 
 def _position_setup(workflow_setup, count: int):
     svc, _, sources, market, formulas, ledger, execution, clock = workflow_setup
-    unit = Unit("u1", UnitConfig("主单元", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
+    unit = Unit("u1", UnitConfig("主单元", 10), False, Decimal(100000), Decimal(0), 0, ())
     ledger.units.side_effect = lambda tx, ids: (unit,) if "u1" in ids else ()
     positions = tuple(
         Position(
@@ -530,8 +531,8 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
             _n("pos", PositionsNode("positions", ("u1",))),
             _n("r_ma60", route_ma60),
             _n("r_held", route_held),
-            _n("sell_match", SellNode("sell", sell_rule)),
-            _n("sell_other", SellNode("sell", sell_rule)),
+            _n("sell_match", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
+            _n("sell_other", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
             _n("sort_ma60", sort_ma60),
             _n("after_sort", TakeNode("take", 3)),
         ),
@@ -657,7 +658,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
             _n("r_normal", route_normal),
             _n("r_const", route_const),
             _n("union", SetNode("set", "union")),
-            _n("sell", SellNode("sell", sell_rule)),
+            _n("sell", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
         ),
         (
             Edge("e0", "pos", "out", "r_ma60", "in", "data"),
@@ -931,7 +932,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
             _n("r1", r1),
             _n("r2", r2),
             _n("r3", r3),
-            _n("sell", SellNode("sell", sell_rule)),
+            _n("sell", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
         ),
         (
             Edge("e0", "pos", "out", "r1", "in", "data"),
@@ -959,7 +960,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
 def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersection(workflow_setup) -> None:
     svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     c_other = Security("SH", "600002")
-    unit = Unit("u1", UnitConfig("主单元", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
+    unit = Unit("u1", UnitConfig("主单元", 10), False, Decimal(100000), Decimal(0), 0, ())
     ledger.units.side_effect = lambda tx, ids: (unit,) if "u1" in ids else ()
 
     def candidates(plugin_id, strategy_id, day, deadline):
@@ -981,7 +982,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
         return {"out": -1}
 
     formulas.evaluate.side_effect = evaluate_fn
-    from contracts.workflows import BuyNode, SourceNode
+    from contracts.workflows import SourceNode, TradeNode, TradeSizing
 
     use = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
     route = RouteNode(
@@ -1007,7 +1008,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
             _n("i_definitive_exclude", SetNode("set", "intersection")),
             _n("diff_all_unknown", SetNode("set", "difference")),
             _n("u_after_diff", SetNode("set", "union")),
-            _n("buy_union", BuyNode("buy", ("u1",), buy_rule)),
+            _n("buy_union", TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), buy_rule)),
         ),
         (
             Edge("e0", "s1", "out", "r1", "in", "data"),
@@ -1078,7 +1079,7 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
             _n("pos", PositionsNode("positions", ("u1",))),
             _n("r1", route),
             _n("diff", SetNode("set", "difference")),
-            _n("sell", SellNode("sell", sell_rule)),
+            _n("sell", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
         ),
         (
             Edge("e0", "pos", "out", "r1", "in", "data"),
@@ -1136,11 +1137,11 @@ def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and
 @pytest.mark.parametrize("independent", [False, True])
 def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(workflow_setup, independent) -> None:
     from contracts.sources import Strategy
-    from contracts.workflows import BuyNode, SourceNode
+    from contracts.workflows import SourceNode, TradeNode, TradeSizing
 
     svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     s_a, s_b, s_c = Security("SH", "600001"), Security("SH", "600002"), Security("SH", "600003")
-    unit = Unit("u1", UnitConfig("主单元", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
+    unit = Unit("u1", UnitConfig("主单元", 10), False, Decimal(100000), Decimal(0), 0, ())
     ledger.units.side_effect = lambda tx, ids: (unit,) if "u1" in ids else ()
     sources.strategies.return_value = (Strategy("niulai", "main", "主来源"), Strategy("niulai", "empty", "空来源"))
 
@@ -1216,7 +1217,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             _n("i_same", SetNode("set", "intersection")),
             _n("d_same", SetNode("set", "difference")),
             _n("u_with_empties", SetNode("set", "union")),
-            _n("buy", BuyNode("buy", ("u1",), buy_rule)),
+            _n("buy", TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), buy_rule)),
         ),
         (
             Edge("e0", "src_main", "out", "r1", "in", "data"),
@@ -1264,8 +1265,8 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
 def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserved(workflow_setup) -> None:
     svc, _, _, formulas, ledger, execution, clock, _ = _position_setup(workflow_setup, 0)
     now = clock.now()
-    u1 = Unit("u1", UnitConfig("单元一", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
-    u2 = Unit("u2", UnitConfig("单元二", 10, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ())
+    u1 = Unit("u1", UnitConfig("单元一", 10), False, Decimal(100000), Decimal(0), 0, ())
+    u2 = Unit("u2", UnitConfig("单元二", 10), False, Decimal(100000), Decimal(0), 0, ())
     ledger.units.side_effect = lambda tx, ids: tuple(u for u in (u1, u2) if u.unit_id in ids)
 
     sec = Security("SH", "600001")
@@ -1323,7 +1324,7 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
             _n("r_long", r_long),
             _n("r_mid", r_mid),
             _n("u_merge", SetNode("set", "union")),
-            _n("sell", SellNode("sell", sell_rule)),
+            _n("sell", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
         ),
         (
             Edge("e0", "pos", "out", "r_long", "in", "data"),
@@ -1442,12 +1443,12 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
             _n("pos", PositionsNode("positions", ("u1",))),
             _n("r_ma", r_ma),
             _n("take2", TakeNode("take", 2)),
-            _n("sell_take", SellNode("sell", sell_rule)),
+            _n("sell_take", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
             _n("r_held", r_held),
             _n("r_const", r_const),
             _n("u_mixed", SetNode("set", "union")),
             _n("i_mixed", SetNode("set", "intersection")),
-            _n("sell_inter", SellNode("sell", sell_rule)),
+            _n("sell_inter", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
         ),
         (
             Edge("e0", "pos", "out", "r_ma", "in", "data"),

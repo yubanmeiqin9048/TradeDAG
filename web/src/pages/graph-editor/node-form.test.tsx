@@ -1163,7 +1163,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
   const mixedUnits: Catalog["units"] = [
     {
       unit_id: "u-live",
-      config: { name: "实盘主仓", max_holdings: 3, allocation: "remaining_holding_quota" },
+      config: { name: "实盘主仓", max_holdings: 3, max_single_position_pct: null },
       archived: false,
       cash: "30000",
       reserved_cash: "0",
@@ -1174,7 +1174,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     },
     {
       unit_id: "u-sim",
-      config: { name: "模拟对照", max_holdings: 3, allocation: "remaining_holding_quota" },
+      config: { name: "模拟对照", max_holdings: 3, max_single_position_pct: null },
       archived: false,
       cash: "50000",
       reserved_cash: "0",
@@ -1187,12 +1187,16 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
   const mixedCatalog: Catalog = { ...catalog, units: mixedUnits };
 
   let savedBuy: NodeConfig = {
-    kind: "buy",
+    kind: "trade",
+    action: "buy",
+    unit_scope: "fixed",
     unit_ids: [],
+    sizing: { mode: "fixed_shares", shares: 200 },
     rule: {
       priority: 0,
       pricing: { mode: "ask", rank: 1, price: null, offset_pct: "0" },
       confirmation: "manual",
+      shortage_policy: "best_effort",
       opening_auction: false,
       closing_auction: false,
       pre_submit: false,
@@ -1210,7 +1214,21 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
   expect(screen.getByText("模拟")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: /实盘主仓/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: /模拟对照/ }));
-  expect(savedBuy).toMatchObject({ kind: "buy", unit_ids: ["u-live", "u-sim"] });
+  expect(savedBuy).toMatchObject({ kind: "trade", action: "buy", unit_ids: ["u-live", "u-sim"] });
+  fireEvent.click(screen.getByRole("radio", { name: "调仓" }));
+  expect(savedBuy).toMatchObject({
+    kind: "trade",
+    action: "rebalance",
+    unit_ids: ["u-live", "u-sim"],
+    sizing: { mode: "target_shares", shares: 200 },
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "卖出" }));
+  expect(savedBuy).toMatchObject({
+    kind: "trade",
+    action: "sell",
+    unit_ids: ["u-live", "u-sim"],
+    sizing: { mode: "all", shares: null },
+  });
   unmount();
 
   let savedPositions: NodeConfig = { kind: "positions", unit_ids: ["u-live"] };

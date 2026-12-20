@@ -22,7 +22,7 @@ from contracts.ledger import (
     UnitConfig,
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from contracts.workflows import Pricing, SubmissionPermissions, TradeRule
+from contracts.workflows import Pricing, SubmissionPermissions, TradeRule, TradeSizing
 from execution_rules import WorkbenchExecution
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
@@ -109,7 +109,7 @@ class Market(MarketData):
 
 
 class Books(Ledger):
-    config = UnitConfig("甲", 3, "equal_batch")
+    config = UnitConfig("甲", 3)
     holdings: tuple[Position, ...] = ()
     cash = D(60000)
     fail_fill = False
@@ -261,7 +261,16 @@ class Scene:
             (),
         )
 
-    def intent(self, code: str, node: str, priority: int, rule: TradeRule | None = None, side: Side = "buy") -> Intent:
+    def intent(
+        self,
+        code: str,
+        node: str,
+        priority: int,
+        rule: TradeRule | None = None,
+        side: Side = "buy",
+        shares: int = 5900,
+    ) -> Intent:
+        sizing = TradeSizing("fixed_shares", shares) if side == "buy" else TradeSizing("all")
         return Intent(
             node + code,
             "r" + node,
@@ -269,6 +278,7 @@ class Scene:
             0,
             PositionKey("u", Security("SH", code)),
             side,
+            sizing,
             rule or TradeRule(priority, Pricing("ask", 1)),
             self.clock.at + timedelta(minutes=3),
         )
@@ -279,25 +289,25 @@ def scene() -> Scene:
     return Scene()
 
 
-@pytest.mark.parametrize(("allocation", "shares"), [("equal_batch", 2900), ("remaining_holding_quota", 1900)])
-def test_batch_selects_main_manual_and_allocates_including_fees(scene, allocation, shares):
-    scene.books.config = replace(scene.books.config, allocation=allocation)
-    first = scene.intent("600001", "main", 1)
-    lower = scene.intent("600001", "other", 2, TradeRule(2, Pricing("fixed", price=D(9)), "auto"))
-    second = scene.intent("600002", "next", 1)
+def test_batch_selects_higher_priority_and_allocates_including_fees(scene):
+    first = scene.intent("600001", "main", 1, shares=2900)
+    lower = scene.intent("600001", "other", 2, TradeRule(2, Pricing("fixed", price=D(9)), "auto"), shares=2900)
+    second = scene.intent("600002", "next", 1, shares=2900)
     batch = Batch("batch", "graph", "run", (lower, second, first))
     a, b = scene.execution.plan_batch(batch)
     assert a.position.security.name == b.position.security.name == "股票"
     with scene.db.read() as tx:
         saved = scene.execution.get_batch_in_tx(tx, batch.batch_id)
+        (skip,) = scene.execution.batch_skips_in_tx(tx, batch.batch_id)
     assert all(intent.position.security.name == "股票" for intent in saved.intents)
     assert (a.main_node_id, a.intent_ids, a.limit_price, a.status) == (
         "main",
-        (first.intent_id, lower.intent_id),
+        (first.intent_id,),
         D(10),
         "pending",
     )
-    assert a.shares == b.shares == shares
+    assert skip.intent_id == lower.intent_id and "main" in skip.conflicting_node_ids
+    assert a.shares == b.shares == 2900
     assert scene.terminal.sent == []
 
 

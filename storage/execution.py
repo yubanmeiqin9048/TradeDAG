@@ -58,13 +58,15 @@ def _bound_account_id(conn: Connection) -> str | None:
 @dataclass(frozen=True)
 class PlanningDecision:
     """
-    同轮规划对单条交易意图的裁决记录；被阻挡时固定裁决所见的计划或原单身份。
+    同轮规划对单条交易意图的裁决记录；被阻挡或冲突时固定裁决所见的计划、原单或来源意图身份。
     """
 
     intent_id: str
     reason: str
     blocking_plan_id: str | None = None
     blocking_order_id: str | None = None
+    conflicting_intent_ids: tuple[str, ...] = ()
+    conflicting_node_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -199,14 +201,18 @@ EXECUTION_SCHEMA = SchemaComponent(
 
 
 def _decision_basis(decision: PlanningDecision) -> str:
-    if decision.blocking_plan_id is None and decision.blocking_order_id is None:
+    payload: dict[str, object] = {}
+    if decision.blocking_plan_id is not None:
+        payload["blocking_plan_id"] = decision.blocking_plan_id
+    if decision.blocking_order_id is not None:
+        payload["blocking_order_id"] = decision.blocking_order_id
+    if decision.conflicting_intent_ids:
+        payload["conflicting_intent_ids"] = list(decision.conflicting_intent_ids)
+    if decision.conflicting_node_ids:
+        payload["conflicting_node_ids"] = list(decision.conflicting_node_ids)
+    if not payload:
         return "{}"
-    return json.dumps(
-        {
-            "blocking_plan_id": decision.blocking_plan_id,
-            "blocking_order_id": decision.blocking_order_id,
-        }
-    )
+    return json.dumps(payload, ensure_ascii=False)
 
 
 class ExecutionStore:
@@ -293,12 +299,23 @@ class ExecutionStore:
         :return: 跳过意图元组。
         """
         rows = _read_conn(tx).execute(
-            "SELECT intent_id, reason, json_extract(basis,'$.blocking_plan_id'), "
-            "json_extract(basis,'$.blocking_order_id') "
-            "FROM ex_decision WHERE batch_id=? AND reason<>? ORDER BY rowid",
+            "SELECT intent_id, reason, basis FROM ex_decision WHERE batch_id=? AND reason<>? ORDER BY rowid",
             (batch_id, exclude_reason),
         )
-        return tuple(PlanningSkip(*row) for row in rows)
+        result: list[PlanningSkip] = []
+        for intent_id, reason, raw_basis in rows:
+            basis = json.loads(raw_basis) if raw_basis else {}
+            result.append(
+                PlanningSkip(
+                    intent_id=intent_id,
+                    reason=reason,
+                    blocking_plan_id=basis.get("blocking_plan_id"),
+                    blocking_order_id=basis.get("blocking_order_id"),
+                    conflicting_intent_ids=tuple(basis.get("conflicting_intent_ids") or ()),
+                    conflicting_node_ids=tuple(basis.get("conflicting_node_ids") or ()),
+                )
+            )
+        return tuple(result)
 
     def save_plan(self, tx: WriteTx, plan: Plan) -> None:
         """

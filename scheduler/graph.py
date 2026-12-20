@@ -19,7 +19,6 @@ from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
     ROUTE_RESERVED_PORT_IDS,
-    BuyNode,
     CompareCondition,
     Comparison,
     Condition,
@@ -40,11 +39,11 @@ from contracts.workflows import (
     RouteRule,
     ScalarOperand,
     SecuritiesNode,
-    SellNode,
     SetNode,
     SortNode,
     SourceNode,
     TakeNode,
+    TradeNode,
     TriggerNode,
     Workflow,
     iter_conditions,
@@ -327,9 +326,11 @@ def _iter_condition_operands(cond: Condition) -> Iterator[NumericOperand]:
 
 def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     """
-    返回持仓、买入或筛选节点显式选择及固定引用的交易单元。
+    返回持仓、固定单元交易或筛选节点显式选择及固定引用的交易单元。
     """
-    if isinstance(config, (PositionsNode, BuyNode)):
+    if isinstance(config, PositionsNode):
+        return config.unit_ids
+    if isinstance(config, TradeNode) and config.unit_scope == "fixed":
         return config.unit_ids
     if isinstance(config, RouteNode):
         found: list[str] = list(config.unit_ids)
@@ -804,15 +805,7 @@ def analyze(
                 # 0 表示成功的空集；负数会让切片静默丢弃末尾成员，必须拒绝。
                 if c.count < 0:
                     invalid("截取数量不能为负", "count", k)
-            elif isinstance(c, (BuyNode, SellNode)):
-                if isinstance(c, SellNode) and not has_holdings:
-                    invalid(
-                        "当前输入缺少持仓归属，不能直接连接卖出节点",
-                        "edges",
-                        k,
-                        prev_binding.edge_id,
-                        target_port.port_id,
-                    )
+            elif isinstance(c, TradeNode):
                 if trade_eligibility == "restricted":
                     invalid(
                         "不可计算出口成员未经有效替代判断，不能直接连接交易节点",
@@ -821,10 +814,33 @@ def analyze(
                         prev_binding.edge_id,
                         target_port.port_id,
                     )
-                if isinstance(c, BuyNode) and (
+                if c.unit_scope == "inherit":
+                    if not has_holdings and not holding_unit_ids:
+                        invalid(
+                            "当前输入缺少交易单元归属，请改为指定交易单元或从持仓路径接入",
+                            "edges",
+                            k,
+                            prev_binding.edge_id,
+                            target_port.port_id,
+                        )
+                    if c.unit_ids:
+                        invalid("沿用输入归属时不能同时指定交易单元列表", "unit_ids", k)
+                elif (
                     not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids)
                 ):
-                    invalid("买入须明确选择不同的交易单元", "unit_ids", k)
+                    invalid("须明确选择不同的交易单元", "unit_ids", k)
+                s = c.sizing
+                if c.action == "buy":
+                    if s.mode != "fixed_shares" or s.shares is None or isinstance(s.shares, bool) or s.shares <= 0:
+                        invalid("买入数量须为正整数股数", "sizing", k)
+                elif c.action == "sell":
+                    if s.mode == "all":
+                        if s.shares is not None:
+                            invalid("全部卖出不能同时填写固定股数", "sizing", k)
+                    elif s.mode != "fixed_shares" or s.shares is None or isinstance(s.shares, bool) or s.shares <= 0:
+                        invalid("卖出数量须为全部卖出或正整数股数", "sizing", k)
+                elif s.mode != "target_shares" or s.shares is None or isinstance(s.shares, bool) or s.shares < 0:
+                    invalid("调仓目标股数须为非负整数", "sizing", k)
                 p = c.rule.pricing
                 if p.mode in ("bid", "ask"):
                     if (

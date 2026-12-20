@@ -227,7 +227,6 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output
     from contracts.sources import SourceResult
     from contracts.workflows import (
-        BuyNode,
         CompareCondition,
         Comparison,
         ConditionGroup,
@@ -241,7 +240,9 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         SortNode,
         SortTerm,
         TakeNode,
+        TradeNode,
         TradeRule,
+        TradeSizing,
     )
 
     service, _, sources, _, formulas, ledger, execution, clock = workflow_setup
@@ -278,7 +279,9 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
             ),
             match_mode="exclusive",
         ),
-        BuyNode("buy", ("unit",), TradeRule(0, Pricing("ask", rank=1))),
+        TradeNode(
+            "trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), TradeRule(0, Pricing("ask", rank=1))
+        ),
     ]
     graph = Graph(
         tuple(Node(str(i), 0, 0, True, c) for i, c in enumerate(cfg)),
@@ -342,7 +345,7 @@ def test_management_routes_use_contract(workflow_setup):
     data = client.post(url, json={"name": "测试图"}).json()
     assert data["paused"] and not data["live_authorized"] and not data["simulated_authorized"]
     assert client.get(url).json()["items"] == [data]
-    assert len(client.get("/api/workbench/node-types").json()) == 10
+    assert len(client.get("/api/workbench/node-types").json()) == 11
 
 
 @pytest.mark.parametrize("command", ["validate", "save"])
