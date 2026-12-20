@@ -9,6 +9,7 @@
 import {
   AlertTriangle,
   ArrowDownRight,
+  ArrowLeftRight,
   ArrowUpRight,
   Briefcase,
   Database,
@@ -440,19 +441,24 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   take: { icon: Scissors, tone: NEUTRAL },
   buy: { icon: ArrowUpRight, tone: "bg-buy/10 text-buy-fg" },
   sell: { icon: ArrowDownRight, tone: "bg-sell/10 text-sell-fg" },
+  rebalance: { icon: ArrowLeftRight, tone: "bg-primary/10 text-primary" },
+  trade: { icon: ArrowLeftRight, tone: NEUTRAL },
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */
 export function KindIcon({
   kind,
+  action,
   className,
   iconClassName,
 }: {
   kind: string;
+  action?: string | null;
   className?: string;
   iconClassName?: string;
 }) {
-  const visual = KIND_VISUAL[kind] ?? { icon: GitFork, tone: NEUTRAL };
+  const key = kind === "trade" && action ? action : kind;
+  const visual = KIND_VISUAL[key] ?? { icon: GitFork, tone: NEUTRAL };
   const Icon = visual.icon;
   return (
     <span aria-hidden className={cn("grid size-7 flex-none place-items-center rounded-md", visual.tone, className)}>
@@ -546,7 +552,7 @@ export interface CanvasProps {
   /** 空白处双击，在指针处就地弹出快捷添加浮层。 */
   onQuickAddAt?: (worldPos: { x: number; y: number }, screenPos: { x: number; y: number }) => void;
   /** 从左侧节点面板拖入画布并松手。 */
-  onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }) => void;
+  onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }, preset?: string) => void;
   /** 右键节点或画布空白处。 */
   onContextMenu?: (event: CanvasContextMenuEvent) => void;
   /** 公式定义目录，用于在画布条件分流卡片中实时展示每路条件摘要。 */
@@ -1027,11 +1033,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const handleDrop = (e: DragEvent) => {
     setDropActive(false);
     if (!onDropNodeKind) return;
-    const kind = e.dataTransfer.getData(NODE_DRAG_MIME) as NodeKind;
+    const raw = e.dataTransfer.getData(NODE_DRAG_MIME);
+    if (!raw) return;
+    const [kindPart, preset] = raw.split(":");
+    const kind = kindPart as NodeKind;
     if (!kind) return;
     e.preventDefault();
     const world = clientToWorld(e.clientX, e.clientY);
-    onDropNodeKind(kind, { x: snap(world.x - NODE_W / 2), y: snap(world.y - NODE_H / 2) });
+    onDropNodeKind(kind, { x: snap(world.x - NODE_W / 2), y: snap(world.y - NODE_H / 2) }, preset);
   };
 
   const handleBlankDoubleClick = (e: ReactMouseEvent) => {
@@ -1556,6 +1565,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               >
                 <KindIcon
                   kind={kind}
+                  action={n.config.kind === "trade" ? n.config.action : undefined}
                   className="size-[22px] rounded-[6px] ring-1 ring-inset ring-foreground/[0.06]"
                   iconClassName="size-3"
                 />

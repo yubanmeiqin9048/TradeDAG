@@ -354,52 +354,69 @@ class Pricing:
     offset_pct: Decimal = Decimal(0)
 
 
+type TradeAction = Literal["buy", "sell", "rebalance"]
+type TradeUnitScope = Literal["inherit", "fixed"]
+type TradeSizingMode = Literal["fixed_shares", "all", "target_shares"]
+type ShortagePolicy = Literal["best_effort", "skip"]
+
+
+@dataclass(frozen=True)
+class TradeSizing:
+    """
+    交易节点的数量表达；买入支持 fixed_shares，卖出支持 all 或 fixed_shares，调仓支持 target_shares。
+    """
+
+    mode: Annotated[
+        TradeSizingMode,
+        Field(description="数量方式：fixed_shares（固定股数）、all（全部卖出）、target_shares（目标股数）"),
+    ]
+    shares: Annotated[
+        int | None,
+        Field(description="固定股数或目标股数；mode 为 all 时为空，target_shares 允许为 0 表示目标清仓"),
+    ] = None
+
+
 @dataclass(frozen=True)
 class TradeRule:
     """
-    主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。
+    交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。
     """
 
-    priority: int
-    pricing: Pricing
+    priority: Annotated[int, Field(description="仲裁优先级，数字越小优先级越高，默认 0（同级）")] = 0
+    pricing: Pricing = Pricing("previous_close")
     confirmation: Literal["manual", "auto"] = "manual"
+    shortage_policy: Annotated[
+        ShortagePolicy,
+        Field(description="资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）"),
+    ] = "best_effort"
     opening_auction: bool = False
     closing_auction: bool = False
     pre_submit: bool = False
 
 
 @dataclass(frozen=True)
-class BuyNode:
+class TradeNode:
     """
-    终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
-    """
-
-    kind: Literal["buy"]
-    unit_ids: Annotated[tuple[str, ...], Field(description="待独立规划买入的交易单元标识列表，支持实盘与虚拟混选")]
-    rule: TradeRule
-
-
-@dataclass(frozen=True)
-class SellNode:
-    """
-    终止持仓路径，意图沿用原单元。
+    统一交易节点；支持买入、卖出与调仓三种操作，可原地切换并保留连线。
+    unit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。
     """
 
-    kind: Literal["sell"]
-    rule: TradeRule
+    kind: Literal["trade"]
+    action: Annotated[TradeAction, Field(description="交易操作：buy（买入）、sell（卖出）、rebalance（调仓）")]
+    unit_scope: Annotated[
+        TradeUnitScope,
+        Field(description="交易单元范围：fixed（指定单元）或 inherit（沿用输入归属）"),
+    ] = "fixed"
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选"),
+    ] = ()
+    sizing: Annotated[TradeSizing, Field(description="交易数量设置")] = TradeSizing("fixed_shares", 100)
+    rule: TradeRule = TradeRule()
 
 
 type NodeConfig = (
-    TriggerNode
-    | SourceNode
-    | PositionsNode
-    | SecuritiesNode
-    | RouteNode
-    | SetNode
-    | SortNode
-    | TakeNode
-    | BuyNode
-    | SellNode
+    TriggerNode | SourceNode | PositionsNode | SecuritiesNode | RouteNode | SetNode | SortNode | TakeNode | TradeNode
 )
 
 _STOCKS_DATA_TYPES: tuple[PortDataType, ...] = ("stocks",)
@@ -473,8 +490,6 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
-    if isinstance(config, BuyNode):
-        return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
     return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
 
 

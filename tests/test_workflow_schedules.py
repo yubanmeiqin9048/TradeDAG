@@ -183,10 +183,13 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
     scene = Scene(tmp_path / "perm")
     scene.auction_codes = ["000001"]
 
-    def _buy(unit_ids: list[str], *, confirmation: str = "manual", price: str = "10") -> dict:
+    def _buy(unit_ids: list[str], *, confirmation: str = "manual", price: str = "10", shares: int = 200) -> dict:
         return {
-            "kind": "buy",
+            "kind": "trade",
+            "action": "buy",
+            "unit_scope": "fixed",
             "unit_ids": unit_ids,
+            "sizing": {"mode": "fixed_shares", "shares": shares},
             "rule": {
                 "priority": 1,
                 "pricing": {"mode": "fixed", "price": price},
@@ -206,7 +209,6 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
                 "environment": "simulated",
                 "name": "模拟乙",
                 "max_holdings": 2,
-                "allocation": "equal_batch",
                 "initial_cash": "20000",
             },
         )["unit_id"]
@@ -359,7 +361,7 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
                 "outputs": [{"name": "信号", "kind": "number"}],
             },
         )
-        s.call("PUT", f"units/{live_unit}", {"name": "实盘甲改", "max_holdings": 3, "allocation": "equal_batch"})
+        s.call("PUT", f"units/{live_unit}", {"name": "实盘甲改", "max_holdings": 3})
         rev = s.call("POST", f"{path}/revisions", {"expected_revision_id": rev, "graph": make_graph(price="10.01")})[
             "revision_id"
         ]

@@ -12,7 +12,6 @@ from contracts.formulas import Definition, Dependencies, FormulaSnapshot, Formul
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.sources import SourceResult
 from contracts.workflows import (
-    BuyNode,
     CompareCondition,
     Comparison,
     ComparisonMeasurement,
@@ -30,13 +29,14 @@ from contracts.workflows import (
     RouteNode,
     RouteRule,
     ScalarOperand,
-    SellNode,
     SetNode,
     SortNode,
     SortTerm,
     SourceNode,
     TakeNode,
+    TradeNode,
     TradeRule,
+    TradeSizing,
 )
 from scheduler import calculation, runner
 from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
@@ -163,7 +163,7 @@ def _n(n, c):
 
 def _setup_positions(ledger, clock):
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     ledger.positions.side_effect = lambda tx, ids: tuple(
         Position(PositionKey(i, SEC), 100 if i == "u1" else 200, 10, 0, Decimal(5)) for i in ids
@@ -206,7 +206,10 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
             _n("one", PositionsNode("positions", ("u1",))),
             _n("join", SetNode("set", "union")),
             _n("sort", c),
-            _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
+            _n(
+                "sell",
+                TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(0, Pricing("bid", rank=1))),
+            ),
             _n("intersection", SetNode("set", "intersection")),
             _n("difference", SetNode("set", "difference")),
         ),
@@ -411,7 +414,7 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.side_effect = Rejected(Problem("missing_input", "缺少现价"))
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     graph = Graph(
         (
@@ -419,7 +422,17 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
             _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(0))}, "all"))),
             _n("sort", SortNode("sort", "single", (SortTerm(USE, "descending", 1),))),
             _n("after_sort", TakeNode("take", 1)),
-            _n("buy", BuyNode("buy", ("u1",), TradeRule(0, Pricing("ask", rank=1)))),
+            _n(
+                "buy",
+                TradeNode(
+                    "trade",
+                    "buy",
+                    "fixed",
+                    ("u1",),
+                    TradeSizing("fixed_shares", 100),
+                    TradeRule(0, Pricing("ask", rank=1)),
+                ),
+            ),
         ),
         (
             Edge("e0", "src", "out", "route", "in", "data"),
@@ -546,7 +559,7 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
     svc, _, _, _, formulas, ledger, execution, _ = workflow_setup
     sec2 = Security("SH", "600001")
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     ledger.positions.side_effect = lambda tx, ids: (
         Position(PositionKey("u1", SEC), 100, 10, 0, Decimal(5)),
@@ -566,7 +579,10 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
             _n("positions", PositionsNode("positions", ("u1", "u2"))),
             _n("sort", SortNode("sort", "weighted", (SortTerm(USE, "descending", 1),))),
             _n("take", TakeNode("take", 1)),
-            _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
+            _n(
+                "sell",
+                TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(0, Pricing("bid", rank=1))),
+            ),
         ),
         (
             Edge("a", "positions", "out", "sort", "in", "data"),
@@ -805,15 +821,35 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
 
     formulas.evaluate.side_effect = evaluate
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     route_cfg = _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))
     graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
             _n("route", route_cfg),
-            _n("buy_hit", BuyNode("buy", ("u1",), TradeRule(1, Pricing("ask", rank=1)))),
-            _n("buy_other", BuyNode("buy", ("u2",), TradeRule(2, Pricing("ask", rank=1)))),
+            _n(
+                "buy_hit",
+                TradeNode(
+                    "trade",
+                    "buy",
+                    "fixed",
+                    ("u1",),
+                    TradeSizing("fixed_shares", 100),
+                    TradeRule(1, Pricing("ask", rank=1)),
+                ),
+            ),
+            _n(
+                "buy_other",
+                TradeNode(
+                    "trade",
+                    "buy",
+                    "fixed",
+                    ("u2",),
+                    TradeSizing("fixed_shares", 100),
+                    TradeRule(2, Pricing("ask", rank=1)),
+                ),
+            ),
         ),
         (
             Edge("e0", "src", "out", "route", "in", "data"),
@@ -918,7 +954,7 @@ def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_se
     svc, _, _, market, formulas, ledger, _, clock = workflow_setup
     now = clock.now()
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     ledger.positions.side_effect = lambda tx, ids: tuple(
         Position(PositionKey(i, SEC), 100 if i == "u1" else 300, 10, 0, Decimal(8 if i == "u1" else 12)) for i in ids
@@ -956,8 +992,14 @@ def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_se
         (
             _n("pos", PositionsNode("positions", ("u1", "u2"))),
             _n("route", _route_config(FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(10))}, "all"))),
-            _n("sell_profit", SellNode("sell", TradeRule(1, Pricing("bid", rank=1)))),
-            _n("sell_hold", SellNode("sell", TradeRule(2, Pricing("bid", rank=1)))),
+            _n(
+                "sell_profit",
+                TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(1, Pricing("bid", rank=1))),
+            ),
+            _n(
+                "sell_hold",
+                TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(2, Pricing("bid", rank=1))),
+            ),
         ),
         (
             Edge("e0", "pos", "out", "route", "in", "data"),
@@ -1526,7 +1568,7 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
     p05 = PositionKey("u1", s05)
 
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     ledger.positions.side_effect = lambda tx, ids: (
         Position(p25, 100, 100, 0, Decimal("10.00")),
@@ -1966,7 +2008,7 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
     p0 = PositionKey("u1", s0)
     p1 = PositionKey("u1", s1)
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     ledger.positions.side_effect = lambda tx, ids: (
         Position(p0, 100, 10, 0, Decimal(5)),
@@ -2032,7 +2074,7 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
             _n("r_const", route_const),
             _n("r_held", route_held),
             _n("u", SetNode("set", "union")),
-            _n("sell", SellNode("sell", sell_rule)),
+            _n("sell", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
         ),
         (
             Edge("e0", "pos", "out", "r_main", "in", "data"),
@@ -2286,7 +2328,7 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
     p_u1 = PositionKey("u1", sec)
     p_u2 = PositionKey("u2", sec)
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     ledger.positions.side_effect = lambda tx, ids: (
         Position(p_u1, 100, 10, 0, Decimal(10)),
@@ -2342,7 +2384,7 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
             _n("r_bad", r_bad),
             _n("r_const", r_const),
             _n("u", SetNode("set", "union")),
-            _n("sell", SellNode("sell", sell_rule)),
+            _n("sell", TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), sell_rule)),
         ),
         (
             Edge("e_p1", "pos", "out", "r_days", "in", "data"),
@@ -2528,7 +2570,7 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.side_effect = lambda snap, inp: {"分": float(int(inp.subject.code) * 10)}
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
     )
     buy_rule = TradeRule(0, Pricing("ask", rank=1))
 
@@ -2558,7 +2600,7 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
             _n("sort1", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
             _n("route", RouteNode("route", rules, match_mode="exclusive")),
             _n("union", SetNode("set", "union")),
-            _n("buy", BuyNode("buy", ("u1",), buy_rule)),
+            _n("buy", TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), buy_rule)),
         ]
         edges = [
             Edge("e0", "src", "out", "sort1", "in", "data"),
@@ -2620,7 +2662,7 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
             _n("src_h", SourceNode("source", "niulai", "a")),
             _n("src_l", SourceNode("source", "niulai", "b")),
             _n("union", SetNode("set", "union")),
-            _n("buy", BuyNode("buy", ("u1",), buy_rule)),
+            _n("buy", TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), buy_rule)),
         ),
         (
             Edge("e0", "src_h", "out", "union", "in", "data"),
@@ -2655,7 +2697,7 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
         Rejected(Problem("history_short", "历史 K 线不足", subject=inp.subject))
     )
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 5), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
     )
     rank_route = RouteNode(
         "route",
@@ -2674,7 +2716,17 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
             _n("sort", SortNode("sort", "weighted", (SortTerm(USE, "descending", 1),))),
             _n("route", rank_route),
             _n("take", TakeNode("take", 2)),
-            _n("buy", BuyNode("buy", ("u1",), TradeRule(0, Pricing("ask", rank=1)))),
+            _n(
+                "buy",
+                TradeNode(
+                    "trade",
+                    "buy",
+                    "fixed",
+                    ("u1",),
+                    TradeSizing("fixed_shares", 100),
+                    TradeRule(0, Pricing("ask", rank=1)),
+                ),
+            ),
         ),
         (
             Edge("e0", "src", "out", "sort", "in", "data"),
@@ -2707,7 +2759,7 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
     p_u2 = PositionKey("u2", sec_a)
 
     ledger.units.side_effect = lambda tx, ids: tuple(
-        Unit(i, UnitConfig(i, 10, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+        Unit(i, UnitConfig(i, 10), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
     ledger.positions.side_effect = lambda tx, ids: (
         Position(p_u1, 100, 100, 0, Decimal("10.0")),

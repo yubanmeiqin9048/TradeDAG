@@ -10,7 +10,6 @@ from api.forms import Name, NodeType, Permission, SaveDraft, SaveGraph, Trigger,
 from api.http import Key
 from contracts.common import EntryImpact, Page, PositionKey, Security
 from contracts.workflows import (
-    BuyNode,
     ConditionGroup,
     Entry,
     EntryOverview,
@@ -30,12 +29,13 @@ from contracts.workflows import (
     SavedRevision,
     ScheduleSkip,
     SecuritiesNode,
-    SellNode,
     SetNode,
     SortNode,
     SourceNode,
     TakeNode,
+    TradeNode,
     TradeRule,
+    TradeSizing,
     TriggerNode,
     Workflow,
     WorkflowDraft,
@@ -60,30 +60,53 @@ router = APIRouter(prefix="/api/workbench", tags=["P04"])
 @router.get("/node-types", operation_id="node_types")
 def node_types() -> tuple[NodeType, ...]:
     stocks = ("stocks",)
-    rule = TradeRule(1, Pricing("previous_close"))
+    rule = TradeRule(0, Pricing("previous_close"))
     samples: tuple[
-        tuple[str, str, Literal["trigger", "fetch", "process", "action"], tuple[str, ...], NodeConfig], ...
+        tuple[str, str, Literal["trigger", "fetch", "process", "action"], tuple[str, ...], NodeConfig, str | None], ...
     ] = (
-        ("trigger", "触发入口", "trigger", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
-        ("source", "选股来源", "fetch", (), SourceNode("source", "", "")),
-        ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ())),
-        ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ())),
+        ("trigger", "触发入口", "trigger", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual")), None),
+        ("source", "选股来源", "fetch", (), SourceNode("source", "", ""), None),
+        ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ()), None),
+        ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ()), None),
         (
             "route",
             "条件分流",
             "process",
             stocks,
             RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),), match_mode="exclusive"),
+            None,
         ),
-        ("set", "集合运算", "process", stocks, SetNode("set", "union")),
-        ("sort", "排序", "process", stocks, SortNode("sort", "single", ())),
-        ("take", "截取", "process", stocks, TakeNode("take", 5)),
-        ("buy", "买入", "action", stocks, BuyNode("buy", (), rule)),
-        ("sell", "卖出", "action", stocks, SellNode("sell", rule)),
+        ("set", "集合运算", "process", stocks, SetNode("set", "union"), None),
+        ("sort", "排序", "process", stocks, SortNode("sort", "single", ()), None),
+        ("take", "截取", "process", stocks, TakeNode("take", 5), None),
+        (
+            "trade",
+            "买入",
+            "action",
+            stocks,
+            TradeNode("trade", "buy", "fixed", (), TradeSizing("fixed_shares", 100), rule),
+            "buy",
+        ),
+        (
+            "trade",
+            "卖出",
+            "action",
+            stocks,
+            TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), rule),
+            "sell",
+        ),
+        (
+            "trade",
+            "调仓",
+            "action",
+            stocks,
+            TradeNode("trade", "rebalance", "fixed", (), TradeSizing("target_shares", 100), rule),
+            "rebalance",
+        ),
     )
     return tuple(
-        NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg))
-        for k, n, cat, ins, cfg in samples
+        NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg), preset=preset)
+        for k, n, cat, ins, cfg, preset in samples
     )
 
 

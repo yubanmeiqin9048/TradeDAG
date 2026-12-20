@@ -42,6 +42,7 @@ from contracts.workflows import (
     Run,
     SourceNode,
     TradeRule,
+    TradeSizing,
     TriggerNode,
     Workflow,
 )
@@ -105,6 +106,7 @@ def _sample_batch(batch_id: str = "batch-1", run_id: str = "run-1") -> Batch:
         0,
         PositionKey("unit-1", STOCK_A),
         "buy",
+        TradeSizing("fixed_shares", 500),
         RULE,
         NOW + timedelta(minutes=3),
     )
@@ -115,6 +117,7 @@ def _sample_batch(batch_id: str = "batch-1", run_id: str = "run-1") -> Batch:
         1,
         PositionKey("unit-1", STOCK_B),
         "buy",
+        TradeSizing("fixed_shares", 500),
         RULE,
         NOW + timedelta(minutes=3),
     )
@@ -373,7 +376,7 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             submission_resources=account.account_resources,
             account_submission_check=lambda tx, plan: None,
         )
-        unit = ledger.create_unit(UnitConfig("主单元", 2, "remaining_holding_quota"))
+        unit = ledger.create_unit(UnitConfig("主单元", 2))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=40000)
 
@@ -381,7 +384,15 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             uow, wf_store, workflow_id="wf-paused", run_id="run-paused", authorized=False, permitted=False, paused=True
         )
         paused_intent = Intent(
-            "i-paused", "r-p", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-paused",
+            "r-p",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         with pytest.raises(Rejected) as refused:
             execution.plan_batch(Batch("batch-paused", "wf-paused", "run-paused", (paused_intent,)))
@@ -394,7 +405,15 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             uow, wf_store, workflow_id="wf-unauth", run_id="run-unauth", authorized=False, permitted=False
         )
         unauth_intent = Intent(
-            "i-unauth", "r-u", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-unauth",
+            "r-u",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (preview_plan,) = execution.plan_batch(Batch("batch-unauth", "wf-unauth", "run-unauth", (unauth_intent,)))
         assert preview_plan.status == "preview"
@@ -404,13 +423,37 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-ok", authorized=True, permitted=True)
         buy_a = Intent(
-            "i-buy-a", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-buy-a",
+            "r-1",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         buy_b_conflict = Intent(
-            "i-buy-b", "r-1", "n-1", 1, PositionKey(unit.unit_id, STOCK_B), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-buy-b",
+            "r-1",
+            "n-1",
+            1,
+            PositionKey(unit.unit_id, STOCK_B),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         sell_b = Intent(
-            "i-sell-b", "r-2", "n-2", 0, PositionKey(unit.unit_id, STOCK_B), "sell", RULE, NOW + timedelta(minutes=3)
+            "i-sell-b",
+            "r-2",
+            "n-2",
+            0,
+            PositionKey(unit.unit_id, STOCK_B),
+            "sell",
+            TradeSizing("all"),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan_a,) = execution.plan_batch(Batch("batch-ok", "wf-1", "run-ok", (buy_a, buy_b_conflict, sell_b)))
         assert plan_a.position == PositionKey(unit.unit_id, STOCK_A)
@@ -495,12 +538,20 @@ def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypat
     uow = MemoryUnitOfWork()
     try:
         clock, market, wf_store, exec_store, ledger, account, terminal, execution, ctrl = _build_offline_stack(uow)
-        unit = ledger.create_unit(UnitConfig("主单元", 2, "remaining_holding_quota"))
+        unit = ledger.create_unit(UnitConfig("主单元", 2))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=40000)
         _seed_authorized_run(uow, wf_store, run_id="run-1")
         intent = Intent(
-            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-1",
+            "r-1",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent,)))
 
@@ -570,13 +621,21 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
     try:
         tx_closed_during_dispatch: list[bool] = []
         _clock, _market, wf_store, _exec_store, ledger, account, _terminal, execution, ctrl = _build_offline_stack(uow)
-        unit = ledger.create_unit(UnitConfig("主单元", 2, "remaining_holding_quota"))
+        unit = ledger.create_unit(UnitConfig("主单元", 2))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=40000)
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         intent1 = Intent(
-            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-1",
+            "r-1",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan1,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent1,)))
 
@@ -605,10 +664,18 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
         assert order1.send_state == "terminal_received"
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-2", run_id="run-2")
-        unit2 = ledger.create_unit(UnitConfig("二号单元", 2, "equal_batch"))
+        unit2 = ledger.create_unit(UnitConfig("二号单元", 2))
         allocate(account, unit2.unit_id, cash=20000)
         intent2 = Intent(
-            "i-2", "r-2", "n-1", 0, PositionKey(unit2.unit_id, STOCK_B), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-2",
+            "r-2",
+            "n-1",
+            0,
+            PositionKey(unit2.unit_id, STOCK_B),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan2,) = execution.plan_batch(Batch("batch-2", "wf-2", "run-2", (intent2,)))
 
@@ -634,13 +701,21 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
     uow = MemoryUnitOfWork()
     try:
         _clock, market, wf_store, _exec_store, ledger, account, _terminal, execution, ctrl = _build_offline_stack(uow)
-        unit = ledger.create_unit(UnitConfig("主单元", 2, "remaining_holding_quota"))
+        unit = ledger.create_unit(UnitConfig("主单元", 2))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=40000)
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         intent1 = Intent(
-            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-1",
+            "r-1",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan1,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent1,)))
         orig_send = ctrl.send
@@ -667,7 +742,15 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-2", run_id="run-2")
         intent2 = Intent(
-            "i-2", "r-2", "n-1", 0, PositionKey(unit.unit_id, STOCK_B), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-2",
+            "r-2",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_B),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan2,) = execution.plan_batch(Batch("batch-2", "wf-2", "run-2", (intent2,)))
         orig_quote = market.quote
@@ -686,7 +769,15 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
             assert execution.get_plan(plan2.plan_id).status == "invalid"
         _seed_authorized_run(uow, wf_store, workflow_id="wf-3", run_id="run-3")
         intent3 = Intent(
-            "i-3", "r-3", "n-1", 0, PositionKey(unit.unit_id, STOCK_B), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-3",
+            "r-3",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_B),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan3,) = execution.plan_batch(Batch("batch-3", "wf-3", "run-3", (intent3,)))
         cancelled = execution.cancel_plan(plan3.plan_id)
@@ -703,11 +794,21 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
     clock, _market, wf_store, exec_store, ledger, account, terminal, execution, ctrl = _build_offline_stack(
         db, account_id="acct-A", bind_account=False
     )
-    unit = ledger.create_unit(UnitConfig("实盘单元", 2, "equal_batch"))
+    unit = ledger.create_unit(UnitConfig("实盘单元", 2))
     ledger.set_fee_rule(FEE)
     allocate(account, unit.unit_id, cash=20000)
     _seed_authorized_run(db, wf_store, workflow_id="wf-1", run_id="run-1")
-    intent = Intent("i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3))
+    intent = Intent(
+        "i-1",
+        "r-1",
+        "n-1",
+        0,
+        PositionKey(unit.unit_id, STOCK_A),
+        "buy",
+        TradeSizing("fixed_shares", 500),
+        RULE,
+        NOW + timedelta(minutes=3),
+    )
     (plan_unbound,) = execution.plan_batch(Batch("batch-unbound", "wf-1", "run-1", (intent,)))
 
     unbound_order = execution.confirm_plan(plan_unbound.plan_id)
@@ -721,7 +822,15 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
     terminal.account_evidence(AccountEvidence("acct-A", clock.now(), D(60000), D(0), (), ()), 0)
     _seed_authorized_run(db, wf_store, workflow_id="wf-2", run_id="run-2")
     intent2 = Intent(
-        "i-2", "r-2", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+        "i-2",
+        "r-2",
+        "n-1",
+        0,
+        PositionKey(unit.unit_id, STOCK_A),
+        "buy",
+        TradeSizing("fixed_shares", 500),
+        RULE,
+        NOW + timedelta(minutes=3),
     )
     (plan_bound,) = execution.plan_batch(Batch("batch-bound", "wf-2", "run-2", (intent2,)))
     bound_order = execution.confirm_plan(plan_bound.plan_id)
@@ -903,12 +1012,20 @@ def test_evidence_atomic_fill_rollback_dedup_late_fills_non_finality_and_notific
     uow = MemoryUnitOfWork(on_change=published.append)
     try:
         clock, _market, wf_store, exec_store, ledger, account, _terminal, execution, _ctrl = _build_offline_stack(uow)
-        unit = ledger.create_unit(UnitConfig("主单元", 2, "equal_batch"))
+        unit = ledger.create_unit(UnitConfig("主单元", 2))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=10000)
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         intent = Intent(
-            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-1",
+            "r-1",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent,)))
         order = execution.confirm_plan(plan.plan_id)
@@ -991,7 +1108,7 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
     uow = MemoryUnitOfWork(on_change=published.append)
     try:
         clock, _market, wf_store, _exec_store, ledger, account, _terminal, execution, _ctrl = _build_offline_stack(uow)
-        unit = ledger.create_unit(UnitConfig("主单元", 2, "equal_batch"))
+        unit = ledger.create_unit(UnitConfig("主单元", 2))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=20000)
 
@@ -1000,7 +1117,15 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         intent = Intent(
-            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-1",
+            "r-1",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent,)))
         order = execution.confirm_plan(plan.plan_id)
@@ -1067,12 +1192,20 @@ def test_cancel_order_runs_terminal_outside_tx_and_preserves_remainder_on_unknow
     uow = MemoryUnitOfWork()
     try:
         _clock, _market, wf_store, _exec_store, ledger, account, terminal, execution, ctrl = _build_offline_stack(uow)
-        unit = ledger.create_unit(UnitConfig("主单元", 2, "equal_batch"))
+        unit = ledger.create_unit(UnitConfig("主单元", 2))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=20000)
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         intent = Intent(
-            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-1",
+            "r-1",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         (plan,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent,)))
         order = execution.confirm_plan(plan.plan_id)
@@ -1107,13 +1240,21 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
     uow = MemoryUnitOfWork()
     try:
         _clock, _market, wf_store, _exec_store, ledger, account, _terminal, execution, ctrl = _build_offline_stack(uow)
-        unit = ledger.create_unit(UnitConfig("主单元", 5, "remaining_holding_quota"))
+        unit = ledger.create_unit(UnitConfig("主单元", 5))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=50000)
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         i_pend = Intent(
-            "i-p", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+            "i-p",
+            "r-1",
+            "n-1",
+            0,
+            PositionKey(unit.unit_id, STOCK_A),
+            "buy",
+            TradeSizing("fixed_shares", 500),
+            RULE,
+            NOW + timedelta(minutes=3),
         )
         i_auto = Intent(
             "i-a",
@@ -1122,6 +1263,7 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
             1,
             PositionKey(unit.unit_id, STOCK_B),
             "buy",
+            TradeSizing("fixed_shares", 500),
             TradeRule(1, Pricing("ask", 1), "auto"),
             NOW + timedelta(minutes=2),
         )
@@ -1140,6 +1282,7 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
                         0,
                         PositionKey(unit.unit_id, Security("SH", "600003")),
                         "buy",
+                        TradeSizing("fixed_shares", 500),
                         RULE,
                         NOW + timedelta(minutes=3),
                     ),
@@ -1162,6 +1305,7 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
                         0,
                         PositionKey(unit.unit_id, Security("SH", "600004")),
                         "buy",
+                        TradeSizing("fixed_shares", 500),
                         RULE,
                         NOW + timedelta(minutes=3),
                     ),
@@ -1198,7 +1342,7 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock(
     uow = MemoryUnitOfWork()
     try:
         clock, _market, wf_store, _exec_store, ledger, account, terminal, execution, _ctrl = _build_offline_stack(uow)
-        unit = ledger.create_unit(UnitConfig("主单元", 5, "remaining_holding_quota"))
+        unit = ledger.create_unit(UnitConfig("主单元", 5))
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=50000)
 
@@ -1228,6 +1372,7 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock(
                         0,
                         PositionKey(unit.unit_id, Security("SH", "600005")),
                         "buy",
+                        TradeSizing("fixed_shares", 500),
                         RULE,
                         NOW + timedelta(minutes=3),
                     ),

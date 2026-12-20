@@ -14,7 +14,7 @@ const NOW = "2026-12-05T01:00:00Z";
 const NODE_TYPES: NodeType[] = [
   { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
   { kind: "source", name: "选股来源", category: "fetch", input_types: ["start"], ports: [] },
-  { kind: "buy", name: "买入", category: "action", input_types: ["candidate"], ports: [] },
+  { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
 ];
 
 const WF: Workflow = {
@@ -325,8 +325,8 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "set", name: "集合运算", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "sell", name: "卖出", category: "action", input_types: ["position"], ports: [] },
+    { kind: "set", name: "集合运算", category: "process", input_types: ["stocks"], ports: [] },
+    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
   ];
   const rev: Revision = {
     workflow_id: "wf-1",
@@ -358,11 +358,16 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
           enabled: true,
           name: "",
           config: {
-            kind: "sell",
+            kind: "trade",
+            action: "sell",
+            unit_scope: "inherit",
+            unit_ids: [],
+            sizing: { mode: "all", shares: null },
             rule: {
-              priority: 1,
+              priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "0" },
               confirmation: "manual",
+              shortage_policy: "best_effort",
               opening_auction: false,
               closing_auction: false,
               pre_submit: false,
@@ -752,7 +757,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
     items: [
       {
         unit_id: "u1",
-        config: { name: "主单元", max_holdings: 10, allocation: "equal_batch" },
+        config: { name: "主单元", max_holdings: 10, max_single_position_pct: null },
         archived: false,
         cash: "50000",
         reserved_cash: "0",
@@ -803,7 +808,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
     { kind: "positions", name: "读取持仓", category: "fetch", input_types: ["start"], ports: [] },
     { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "sell", name: "卖出", category: "action", input_types: ["position"], ports: [] },
+    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
   ];
 
   const baseRev: Revision = {
@@ -917,11 +922,16 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
           enabled: true,
           name: "",
           config: {
-            kind: "sell",
+            kind: "trade",
+            action: "sell",
+            unit_scope: "inherit",
+            unit_ids: [],
+            sizing: { mode: "all", shares: null },
             rule: {
-              priority: 1,
+              priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "0" },
               confirmation: "manual",
+              shortage_policy: "best_effort",
               opening_auction: false,
               closing_auction: false,
               pre_submit: false,
@@ -1039,7 +1049,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
     items: [
       {
         unit_id: "u1",
-        config: { name: "主单元", max_holdings: 10, allocation: "equal_batch" },
+        config: { name: "主单元", max_holdings: 10, max_single_position_pct: null },
         archived: false,
         cash: "100000",
         reserved_cash: "0",
@@ -1658,7 +1668,7 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
       {
         unit_id: "u-live",
         environment: "live",
-        config: { name: "主仓", max_holdings: 5, allocation: "equal_batch" },
+        config: { name: "主仓", max_holdings: 5, max_single_position_pct: null },
         archived: false,
         cash: "100000",
         reserved_cash: "0",
@@ -1688,8 +1698,9 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
     { kind: "set", name: "集合运算", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "take", name: "截取", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "buy", name: "买入", category: "action", input_types: ["candidate"], ports: [] },
-    { kind: "sell", name: "卖出", category: "action", input_types: ["position"], ports: [] },
+    { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
+    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
+    { kind: "trade", name: "调仓", category: "action", input_types: ["stocks"], ports: [], preset: "rebalance" },
   ];
 
   const rev: Revision = {
@@ -1748,16 +1759,19 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
     </TooltipProvider>,
   );
 
-  // 1. 四类菜单：触发、获取、处理、执行
+  // 1. 四类菜单：触发、获取、处理、执行（含买入、卖出、调仓三个交易入口）
   await user.click(screen.getByRole("button", { name: "添加节点" }));
   const addMenu = await screen.findByRole("menu", { name: "添加节点" });
   expect(within(addMenu).getByText("触发")).toBeInTheDocument();
   expect(within(addMenu).getByText("获取")).toBeInTheDocument();
   expect(within(addMenu).getByText("处理")).toBeInTheDocument();
   expect(within(addMenu).getByText("执行")).toBeInTheDocument();
+  expect(within(addMenu).getByRole("menuitem", { name: "买入" })).toBeInTheDocument();
+  expect(within(addMenu).getByRole("menuitem", { name: "卖出" })).toBeInTheDocument();
+  expect(within(addMenu).getByRole("menuitem", { name: "调仓" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
 
-  // 2. 从来源出口点击「＋」添加买入节点：自动连接并打开配置面板
+  // 2. 从来源出口点击「＋」添加买入节点：自动连接并打开配置面板，原地切换调仓/卖出保留节点身份与连线
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
   const srcPlus = within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加下游节点" });
   await user.click(srcPlus);
@@ -1765,6 +1779,16 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   await user.click(within(quickMenu).getByRole("menuitem", { name: "买入" }));
   expect(screen.getByLabelText("检查器")).toBeInTheDocument();
   expect(screen.getByText(/4 节点 · 2 连线/)).toBeInTheDocument();
+  const initialEdge = [...container.querySelectorAll("[data-edge-id]")].find(
+    (el) => el.getAttribute("data-source-node") === "n-src",
+  ) as SVGGElement;
+  const tradeNodeId = initialEdge.getAttribute("data-target-node")!;
+  await user.click(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "调仓" }));
+  expect(screen.getByText(/4 节点 · 2 连线/)).toBeInTheDocument();
+  expect(
+    container.querySelector(`[data-edge-id='${initialEdge.getAttribute("data-edge-id")}'][data-target-node='${tradeNodeId}']`),
+  ).not.toBeNull();
+  await user.click(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "买入" }));
 
   // 3. 编辑自定义名称 + 展开更多设置修改优先级与开盘竞价，验证画布展示自定义名称与非默认摘要
   const nameInput = screen.getByRole("textbox", { name: "节点名称" });
@@ -1883,7 +1907,7 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
   const types: NodeType[] = [
     { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
     { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
-    { kind: "buy", name: "买入", category: "action", input_types: ["candidate"], ports: [] },
+    { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
   ];
 
   const { container, unmount } = render(

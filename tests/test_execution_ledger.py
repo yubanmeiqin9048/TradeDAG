@@ -36,7 +36,7 @@ def test_final_amount_constrains_partial_details_across_reports(
         submission_resources=account.account_resources,
         account_submission_check=lambda tx, plan: None,
     )
-    unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
+    unit = ledger.create_unit(UnitConfig("测试", 1))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")))
     intent = scene.intent("600001", "trade", 0, side=side)
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
@@ -111,7 +111,7 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
         submission_resources=account.account_resources,
         account_submission_check=lambda tx, plan: None,
     )
-    u = ledger.create_unit(UnitConfig("测试单元", 2, "equal_batch"))
+    u = ledger.create_unit(UnitConfig("测试单元", 2))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")))
     preview = account.preview_allocation(
         Allocation(

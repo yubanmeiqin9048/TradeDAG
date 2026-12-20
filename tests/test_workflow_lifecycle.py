@@ -181,7 +181,7 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(disk_workflow_se
 def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
     from types import SimpleNamespace
 
-    from contracts.workflows import BuyNode, Pricing, TradeRule
+    from contracts.workflows import Pricing, TradeNode, TradeRule, TradeSizing
 
     svc, _, sources, _, _, ledger, execution, clock = workflow_setup
     now = clock.now()
@@ -202,7 +202,9 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
         )
 
     sources.candidates.side_effect = read
-    buy = BuyNode("buy", ("u",), TradeRule(0, Pricing("ask", rank=1)))
+    buy = TradeNode(
+        "trade", "buy", "fixed", ("u",), TradeSizing("fixed_shares", 100), TradeRule(0, Pricing("ask", rank=1))
+    )
     nodes = (
         _node("a", "fast"),
         _node("b", "slow"),
@@ -360,7 +362,7 @@ def test_source_cutoff_does_not_switch_waiting_round_to_after_window_read(workfl
 def test_rounds_reusing_persisted_source_snapshot_produce_independent_results_and_plans(workflow_setup):
     from types import SimpleNamespace
 
-    from contracts.workflows import BuyNode, Pricing, TradeRule
+    from contracts.workflows import Pricing, TradeNode, TradeRule, TradeSizing
 
     svc, db, _, _, _, ledger, execution, clock = workflow_setup
     now = clock.now()
@@ -371,7 +373,15 @@ def test_rounds_reusing_persisted_source_snapshot_produce_independent_results_an
     clock.now.return_value = now + timedelta(minutes=3)
     svc.sources = source
     try:
-        buy = Node("buy", 0, 0, True, BuyNode("buy", ("u",), TradeRule(0, Pricing("ask", rank=1))))
+        buy = Node(
+            "buy",
+            0,
+            0,
+            True,
+            TradeNode(
+                "trade", "buy", "fixed", ("u",), TradeSizing("fixed_shares", 100), TradeRule(0, Pricing("ask", rank=1))
+            ),
+        )
         wid, rev = _ready(
             svc, Graph((_node("src", "auction_long"), buy), (Edge("e1", "src", "out", "buy", "in", "data"),))
         )

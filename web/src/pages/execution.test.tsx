@@ -41,6 +41,7 @@ const SAMPLE_PLAN: Plan = {
     priority: 1,
     pricing: { mode: "ask", rank: 1, offset_pct: "0" },
     confirmation: "manual",
+    shortage_policy: "best_effort",
     opening_auction: false,
     closing_auction: false,
     pre_submit: false,
@@ -51,11 +52,17 @@ const SAMPLE_PLAN: Plan = {
   status: "submitted",
   reason: null,
   environment: "live",
+  action: "buy",
+  current_shares: 0,
+  target_shares: 300,
+  delta_shares: 300,
+  source_node_ids: ["node-buy"],
+  source_actions: ["buy"],
 };
 
 const SAMPLE_UNIT: Unit = {
   unit_id: "unit-alpha-01",
-  config: { name: "动量主仓", max_holdings: 5, allocation: "equal_batch" },
+  config: { name: "动量主仓", max_holdings: 5, max_single_position_pct: null },
   archived: false,
   cash: "50000.00",
   reserved_cash: "0.00",
@@ -466,7 +473,7 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
   const reveal = mockIntersectionObserver();
   const simUnit: Unit = {
     unit_id: "unit-sim-01",
-    config: { name: "五档模拟仓", max_holdings: 3, allocation: "equal_batch" },
+    config: { name: "五档模拟仓", max_holdings: 3, max_single_position_pct: null },
     archived: false,
     cash: "80000.00",
     reserved_cash: "12000.00",

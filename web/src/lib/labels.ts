@@ -10,6 +10,7 @@ import type {
   RouteStopReason,
   Run,
   ServiceStatus,
+  TradeAction,
   TradingEnvironment,
 } from "@/api/resources";
 import type { NodeKind, TradeRule } from "@/lib/graph";
@@ -17,6 +18,11 @@ import type { NodeKind, TradeRule } from "@/lib/graph";
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
 
 export const SIDE: Record<Plan["side"], string> = { buy: "买入", sell: "卖出" };
+export const TRADE_ACTION_LABEL: Record<TradeAction, string> = {
+  buy: "买入",
+  sell: "卖出",
+  rebalance: "调仓",
+};
 export const ENVIRONMENT_LABEL: Record<TradingEnvironment, string> = { live: "实盘", simulated: "模拟" };
 export const ENVIRONMENT_TRADE_LABEL: Record<TradingEnvironment, string> = {
   live: "实盘交易",
@@ -108,20 +114,26 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   set: "结果",
   sort: "已排序",
   take: "保留",
-  buy: "买入意图",
-  sell: "卖出意图",
+  trade: "交易意图",
 };
 
 /**
  * 节点结果数量的一句话摘要，如「已分流 12 跳过1」；按节点类型换用对应名词，
  * 跳过数非零才附加。仅 succeeded/partial 调用，未知总数由调用方另行处理。
  */
+const TRADE_INTENT_NOUN: Record<TradeAction, string> = {
+  buy: "买入意图",
+  sell: "卖出意图",
+  rebalance: "调仓意图",
+};
+
 export function resultCountText(
   kind: NodeKind,
   r: { total: number; skipped_total: number },
   skippedLabel = "跳过",
+  action?: TradeAction,
 ): string {
-  const noun = RESULT_NOUN[kind];
+  const noun = kind === "trade" && action ? TRADE_INTENT_NOUN[action] : RESULT_NOUN[kind];
   const skipped = r.skipped_total ? ` ${skippedLabel}${r.skipped_total}` : "";
   return `${noun} ${r.total}${skipped}`;
 }
@@ -181,8 +193,7 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   set: "集合结果",
   sort: "已排序",
   take: "保留",
-  buy: "买入意图",
-  sell: "卖出意图",
+  trade: "交易意图",
 };
 
 /**
@@ -193,8 +204,10 @@ export function pipelineStepLabel(
   kind: NodeKind | undefined,
   known: boolean,
   fallback: string,
+  action?: TradeAction,
 ): string {
-  return known && kind ? PIPELINE_STEP_NOUN[kind] : fallback;
+  if (!known || !kind) return fallback;
+  return kind === "trade" && action ? TRADE_INTENT_NOUN[action] : PIPELINE_STEP_NOUN[kind];
 }
 
 /** 展示顺序按交易日排列；连续竞价始终允许，其他时段对应现有规则开关。 */

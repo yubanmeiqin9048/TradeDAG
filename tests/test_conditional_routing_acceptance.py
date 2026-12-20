@@ -116,12 +116,8 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                 "stamp_tax_rate": "0.001",
             },
         )
-        unit_a = s.call(
-            "POST", "units", {"environment": "live", "name": "单元甲", "max_holdings": 5, "allocation": "equal_batch"}
-        )["unit_id"]
-        unit_b = s.call(
-            "POST", "units", {"environment": "live", "name": "单元乙", "max_holdings": 5, "allocation": "equal_batch"}
-        )["unit_id"]
+        unit_a = s.call("POST", "units", {"environment": "live", "name": "单元甲", "max_holdings": 5})["unit_id"]
+        unit_b = s.call("POST", "units", {"environment": "live", "name": "单元乙", "max_holdings": 5})["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         alloc_a = s.call(
             "POST",

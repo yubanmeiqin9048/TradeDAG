@@ -39,7 +39,7 @@ const UNASSIGNED_DATA: Unassigned = {
 
 const UNIT_A: Unit = {
   unit_id: "unit-alpha-01",
-  config: { name: "动量主仓", max_holdings: 5, allocation: "equal_batch" },
+  config: { name: "动量主仓", max_holdings: 5, max_single_position_pct: null },
   archived: false,
   cash: "50000.00",
   reserved_cash: "1000.00",
@@ -439,11 +439,11 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(createDialog.getByRole("radio", { name: /实盘/ }));
   fireEvent.change(createDialog.getByLabelText("单元名称"), { target: { value: "趋势轮动" } });
   fireEvent.change(createDialog.getByLabelText("持股名额上限"), { target: { value: "8" } });
-  fireEvent.click(createDialog.getByRole("radio", { name: /按剩余名额/ }));
+  fireEvent.change(createDialog.getByLabelText("单股最大仓位上限"), { target: { value: "30" } });
   fireEvent.click(createDialog.getByRole("button", { name: "创建单元" }));
 
   await waitFor(() =>
-    expect(createdPayloads).toEqual([{ name: "趋势轮动", environment: "live", max_holdings: 8, allocation: "remaining_holding_quota" }]),
+    expect(createdPayloads).toEqual([{ name: "趋势轮动", environment: "live", max_holdings: 8, max_single_position_pct: "0.3" }]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动" })).toBeInTheDocument();
 
@@ -453,7 +453,7 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(editDialog.getByRole("button", { name: "保存配置" }));
 
   await waitFor(() =>
-    expect(updatedPayloads).toEqual([{ name: "趋势轮动二期", max_holdings: 8, allocation: "remaining_holding_quota" }]),
+    expect(updatedPayloads).toEqual([{ name: "趋势轮动二期", max_holdings: 8, max_single_position_pct: "0.3" }]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动二期" })).toBeInTheDocument();
 
@@ -650,7 +650,7 @@ it("部分账户核对显示失败范围和实测时间，不提示完整成功"
 it("展示大额现金同步差额醒目提示，并在亏空受阻时允许将单元未预占现金转回未分配", async () => {
   const unit: Unit = {
     unit_id: "u-blocked-01",
-    config: { name: "零缓冲单元", max_holdings: 3, allocation: "equal_batch" },
+    config: { name: "零缓冲单元", max_holdings: 3, max_single_position_pct: null },
     archived: false,
     cash: "60000.00",
     reserved_cash: "10000.00",

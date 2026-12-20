@@ -85,7 +85,7 @@ def setup_collection(tmp_path: Path):
     account = AccountService(scene.db, ledger, scene.clock)
     readiness = AccountReadiness(account, scene.clock)
     ledger.set_fee_rule(RULE)
-    unit = ledger.create_unit(UnitConfig("甲", 2, "equal_batch"))
+    unit = ledger.create_unit(UnitConfig("甲", 2))
     execution = WorkbenchExecution(
         scene.db,
         scene.gate,

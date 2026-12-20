@@ -14,7 +14,7 @@ from tests.test_execution import Scene
 
 def test_every_unplanned_hit_has_a_reason_in_its_batch(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "db")
-    hits = tuple(scene.intent(f"60000{i}", f"b{i}", i) for i in range(1, 5))
+    hits = tuple(scene.intent(f"60000{i}", f"b{i}", i, shares=1000) for i in range(1, 5))
     batch = Batch("limited", "w", "run-1", hits)
     plans = scene.execution.plan_batch(batch)
     assert len(plans) == 3
@@ -108,7 +108,11 @@ def test_ex_command_prunes_reconciled_prior_day_orders_only(tmp_path: Path) -> N
             "b1",
             "w",
             "r1",
-            (scene.intent("600001", "m1", 1), scene.intent("600002", "m2", 2), scene.intent("600003", "m3", 3)),
+            (
+                scene.intent("600001", "m1", 1, shares=1000),
+                scene.intent("600002", "m2", 2, shares=1000),
+                scene.intent("600003", "m3", 3, shares=1000),
+            ),
         )
     )
     o1 = scene.execution.confirm_plan(p1.plan_id)
@@ -244,7 +248,11 @@ def test_order_summary_counts_by_reconciliation_and_possibly_sent(tmp_path: Path
             "b-sum",
             "w",
             "r-sum",
-            (scene.intent("600001", "m1", 1), scene.intent("600002", "m2", 2), scene.intent("600003", "m3", 3)),
+            (
+                scene.intent("600001", "m1", 1, shares=1000),
+                scene.intent("600002", "m2", 2, shares=1000),
+                scene.intent("600003", "m3", 3, shares=1000),
+            ),
         )
     )
     app = FastAPI()

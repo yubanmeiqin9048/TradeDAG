@@ -13,14 +13,15 @@ import pytest
 from contracts.common import Rejected
 from contracts.runtime import UnitOfWork
 from contracts.workflows import (
-    BuyNode,
     Edge,
     Graph,
     ManualSchedule,
     Node,
     Pricing,
     SourceNode,
+    TradeNode,
     TradeRule,
+    TradeSizing,
     TriggerNode,
     WorkflowDraft,
     WorkflowDraftState,
@@ -53,7 +54,14 @@ def _incomplete_graph(*, node_name: str = "草稿买入") -> Graph:
                 300.0,
                 80.0,
                 True,
-                BuyNode("buy", (), TradeRule(1, Pricing("previous_close"))),
+                TradeNode(
+                    "trade",
+                    "buy",
+                    "fixed",
+                    (),
+                    TradeSizing("fixed_shares", 100),
+                    TradeRule(1, Pricing("previous_close")),
+                ),
                 name=node_name,
             ),
         ),
@@ -307,8 +315,11 @@ def _incomplete_graph_payload(node_name: str) -> dict[str, object]:
                 "enabled": True,
                 "name": node_name,
                 "config": {
-                    "kind": "buy",
+                    "kind": "trade",
+                    "action": "buy",
+                    "unit_scope": "fixed",
                     "unit_ids": [],
+                    "sizing": {"mode": "fixed_shares", "shares": 100},
                     "rule": {
                         "priority": 1,
                         "pricing": {"mode": "previous_close"},
@@ -343,7 +354,8 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         http = scene.http
         types_resp = http.get("node-types")
         assert types_resp.status_code == 200
-        by_kind = {item["kind"]: item["category"] for item in types_resp.json()}
+        items = types_resp.json()
+        by_kind = {item["kind"]: item["category"] for item in items}
         assert by_kind["trigger"] == "trigger"
         assert by_kind["source"] == "fetch"
         assert by_kind["positions"] == "fetch"
@@ -351,8 +363,14 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         assert by_kind["set"] == "process"
         assert by_kind["sort"] == "process"
         assert by_kind["take"] == "process"
-        assert by_kind["buy"] == "action"
-        assert by_kind["sell"] == "action"
+        action_entries = [
+            (item["kind"], item["name"], item["preset"]) for item in items if item["category"] == "action"
+        ]
+        assert action_entries == [
+            ("trade", "买入", "buy"),
+            ("trade", "卖出", "sell"),
+            ("trade", "调仓", "rebalance"),
+        ]
 
         wf = http.post("workflows", json={"name": "草稿工坊"}).json()
         wid = wf["workflow_id"]

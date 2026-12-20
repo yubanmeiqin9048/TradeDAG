@@ -9,7 +9,6 @@ from contracts.common import Rejected
 from contracts.data import InputSpec
 from contracts.formulas import FormulaUse
 from contracts.workflows import (
-    BuyNode,
     CompareCondition,
     Comparison,
     ConditionGroup,
@@ -27,13 +26,14 @@ from contracts.workflows import (
     RouteNode,
     RouteRule,
     ScalarOperand,
-    SellNode,
     SetNode,
     SortNode,
     SortTerm,
     SourceNode,
     TakeNode,
+    TradeNode,
     TradeRule,
+    TradeSizing,
     TriggerNode,
     Workflow,
     node_ports,
@@ -90,10 +90,10 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
     route_type = next(item for item in palette if item.kind == "route")
     assert route_type.name == "条件分流"
     assert [port.port_id for port in route_type.ports] == ["in", "rule-1", "other", "incomputable"]
-    assert node_ports(BuyNode("buy", ("unit",), RULE)) == (
+    assert node_ports(TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE)) == (
         PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),
     )
-    assert node_ports(SellNode("sell", RULE)) == (
+    assert node_ports(TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)) == (
         PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),
     )
 
@@ -101,8 +101,13 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
 @pytest.mark.parametrize(
     ("configs", "connections", "node", "edge"),
     [
-        ((SRC, SellNode("sell", RULE)), ((0, "out", 1, "in"),), "1", "e0"),
-        ((SRC, BuyNode("buy", ("unit",), RULE), KEEP), ((0, "out", 1, "in"), (1, "out", 2, "in")), "1", "e1"),
+        ((SRC, TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)), ((0, "out", 1, "in"),), "1", "e0"),
+        (
+            (SRC, TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE), KEEP),
+            ((0, "out", 1, "in"), (1, "out", 2, "in")),
+            "1",
+            "e1",
+        ),
         ((KEEP, KEEP), ((0, "out", 1, "in"), (1, "out", 0, "in")), "0", None),
         ((SRC, KEEP), ((0, "out", 1, "in"), (0, "out", 1, "in")), None, "e1"),
         ((SRC, KEEP), ((0, "out", 2, "in"),), None, "e0"),
@@ -575,8 +580,8 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
     const_route = RouteNode(
         "route", (RouteRule("rule-1", "纯常量", ConditionGroup("all", (const_cond,))),), match_mode="exclusive"
     )
-    sell = SellNode("sell", RULE)
-    buy = BuyNode("buy", ("unit",), RULE)
+    sell = TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)
+    buy = TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE)
     const_sort = SortNode("sort", "single", (SortTerm(const_use, "descending", 1),))
 
     for start_node, trade_node in ((POS, sell), (SRC, buy)):
@@ -755,7 +760,7 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
     alt_route = RouteNode(
         "route", (RouteRule("rule-1", "替代", ConditionGroup("all", (real_cond,))),), match_mode="exclusive"
     )
-    sell = SellNode("sell", RULE)
+    sell = TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)
 
     for port_id in ("rule-1", "other"):
         g = Graph(
@@ -1001,7 +1006,7 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
         ),
         match_mode="exclusive",
     )
-    sell = SellNode("sell", RULE)
+    sell = TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)
     for port_id in ("r1", "other"):
         blocked = Graph(
             (
@@ -1695,7 +1700,7 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
             match_mode="exclusive",
         ),
     )
-    buy = Node("b", 640, 80, True, BuyNode("buy", ("u1",), RULE))
+    buy = Node("b", 640, 80, True, TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), RULE))
 
     valid_graph = Graph(
         (Node("t", -160, 80, True, TRG), sec_node, src1, src2, pos, union, diff, hits_route, buy),
@@ -1732,7 +1737,11 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
 
     # sell node requires holding attribution (field-based wiring validation)
     sell_no_holdings = Graph(
-        (Node("t", -160, 0, True, TRG), src1, Node("sell", 160, 0, True, SellNode("sell", RULE))),
+        (
+            Node("t", -160, 0, True, TRG),
+            src1,
+            Node("sell", 160, 0, True, TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)),
+        ),
         (
             Edge("ts1", "t", "start", "s1", "start", "start"),
             Edge("ss", "s1", "out", "sell", "in", "data"),
@@ -1744,7 +1753,13 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
 
     # difference(minuend=positions, subtrahend=source) -> sell is valid because minuend carries holdings
     sell_diff_ok = Graph(
-        (Node("t", -160, 0, True, TRG), pos, src1, diff, Node("sell", 480, 0, True, SellNode("sell", RULE))),
+        (
+            Node("t", -160, 0, True, TRG),
+            pos,
+            src1,
+            diff,
+            Node("sell", 480, 0, True, TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)),
+        ),
         (
             Edge("tsp", "t", "start", "pos", "start", "start"),
             Edge("ts1", "t", "start", "s1", "start", "start"),

@@ -17,7 +17,6 @@ from contracts.formulas import Dependencies, FormulaSnapshot
 from contracts.sources import SourceResult
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
-    BuyNode,
     ConditionEvaluation,
     Member,
     MemberHolding,
@@ -29,11 +28,11 @@ from contracts.workflows import (
     RouteNode,
     Run,
     SecuritiesNode,
-    SellNode,
     SetNode,
     SortNode,
     SourceNode,
     TakeNode,
+    TradeNode,
 )
 from diagnostics import logger
 from market.calendar import closed_session_cutoff
@@ -104,48 +103,29 @@ def _rejudge_incomputable_delivery(delivery: PortDelivery) -> tuple[Member, ...]
 
 def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member) -> tuple[Intent, ...]:
     cfg = node.config
-    if isinstance(cfg, BuyNode):
-        return tuple(
-            Intent(
-                identity(),
-                state.result_id,
-                node.node_id,
-                sequence,
-                PositionKey(uid, member.security),
-                cfg.kind,
-                cfg.rule,
-                state.deadline,
-                deadline_reason=state.deadline_reason,
-            )
-            for uid in cfg.unit_ids
-        )
-    assert isinstance(cfg, SellNode)
-    if isinstance(member.subject, PositionKey) and not member.holdings:
-        return (
-            Intent(
-                identity(),
-                state.result_id,
-                node.node_id,
-                sequence,
-                member.subject,
-                cfg.kind,
-                cfg.rule,
-                state.deadline,
-            ),
-        )
+    assert isinstance(cfg, TradeNode)
+    if cfg.unit_scope == "fixed":
+        target_units = cfg.unit_ids
+    elif member.holdings:
+        target_units = tuple(dict.fromkeys(holding.unit_id for holding in member.holdings))
+    elif isinstance(member.subject, PositionKey):
+        target_units = (member.subject.unit_id,)
+    else:
+        return ()
     return tuple(
         Intent(
             identity(),
             state.result_id,
             node.node_id,
             sequence,
-            PositionKey(holding.unit_id, member.security),
-            cfg.kind,
+            PositionKey(uid, member.security),
+            cfg.action,
+            cfg.sizing,
             cfg.rule,
             state.deadline,
             deadline_reason=state.deadline_reason,
         )
-        for holding in member.holdings
+        for uid in target_units
     )
 
 
@@ -317,7 +297,7 @@ class Round:
         plans = _RoundPlans(self.steps)
         next_read: dict[str, datetime] = {}
         steps = self.steps
-        trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
+        trades = {s.node.node_id for s in steps if isinstance(s.node.config, TradeNode)}
         required = _trade_dependencies(steps, trades)
         remaining = _trade_first_steps(steps, required)
         active_node: str | None = None
@@ -580,7 +560,7 @@ class Round:
             n = step.node
             cfg = n.config
             state = self.states[n.node_id]
-            if not isinstance(cfg, (BuyNode, SellNode)) or state.status not in ("succeeded", "partial"):
+            if not isinstance(cfg, TradeNode) or state.status not in ("succeeded", "partial"):
                 continue
             if svc.clock.now() >= state.deadline:
                 expired_msg = (
@@ -746,14 +726,15 @@ class Round:
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
             return fetched
-        if isinstance(s.node.config, (BuyNode, SellNode)):
-            missing_holdings = (
+        if isinstance(s.node.config, TradeNode):
+            inherit_units = s.node.config.unit_scope == "inherit"
+            missing_units = (
                 tuple(
                     replace(
                         m,
                         problem=Problem(
                             "missing_input",
-                            "该证券无持仓归属，无法生成卖出意图",
+                            "该证券无交易单元归属，无法沿用输入归属生成交易意图",
                             node_id=s.node.node_id,
                             subject=m.subject,
                         ),
@@ -764,7 +745,7 @@ class Round:
                     and not m.holdings
                     and not isinstance(m.subject, PositionKey)
                 )
-                if isinstance(s.node.config, SellNode)
+                if inherit_units
                 else ()
             )
             result = tuple(
@@ -772,7 +753,7 @@ class Round:
                 for m in fetched
                 if m.problem is None
                 and not m.trade_restricted
-                and (not isinstance(s.node.config, SellNode) or bool(m.holdings) or isinstance(m.subject, PositionKey))
+                and (not inherit_units or bool(m.holdings) or isinstance(m.subject, PositionKey))
             )
             restricted = tuple(
                 replace(
@@ -787,7 +768,7 @@ class Round:
                 for m in fetched
                 if m.problem is None and m.trade_restricted
             )
-            skipped = tuple(m for m in fetched if m.problem is not None) + restricted + missing_holdings
+            skipped = tuple(m for m in fetched if m.problem is not None) + restricted + missing_units
         else:
             skipped = tuple(m for m in fetched if m.problem is not None)
             result = tuple(m for m in fetched if m.problem is None)

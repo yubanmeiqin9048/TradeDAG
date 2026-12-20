@@ -15,7 +15,16 @@ import { Tip } from "@/components/ui/tooltip";
 import { useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
-import { ENVIRONMENT_LABEL, ENVIRONMENT_TRADE_LABEL, RUN_STATUS, SEND_STATE, SIDE, pricingText, sessionsText } from "@/lib/labels";
+import {
+  ENVIRONMENT_LABEL,
+  ENVIRONMENT_TRADE_LABEL,
+  RUN_STATUS,
+  SEND_STATE,
+  SIDE,
+  TRADE_ACTION_LABEL,
+  pricingText,
+  sessionsText,
+} from "@/lib/labels";
 import { Link, linkOptions } from "@tanstack/react-router";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
@@ -193,6 +202,22 @@ export function PlanDetail({
             <Kv k="确认方式" v={manual ? "人工" : "自动"} />
             <Kv k="允许时段" v={sessionsText(plan.rule)} />
             <Kv k="优先级" v={String(plan.rule.priority)} />
+            <Kv k="原意图" v={TRADE_ACTION_LABEL[plan.action ?? plan.side] ?? SIDE[plan.side]} />
+            <Kv
+              k="目标与差额"
+              v={`${shares(plan.current_shares ?? 0)} → ${shares(plan.target_shares ?? plan.shares)} 股（${(plan.delta_shares ?? 0) >= 0 ? "+" : ""}${shares(plan.delta_shares ?? plan.shares)}）`}
+            />
+            {(plan.source_node_ids?.length ?? 0) > 1 && (
+              <Kv
+                k="合并来源"
+                v={plan.source_node_ids
+                  .map((nid, idx) => {
+                    const act = plan.source_actions?.[idx];
+                    return act ? `${nid}（${TRADE_ACTION_LABEL[act]}）` : nid;
+                  })
+                  .join("、")}
+              />
+            )}
           </dl>
         </section>
 

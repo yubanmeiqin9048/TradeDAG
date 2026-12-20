@@ -33,6 +33,11 @@ export type RuleEvaluation = S["RuleEvaluation"];
 export type RouteRule = S["RouteRule-Input"];
 export type InputSpec = S["InputSpec-Input"];
 export type TradeRule = S["TradeRule-Input"];
+export type TradeAction = S["TradeAction"];
+export type TradeUnitScope = S["TradeUnitScope"];
+export type TradeSizing = S["TradeSizing"];
+export type ShortagePolicy = S["ShortagePolicy"];
+export type TradeNodeConfig = Extract<NodeConfig, { kind: "trade" }>;
 
 export const ROUTE_OTHER_PORT_ID = "other";
 export const ROUTE_INCOMPUTABLE_PORT_ID = "incomputable";
@@ -187,7 +192,7 @@ export function defaultRouteRule(portId = "rule-1", name = "满足"): RouteRule 
 
 export function defaultRule(): TradeRule {
   return {
-    priority: 1,
+    priority: 0,
     pricing: {
       mode: "previous_close",
       rank: null,
@@ -195,9 +200,27 @@ export function defaultRule(): TradeRule {
       offset_pct: "0",
     },
     confirmation: "manual",
+    shortage_policy: "best_effort",
     opening_auction: false,
     closing_auction: false,
     pre_submit: false,
+  };
+}
+
+export function defaultTradeSizing(action: TradeAction, previous?: TradeSizing): TradeSizing {
+  const prevShares = previous?.shares;
+  if (action === "buy") {
+    return {
+      mode: "fixed_shares",
+      shares: typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares > 0 ? prevShares : 100,
+    };
+  }
+  if (action === "sell") {
+    return { mode: "all", shares: null };
+  }
+  return {
+    mode: "target_shares",
+    shares: typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares >= 0 ? prevShares : 100,
   };
 }
 
@@ -208,11 +231,14 @@ export const ENTRY_DURATIONS = [
 ] as const;
 
 export function defaultConfig(
-  ...[kind, mode]: [Exclude<NodeKind, "route">] | ["route", S["RouteNode-Input"]["match_mode"]]
+  ...[kind, mode]:
+    | [Exclude<NodeKind, "route" | "trade">]
+    | ["route", S["RouteNode-Input"]["match_mode"]]
+    | ["trade", TradeAction?]
 ): NodeConfig {
   switch (kind) {
     case "trigger":
-      return { kind, name: "手动入口", schedule: {mode:"manual"}, run_seconds: 300, result_seconds: 60, plan_seconds: 60 };
+      return { kind, name: "手动入口", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 };
     case "source":
       return { kind, plugin_id: "", strategy_id: "" };
     case "positions":
@@ -237,15 +263,22 @@ export function defaultConfig(
       };
     case "take":
       return { kind, count: 5 };
-    case "buy":
-      return { kind, unit_ids: [], rule: defaultRule() };
-    case "sell":
-      return { kind, rule: defaultRule() };
+    case "trade": {
+      const action: TradeAction = mode ?? "buy";
+      return {
+        kind,
+        action,
+        unit_scope: action === "sell" ? "inherit" : "fixed",
+        unit_ids: [],
+        sizing: defaultTradeSizing(action),
+        rule: defaultRule(),
+      };
+    }
   }
 }
 
 export function isTerminal(kind: NodeKind): boolean {
-  return kind === "buy" || kind === "sell";
+  return kind === "trade";
 }
 
 export function isStart(kind: NodeKind): boolean {
@@ -432,8 +465,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           dynamic: false,
         },
       ];
-    case "buy":
-    case "sell":
+    case "trade":
       return [
         {
           port_id: "in",
@@ -617,10 +649,10 @@ export function canConnectPorts(
     if (!sourcePort.data_types.some((t) => targetPort.data_types.includes(t))) {
       return { ok: false, reason: "端口数据类型不匹配" };
     }
-    if (targetNode.config.kind === "sell") {
+    if (targetNode.config.kind === "trade" && targetNode.config.unit_scope === "inherit") {
       const holdingsMap = inferNodeHoldings(g);
       if (!holdingsMap.get(sourceNodeId)) {
-        return { ok: false, reason: "当前输入缺少持仓归属，不能直接连接卖出节点" };
+        return { ok: false, reason: "当前输入缺少交易单元归属，请改为指定交易单元或从持仓路径接入" };
       }
     }
     if (createsDataCycle(g, sourceNodeId, targetNodeId)) {
@@ -1204,7 +1236,7 @@ function createsIllegalRestrictedTrade(
       const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
       defaultEligibility = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
       rankDataBacked = prevStep?.rankDataBacked ?? false;
-    } else if (c.kind === "buy" || c.kind === "sell") {
+    } else if (c.kind === "trade") {
       const prevInp = ins[0];
       const prevElig = prevInp ? portEligibilityOf(steps.get(prevInp.source_node_id), prevInp.source_port_id) : "eligible";
       if (prevElig === "restricted") return true;
@@ -1481,18 +1513,43 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
   } else if (c.kind === "take") {
     if (!Number.isInteger(c.count) || c.count < 0)
       at("截取数量不能为负", "count");
-  } else if (c.kind === "buy" || c.kind === "sell") {
-    if (c.kind === "sell" && !prev.hasHoldings) {
-      at("当前输入缺少持仓归属，不能直接连接卖出节点", "edges");
-    }
-    if (c.kind === "buy") {
-      const ids = c.unit_ids;
-      if (!ids.length || new Set(ids).size !== ids.length || ids.some((u) => !u.trim())) {
-        at("买入须明确选择不同的交易单元", "unit_ids");
+  } else if (c.kind === "trade") {
+    const scope = c.unit_scope ?? "fixed";
+    const ids = c.unit_ids ?? [];
+    if (scope === "inherit") {
+      if (!prev.hasHoldings) {
+        at("当前输入缺少交易单元归属，请改为指定交易单元或从持仓路径接入", "edges");
       }
+      if (ids.length > 0) {
+        at("沿用输入归属时不能同时指定交易单元列表", "unit_ids");
+      }
+    } else if (!ids.length || new Set(ids).size !== ids.length || ids.some((u) => !u.trim())) {
+      at("须明确选择不同的交易单元", "unit_ids");
     }
-    const r = c.rule;
-    const p = r.pricing;
+    const s = c.sizing;
+    if (c.action === "buy") {
+      if (!s || s.mode !== "fixed_shares" || s.shares == null || !Number.isInteger(s.shares) || s.shares <= 0) {
+        at("买入数量须为正整数股数", "sizing");
+      }
+    } else if (c.action === "sell") {
+      if (!s || (s.mode !== "all" && s.mode !== "fixed_shares")) {
+        at("卖出数量须为全部卖出或正整数股数", "sizing");
+      } else if (s.mode === "all" && s.shares != null) {
+        at("全部卖出不能同时填写固定股数", "sizing");
+      } else if (s.mode === "fixed_shares" && (s.shares == null || !Number.isInteger(s.shares) || s.shares <= 0)) {
+        at("卖出数量须为全部卖出或正整数股数", "sizing");
+      }
+    } else if (
+      !s ||
+      s.mode !== "target_shares" ||
+      s.shares == null ||
+      !Number.isInteger(s.shares) ||
+      s.shares < 0
+    ) {
+      at("调仓目标股数须为非负整数", "sizing");
+    }
+    const r = c.rule ?? defaultRule();
+    const p = r.pricing ?? defaultRule().pricing!;
     const rank = p.rank ?? null;
     const price = decimal(p.price);
     const offset = decimal(p.offset_pct) ?? 0;
@@ -1534,9 +1591,7 @@ const BEIJING_CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 /** 判断指定入口覆盖的路径是否包含交易执行节点；纯选股路径返回 false，以便隐藏计划期限。 */
 export function entryHasTradePath(g: Graph, entryId: string): boolean {
   const covered = reachableNodes(g, [entryId]);
-  return g.nodes.some(
-    (n) => covered.has(n.node_id) && (n.config.kind === "buy" || n.config.kind === "sell"),
-  );
+  return g.nodes.some((n) => covered.has(n.node_id) && n.config.kind === "trade");
 }
 
 /** 返回全部问题；空数组表示本地校验通过。 */
@@ -1875,7 +1930,7 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           scored: c.method !== "lexicographic",
           rankDataBacked: c.terms.some((t) => t.weight > 0 && !isConstantOnlyFormulaUse(t.use, byFormula)),
         };
-      } else if ((c.kind === "buy" || c.kind === "sell") && prevInp && prevElig === "restricted") {
+      } else if (c.kind === "trade" && prevInp && prevElig === "restricted") {
         out.push({
           message: "不可计算出口成员未经有效替代判断，不能直接连接交易节点",
           field: "edges",

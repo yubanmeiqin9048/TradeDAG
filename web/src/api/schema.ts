@@ -2179,40 +2179,6 @@ export interface components {
             broker_fill_id: string;
         };
         /**
-         * BuyNode
-         * @description 终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
-         */
-        "BuyNode-Input": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "buy";
-            /**
-             * Unit Ids
-             * @description 待独立规划买入的交易单元标识列表，支持实盘与虚拟混选
-             */
-            unit_ids: string[];
-            rule: components["schemas"]["TradeRule-Input"];
-        };
-        /**
-         * BuyNode
-         * @description 终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
-         */
-        "BuyNode-Output": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "buy";
-            /**
-             * Unit Ids
-             * @description 待独立规划买入的交易单元标识列表，支持实盘与虚拟混选
-             */
-            unit_ids: string[];
-            rule: components["schemas"]["TradeRule-Output"];
-        };
-        /**
          * CapabilitySummaryView
          * @description 宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
          */
@@ -2560,7 +2526,7 @@ export interface components {
         };
         /**
          * CreateUnit
-         * @description 新建单元时指定持股和分配规则。
+         * @description 新建单元时指定最大持股数与可选单股最大仓位上限。
          */
         CreateUnit: {
             /**
@@ -2581,11 +2547,10 @@ export interface components {
              */
             max_holdings: number;
             /**
-             * Allocation
-             * @description 资金分配规则
-             * @enum {string}
+             * Max Single Position Pct
+             * @description 可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限
              */
-            allocation: "equal_batch" | "remaining_holding_quota";
+            max_single_position_pct?: number | string | null;
         };
         /**
          * CurrentCycle
@@ -3275,7 +3240,7 @@ export interface components {
         };
         /**
          * Intent
-         * @description 同轮成功路径的有序意图；源节点、原结果与最早期限随意图传递。
+         * @description 同轮成功路径的有序交易意图；保留原操作、数量表达、源节点、原结果与最早期限。
          */
         Intent: {
             /** Intent Id */
@@ -3287,7 +3252,10 @@ export interface components {
             /** Sequence */
             sequence: number;
             position: components["schemas"]["PositionKey-Output"];
-            side: components["schemas"]["Side"];
+            /** @description 交易节点原始操作：buy（买入）、sell（卖出）、rebalance（调仓） */
+            action: components["schemas"]["TradeAction"];
+            /** @description 交易节点原始数量表达 */
+            sizing: components["schemas"]["TradeSizing"];
             rule: components["schemas"]["TradeRule-Output"];
             /**
              * Deadline
@@ -3717,8 +3685,8 @@ export interface components {
              */
             name: string;
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["TradeNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["TradeNode-Output"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -3773,7 +3741,7 @@ export interface components {
         };
         /**
          * NodeType
-         * @description 节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
+         * @description 节点目录；声明节点类型、所属四类菜单、创建预设及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
          */
         NodeType: {
             /**
@@ -3802,6 +3770,11 @@ export interface components {
              * @description 节点默认声明的输入与输出端口契约
              */
             ports: components["schemas"]["PortDescriptor"][];
+            /**
+             * Preset
+             * @description 同一节点类型的创建预设标识；例如交易节点（trade）提供 buy、sell、rebalance 三个创建入口
+             */
+            preset?: string | null;
         };
         "NumericOperand-Input": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Input"] | components["schemas"]["ScalarOperand"];
         "NumericOperand-Output": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Output"] | components["schemas"]["ScalarOperand"];
@@ -5115,6 +5088,41 @@ export interface components {
              * @description 固定计划生效截止时间的来源说明
              */
             deadline_reason?: string | null;
+            /**
+             * @description 主来源原始交易操作：buy、sell 或 rebalance
+             * @default buy
+             */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * Current Shares
+             * @description 规划时本单元该证券当前持仓股数
+             * @default 0
+             */
+            current_shares: number;
+            /**
+             * Target Shares
+             * @description 规划时换算得到的目标持仓股数
+             * @default 0
+             */
+            target_shares: number;
+            /**
+             * Delta Shares
+             * @description 目标与当前持仓之差（正为买入，负为卖出）
+             * @default 0
+             */
+            delta_shares: number;
+            /**
+             * Source Node Ids
+             * @description 合并归入本计划的全部来源交易节点标识
+             * @default []
+             */
+            source_node_ids: string[];
+            /**
+             * Source Actions
+             * @description 与 intent_ids 一一对应的原始交易操作列表
+             * @default []
+             */
+            source_actions: components["schemas"]["TradeAction"][];
         };
         /**
          * PlanCancellationConflict
@@ -5231,7 +5239,7 @@ export interface components {
         };
         /**
          * PlanningSkip
-         * @description 本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。
+         * @description 本批一项命中意图未生成计划的原因。阻挡或冲突来源身份固定到裁决时的计划、原单或同批意图。
          */
         PlanningSkip: {
             /**
@@ -5254,6 +5262,18 @@ export interface components {
              * @description 阻挡本意图的未决原单身份
              */
             blocking_order_id: string | null;
+            /**
+             * Conflicting Intent Ids
+             * @description 同批冲突或更高优先级裁决中涉及的来源意图身份列表
+             * @default []
+             */
+            conflicting_intent_ids: string[];
+            /**
+             * Conflicting Node Ids
+             * @description 同批冲突或更高优先级裁决中涉及的来源交易节点身份列表
+             * @default []
+             */
+            conflicting_node_ids: string[];
         };
         /**
          * PluginCapabilityView
@@ -6291,30 +6311,6 @@ export interface components {
             name?: string | null;
         };
         /**
-         * SellNode
-         * @description 终止持仓路径，意图沿用原单元。
-         */
-        "SellNode-Input": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "sell";
-            rule: components["schemas"]["TradeRule-Input"];
-        };
-        /**
-         * SellNode
-         * @description 终止持仓路径，意图沿用原单元。
-         */
-        "SellNode-Output": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "sell";
-            rule: components["schemas"]["TradeRule-Output"];
-        };
-        /**
          * ServiceStatus
          * @description 分别显示各项能力和内置服务的最新证据。插件启动状态和外部读取状态分开显示。
          */
@@ -6364,6 +6360,8 @@ export interface components {
              */
             operation: "union" | "intersection" | "difference";
         };
+        /** @enum {string} */
+        ShortagePolicy: "best_effort" | "skip";
         /** @enum {string} */
         Side: "buy" | "sell";
         /**
@@ -6853,13 +6851,121 @@ export interface components {
              */
             restart_required: boolean;
         };
+        /** @enum {string} */
+        TradeAction: "buy" | "sell" | "rebalance";
+        /**
+         * TradeNode
+         * @description 统一交易节点；支持买入、卖出与调仓三种操作，可原地切换并保留连线。
+         *     unit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。
+         */
+        "TradeNode-Input": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "trade";
+            /** @description 交易操作：buy（买入）、sell（卖出）、rebalance（调仓） */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * @description 交易单元范围：fixed（指定单元）或 inherit（沿用输入归属）
+             * @default fixed
+             */
+            unit_scope: components["schemas"]["TradeUnitScope"];
+            /**
+             * Unit Ids
+             * @description unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选
+             * @default []
+             */
+            unit_ids: string[];
+            /**
+             * @description 交易数量设置
+             * @default {
+             *       "mode": "fixed_shares",
+             *       "shares": 100
+             *     }
+             */
+            sizing: components["schemas"]["TradeSizing"];
+            /**
+             * @default {
+             *       "priority": 0,
+             *       "pricing": {
+             *         "mode": "previous_close",
+             *         "offset_pct": "0"
+             *       },
+             *       "confirmation": "manual",
+             *       "shortage_policy": "best_effort",
+             *       "opening_auction": false,
+             *       "closing_auction": false,
+             *       "pre_submit": false
+             *     }
+             */
+            rule: components["schemas"]["TradeRule-Input"];
+        };
+        /**
+         * TradeNode
+         * @description 统一交易节点；支持买入、卖出与调仓三种操作，可原地切换并保留连线。
+         *     unit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。
+         */
+        "TradeNode-Output": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "trade";
+            /** @description 交易操作：buy（买入）、sell（卖出）、rebalance（调仓） */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * @description 交易单元范围：fixed（指定单元）或 inherit（沿用输入归属）
+             * @default fixed
+             */
+            unit_scope: components["schemas"]["TradeUnitScope"];
+            /**
+             * Unit Ids
+             * @description unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选
+             * @default []
+             */
+            unit_ids: string[];
+            /**
+             * @description 交易数量设置
+             * @default {
+             *       "mode": "fixed_shares",
+             *       "shares": 100
+             *     }
+             */
+            sizing: components["schemas"]["TradeSizing"];
+            /**
+             * @default {
+             *       "priority": 0,
+             *       "pricing": {
+             *         "mode": "previous_close",
+             *         "offset_pct": "0"
+             *       },
+             *       "confirmation": "manual",
+             *       "shortage_policy": "best_effort",
+             *       "opening_auction": false,
+             *       "closing_auction": false,
+             *       "pre_submit": false
+             *     }
+             */
+            rule: components["schemas"]["TradeRule-Output"];
+        };
         /**
          * TradeRule
-         * @description 主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。
+         * @description 交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。
          */
         "TradeRule-Input": {
-            /** Priority */
+            /**
+             * Priority
+             * @description 仲裁优先级，数字越小优先级越高，默认 0（同级）
+             * @default 0
+             */
             priority: number;
+            /**
+             * @default {
+             *       "mode": "previous_close",
+             *       "offset_pct": "0"
+             *     }
+             */
             pricing: components["schemas"]["Pricing-Input"];
             /**
              * Confirmation
@@ -6868,6 +6974,11 @@ export interface components {
              */
             confirmation: "manual" | "auto";
             /**
+             * @description 资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）
+             * @default best_effort
+             */
+            shortage_policy: components["schemas"]["ShortagePolicy"];
+            /**
              * Opening Auction
              * @default false
              */
@@ -6885,11 +6996,21 @@ export interface components {
         };
         /**
          * TradeRule
-         * @description 主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。
+         * @description 交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。
          */
         "TradeRule-Output": {
-            /** Priority */
+            /**
+             * Priority
+             * @description 仲裁优先级，数字越小优先级越高，默认 0（同级）
+             * @default 0
+             */
             priority: number;
+            /**
+             * @default {
+             *       "mode": "previous_close",
+             *       "offset_pct": "0"
+             *     }
+             */
             pricing: components["schemas"]["Pricing-Output"];
             /**
              * Confirmation
@@ -6897,6 +7018,11 @@ export interface components {
              * @enum {string}
              */
             confirmation: "manual" | "auto";
+            /**
+             * @description 资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）
+             * @default best_effort
+             */
+            shortage_policy: components["schemas"]["ShortagePolicy"];
             /**
              * Opening Auction
              * @default false
@@ -6913,6 +7039,23 @@ export interface components {
              */
             pre_submit: boolean;
         };
+        /**
+         * TradeSizing
+         * @description 交易节点的数量表达；买入支持 fixed_shares，卖出支持 all 或 fixed_shares，调仓支持 target_shares。
+         */
+        TradeSizing: {
+            /** @description 数量方式：fixed_shares（固定股数）、all（全部卖出）、target_shares（目标股数） */
+            mode: components["schemas"]["TradeSizingMode"];
+            /**
+             * Shares
+             * @description 固定股数或目标股数；mode 为 all 时为空，target_shares 允许为 0 表示目标清仓
+             */
+            shares?: number | null;
+        };
+        /** @enum {string} */
+        TradeSizingMode: "fixed_shares" | "all" | "target_shares";
+        /** @enum {string} */
+        TradeUnitScope: "inherit" | "fixed";
         /** @enum {string} */
         TradingEnvironment: "live" | "simulated";
         /**
@@ -7038,7 +7181,7 @@ export interface components {
         Unit: {
             /** Unit Id */
             unit_id: string;
-            config: components["schemas"]["UnitConfig"];
+            config: components["schemas"]["UnitConfig-Output"];
             /** Archived */
             archived: boolean;
             /** Cash */
@@ -7091,18 +7234,33 @@ export interface components {
         };
         /**
          * UnitConfig
-         * @description 持股名额按不同证券计，分配仅针对本批新目标。
+         * @description 持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
          */
-        UnitConfig: {
+        "UnitConfig-Input": {
             /** Name */
             name: string;
             /** Max Holdings */
             max_holdings: number;
             /**
-             * Allocation
-             * @enum {string}
+             * Max Single Position Pct
+             * @description 可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限
              */
-            allocation: "equal_batch" | "remaining_holding_quota";
+            max_single_position_pct?: number | string | null;
+        };
+        /**
+         * UnitConfig
+         * @description 持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
+         */
+        "UnitConfig-Output": {
+            /** Name */
+            name: string;
+            /** Max Holdings */
+            max_holdings: number;
+            /**
+             * Max Single Position Pct
+             * @description 可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限
+             */
+            max_single_position_pct?: string | null;
         };
         /**
          * Validation
@@ -13116,7 +13274,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UnitConfig"];
+                "application/json": components["schemas"]["UnitConfig-Input"];
             };
         };
         responses: {
