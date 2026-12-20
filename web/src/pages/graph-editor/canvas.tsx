@@ -1567,6 +1567,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                     </span>
                   )}
                   {n.config.kind === "route" &&
+                    n.config.rules.length >= 2 &&
                     (() => {
                       const routeCfg = n.config;
                       const modeMeta = ROUTE_MODES.find((m) => m.value === routeCfg.match_mode);

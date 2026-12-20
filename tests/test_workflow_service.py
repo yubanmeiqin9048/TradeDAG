@@ -4,7 +4,17 @@ from unittest.mock import ANY, Mock
 import pytest
 
 from contracts.common import Rejected
-from contracts.workflows import DailySchedule, Edge, Graph, ManualSchedule, Node, PositionsNode, SourceNode, TriggerNode
+from contracts.workflows import (
+    DailySchedule,
+    Edge,
+    Graph,
+    ManualSchedule,
+    Node,
+    PositionsNode,
+    SecuritiesNode,
+    SourceNode,
+    TriggerNode,
+)
 from scheduler.store import SubmissionGate
 
 
@@ -37,7 +47,7 @@ def _entry_graph(graph):
     edges = tuple(
         Edge(f"start-{n.node_id}", "entry", "start", n.node_id, "start", "start")
         for n in graph.nodes
-        if isinstance(n.config, (SourceNode, PositionsNode))
+        if isinstance(n.config, (SourceNode, PositionsNode, SecuritiesNode))
     )
     return Graph((entry, *graph.nodes), (*edges, *graph.edges))
 

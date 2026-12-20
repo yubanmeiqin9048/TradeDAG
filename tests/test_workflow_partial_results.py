@@ -521,6 +521,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
             ),
         ),
         match_mode="exclusive",
+        show_other=True,
         show_incomputable=False,
     )
     sort_ma60 = SortNode("sort", "single", (SortTerm(ma60_use, "descending", 1),))
@@ -993,6 +994,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
             ),
         ),
         match_mode="exclusive",
+        show_other=True,
     )
     buy_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -1312,6 +1314,7 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
             ),
         ),
         match_mode="exclusive",
+        show_other=True,
     )
     sell_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(

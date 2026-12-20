@@ -20,7 +20,10 @@ export type FormulaUse = S["FormulaUse-Input"];
 export type ConstantOperand = S["ConstantOperand"];
 export type FormulaOperand = S["FormulaOperand-Input"];
 export type ScalarOperand = S["ScalarOperand"];
+export type FieldOperand = S["FieldOperand"];
 export type NumericOperand = S["NumericOperand-Input"];
+export type ConfirmationRule = S["ConfirmationRule"];
+export type PassMode = S["PassMode"];
 export type Comparison = S["Comparison-Input"];
 export type ComparisonMeasurement = S["ComparisonMeasurement"];
 export type CompareCondition = S["CompareCondition-Input"];
@@ -109,6 +112,19 @@ export function scalarOperand(value: "score" | "rank" | "strategy_hit_count"): S
   return { kind: "scalar", value };
 }
 
+export function fieldOperand(
+  namespace: FieldOperand["namespace"],
+  field: string,
+  unitScope: FieldOperand["unit_scope"] = "current",
+  unitId: string | null = null,
+): FieldOperand {
+  return { kind: "field", namespace, field, unit_scope: unitScope, unit_id: unitId };
+}
+
+export function defaultConfirmation(): ConfirmationRule {
+  return { mode: "immediate", count: 1, seconds: 0 };
+}
+
 export function defaultComparison(): Comparison {
   return { operator: "gt", threshold: constantOperand(0), upper: null };
 }
@@ -182,6 +198,8 @@ export function defaultRouteRule(portId = "rule-1", name = "满足"): RouteRule 
     name,
     condition: emptyConditionGroup("all"),
     custom_name: false,
+    confirmation: defaultConfirmation(),
+    pass_mode: "every_match",
   };
 }
 
@@ -208,7 +226,8 @@ export const ENTRY_DURATIONS = [
 ] as const;
 
 export function defaultConfig(
-  ...[kind, mode]: [Exclude<NodeKind, "route">] | ["route", S["RouteNode-Input"]["match_mode"]]
+  kind: NodeKind,
+  mode: S["RouteNode-Input"]["match_mode"] = "exclusive",
 ): NodeConfig {
   switch (kind) {
     case "trigger":
@@ -224,8 +243,9 @@ export function defaultConfig(
         kind,
         match_mode: mode,
         rules: [defaultRouteRule()],
-        show_other: true,
+        show_other: false,
         show_incomputable: false,
+        unit_ids: [],
       };
     case "set":
       return { kind, operation: "union" };
@@ -1041,6 +1061,7 @@ function operandIsReal(
   formulas: ReadonlyMap<string, FormulaCatalogEntry>,
 ): boolean {
   if (op.kind === "constant") return false;
+  if (op.kind === "field") return op.namespace === "sort" ? rankDataBacked : true;
   if (op.kind === "scalar") return op.value === "strategy_hit_count" ? true : rankDataBacked;
   return !isConstantOnlyFormulaUse(op.use, formulas);
 }
@@ -1274,6 +1295,24 @@ function validateOperand(
     if (!finite(op.value)) at("常量数值无效", "comparisons", portId);
     return;
   }
+  if (op.kind === "field") {
+    if (op.namespace === "position") {
+      if (op.unit_scope === "fixed") {
+        if (!op.unit_id?.trim()) at("固定引用单元时必须指定交易单元", "comparisons", portId);
+      } else if (!prev.hasHoldings && prev.holdingUnitIds.size === 0) {
+        at("当前输入缺少明确交易单元归属，请先接入持仓或在筛选中指定交易单元", "comparisons", portId);
+      }
+    } else if (op.namespace === "source") {
+      if (!prev.hasStrategyHitCount) {
+        at("当前输入缺少来源策略命中数字段，须先接入选股来源", "comparisons", portId);
+      }
+    } else if (op.namespace === "sort") {
+      if ((op.field === "score" && !prev.scored) || (op.field === "rank" && !prev.ranked)) {
+        at("须有本路径可用的排序依据", "comparisons", portId);
+      }
+    }
+    return;
+  }
   if (op.kind === "scalar") {
     if (op.value === "strategy_hit_count") {
       if (!prev.hasStrategyHitCount) {
@@ -1447,6 +1486,13 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
     out.push(port_id ? { message, field, node_id: n.node_id, port_id } : { message, field, node_id: n.node_id });
   if (c.kind === "route") {
     if (!c.rules.length) at("条件分流至少需要一条普通规则", "rules");
+    const routeUnits = c.unit_ids ?? [];
+    if (routeUnits.length && (new Set(routeUnits).size !== routeUnits.length || routeUnits.some((u) => !u.trim()))) {
+      at("筛选指定的交易单元不能重复或为空", "unit_ids");
+    }
+    const routeStep: Step = routeUnits.length
+      ? { ...prev, context: "position", holdingUnitIds: new Set(routeUnits) }
+      : prev;
     const seenPorts = new Set<string>();
     const seenNames = new Set<string>(["其他", "不可计算"]);
     for (const rule of c.rules) {
@@ -1463,7 +1509,13 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
       } else {
         seenNames.add(cleanName);
       }
-      validateConditionGroup(rule.condition, rule.port_id, prev, at, formulas);
+      if (rule.confirmation?.mode === "consecutive_count" && rule.confirmation.count < 1) {
+        at("连续满足次数须为正整数", "rules", rule.port_id);
+      }
+      if (rule.confirmation?.mode === "duration_seconds" && rule.confirmation.seconds <= 0) {
+        at("持续满足秒数须大于 0", "rules", rule.port_id);
+      }
+      validateConditionGroup(rule.condition, rule.port_id, routeStep, at, formulas);
     }
   } else if (c.kind === "sort") {
     if (
@@ -1852,6 +1904,10 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       step = { ...prev, portEligibilities: new Map() };
       configIssues(n, prev, out, byFormula);
       if (c.kind === "route") {
+        if ((c.unit_ids?.length ?? 0) > 0) {
+          step.context = "position";
+          step.holdingUnitIds = new Set(c.unit_ids);
+        }
         if (c.show_other === false && (outgoingByPort.get(portKey(k, ROUTE_OTHER_PORT_ID))?.length ?? 0) > 0) {
           at("已连接的「其他」出口不可隐藏", "show_other", ROUTE_OTHER_PORT_ID);
         }
@@ -1917,7 +1973,7 @@ function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
   const incConnected = edges.some(
     (e) => e.source_node_id === n.node_id && e.source_port_id === ROUTE_INCOMPUTABLE_PORT_ID,
   );
-  const showOther = n.config.show_other !== false || otherConnected;
+  const showOther = Boolean(n.config.show_other) || otherConnected;
   const showInc = Boolean(n.config.show_incomputable) || incConnected;
   const count = n.config.rules.length + (showOther ? 1 : 0) + (showInc ? 1 : 0);
   const cardH =

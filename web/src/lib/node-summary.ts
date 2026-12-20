@@ -7,6 +7,7 @@ import type { GraphNode, StrategyGroup, Unit } from "@/api/resources";
 import { shortId } from "@/lib/format";
 import type { DraftNode, NodeConfig, TradeRule } from "@/lib/graph";
 import { ENVIRONMENT_LABEL } from "@/lib/labels";
+import { confirmationSummary } from "@/lib/route-rules";
 import { formatSourceIdLabel, formatSourceRefLabel, type SourceRef } from "@/lib/source-catalog";
 
 /** 摘要需要的目录：按插件分组的策略目录与交易单元名称。 */
@@ -163,8 +164,18 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
             })()
           : `${c.match_mode === "independent" ? "独立匹配" : "互斥匹配"} · ${c.rules.length} 路`;
       const extras: string[] = [];
+      if ((c.unit_ids?.length ?? 0) > 0) {
+        extras.push(`分单元(${c.unit_ids.length})`);
+      }
+      if (c.rules.length === 1) {
+        const confText = confirmationSummary(c.rules[0]!);
+        if (confText) extras.push(confText);
+        if (c.show_other) extras.push("显其他");
+      } else {
+        if (c.rules.some((r) => confirmationSummary(r))) extras.push("含确认门控");
+        if (!c.show_other) extras.push("隐其他");
+      }
       if (c.show_incomputable) extras.push("显不可计算");
-      if (c.show_other === false) extras.push("隐其他");
       return extras.length ? `${base} · ${extras.join(" · ")}` : base;
     }
     case "set":

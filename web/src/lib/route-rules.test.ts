@@ -45,12 +45,12 @@ function tierConfig(): RouteConfig {
     kind: "route",
     match_mode: "exclusive",
     show_other: true,
-    show_incomputable: false,
+    show_incomputable: false, unit_ids: [],
     rules: [
       {
         port_id: "tier-20",
         name: "持仓收益率(10) · 收益率 ≥ 20",
-        custom_name: false,
+        custom_name: false, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -67,7 +67,7 @@ function tierConfig(): RouteConfig {
       {
         port_id: "tier-10",
         name: "次级档",
-        custom_name: true,
+        custom_name: true, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -111,7 +111,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     const sameAsCustom = syncRuleAutoName(
       [
         edited0,
-        { ...cfg.rules[1]!, name: "持仓收益率(10) · 收益率 ≥ 30", custom_name: true },
+        { ...cfg.rules[1]!, name: "持仓收益率(10) · 收益率 ≥ 30", custom_name: true, pass_mode: "every_match" as const },
       ],
       0,
       FORMULAS,
@@ -334,7 +334,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     const geRule = (port_id: string, name: string, threshold: number) => ({
       port_id,
       name,
-      custom_name: false,
+      custom_name: false, pass_mode: "every_match" as const,
       condition: {
         kind: "group" as const,
         combine: "all" as const,
@@ -371,7 +371,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
       {
         port_id: "r2",
         name: "次路",
-        custom_name: false,
+        custom_name: false, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -392,7 +392,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
       {
         port_id: "c1",
         name: "矛盾规则",
-        custom_name: false,
+        custom_name: false, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -419,7 +419,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         {
           port_id: "r1",
           name: "MA5",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -435,7 +435,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         {
           port_id: "r2",
           name: "MA20",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -456,7 +456,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         {
           port_id: "r1",
           name: "交叉1",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -472,7 +472,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         {
           port_id: "r2",
           name: "交叉2",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -533,13 +533,13 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         {
           port_id: "r1",
           name: "全部",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: { kind: "group", combine: "any", items: [yesCond, noCond] },
         },
         {
           port_id: "r2",
           name: "涨停",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: { kind: "group", combine: "all", items: [yesCond] },
         },
       ],
@@ -555,13 +555,13 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         {
           port_id: "r1",
           name: "是",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: { kind: "group", combine: "all", items: [yesCond] },
         },
         {
           port_id: "r2",
           name: "大于0",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",

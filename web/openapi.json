@@ -13774,6 +13774,39 @@
           "not_evaluated"
         ]
       },
+      "ConfirmationMode": {
+        "type": "string",
+        "enum": [
+          "immediate",
+          "consecutive_count",
+          "duration_seconds"
+        ]
+      },
+      "ConfirmationRule": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/ConfirmationMode",
+            "description": "确认方式：立即、连续满足次数或持续满足秒数",
+            "default": "immediate"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "连续满足次数；仅 mode 为 consecutive_count 时生效，须 ≥ 1",
+            "default": 1
+          },
+          "seconds": {
+            "type": "integer",
+            "title": "Seconds",
+            "description": "持续满足秒数；仅 mode 为 duration_seconds 时生效，须 > 0",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ConfirmationRule",
+        "description": "单条条件分流规则的确认要求：立即确认、连续满足指定次数或持续满足指定秒数。"
+      },
       "ConstantOperand": {
         "properties": {
           "value": {
@@ -14435,6 +14468,59 @@
         ],
         "title": "FeeRule",
         "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
+      },
+      "FieldNamespace": {
+        "type": "string",
+        "enum": [
+          "market",
+          "position",
+          "source",
+          "sort"
+        ]
+      },
+      "FieldOperand": {
+        "properties": {
+          "namespace": {
+            "$ref": "#/components/schemas/FieldNamespace",
+            "description": "字段命名空间：market、position、source 或 sort"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "具体字段标识，如 shares、sellable_shares、cost_price、last、change_pct"
+          },
+          "unit_scope": {
+            "$ref": "#/components/schemas/UnitScope",
+            "description": "单元口径：current 随当前评估单元变化，fixed 固定引用 unit_id 指定单元",
+            "default": "current"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id",
+            "description": "固定单元引用时的交易单元标识，仅 unit_scope 为 fixed 时有效"
+          },
+          "kind": {
+            "type": "string",
+            "const": "field",
+            "title": "Kind",
+            "default": "field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "namespace",
+          "field"
+        ],
+        "title": "FieldOperand",
+        "description": "直接引用行情、持仓、来源或排序字段的操作数；持仓字段支持随当前单元或固定引用指定单元。"
       },
       "Fill-Input": {
         "properties": {
@@ -15536,6 +15622,15 @@
             "title": "Holdings",
             "description": "该证券在各交易单元下的持仓快照，按交易单元标识有序且不重复",
             "default": []
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "本成员归属或分单元筛选通过的交易单元标识；空元组表示未限定单元",
+            "default": []
           }
         },
         "type": "object",
@@ -16189,12 +16284,16 @@
           },
           {
             "$ref": "#/components/schemas/ScalarOperand"
+          },
+          {
+            "$ref": "#/components/schemas/FieldOperand"
           }
         ],
         "discriminator": {
           "propertyName": "kind",
           "mapping": {
             "constant": "#/components/schemas/ConstantOperand",
+            "field": "#/components/schemas/FieldOperand",
             "formula": "#/components/schemas/FormulaOperand-Input",
             "scalar": "#/components/schemas/ScalarOperand"
           }
@@ -16210,12 +16309,16 @@
           },
           {
             "$ref": "#/components/schemas/ScalarOperand"
+          },
+          {
+            "$ref": "#/components/schemas/FieldOperand"
           }
         ],
         "discriminator": {
           "propertyName": "kind",
           "mapping": {
             "constant": "#/components/schemas/ConstantOperand",
+            "field": "#/components/schemas/FieldOperand",
             "formula": "#/components/schemas/FormulaOperand-Output",
             "scalar": "#/components/schemas/ScalarOperand"
           }
@@ -18215,6 +18318,14 @@
         ],
         "title": "Parameter",
         "description": "参数默认值及闭区间；整数参数不得用非整数代替。"
+      },
+      "PassMode": {
+        "type": "string",
+        "enum": [
+          "every_match",
+          "first_match",
+          "rising_edge"
+        ]
       },
       "PendingCounts": {
         "properties": {
@@ -20338,27 +20449,36 @@
               "independent"
             ],
             "title": "Match Mode",
-            "description": "必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
+            "description": "匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则",
+            "default": "exclusive"
           },
           "show_other": {
             "type": "boolean",
             "title": "Show Other",
             "description": "是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏",
-            "default": true
+            "default": false
           },
           "show_incomputable": {
             "type": "boolean",
             "title": "Show Incomputable",
             "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
             "default": false
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断",
+            "default": []
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "kind",
-          "rules",
-          "match_mode"
+          "rules"
         ],
         "title": "RouteNode",
         "description": "逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
@@ -20385,27 +20505,36 @@
               "independent"
             ],
             "title": "Match Mode",
-            "description": "必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
+            "description": "匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则",
+            "default": "exclusive"
           },
           "show_other": {
             "type": "boolean",
             "title": "Show Other",
             "description": "是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏",
-            "default": true
+            "default": false
           },
           "show_incomputable": {
             "type": "boolean",
             "title": "Show Incomputable",
             "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
             "default": false
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断",
+            "default": []
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "kind",
-          "rules",
-          "match_mode"
+          "rules"
         ],
         "title": "RouteNode",
         "description": "逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
@@ -20431,6 +20560,15 @@
             "title": "Custom Name",
             "description": "是否为手动自定义名称；为 True 时不随条件变更自动重写",
             "default": false
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/ConfirmationRule",
+            "description": "确认要求，默认立即确认"
+          },
+          "pass_mode": {
+            "$ref": "#/components/schemas/PassMode",
+            "description": "确认后的放行方式，默认每次满足均放行",
+            "default": "every_match"
           }
         },
         "additionalProperties": false,
@@ -20464,6 +20602,15 @@
             "title": "Custom Name",
             "description": "是否为手动自定义名称；为 True 时不随条件变更自动重写",
             "default": false
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/ConfirmationRule",
+            "description": "确认要求，默认立即确认"
+          },
+          "pass_mode": {
+            "$ref": "#/components/schemas/PassMode",
+            "description": "确认后的放行方式，默认每次满足均放行",
+            "default": "every_match"
           }
         },
         "additionalProperties": false,
@@ -20498,6 +20645,54 @@
           "condition": {
             "$ref": "#/components/schemas/ConditionEvaluation",
             "description": "本规则根条件组的完整求值树"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed",
+            "description": "命中后是否通过确认与放行方式；未命中、不可计算或未求值时为空"
+          },
+          "streak_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Streak Count",
+            "description": "本轮更新后的连续满足次数"
+          },
+          "elapsed_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Seconds",
+            "description": "本轮更新后的持续满足秒数"
+          },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Reason",
+            "description": "命中但未放行的原因说明"
           }
         },
         "additionalProperties": false,
@@ -22382,6 +22577,13 @@
         ],
         "title": "UnitConfig",
         "description": "持股名额按不同证券计，分配仅针对本批新目标。"
+      },
+      "UnitScope": {
+        "type": "string",
+        "enum": [
+          "current",
+          "fixed"
+        ]
       },
       "Validation": {
         "properties": {

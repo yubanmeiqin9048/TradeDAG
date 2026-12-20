@@ -279,15 +279,18 @@ export function GraphEditor({
   const canvasRef = useRef<CanvasHandle>(null);
   const clipboardRef = useRef<{ nodes: DraftNode[]; edges: Edge[]; pasteCount: number } | null>(null);
   const [sel, setSel] = useState<Selection>();
-  const [pendingRoute, setPendingRoute] = useState<{
-    pos: { x: number; y: number };
-    opts?: { connectFrom?: string; sourcePortId?: string; avoidOverlap?: boolean; insertEdgeId?: string };
-  } | null>(null);
+  type InsertNodeOpts = {
+    connectFrom?: string;
+    sourcePortId?: string;
+    avoidOverlap?: boolean;
+    insertEdgeId?: string;
+  };
   const [pendingPortChoice, setPendingPortChoice] = useState<{
     targetLabel: string;
     ports: PortDescriptor[];
     onPick: (portId: string) => void;
   } | null>(null);
+  const [pendingSecondRuleNodeId, setPendingSecondRuleNodeId] = useState<string | null>(null);
   const [menu, setMenu] = useState<
     | CanvasContextMenuEvent
     | {
@@ -522,19 +525,15 @@ export function GraphEditor({
   const createNodeAt = (
     kind: NodeKind,
     pos: { x: number; y: number },
-    opts?: NonNullable<typeof pendingRoute>["opts"],
+    opts?: InsertNodeOpts,
   ) => {
-    if (kind === "route") {
-      setPendingRoute({ pos, opts });
-      return;
-    }
     insertNode(defaultConfig(kind), pos, opts);
   };
 
   const insertNode = (
     config: NodeConfig,
     pos: { x: number; y: number },
-    opts?: NonNullable<typeof pendingRoute>["opts"],
+    opts?: InsertNodeOpts,
   ) => {
     const current = graphRef.current;
     if (opts?.insertEdgeId) {
@@ -883,8 +882,23 @@ export function GraphEditor({
   const handleAddRouteRule = (nodeId: string) => {
     const target = graph.nodes.find((n) => n.node_id === nodeId);
     if (!target || target.config.kind !== "route") return;
+    if (target.config.rules.length === 1) {
+      setPendingSecondRuleNodeId(nodeId);
+      return;
+    }
     const { config: nextConfig, portId } = addRouteRule(target.config, catalog.formulas);
     putNode(nodeId, { config: nextConfig });
+    setSel({ node: nodeId, portId });
+  };
+
+  const confirmCanvasSecondRuleMode = (match_mode: "exclusive" | "independent") => {
+    if (!pendingSecondRuleNodeId) return;
+    const nodeId = pendingSecondRuleNodeId;
+    setPendingSecondRuleNodeId(null);
+    const target = graphRef.current.nodes.find((n) => n.node_id === nodeId);
+    if (!target || target.config.kind !== "route") return;
+    const { config: nextConfig, portId } = addRouteRule({ ...target.config, match_mode }, catalog.formulas);
+    putNode(nodeId, { config: { ...nextConfig, match_mode } });
     setSel({ node: nodeId, portId });
   };
 
@@ -988,7 +1002,7 @@ export function GraphEditor({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (pendingRoute || menu || e.defaultPrevented) return;
+      if (menu || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       const inField = Boolean(
         t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable),
@@ -1904,11 +1918,11 @@ export function GraphEditor({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!pendingRoute} onOpenChange={(open) => !open && setPendingRoute(null)}>
+      <Dialog open={!!pendingSecondRuleNodeId} onOpenChange={(open) => !open && setPendingSecondRuleNodeId(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>选择匹配模式</DialogTitle>
-            <DialogDescription>选择后添加条件分流节点，之后可在检查器中切换模式。</DialogDescription>
+            <DialogDescription>添加第二路普通规则前请选择匹配方式，之后可随时切换且保留规则与连线。</DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
             {ROUTE_MODES.map(({ value, label, description }) => (
@@ -1916,16 +1930,14 @@ export function GraphEditor({
                 key={value}
                 type="button"
                 aria-label={label}
-                aria-describedby={`mode-${value}`}
+                aria-describedby={`canvas-route-mode-${value}`}
                 className="grid cursor-pointer gap-1 rounded-lg border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => {
-                  if (!pendingRoute) return;
-                  insertNode(defaultConfig("route", value), pendingRoute.pos, pendingRoute.opts);
-                  setPendingRoute(null);
-                }}
+                onClick={() => confirmCanvasSecondRuleMode(value)}
               >
                 <span className="text-sm font-medium">{label}</span>
-                <span id={`mode-${value}`} className="text-xs leading-relaxed text-muted-foreground">{description}</span>
+                <span id={`canvas-route-mode-${value}`} className="text-xs leading-relaxed text-muted-foreground">
+                  {description}
+                </span>
               </button>
             ))}
           </div>

@@ -261,6 +261,7 @@ class WorkflowCommands:
             if paused:
                 self._revoke_entry(tx, wid, entry_id, "入口已暂停")
                 self._interrupt(tx, wid, entry_id)
+                self.store.interrupt_condition_streaks(tx, workflow_id=wid)
             return Entry(entry_id, record.name, paused, record.live_authorized, record.simulated_authorized)
 
     def authorize_entry(self, wid: str, entry_id: str, environment: TradingEnvironment, authorized: bool) -> Entry:
@@ -452,6 +453,7 @@ class WorkflowCommands:
                 self.execution.invalidate_unsent(tx, wid, "暂停")
                 self.store.revoke_workflow_runs(tx, wid)
                 self._interrupt(tx, wid)
+                self.store.interrupt_condition_streaks(tx, workflow_id=wid)
             else:
                 w = replace(w, paused=True, archived=True, live_authorized=False, simulated_authorized=False)
                 self.store.set_workflow_entries_paused(tx, wid, True)
@@ -459,6 +461,7 @@ class WorkflowCommands:
                 self.execution.invalidate_unsent(tx, wid, "归档")
                 self.store.revoke_workflow_runs(tx, wid)
                 self._interrupt(tx, wid)
+                self.store.interrupt_condition_streaks(tx, workflow_id=wid)
                 self.store.update_workflow(tx, w)
             return self._require_workflow_summary(tx, wid)
 

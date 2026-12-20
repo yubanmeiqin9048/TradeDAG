@@ -27,6 +27,7 @@ from contracts.workflows import (
     ConditionNode,
     ConstantOperand,
     Edge,
+    FieldOperand,
     FormulaCondition,
     FormulaOperand,
     Graph,
@@ -75,6 +76,26 @@ type TradeEligibility = Literal["eligible", "restricted", "mixed"]
 
 
 _EMPTY_CONST_OUTPUTS: Mapping[str, AbstractSet[str]] = MappingProxyType({})
+MARKET_FIELDS: frozenset[str] = frozenset(
+    {
+        "last",
+        "open",
+        "high",
+        "low",
+        "previous_close",
+        "change_pct",
+        "volume_shares",
+        "amount",
+        "upper_limit",
+        "lower_limit",
+        "main_net_inflow",
+    }
+)
+POSITION_FIELDS: frozenset[str] = frozenset(
+    {"shares", "sellable_shares", "cost_price", "return_pct", "held_days", "holding_high"}
+)
+SOURCE_FIELDS: frozenset[str] = frozenset({"strategy_hit_count"})
+SORT_FIELDS: frozenset[str] = frozenset({"rank", "score"})
 
 
 def dump(value: object) -> str:
@@ -100,6 +121,10 @@ def _operand_is_real(op: NumericOperand, rank_data_backed: bool, constant_uses: 
         return False
     if isinstance(op, FormulaOperand):
         return dump(op.use) not in constant_uses
+    if isinstance(op, FieldOperand):
+        if op.namespace == "sort":
+            return rank_data_backed
+        return True
     if op.value == "strategy_hit_count":
         return True
     return rank_data_backed
@@ -291,12 +316,31 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
     return ()
 
 
+def _iter_condition_operands(cond: Condition) -> Iterator[NumericOperand]:
+    if isinstance(cond, CompareCondition):
+        yield cond.left
+        yield from _comparison_operands(cond.comparison)
+        return
+    for comparison in cond.comparisons.values():
+        yield from _comparison_operands(comparison)
+
+
 def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     """
-    返回持仓或买入节点显式选择的单元。
+    返回持仓、买入或筛选节点显式选择及固定引用的交易单元。
     """
     if isinstance(config, (PositionsNode, BuyNode)):
         return config.unit_ids
+    if isinstance(config, RouteNode):
+        found: list[str] = list(config.unit_ids)
+        for rule in config.rules:
+            for cond in iter_conditions(rule.condition):
+                found.extend(
+                    op.unit_id
+                    for op in _iter_condition_operands(cond)
+                    if isinstance(op, FieldOperand) and op.unit_scope == "fixed" and op.unit_id
+                )
+        return tuple(dict.fromkeys(found))
     return ()
 
 
@@ -328,12 +372,52 @@ def _validate_operand(
     ranked: bool,
     scored: bool,
     has_strategy_hit_count: bool = False,
+    has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
     allow_signal: bool = True,
 ) -> None:
     if isinstance(op, ConstantOperand):
         if not isfinite(op.value):
             invalid("常量数值无效", "comparisons", node_id, port=port_id)
+        return
+    if isinstance(op, FieldOperand):
+        if op.namespace == "market":
+            if op.field not in MARKET_FIELDS:
+                invalid(f"不支持的行情字段 {op.field}", "comparisons", node_id, port=port_id)
+            if op.unit_scope != "current" or op.unit_id is not None:
+                invalid("行情字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            return
+        if op.namespace == "position":
+            if op.field not in POSITION_FIELDS:
+                invalid(f"不支持的持仓字段 {op.field}", "comparisons", node_id, port=port_id)
+            if op.unit_scope == "fixed":
+                if not op.unit_id or not op.unit_id.strip():
+                    invalid("固定引用单元时必须指定交易单元", "comparisons", node_id, port=port_id)
+                return
+            if op.unit_id is not None:
+                invalid("当前单元口径不能同时指定固定单元", "comparisons", node_id, port=port_id)
+            if not has_unit_scope:
+                invalid(
+                    "当前输入缺少明确交易单元归属，请先接入持仓或在筛选中指定交易单元",
+                    "comparisons",
+                    node_id,
+                    port=port_id,
+                )
+            return
+        if op.namespace == "source":
+            if op.field not in SOURCE_FIELDS:
+                invalid(f"不支持的来源字段 {op.field}", "comparisons", node_id, port=port_id)
+            if op.unit_scope != "current" or op.unit_id is not None:
+                invalid("来源字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if not has_strategy_hit_count:
+                invalid("当前输入缺少来源策略命中数字段，须先接入选股来源", "comparisons", node_id, port=port_id)
+            return
+        if op.field not in SORT_FIELDS:
+            invalid(f"不支持的排序字段 {op.field}", "comparisons", node_id, port=port_id)
+        if op.unit_scope != "current" or op.unit_id is not None:
+            invalid("排序字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+        if (op.field == "score" and not scored) or (op.field == "rank" and not ranked):
+            invalid("须有本路径可用的排序依据", "comparisons", node_id, port=port_id)
         return
     if isinstance(op, ScalarOperand):
         if op.value == "strategy_hit_count":
@@ -359,6 +443,7 @@ def _validate_comparison(
     ranked: bool,
     scored: bool,
     has_strategy_hit_count: bool = False,
+    has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
 ) -> None:
     _validate_operand(
@@ -368,6 +453,7 @@ def _validate_comparison(
         ranked=ranked,
         scored=scored,
         has_strategy_hit_count=has_strategy_hit_count,
+        has_unit_scope=has_unit_scope,
         signal_outputs=signal_outputs,
         allow_signal=False,
     )
@@ -381,6 +467,7 @@ def _validate_comparison(
             ranked=ranked,
             scored=scored,
             has_strategy_hit_count=has_strategy_hit_count,
+            has_unit_scope=has_unit_scope,
             signal_outputs=signal_outputs,
             allow_signal=False,
         )
@@ -402,6 +489,7 @@ def _validate_condition_group(
     ranked: bool,
     scored: bool,
     has_strategy_hit_count: bool = False,
+    has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
 ) -> None:
     if not group.items:
@@ -415,6 +503,7 @@ def _validate_condition_group(
                 ranked=ranked,
                 scored=scored,
                 has_strategy_hit_count=has_strategy_hit_count,
+                has_unit_scope=has_unit_scope,
                 signal_outputs=signal_outputs,
             )
             continue
@@ -436,6 +525,7 @@ def _validate_condition_group(
                         ranked=ranked,
                         scored=scored,
                         has_strategy_hit_count=has_strategy_hit_count,
+                        has_unit_scope=has_unit_scope,
                         signal_outputs=signal_outputs,
                     )
         elif isinstance(cond, CompareCondition):
@@ -446,6 +536,7 @@ def _validate_condition_group(
                 ranked=ranked,
                 scored=scored,
                 has_strategy_hit_count=has_strategy_hit_count,
+                has_unit_scope=has_unit_scope,
                 signal_outputs=signal_outputs,
                 allow_signal=True,
             )
@@ -461,6 +552,7 @@ def _validate_condition_group(
                     ranked=ranked,
                     scored=scored,
                     has_strategy_hit_count=has_strategy_hit_count,
+                    has_unit_scope=has_unit_scope,
                     signal_outputs=signal_outputs,
                 )
 
@@ -653,6 +745,11 @@ def analyze(
             rank_data_backed = prev_port.rank_data_backed
             target_port = declared[prev_binding.target_port_id]
             if isinstance(c, RouteNode):
+                if c.unit_ids and (len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids)):
+                    invalid("筛选指定的交易单元不能重复或为空", "unit_ids", k)
+                if c.unit_ids:
+                    holding_unit_ids = frozenset(c.unit_ids)
+                route_has_unit_scope = has_holdings or bool(holding_unit_ids)
                 if not c.show_incomputable and outgoing_by_port.get((k, ROUTE_INCOMPUTABLE_PORT_ID)):
                     invalid("已连接的「不可计算」出口不可隐藏", "show_incomputable", k, port=ROUTE_INCOMPUTABLE_PORT_ID)
                 if not c.rules:
@@ -667,6 +764,10 @@ def analyze(
                     if clean_name in seen_names:
                         invalid("同一节点内的规则名称不能重复或与固定出口重名", "rules", k, port=rule.port_id)
                     seen_names.add(clean_name)
+                    if rule.confirmation.mode == "consecutive_count" and rule.confirmation.count < 1:
+                        invalid("连续满足次数须为正整数", "rules", k, port=rule.port_id)
+                    if rule.confirmation.mode == "duration_seconds" and rule.confirmation.seconds <= 0:
+                        invalid("持续满足秒数须大于 0", "rules", k, port=rule.port_id)
                     _validate_condition_group(
                         rule.condition,
                         k,
@@ -674,6 +775,7 @@ def analyze(
                         ranked=ranked,
                         scored=scored,
                         has_strategy_hit_count=has_strategy_hit_count,
+                        has_unit_scope=route_has_unit_scope,
                         signal_outputs=signal_outputs,
                     )
                     lifts_match = _rule_lifts_match(rule, rank_data_backed, constant_uses, constant_outputs)
@@ -740,7 +842,7 @@ def analyze(
                 elif p.rank is not None or p.price is not None or not p.offset_pct.is_finite() or p.offset_pct <= -100:
                     invalid("参考量偏移无效", "pricing", k)
 
-        context: Context = "position" if has_holdings else "candidate"
+        context: Context = "position" if (has_holdings or bool(holding_unit_ids)) else "candidate"
         output_ports = tuple(
             PortState(
                 port=port,

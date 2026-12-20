@@ -82,11 +82,12 @@ const FILTER_NODE: GraphNode = {
     kind: "route",
     match_mode: "exclusive",
     show_other: true,
+    unit_ids: [],
     rules: [
       {
         port_id: "rule-1",
         name: "满足",
-        custom_name: false,
+        custom_name: false, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -515,7 +516,7 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
       rank: null,
       sort_node_id: null,
       shares: null,
-      holdings: [],
+      holdings: [], unit_ids: [],
       problem: null,
       trade_restricted: false,
     },
@@ -530,7 +531,7 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
       rank: 1,
       sort_node_id: SORT_NODE.node_id,
       shares: null,
-      holdings: [],
+      holdings: [], unit_ids: [],
       problem: null,
       trade_restricted: false,
     },
@@ -606,7 +607,7 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
       status: "matched",
       condition: { kind: "group", status: "matched", combine: "all", items: [{ kind: "formula", status: "matched", combine: "all", items: [], outputs: { 涨幅: "matched" }, problem: null }], outputs: {}, problem: null },
     }],
-    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], problem: null, trade_restricted: false,
+    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false,
   }], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
@@ -631,7 +632,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
     subject: { market: "SZ", code: String(i).padStart(6, "0"), name: `成员${i}` }, source_ids: [],
-    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], problem: null, trade_restricted: false,
+    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false,
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
   vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100 }) => {
@@ -1056,7 +1057,7 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
         rank: null,
         sort_node_id: null,
         shares: null,
-        holdings: [],
+        holdings: [], unit_ids: [],
         problem: null,
         trade_restricted: false,
       },
@@ -1128,7 +1129,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       rank: 1,
       sort_node_id: "n-sort",
       shares: null,
-      holdings: [],
+      holdings: [], unit_ids: [],
       problem: null,
       trade_restricted: false,
     },
@@ -1141,7 +1142,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       rank: 2,
       sort_node_id: "n-sort",
       shares: null,
-      holdings: [],
+      holdings: [], unit_ids: [],
       problem: null,
       trade_restricted: false,
     },
@@ -1273,12 +1274,12 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
         kind: "route",
         match_mode: "independent",
         show_other: true,
-        show_incomputable: false,
+        show_incomputable: false, unit_ids: [],
         rules: [
           {
             port_id: "r1",
             name: "涨幅≥-10%",
-            custom_name: true,
+            custom_name: true, pass_mode: "every_match" as const,
             condition: {
               kind: "group",
               combine: "all",
@@ -1288,7 +1289,7 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
           {
             port_id: "r2",
             name: "量比≥1.2",
-            custom_name: true,
+            custom_name: true, pass_mode: "every_match" as const,
             condition: {
               kind: "group",
               combine: "all",
@@ -1674,11 +1675,12 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       kind: "route",
       match_mode: "exclusive",
       show_other: true,
+      unit_ids: [],
       rules: [
         {
           port_id: "rule-1",
           name: "满足",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "any",
@@ -1766,7 +1768,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       rank: null,
       sort_node_id: null,
       shares: null,
-      holdings: [],
+      holdings: [], unit_ids: [],
       problem: null,
       trade_restricted: false,
     },
@@ -1793,7 +1795,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       rank: null,
       sort_node_id: null,
       shares: null,
-      holdings: [],
+      holdings: [], unit_ids: [],
       problem: null,
       trade_restricted: false,
     },
@@ -1808,7 +1810,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       rank: 1,
       sort_node_id: "n-sort",
       shares: null,
-      holdings: [],
+      holdings: [], unit_ids: [],
       problem: null,
       trade_restricted: false,
     },
@@ -1943,7 +1945,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SH", code: "600000", name: "浦发银行" }, source_ids: [],
-          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], problem: null, trade_restricted: false,
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false,
         }],
         total: 1,
         refreshed_at: NOW,
@@ -1953,7 +1955,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SZ", code: "000002", name: "万科A" }, source_ids: [],
-          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], problem: null, trade_restricted: false,
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false,
         }],
         total: 1,
         refreshed_at: NOW,
@@ -2013,7 +2015,7 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
       rank: null,
       sort_node_id: null,
       shares: null,
-      holdings: [],
+      holdings: [], unit_ids: [],
       problem: null,
       trade_restricted: false,
     }],
@@ -2070,7 +2072,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             rank: null,
             sort_node_id: null,
             shares: null,
-            holdings: [],
+            holdings: [], unit_ids: [],
             problem: { code: "history_short", message: "历史 K 线不足 60 根" },
             trade_restricted: true,
           },
@@ -2083,7 +2085,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             rank: null,
             sort_node_id: null,
             shares: null,
-            holdings: [],
+            holdings: [], unit_ids: [],
             problem: { code: "history_short", message: "历史 K 线不足 60 根" },
             trade_restricted: true,
           },
@@ -2145,12 +2147,12 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
       kind: "route",
       match_mode: "exclusive",
       show_other: true,
-      show_incomputable: true,
+      show_incomputable: true, unit_ids: [],
       rules: [
         {
           port_id: "golden",
           name: "均线(5) > 均线(20)",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -2237,7 +2239,7 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
             rank: null,
             sort_node_id: null,
             shares: null,
-            holdings: [],
+            holdings: [], unit_ids: [],
             problem: null,
             trade_restricted: false,
           },
@@ -2299,12 +2301,12 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
       kind: "route",
       match_mode: "exclusive",
       show_other: true,
-      show_incomputable: false,
+      show_incomputable: false, unit_ids: [],
       rules: [
         {
           port_id: "r_high",
           name: "原高价档",
-          custom_name: true,
+          custom_name: true, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -2324,7 +2326,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
         {
           port_id: "r_zero",
           name: "零命中未连档",
-          custom_name: true,
+          custom_name: true, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -2358,12 +2360,12 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
       kind: "route",
       match_mode: "exclusive",
       show_other: true,
-      show_incomputable: false,
+      show_incomputable: false, unit_ids: [],
       rules: [
         {
           port_id: "e1",
           name: "空输入规则",
-          custom_name: true,
+          custom_name: true, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -2499,7 +2501,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     rank: null,
     sort_node_id: null,
     shares: null,
-    holdings: [],
+    holdings: [], unit_ids: [],
     problem: null,
     trade_restricted: false,
   };
@@ -2638,12 +2640,12 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     kind: "route",
     match_mode: independent ? "independent" : "exclusive",
     show_other: true,
-    show_incomputable: true,
+    show_incomputable: true, unit_ids: [],
     rules: [
       {
         port_id: "r1",
         name: "原第一档",
-        custom_name: true,
+        custom_name: true, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -2659,7 +2661,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
       {
         port_id: "r2",
         name: "原第二档",
-        custom_name: true,
+        custom_name: true, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -2823,7 +2825,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     rank: null,
     sort_node_id: null,
     shares: null,
-    holdings: [],
+    holdings: [], unit_ids: [],
     problem: null,
     trade_restricted: false,
   };
@@ -2856,7 +2858,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
         score: null,
         shares: null,
         source_ids: [],
-        holdings: [],
+        holdings: [], unit_ids: [],
         trade_restricted: false,
         problem: null,
       })),

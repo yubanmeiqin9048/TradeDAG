@@ -2524,6 +2524,31 @@ export interface components {
         "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["CompareCondition-Output"] | components["schemas"]["ConditionGroup-Output"];
         /** @enum {string} */
         ConditionStatus: "matched" | "not_matched" | "not_computable" | "not_evaluated";
+        /** @enum {string} */
+        ConfirmationMode: "immediate" | "consecutive_count" | "duration_seconds";
+        /**
+         * ConfirmationRule
+         * @description 单条条件分流规则的确认要求：立即确认、连续满足指定次数或持续满足指定秒数。
+         */
+        ConfirmationRule: {
+            /**
+             * @description 确认方式：立即、连续满足次数或持续满足秒数
+             * @default immediate
+             */
+            mode: components["schemas"]["ConfirmationMode"];
+            /**
+             * Count
+             * @description 连续满足次数；仅 mode 为 consecutive_count 时生效，须 ≥ 1
+             * @default 1
+             */
+            count: number;
+            /**
+             * Seconds
+             * @description 持续满足秒数；仅 mode 为 duration_seconds 时生效，须 > 0
+             * @default 0
+             */
+            seconds: number;
+        };
         /**
          * ConstantOperand
          * @description 固定数值常量操作数。
@@ -2896,6 +2921,36 @@ export interface components {
              * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
              */
             stamp_tax_rate: string;
+        };
+        /** @enum {string} */
+        FieldNamespace: "market" | "position" | "source" | "sort";
+        /**
+         * FieldOperand
+         * @description 直接引用行情、持仓、来源或排序字段的操作数；持仓字段支持随当前单元或固定引用指定单元。
+         */
+        FieldOperand: {
+            /** @description 字段命名空间：market、position、source 或 sort */
+            namespace: components["schemas"]["FieldNamespace"];
+            /**
+             * Field
+             * @description 具体字段标识，如 shares、sellable_shares、cost_price、last、change_pct
+             */
+            field: string;
+            /**
+             * @description 单元口径：current 随当前评估单元变化，fixed 固定引用 unit_id 指定单元
+             * @default current
+             */
+            unit_scope: components["schemas"]["UnitScope"];
+            /**
+             * Unit Id
+             * @description 固定单元引用时的交易单元标识，仅 unit_scope 为 fixed 时有效
+             */
+            unit_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "field";
         };
         /**
          * Fill
@@ -3487,6 +3542,12 @@ export interface components {
              * @default []
              */
             holdings: components["schemas"]["MemberHolding"][];
+            /**
+             * Unit Ids
+             * @description 本成员归属或分单元筛选通过的交易单元标识；空元组表示未限定单元
+             * @default []
+             */
+            unit_ids: string[];
         };
         /**
          * MemberHolding
@@ -3803,8 +3864,8 @@ export interface components {
              */
             ports: components["schemas"]["PortDescriptor"][];
         };
-        "NumericOperand-Input": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Input"] | components["schemas"]["ScalarOperand"];
-        "NumericOperand-Output": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Output"] | components["schemas"]["ScalarOperand"];
+        "NumericOperand-Input": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Input"] | components["schemas"]["ScalarOperand"] | components["schemas"]["FieldOperand"];
+        "NumericOperand-Output": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Output"] | components["schemas"]["ScalarOperand"] | components["schemas"]["FieldOperand"];
         /**
          * Order
          * @description 本地原单身份在发送前固定；发送认知、受理、终结和撤单分别表达。
@@ -4907,6 +4968,8 @@ export interface components {
             /** Maximum */
             maximum: number;
         };
+        /** @enum {string} */
+        PassMode: "every_match" | "first_match" | "rising_edge";
         /**
          * PendingCounts
          * @description 待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。
@@ -5918,14 +5981,15 @@ export interface components {
             rules: components["schemas"]["RouteRule-Input"][];
             /**
              * Match Mode
-             * @description 必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @description 匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @default exclusive
              * @enum {string}
              */
             match_mode: "exclusive" | "independent";
             /**
              * Show Other
              * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
-             * @default true
+             * @default false
              */
             show_other: boolean;
             /**
@@ -5934,6 +5998,12 @@ export interface components {
              * @default false
              */
             show_incomputable: boolean;
+            /**
+             * Unit Ids
+             * @description 可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断
+             * @default []
+             */
+            unit_ids: string[];
         };
         /**
          * RouteNode
@@ -5953,14 +6023,15 @@ export interface components {
             rules: components["schemas"]["RouteRule-Output"][];
             /**
              * Match Mode
-             * @description 必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @description 匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @default exclusive
              * @enum {string}
              */
             match_mode: "exclusive" | "independent";
             /**
              * Show Other
              * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
-             * @default true
+             * @default false
              */
             show_other: boolean;
             /**
@@ -5969,6 +6040,12 @@ export interface components {
              * @default false
              */
             show_incomputable: boolean;
+            /**
+             * Unit Ids
+             * @description 可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断
+             * @default []
+             */
+            unit_ids: string[];
         };
         /**
          * RouteRule
@@ -5993,6 +6070,13 @@ export interface components {
              * @default false
              */
             custom_name: boolean;
+            /** @description 确认要求，默认立即确认 */
+            confirmation?: components["schemas"]["ConfirmationRule"];
+            /**
+             * @description 确认后的放行方式，默认每次满足均放行
+             * @default every_match
+             */
+            pass_mode: components["schemas"]["PassMode"];
         };
         /**
          * RouteRule
@@ -6017,6 +6101,13 @@ export interface components {
              * @default false
              */
             custom_name: boolean;
+            /** @description 确认要求，默认立即确认 */
+            confirmation?: components["schemas"]["ConfirmationRule"];
+            /**
+             * @description 确认后的放行方式，默认每次满足均放行
+             * @default every_match
+             */
+            pass_mode: components["schemas"]["PassMode"];
         };
         /** @enum {string} */
         RouteStopReason: "matched_rule" | "fallback_other" | "incomputable";
@@ -6034,6 +6125,26 @@ export interface components {
             status: components["schemas"]["ConditionStatus"];
             /** @description 本规则根条件组的完整求值树 */
             condition: components["schemas"]["ConditionEvaluation"];
+            /**
+             * Passed
+             * @description 命中后是否通过确认与放行方式；未命中、不可计算或未求值时为空
+             */
+            passed?: boolean | null;
+            /**
+             * Streak Count
+             * @description 本轮更新后的连续满足次数
+             */
+            streak_count?: number | null;
+            /**
+             * Elapsed Seconds
+             * @description 本轮更新后的持续满足秒数
+             */
+            elapsed_seconds?: number | null;
+            /**
+             * Hold Reason
+             * @description 命中但未放行的原因说明
+             */
+            hold_reason?: string | null;
         };
         /**
          * Run
@@ -7104,6 +7215,8 @@ export interface components {
              */
             allocation: "equal_batch" | "remaining_holding_quota";
         };
+        /** @enum {string} */
+        UnitScope: "current" | "fixed";
         /**
          * Validation
          * @description 校验通过的结果；不通过返回带定位的 Problem。

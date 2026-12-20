@@ -6,6 +6,7 @@
  */
 import type { Definition } from "@/api/resources";
 import {
+  defaultConfirmation,
   emptyConditionGroup,
   isSignalOperand,
   isSignalOutput,
@@ -19,6 +20,7 @@ import {
   type ConditionGroup,
   type ConditionNode,
   type Edge,
+  type FieldOperand,
   type FormulaUse,
   type Graph,
   type GraphWarning,
@@ -66,9 +68,57 @@ export function formulaText(use: FormulaUse, formulas: readonly Definition[]): s
   return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
 }
 
-/** 单个数值操作数的可读摘要（常量、公式输出或排序名次/得分）。 */
+export const FIELD_LABELS: Record<string, string> = {
+  "market.last": "最新价",
+  "market.open": "开盘价",
+  "market.high": "最高价",
+  "market.low": "最低价",
+  "market.previous_close": "昨收价",
+  "market.change_pct": "涨跌幅",
+  "market.volume_shares": "成交量",
+  "market.amount": "成交额",
+  "market.upper_limit": "涨停价",
+  "market.lower_limit": "跌停价",
+  "market.main_net_inflow": "主力净流入",
+  "position.shares": "持仓股数",
+  "position.sellable_shares": "可卖股数",
+  "position.cost_price": "持仓成本",
+  "position.return_pct": "持仓收益率",
+  "position.held_days": "持有交易日数",
+  "position.holding_high": "买入以来最高价",
+  "source.strategy_hit_count": "来源策略命中数",
+  "sort.rank": "排序名次",
+  "sort.score": "排序得分",
+};
+
+export function fieldOperandText(op: FieldOperand): string {
+  const base = FIELD_LABELS[`${op.namespace}.${op.field}`] ?? `${op.namespace}.${op.field}`;
+  if (op.namespace === "position" && op.unit_scope === "fixed" && op.unit_id) {
+    return `${base}(固定单元)`;
+  }
+  return base;
+}
+
+export function confirmationSummary(rule: RouteRule): string {
+  const parts: string[] = [];
+  const conf = rule.confirmation;
+  if (conf?.mode === "consecutive_count") {
+    parts.push(`连续 ${conf.count} 次`);
+  } else if (conf?.mode === "duration_seconds") {
+    parts.push(`持续 ${conf.seconds} 秒`);
+  }
+  if (rule.pass_mode === "first_match") {
+    parts.push("首次满足");
+  } else if (rule.pass_mode === "rising_edge") {
+    parts.push("由不满足转为满足");
+  }
+  return parts.join(" · ");
+}
+
+/** 单个数值操作数的可读摘要（常量、直接字段、公式输出或排序名次/得分）。 */
 export function operandText(op: NumericOperand, formulas: readonly Definition[] = []): string {
   if (op.kind === "constant") return String(op.value);
+  if (op.kind === "field") return fieldOperandText(op);
   if (op.kind === "scalar") {
     if (op.value === "strategy_hit_count") return "来源策略命中数";
     return op.value === "score" ? "排序得分" : "排序名次";
@@ -224,6 +274,8 @@ export function addRouteRule(
     name,
     condition: emptyConditionGroup("all"),
     custom_name: false,
+    confirmation: defaultConfirmation(),
+    pass_mode: "every_match",
   };
   return {
     config: {
@@ -252,6 +304,8 @@ export function duplicateRouteRule(
     name,
     custom_name: orig.custom_name,
     condition: structuredClone(orig.condition),
+    confirmation: orig.confirmation ? { ...orig.confirmation } : defaultConfirmation(),
+    pass_mode: orig.pass_mode ?? "every_match",
   };
   const nextRules = [...config.rules];
   nextRules.splice(index + 1, 0, cloned);
@@ -358,7 +412,7 @@ export function isRouteOtherHidden(
   nodeId: string,
   edges: readonly Edge[],
 ): boolean {
-  if (config.show_other !== false) return false;
+  if (config.show_other) return false;
   return !edges.some(
     (e) => e.source_node_id === nodeId && e.source_port_id === ROUTE_OTHER_PORT_ID,
   );
@@ -561,6 +615,9 @@ function canonicalOperandKey(op: NumericOperand): string | null {
   if (op.kind === "constant") {
     if (!Number.isFinite(op.value)) return null;
     return JSON.stringify(["const", normNum(op.value)]);
+  }
+  if (op.kind === "field") {
+    return JSON.stringify(["field", op.namespace, op.field, op.unit_scope, op.unit_id ?? ""]);
   }
   if (op.kind === "scalar") {
     return JSON.stringify(["scalar", op.value]);

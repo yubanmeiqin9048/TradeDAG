@@ -63,8 +63,8 @@ const route = (
   kind: "route",
   match_mode: "exclusive",
   show_other: true,
-  show_incomputable,
-  rules: [{ port_id, name, condition: { kind: "group", combine, items }, custom_name: false }],
+  show_incomputable, unit_ids: [],
+  rules: [{ port_id, name, condition: { kind: "group", combine, items }, custom_name: false, pass_mode: "every_match" as const }],
 });
 
 function chain(): Graph {
@@ -138,7 +138,7 @@ describe("图本地校验", () => {
       ["incomputable", "不可计算", "out"],
     ]);
     const g = chain();
-    g.nodes[2] = node("flt", { kind: "route", match_mode: "exclusive", show_other: true, show_incomputable: false, rules: [] });
+    g.nodes[2] = node("flt", { kind: "route", match_mode: "exclusive", show_other: true, show_incomputable: false, unit_ids: [], rules: [] });
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
     g.nodes[2] = node("flt", route([{ kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));
@@ -628,7 +628,7 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
   const rule = (port_id: string, name: string, threshold: number) => ({
     port_id,
     name,
-    custom_name: false,
+    custom_name: false, pass_mode: "every_match" as const,
     condition: {
       kind: "group" as const,
       combine: "all" as const,
@@ -656,9 +656,9 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
         match_mode: "exclusive",
         rules: [rule("tier-20", "高档", 20), rule("tier-10", "中档", 10)],
         show_other: true,
-        show_incomputable: true,
+        show_incomputable: true, unit_ids: [],
       }),
-      node("r2", { kind: "route", match_mode: "exclusive", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false }),
+      node("r2", { kind: "route", match_mode: "exclusive", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false, unit_ids: [] }),
       node("u", { kind: "set", operation: "union" }),
       node("inter", { kind: "set", operation: "intersection" }),
       node("diff", { kind: "set", operation: "difference" }),

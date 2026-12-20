@@ -4,7 +4,7 @@ P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关�
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 
@@ -171,8 +171,31 @@ class ScalarOperand:
     kind: Literal["scalar"] = "scalar"
 
 
+type FieldNamespace = Literal["market", "position", "source", "sort"]
+type UnitScope = Literal["current", "fixed"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class FieldOperand:
+    """
+    直接引用行情、持仓、来源或排序字段的操作数；持仓字段支持随当前单元或固定引用指定单元。
+    """
+
+    namespace: Annotated[FieldNamespace, Field(description="字段命名空间：market、position、source 或 sort")]
+    field: Annotated[str, Field(description="具体字段标识，如 shares、sellable_shares、cost_price、last、change_pct")]
+    unit_scope: Annotated[
+        UnitScope,
+        Field(description="单元口径：current 随当前评估单元变化，fixed 固定引用 unit_id 指定单元"),
+    ] = "current"
+    unit_id: Annotated[str | None, Field(description="固定单元引用时的交易单元标识，仅 unit_scope 为 fixed 时有效")] = (
+        None
+    )
+    kind: Literal["field"] = "field"
+
+
 type NumericOperand = Annotated[
-    ConstantOperand | FormulaOperand | ScalarOperand,
+    ConstantOperand | FormulaOperand | ScalarOperand | FieldOperand,
     Field(discriminator="kind"),
 ]
 
@@ -261,6 +284,22 @@ ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
 ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
 
 
+type ConfirmationMode = Literal["immediate", "consecutive_count", "duration_seconds"]
+type PassMode = Literal["every_match", "first_match", "rising_edge"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConfirmationRule:
+    """
+    单条条件分流规则的确认要求：立即确认、连续满足指定次数或持续满足指定秒数。
+    """
+
+    mode: Annotated[ConfirmationMode, Field(description="确认方式：立即、连续满足次数或持续满足秒数")] = "immediate"
+    count: Annotated[int, Field(description="连续满足次数；仅 mode 为 consecutive_count 时生效，须 ≥ 1")] = 1
+    seconds: Annotated[int, Field(description="持续满足秒数；仅 mode 为 duration_seconds 时生效，须 > 0")] = 0
+
+
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class RouteRule:
@@ -272,6 +311,10 @@ class RouteRule:
     name: Annotated[str, Field(description="面向用户的规则展示名称，不承担端口身份")]
     condition: Annotated[ConditionGroup, Field(description="本规则的根条件组，支持嵌套全部或任一子条件组")]
     custom_name: Annotated[bool, Field(description="是否为手动自定义名称；为 True 时不随条件变更自动重写")] = False
+    confirmation: Annotated[ConfirmationRule, Field(description="确认要求，默认立即确认")] = field(
+        default_factory=ConfirmationRule
+    )
+    pass_mode: Annotated[PassMode, Field(description="确认后的放行方式，默认每次满足均放行")] = "every_match"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -286,16 +329,20 @@ class RouteNode:
     rules: Annotated[tuple[RouteRule, ...], Field(description="普通规则，至少一条，顺序仅在互斥匹配时决定优先级")]
     match_mode: Annotated[
         Literal["exclusive", "independent"],
-        Field(description="必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"),
-    ]
+        Field(description="匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"),
+    ] = "exclusive"
     show_other: Annotated[
         bool,
         Field(description="是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏"),
-    ] = True
+    ] = False
     show_incomputable: Annotated[
         bool,
         Field(description="是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏"),
     ] = False
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断"),
+    ] = ()
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -817,6 +864,37 @@ class RuleEvaluation:
         Field(description="本规则整体求值状态：matched/not_matched/not_computable/not_evaluated"),
     ]
     condition: Annotated[ConditionEvaluation, Field(description="本规则根条件组的完整求值树")]
+    passed: Annotated[
+        bool | None, Field(description="命中后是否通过确认与放行方式；未命中、不可计算或未求值时为空")
+    ] = None
+    streak_count: Annotated[int | None, Field(description="本轮更新后的连续满足次数")] = None
+    elapsed_seconds: Annotated[float | None, Field(description="本轮更新后的持续满足秒数")] = None
+    hold_reason: Annotated[str | None, Field(description="命中但未放行的原因说明")] = None
+
+
+type ConditionHistoryStatus = Literal["matched", "not_matched", "not_computable", "absent", "interrupted"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConditionHistoryRecord:
+    """
+    单条筛选规则在同一工作流、同一指纹与交易日下针对单个证券（及可选单元）的正式条件历史。
+    """
+
+    workflow_id: str
+    node_id: str
+    port_id: str
+    fingerprint: str
+    unit_id: str
+    security: Security
+    trading_date: date
+    streak_count: int = 0
+    streak_started_at: datetime | None = None
+    last_observed_at: datetime | None = None
+    last_status: ConditionHistoryStatus | None = None
+    passed_in_streak: bool = False
+    seen_not_matched: bool = False
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -872,6 +950,10 @@ class Member:
     holdings: Annotated[
         tuple[MemberHolding, ...],
         Field(description="该证券在各交易单元下的持仓快照，按交易单元标识有序且不重复"),
+    ] = ()
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="本成员归属或分单元筛选通过的交易单元标识；空元组表示未限定单元"),
     ] = ()
 
     @property

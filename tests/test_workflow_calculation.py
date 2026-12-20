@@ -254,9 +254,12 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         assert view.unit_references(tx, "u1") == () and view.references(tx, "factor")[0].revision_id == rev
 
 
-def _route_config(*conditions, combine: Literal["all", "any"] = "all") -> RouteNode:
+def _route_config(*conditions, combine: Literal["all", "any"] = "all", show_other: bool = True) -> RouteNode:
     return RouteNode(
-        "route", (RouteRule("rule-1", "满足", ConditionGroup(combine, conditions)),), match_mode="exclusive"
+        "route",
+        (RouteRule("rule-1", "满足", ConditionGroup(combine, conditions)),),
+        match_mode="exclusive",
+        show_other=show_other,
     )
 
 
@@ -3342,3 +3345,195 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
     assert (f_r1_c, f_r2_c, f_r3_c) == (f_r1_f, f_r2_f, f_r3_f)
     assert len(f_calls_c) == 2
     assert len(f_calls_f) == 3
+
+
+def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(workflow_setup):
+    from types import SimpleNamespace
+
+    from contracts.ledger import Position
+    from contracts.workflows import FieldOperand, SecuritiesNode
+
+    svc, _, _, market, _, ledger, execution, clock = workflow_setup
+    sec_a = Security("SZ", "000001", "股票A")
+    sec_b = Security("SZ", "000002", "股票B")
+    sec_c = Security("SZ", "000003", "股票C")
+    now = clock.now()
+
+    pos_a = Position(PositionKey("uA", sec_a), 500, 500, 0, Decimal(10))
+    pos_b = Position(PositionKey("uB", sec_b), 300, 300, 0, Decimal(20))
+
+    def ledger_positions(tx, uids):
+        out = []
+        if "uA" in uids:
+            out.append(pos_a)
+        if "uB" in uids:
+            out.append(pos_b)
+        return tuple(out)
+
+    ledger.positions.side_effect = ledger_positions
+    ledger.units.side_effect = lambda tx, uids: tuple(
+        SimpleNamespace(unit_id=u, archived=False, environment="live") for u in uids
+    )
+    market.quote_many.side_effect = lambda secs, dl, *, fields=(): {
+        sec: Quote(
+            sec,
+            Stamp(f"q-{sec.code}", now, None, now.date(), "m"),
+            Decimal(12),
+            Decimal(11),
+            Decimal(10),
+            Decimal(2),
+            Decimal(11),
+            Decimal(9),
+            (),
+            (),
+            None,
+            high=Decimal(12),
+            volume_shares=Decimal(1000),
+            amount=Decimal(12000),
+            low=Decimal(10),
+            problems=(),
+        )
+        for sec in secs
+    }
+
+    # 1. Unit A holds A, Unit B holds B, input A/B/C, filter shares == 0 -> A gets B,C; B gets A,C
+    flat_rule = RouteRule(
+        "flat",
+        "空仓",
+        ConditionGroup(
+            "all", (CompareCondition(FieldOperand("position", "shares"), Comparison("eq", ConstantOperand(0))),)
+        ),
+    )
+    market_rule = RouteRule(
+        "mkt",
+        "现价大于5",
+        ConditionGroup(
+            "all", (CompareCondition(FieldOperand("market", "last"), Comparison("gt", ConstantOperand(5))),)
+        ),
+    )
+    g = Graph(
+        (
+            _n("secs", SecuritiesNode("securities", (sec_a, sec_b, sec_c))),
+            _n("r_flat", RouteNode("route", (flat_rule,), unit_ids=("uA", "uB"))),
+            _n("r_mkt", RouteNode("route", (market_rule,))),
+            _n("buy", BuyNode("buy", ("uA", "uB"), TradeRule(0, Pricing("ask", rank=1)))),
+        ),
+        (
+            Edge("e1", "secs", "out", "r_flat", "in", "data"),
+            Edge("e2", "r_flat", "flat", "r_mkt", "in", "data"),
+            Edge("e3", "r_mkt", "mkt", "buy", "in", "data"),
+        ),
+    )
+    wid, rev = _ready(svc, g, authorized=True)
+    run = svc.trigger(wid, "entry", rev, "flat-per-unit")
+    assert _finished(svc, run.run_id).status == "succeeded"
+
+    # Pure market condition preserves passing unit attributions
+    mkt_members = {m.security.code: m.unit_ids for m in svc.port_members(run.run_id, "r_mkt", "mkt").items}
+    assert mkt_members == {
+        "000001": ("uB",),
+        "000002": ("uA",),
+        "000003": ("uA", "uB"),
+    }
+    execution.plan_batch.assert_called_once()
+    intents = execution.plan_batch.call_args.args[0].intents
+    by_unit: dict[str, set[str]] = {"uA": set(), "uB": set()}
+    for it in intents:
+        by_unit[it.position.unit_id].add(it.position.security.code)
+    assert by_unit == {"uA": {"000002", "000003"}, "uB": {"000001", "000003"}}
+
+    # 2. Confirmed flat: sellable_shares == 0 is computable, cost_price/return_pct/held_days are incomputable
+    sellable_zero = RouteRule(
+        "s0",
+        "可卖为零",
+        ConditionGroup(
+            "all",
+            (CompareCondition(FieldOperand("position", "sellable_shares"), Comparison("eq", ConstantOperand(0))),),
+        ),
+    )
+    cost_check = RouteRule(
+        "cost",
+        "成本检查",
+        ConditionGroup(
+            "all", (CompareCondition(FieldOperand("position", "cost_price"), Comparison("gt", ConstantOperand(0))),)
+        ),
+    )
+    return_check = RouteRule(
+        "ret",
+        "收益检查",
+        ConditionGroup(
+            "all", (CompareCondition(FieldOperand("position", "return_pct"), Comparison("gt", ConstantOperand(-1))),)
+        ),
+    )
+    days_check = RouteRule(
+        "days",
+        "持有日数检查",
+        ConditionGroup(
+            "all", (CompareCondition(FieldOperand("position", "held_days"), Comparison("ge", ConstantOperand(0))),)
+        ),
+    )
+    g_flat_fields = Graph(
+        (
+            _n("secs", SecuritiesNode("securities", (sec_c,))),
+            _n("r_s0", RouteNode("route", (sellable_zero,), unit_ids=("uA",))),
+            _n("r_cost", RouteNode("route", (cost_check,), unit_ids=("uA",))),
+            _n("r_ret", RouteNode("route", (return_check,), unit_ids=("uA",))),
+            _n("r_days", RouteNode("route", (days_check,), unit_ids=("uA",))),
+        ),
+        (
+            Edge("e1", "secs", "out", "r_s0", "in", "data"),
+            Edge("e2", "secs", "out", "r_cost", "in", "data"),
+            Edge("e3", "secs", "out", "r_ret", "in", "data"),
+            Edge("e4", "secs", "out", "r_days", "in", "data"),
+        ),
+    )
+    wid2, rev2 = _ready(svc, g_flat_fields)
+    run2 = svc.trigger(wid2, "entry", rev2, "flat-fields")
+    assert _finished(svc, run2.run_id).status == "partial"
+    assert [m.security.code for m in svc.port_members(run2.run_id, "r_s0", "s0").items] == ["000003"]
+    for nid, pid in (("r_cost", "cost"), ("r_ret", "ret"), ("r_days", "days")):
+        assert svc.port_members(run2.run_id, nid, pid).total == 0
+        assert svc.port_members(run2.run_id, nid, "other").total == 0
+        assert [m.security.code for m in svc.port_members(run2.run_id, nid, "incomputable").items] == ["000003"]
+
+    # 3. Fixed reference to Unit A is unaffected by downstream BuyNode(uB)
+    execution.plan_batch.reset_mock()
+    fixed_rule = RouteRule(
+        "a_flat",
+        "甲空仓",
+        ConditionGroup(
+            "all",
+            (
+                CompareCondition(
+                    FieldOperand("position", "shares", unit_scope="fixed", unit_id="uA"),
+                    Comparison("eq", ConstantOperand(0)),
+                ),
+            ),
+        ),
+    )
+    g_fixed = Graph(
+        (
+            _n("secs", SecuritiesNode("securities", (sec_a, sec_b))),
+            _n("r_fixed", RouteNode("route", (fixed_rule,))),
+            _n("buy_b", BuyNode("buy", ("uB",), TradeRule(0, Pricing("ask", rank=1)))),
+        ),
+        (
+            Edge("e1", "secs", "out", "r_fixed", "in", "data"),
+            Edge("e2", "r_fixed", "a_flat", "buy_b", "in", "data"),
+        ),
+    )
+    wid3, rev3 = _ready(svc, g_fixed, authorized=True)
+    run3 = svc.trigger(wid3, "entry", rev3, "fixed-unit-ref")
+    assert _finished(svc, run3.run_id).status == "succeeded"
+    # uA holds A and is flat on B -> only B passes, and BuyNode(uB) buys B for uB
+    intents3 = execution.plan_batch.call_args.args[0].intents
+    assert [(it.position.unit_id, it.position.security.code) for it in intents3] == [("uB", "000002")]
+
+    # 4. Ledger read failure is distinguished from confirmed flat (read_failed, NOT treated as 0)
+    ledger.positions.side_effect = Rejected(Problem("read_failed", "持仓读取失败"))
+    run4 = svc.trigger(wid, "entry", rev, "flat-read-failed")
+    assert _finished(svc, run4.run_id).status in ("failed", "partial")
+    r_flat_state = next(s for s in svc.results(run4.run_id).items if s.node_id == "r_flat")
+    assert r_flat_state.status == "read_failed"
+    assert r_flat_state.problem is not None and r_flat_state.problem.code == "read_failed"
+    assert svc.port_members(run4.run_id, "r_flat", "flat").total == 0

@@ -1130,6 +1130,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                                     "custom_name": False,
                                 }
                             ],
+                            "show_other": True,
                             "show_incomputable": False,
                         },
                     ),
@@ -1152,7 +1153,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                 node("entry", {"kind": "trigger", "name": "盘中"}),
                 node("pos", {"kind": "positions", "unit_ids": [unit]}),
                 node("r_ma60", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
-                node("r_held", route_cfg(held_use, "ge", 5, show_incomputable=False)),
+                node("r_held", {**route_cfg(held_use, "ge", 5, show_incomputable=False), "show_other": True}),
                 node("sell_match", trade()),
                 node("sell_other", trade()),
             ],
@@ -1663,6 +1664,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         {
                             "kind": "route",
                             "match_mode": "exclusive",
+                            "show_other": True,
                             "rules": [
                                 {"port_id": "r_odd", "name": "奇档", "condition": odd_ranks_group, "custom_name": True}
                             ],
@@ -1717,6 +1719,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                     {
                         "kind": "route",
                         "match_mode": "exclusive",
+                        "show_other": True,
                         "rules": [
                             {"port_id": "odd", "name": "一三五档", "condition": odd_ranks_group, "custom_name": True}
                         ],

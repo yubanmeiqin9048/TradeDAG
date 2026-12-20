@@ -16,6 +16,7 @@ from contracts.workflows import (
     Comparison,
     ConditionNode,
     ConstantOperand,
+    FieldOperand,
     FormulaCondition,
     FormulaOperand,
     Graph,
@@ -181,6 +182,12 @@ def _canonical_operand_key(op: NumericOperand) -> str | None:
         if not isfinite(op.value):
             return None
         return json.dumps(["const", _norm_float(op.value)], ensure_ascii=False, separators=(",", ":"))
+    if isinstance(op, FieldOperand):
+        return json.dumps(
+            ["field", op.namespace, op.field, op.unit_scope, op.unit_id or ""],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
     if isinstance(op, ScalarOperand):
         return json.dumps(["scalar", op.value], ensure_ascii=False, separators=(",", ":"))
     if not op.use.formula_id.strip() or not op.output.strip():

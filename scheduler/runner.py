@@ -37,9 +37,16 @@ from contracts.workflows import (
 )
 from diagnostics import logger
 from market.calendar import closed_session_cutoff
-from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
+from scheduler.calculation import Evidence, RoundCache, _collapse_by_security, calculate, calculate_route
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
+from scheduler.condition_history import (
+    RouteGatingInput,
+    apply_route_gating,
+    condition_fingerprint,
+    has_stateful_rules,
+    rule_is_stateful,
+)
 from scheduler.graph import Step
 from scheduler.store import dump, identity
 from storage.workflows import PortMemberBatch
@@ -105,6 +112,7 @@ def _rejudge_incomputable_delivery(delivery: PortDelivery) -> tuple[Member, ...]
 def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member) -> tuple[Intent, ...]:
     cfg = node.config
     if isinstance(cfg, BuyNode):
+        target_units = tuple(uid for uid in cfg.unit_ids if uid in member.unit_ids) if member.unit_ids else cfg.unit_ids
         return tuple(
             Intent(
                 identity(),
@@ -117,7 +125,7 @@ def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member)
                 state.deadline,
                 deadline_reason=state.deadline_reason,
             )
-            for uid in cfg.unit_ids
+            for uid in target_units
         )
     assert isinstance(cfg, SellNode)
     if isinstance(member.subject, PositionKey) and not member.holdings:
@@ -171,6 +179,7 @@ class NodeExecution:
     problem: Problem | None = None
     total: int | None = None
     skipped_total: int | None = None
+    gating: RouteGatingInput | None = None
 
 
 def _has_problem(condition: ConditionEvaluation) -> bool:
@@ -207,7 +216,9 @@ class _RoundPlans:
         configs = {
             step.node.node_id: dump(step.node.config)
             for step in steps
-            if step.node.enabled and isinstance(step.node.config, (RouteNode, SortNode, TakeNode))
+            if step.node.enabled
+            and isinstance(step.node.config, (RouteNode, SortNode, TakeNode))
+            and not (isinstance(step.node.config, RouteNode) and has_stateful_rules(step.node.config))
         }
         counts = Counter(configs.values())
         self.configs = {node_id: config for node_id, config in configs.items() if counts[config] > 1}
@@ -496,7 +507,23 @@ class Round:
                         inputs=tuple(evidence.stamps.values()),
                     )
                     phase = "节点结果写入"
-                    self._publish(state, tuple(member_batches))
+                    if (
+                        isinstance(step.node.config, RouteNode)
+                        and isinstance(outcome, NodeExecution)
+                        and outcome.gating is not None
+                        and has_stateful_rules(step.node.config)
+                        and state.status in ("succeeded", "partial")
+                    ):
+                        state, deliveries_by_port = self._publish_gated_route(step, state, outcome.gating)
+                    else:
+                        interrupt_route = (
+                            step.node.config
+                            if isinstance(step.node.config, RouteNode)
+                            and has_stateful_rules(step.node.config)
+                            and state.status not in ("succeeded", "partial", "disabled")
+                            else None
+                        )
+                        self._publish(state, tuple(member_batches), interrupt_route=interrupt_route)
                     report = logger.warning if state.problem else logger.info
                     report(
                         "node.finished",
@@ -654,6 +681,8 @@ class Round:
         self,
         state: NodeResult,
         member_batches: tuple[PortMemberBatch, ...],
+        *,
+        interrupt_route: RouteNode | None = None,
     ) -> None:
         def publish(previous_error: OperationalError | None = None) -> None:
             with self.service.uow.write() as tx:
@@ -662,6 +691,20 @@ class Round:
                 if previous_error is not None and self._retry_publish_after_busy(tx, state, previous_error):
                     return
                 self.service.store.publish_node_result(tx, state, member_batches)
+                if interrupt_route is not None:
+                    trading_day = self.service.clock.now().astimezone(BEIJING).date()
+                    for rule in interrupt_route.rules:
+                        if not rule_is_stateful(rule):
+                            continue
+                        fp = condition_fingerprint(interrupt_route, rule, self.snapshots)
+                        self.service.store.interrupt_condition_streaks(
+                            tx,
+                            workflow_id=self.run.workflow_id,
+                            node_id=state.node_id,
+                            port_id=rule.port_id,
+                            fingerprint=fp,
+                            trading_date=trading_day,
+                        )
 
         with logger.bind(node_id=state.node_id):
             try:
@@ -674,6 +717,102 @@ class Round:
         self.states[state.node_id] = state
         if state.status in ("running", "waiting"):
             logger.info("node.published", node_id=state.node_id, status=state.status, input_total=state.input_total)
+
+    def _publish_gated_route(
+        self,
+        step: Step,
+        state: NodeResult,
+        gating: RouteGatingInput,
+    ) -> tuple[NodeResult, dict[str, PortDelivery]]:
+        config = step.node.config
+        assert isinstance(config, RouteNode)
+        fingerprints = {
+            rule.port_id: condition_fingerprint(config, rule, self.snapshots)
+            for rule in config.rules
+            if rule_is_stateful(rule)
+        }
+        published_state: NodeResult | None = None
+        published_deliveries: dict[str, PortDelivery] | None = None
+
+        def publish(previous_error: OperationalError | None = None) -> None:
+            nonlocal published_state, published_deliveries
+            with self.service.uow.write() as tx:
+                if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
+                    raise _Interrupted
+                if previous_error is not None:
+                    current = self.service._require_result(tx, state.result_id)
+                    if current.status in ("succeeded", "partial"):
+                        published_state = current
+                        return
+                    if self.service.clock.now() >= state.deadline:
+                        raise previous_error
+                observed_at = self.service.clock.now()
+                trading_day = observed_at.astimezone(BEIJING).date()
+                existing_by_port = {
+                    port_id: self.service.store.list_condition_history(
+                        tx, self.run.workflow_id, step.node.node_id, port_id, fp, trading_day
+                    )
+                    for port_id, fp in fingerprints.items()
+                }
+                gated = apply_route_gating(
+                    workflow_id=self.run.workflow_id,
+                    node_id=step.node.node_id,
+                    config=config,
+                    gating=gating,
+                    fingerprints=fingerprints,
+                    existing_by_port=existing_by_port,
+                    observed_at=observed_at,
+                    trading_date=trading_day,
+                    collapse=_collapse_by_security,
+                )
+                incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in gated.incomputable)
+                deliveries_map: dict[str, PortDelivery] = {}
+                batches: list[PortMemberBatch] = []
+                for ps in step.output_ports:
+                    pid = ps.port.port_id
+                    if pid == ROUTE_INCOMPUTABLE_PORT_ID:
+                        delivery = PortDelivery(pid, delivered=incomputable_delivered, skipped=gated.upstream_skipped)
+                    else:
+                        delivery = PortDelivery(
+                            pid,
+                            delivered=gated.by_port.get(pid, ()),
+                            skipped=gated.skipped_by_port[pid],
+                        )
+                    deliveries_map[pid] = delivery
+                    if delivery.delivered:
+                        batches.append(PortMemberBatch(pid, "delivered", delivery.delivered))
+                    if delivery.skipped:
+                        batches.append(PortMemberBatch(pid, "skipped", delivery.skipped))
+                status: Literal["succeeded", "partial"] = "partial" if gated.skipped else "succeeded"
+                routed_total = len({member.subject for items in gated.by_port.values() for member in items})
+                final_state = replace(
+                    state,
+                    status=status,
+                    total=routed_total,
+                    skipped_total=len(gated.skipped),
+                    ports=_sync_ports(state, status, deliveries_map),
+                )
+                self.service.store.publish_node_result(
+                    tx,
+                    final_state,
+                    tuple(batches),
+                    condition_history=gated.history_updates,
+                )
+                published_state = final_state
+                published_deliveries = deliveries_map
+
+        with logger.bind(node_id=state.node_id):
+            try:
+                publish()
+            except OperationalError as exc:
+                if not _database_busy(exc) or self.service.clock.now() >= state.deadline:
+                    raise
+                logger.warning("node.publish_retry", status=state.status, error_code="busy")
+                publish(exc)
+        assert published_state is not None
+        assert published_deliveries is not None
+        self.states[state.node_id] = published_state
+        return published_state, published_deliveries
 
     def _check(self, e: Evidence) -> None:
         if self.stop.is_set():
@@ -742,6 +881,7 @@ class Round:
                 deliveries,
                 total=routed_total,
                 skipped_total=len(routed.skipped),
+                gating=routed.gating,
             )
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
@@ -891,6 +1031,7 @@ class Round:
                     None,
                     sum(h.shares for h in holdings),
                     holdings=tuple(holdings),
+                    unit_ids=tuple(h.unit_id for h in holdings),
                 ).with_name(names.get(sec) or svc.market.cached_name(sec))
                 for sec, holdings in sorted(by_sec.items(), key=lambda pair: order_key(pair[0]))
             )

@@ -2150,7 +2150,11 @@ function formulaLabel(use: FormulaUse, snaps?: FormulaSnapshot[]): string {
 
 function operandLabel(op: NumericOperand, snaps?: FormulaSnapshot[]): string {
   if (op.kind === "constant") return String(op.value);
-  if (op.kind === "scalar") return op.value === "score" ? "排序得分" : "排序名次";
+  if (op.kind === "field") return `${op.namespace}.${op.field}`;
+  if (op.kind === "scalar") {
+    if (op.value === "strategy_hit_count") return "来源策略命中数";
+    return op.value === "score" ? "排序得分" : "排序名次";
+  }
   return formulaLabel(op.use, snaps);
 }
 

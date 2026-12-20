@@ -26,8 +26,8 @@ const routeCfg = (
   kind: "route",
   match_mode: "exclusive",
   show_other: true,
-  show_incomputable,
-  rules: [{ port_id: "rule-1", name, condition: { kind: "group", combine, items }, custom_name: false }],
+  show_incomputable, unit_ids: [],
+  rules: [{ port_id: "rule-1", name, condition: { kind: "group", combine, items }, custom_name: false, pass_mode: "every_match" as const }],
 });
 
 it("一个条件内各输出分别设置阈值和范围，保留参数及组合方式", async () => {
@@ -53,7 +53,7 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
     kind: "route",
     match_mode: "exclusive",
     rules: [{
-      port_id: "rule-1", custom_name: false, condition: {
+      port_id: "rule-1", custom_name: false, pass_mode: "every_match" as const, condition: {
         kind: "group", combine: "any", items: [{
           kind: "formula", use: { formula_id: "macd", outputs: ["DIF", "DEA", "柱值"], parameters: { N: 15 } },
           comparisons: { DIF: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) }, DEA: { operator: "le", threshold: constantOperand(5), upper: null }, 柱值: { operator: "gt", threshold: constantOperand(0), upper: null } }, combine: "any",
@@ -492,9 +492,9 @@ it("条件分流可展开与隐藏未连接的不可计算出口，已连接时�
   expect(toggle).not.toBeChecked();
   expect(toggle).toBeEnabled();
   fireEvent.click(toggle);
-  expect(latest).toMatchObject({ kind: "route", show_incomputable: true });
+  expect(latest).toMatchObject({ kind: "route", show_incomputable: true, unit_ids: [] });
   fireEvent.click(toggle);
-  expect(latest).toMatchObject({ kind: "route", show_incomputable: false });
+  expect(latest).toMatchObject({ kind: "route", show_incomputable: false, unit_ids: [] });
   unmount();
 
   render(<Harness connected={true} />);
@@ -510,12 +510,12 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
     kind: "route",
     match_mode: "exclusive",
     show_other: true,
-    show_incomputable: false,
+    show_incomputable: false, unit_ids: [],
     rules: [
       {
         port_id: "tier-20",
         name: "MACD(15).DIF · DIF ≥ 20",
-        custom_name: false,
+        custom_name: false, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -572,6 +572,8 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toBe("高收益档");
 
   fireEvent.click(screen.getByRole("button", { name: "复制规则 高收益档" }));
+  const modeDialog = screen.getByRole("dialog", { name: "选择匹配模式" });
+  fireEvent.click(within(modeDialog).getByRole("button", { name: "互斥匹配" }));
   expect(saved!.kind === "route" && saved!.rules).toHaveLength(2);
   let dupName = "";
   if (saved!.kind === "route") {
@@ -742,13 +744,13 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
     fireEvent.keyDown(trigger, { key: "Escape" });
     return names;
   };
-  expect(openLeftOptions()).toEqual(["常量", "公式输出"]);
+  expect(openLeftOptions()).toEqual(["常量", "直接字段", "公式输出"]);
 
   rerender(<Editor initial={compareStart} ranked={true} scored={false} />);
-  expect(openLeftOptions()).toEqual(["常量", "公式输出", "排序名次"]);
+  expect(openLeftOptions()).toEqual(["常量", "直接字段", "公式输出", "排序名次"]);
 
   rerender(<Editor initial={compareStart} ranked={true} scored={true} />);
-  expect(openLeftOptions()).toEqual(["常量", "公式输出", "排序名次", "排序得分"]);
+  expect(openLeftOptions()).toEqual(["常量", "直接字段", "公式输出", "排序名次", "排序得分"]);
 
   cleanup();
 
@@ -756,12 +758,12 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
     kind: "route",
     match_mode: "exclusive",
     show_other: true,
-    show_incomputable: false,
+    show_incomputable: false, unit_ids: [],
     rules: [
       {
         port_id: "rule-1",
         name: "均线达标",
-        custom_name: true,
+        custom_name: true, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -778,7 +780,7 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
       {
         port_id: "rule-2",
         name: "核心前二",
-        custom_name: true,
+        custom_name: true, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -837,7 +839,7 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
   const makeGeRule = (port_id: string, name: string, n: number, threshold: number) => ({
     port_id,
     name,
-    custom_name: false,
+    custom_name: false, pass_mode: "every_match" as const,
     condition: {
       kind: "group" as const,
       combine: "all" as const,
@@ -869,7 +871,7 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
         kind: "route",
         match_mode: "exclusive",
         show_other: true,
-        show_incomputable: false,
+        show_incomputable: false, unit_ids: [],
         rules: [makeGeRule("r10", "至少10%", 5, 10), makeGeRule("r20", "至少20%", 5, 20)],
       }}
     />,
@@ -889,14 +891,14 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
         kind: "route",
         match_mode: "exclusive",
         show_other: true,
-        show_incomputable: false,
+        show_incomputable: false, unit_ids: [],
         rules: [
           makeGeRule("r1", "首路", 5, 10),
           makeGeRule("r2", "重复路", 5, 10),
           {
             port_id: "r3",
             name: "矛盾路",
-            custom_name: false,
+            custom_name: false, pass_mode: "every_match" as const,
             condition: {
               kind: "group",
               combine: "all",
@@ -928,7 +930,7 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
         kind: "route",
         match_mode: "exclusive",
         show_other: true,
-        show_incomputable: false,
+        show_incomputable: false, unit_ids: [],
         rules: [makeGeRule("r5", "MA5", 5, 10), makeGeRule("r20", "MA20", 20, 20)],
       }}
     />,
@@ -1307,4 +1309,54 @@ it("触发入口支持多时刻每日调度、默认收起执行期限并在纯�
   expect(screen.getByText("300s / 60s / 60s")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "展开或收起执行期限" }));
   expect(screen.getByRole("textbox", { name: "计划有效期（秒）" })).toBeInTheDocument();
+});
+
+it("筛选节点支持确认方式（连续次数/持续秒数）、放行方式与逐单元判断配置，单路隐藏模式切换", () => {
+  let latest: NodeConfig = {
+    kind: "route",
+    match_mode: "exclusive",
+    show_other: false,
+    show_incomputable: false,
+    unit_ids: [],
+    rules: [
+      {
+        port_id: "rule-1",
+        name: "满足",
+        custom_name: false,
+        pass_mode: "every_match",
+        confirmation: { mode: "immediate", count: 1, seconds: 0 },
+        condition: { kind: "group", combine: "all", items: [{ kind: "compare", left: { kind: "field", namespace: "position", field: "shares", unit_scope: "current", unit_id: null }, comparison: { operator: "eq", threshold: constantOperand(0), upper: null } }] },
+      },
+    ],
+  };
+  function Harness() {
+    const [config, setConfig] = useState<NodeConfig>(latest);
+    latest = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Harness />);
+
+  // Single-rule hides match-mode switcher and defaults to immediate + every_match
+  expect(screen.queryByRole("radiogroup", { name: "匹配模式" })).not.toBeInTheDocument();
+  expect(screen.getByText("默认立即 · 每次")).toBeInTheDocument();
+
+  // Switch confirmation to consecutive_count and pass_mode to first_match
+  fireEvent.click(screen.getByRole("radio", { name: "连续次数" }));
+  expect(latest.kind === "route" && latest.rules[0]!.confirmation?.mode).toBe("consecutive_count");
+  fireEvent.click(screen.getByRole("radio", { name: "首次满足" }));
+  expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("first_match");
+
+  // Switch confirmation to duration_seconds and pass_mode to rising_edge
+  fireEvent.click(screen.getByRole("radio", { name: "持续秒数" }));
+  expect(latest.kind === "route" && latest.rules[0]!.confirmation?.mode).toBe("duration_seconds");
+  fireEvent.click(screen.getByRole("radio", { name: "由不满足转为满足" }));
+  expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("rising_edge");
+
+  // Adding a 2nd rule opens match-mode dialog; picking independent preserves rule-1 confirmation & pass_mode
+  fireEvent.click(screen.getByRole("button", { name: "添加分流规则" }));
+  const dlg = screen.getByRole("dialog", { name: "选择匹配模式" });
+  fireEvent.click(within(dlg).getByRole("button", { name: "独立匹配" }));
+  expect(latest.kind === "route" && latest.match_mode).toBe("independent");
+  expect(latest.kind === "route" && latest.rules).toHaveLength(2);
+  expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("rising_edge");
 });

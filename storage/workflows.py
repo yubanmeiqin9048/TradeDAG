@@ -5,16 +5,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from sqlite3 import Connection
 from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from contracts.common import PositionKey, Problem, Rejected, Subject
+from contracts.common import PositionKey, Problem, Rejected, Security, Subject
 from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import (
+    ConditionHistoryRecord,
     Graph,
     Member,
     NodeResult,
@@ -148,6 +149,7 @@ def install_workflows_tables(conn: Connection) -> None:
         "CREATE TABLE wf_results (id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run,node))",
         "CREATE TABLE wf_port_results (result TEXT NOT NULL REFERENCES wf_results(id), run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, port TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,port), UNIQUE(run,node,port))",
         "CREATE TABLE wf_members (result TEXT NOT NULL REFERENCES wf_results(id), port TEXT NOT NULL, kind TEXT NOT NULL, ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,port,kind,ordinal))",
+        "CREATE TABLE wf_condition_history (workflow TEXT NOT NULL REFERENCES wf_workflows(id), node TEXT NOT NULL, port TEXT NOT NULL, fingerprint TEXT NOT NULL, unit_id TEXT NOT NULL, market TEXT NOT NULL, code TEXT NOT NULL, trading_date TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(workflow,node,port,fingerprint,unit_id,market,code,trading_date))",
     ):
         conn.execute(sql)
 
@@ -164,6 +166,7 @@ WORKFLOWS_SCHEMA = SchemaComponent(
         "wf_results",
         "wf_port_results",
         "wf_members",
+        "wf_condition_history",
     ),
     indexes=("wf_skips", "wf_trigger_once", "wf_one_active"),
     install=install_workflows_tables,
@@ -1212,17 +1215,143 @@ class WorkflowStore:
         tx: WriteTx,
         result: NodeResult,
         member_batches: tuple[PortMemberBatch, ...] = (),
+        condition_history: tuple[ConditionHistoryRecord, ...] = (),
     ) -> None:
         """
-        在单次写事务内原子写入节点的全部出口成员、全部出口结果及节点结果；任一步骤异常均随事务整体回滚。
+        在单次写事务内原子写入节点的全部出口成员、全部出口结果、节点结果与条件历史；任一步骤异常均随事务整体回滚。
 
         :param tx: 调用方提供的活动可写短事务句柄。
         :param result: 节点最新状态与全部输出端口结果。
         :param member_batches: 按输出端口与类别分组的待持久化成员批次元组。
+        :param condition_history: 本次发布同步落盘的正式条件历史记录元组。
         """
         for batch in member_batches:
             self.insert_members(tx, result.result_id, batch.members, port_id=batch.port_id, kind=batch.kind)
+        if condition_history:
+            self.upsert_condition_history(tx, condition_history)
         self.update_result(tx, result)
+
+    def list_condition_history(
+        self,
+        tx: ReadTx,
+        workflow_id: str,
+        node_id: str,
+        port_id: str,
+        fingerprint: str,
+        trading_date: date,
+    ) -> dict[tuple[str, Security], ConditionHistoryRecord]:
+        """
+        读取指定工作流、节点、规则端口、条件指纹与交易日下的全部正式条件历史。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param node_id: 筛选节点标识。
+        :param port_id: 规则输出端口标识。
+        :param fingerprint: 条件内容规范指纹。
+        :param trading_date: 北京时间交易日。
+        :return: `(unit_id, security)` 到条件历史记录的映射。
+        """
+        rows = (
+            _read_conn(tx)
+            .execute(
+                "SELECT data FROM wf_condition_history WHERE workflow=? AND node=? AND port=? AND fingerprint=? AND trading_date=?",
+                (workflow_id, node_id, port_id, fingerprint, trading_date.isoformat()),
+            )
+            .fetchall()
+        )
+        result: dict[tuple[str, Security], ConditionHistoryRecord] = {}
+        for (raw,) in rows:
+            rec = _load(ConditionHistoryRecord, raw)
+            result[(rec.unit_id, rec.security)] = rec
+        return result
+
+    def upsert_condition_history(
+        self,
+        tx: WriteTx,
+        records: tuple[ConditionHistoryRecord, ...],
+    ) -> None:
+        """
+        批量写入或更新正式条件历史记录。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param records: 待持久化的条件历史记录元组。
+        """
+        if not records:
+            return
+        _write_conn(tx).executemany(
+            "INSERT INTO wf_condition_history (workflow,node,port,fingerprint,unit_id,market,code,trading_date,data) "
+            "VALUES (?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(workflow,node,port,fingerprint,unit_id,market,code,trading_date) DO UPDATE SET data=excluded.data",
+            (
+                (
+                    rec.workflow_id,
+                    rec.node_id,
+                    rec.port_id,
+                    rec.fingerprint,
+                    rec.unit_id,
+                    rec.security.market,
+                    rec.security.code,
+                    rec.trading_date.isoformat(),
+                    _dump(rec),
+                )
+                for rec in records
+            ),
+        )
+
+    def interrupt_condition_streaks(
+        self,
+        tx: WriteTx,
+        *,
+        workflow_id: str | None = None,
+        node_id: str | None = None,
+        port_id: str | None = None,
+        fingerprint: str | None = None,
+        trading_date: date | None = None,
+    ) -> None:
+        """
+        打断匹配范围内所有正在进行的连续满足累计，同时保留已放行记录与曾观察到明确不满足的状态。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 可选限定工作流标识；为空时作用于全部工作流（用于工作台重启恢复）。
+        :param node_id: 可选限定筛选节点标识。
+        :param port_id: 可选限定规则端口标识。
+        :param fingerprint: 可选限定条件指纹。
+        :param trading_date: 可选限定交易日。
+        """
+        clauses: list[str] = []
+        params: list[str] = []
+        if workflow_id is not None:
+            clauses.append("workflow=?")
+            params.append(workflow_id)
+        if node_id is not None:
+            clauses.append("node=?")
+            params.append(node_id)
+        if port_id is not None:
+            clauses.append("port=?")
+            params.append(port_id)
+        if fingerprint is not None:
+            clauses.append("fingerprint=?")
+            params.append(fingerprint)
+        if trading_date is not None:
+            clauses.append("trading_date=?")
+            params.append(trading_date.isoformat())
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        conn = _write_conn(tx)
+        rows = conn.execute(f"SELECT data FROM wf_condition_history{where}", tuple(params)).fetchall()
+        updates: list[ConditionHistoryRecord] = []
+        for (raw,) in rows:
+            rec = _load(ConditionHistoryRecord, raw)
+            if rec.streak_count > 0 or rec.streak_started_at is not None:
+                updates.append(
+                    replace(
+                        rec,
+                        streak_count=0,
+                        streak_started_at=None,
+                        last_status="interrupted",
+                    )
+                )
+        if updates:
+            self.upsert_condition_history(tx, tuple(updates))
 
     def list_members_page(
         self,

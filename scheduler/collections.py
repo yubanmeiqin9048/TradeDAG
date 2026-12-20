@@ -54,11 +54,13 @@ def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
         if prev.problem is None and member.problem is not None:
             continue
         holdings = _merge_holdings((prev, member))
+        merged_units = tuple(sorted(set(prev.unit_ids) | set(member.unit_ids) | {h.unit_id for h in holdings}))
         indexed[sec] = replace(
             prev,
             subject=replace(sec, name=prev.security.name or member.security.name),
             source_ids=tuple(sorted(set(prev.source_ids) | set(member.source_ids))),
             holdings=holdings,
+            unit_ids=merged_units,
             shares=sum(h.shares for h in holdings) if holdings else prev.shares,
             trade_restricted=prev.trade_restricted and member.trade_restricted,
         )
@@ -117,6 +119,7 @@ def combine(
             else:
                 chosen = primary
             holdings = _merge_holdings((primary,))
+            unit_ids_out = primary.unit_ids or tuple(h.unit_id for h in holdings)
             source_ids = primary.source_ids
             hit_count = primary.strategy_hit_count if chosen.problem is None else None
             restricted = primary.trade_restricted
@@ -137,6 +140,9 @@ def combine(
                 chosen, merged, restricted = _select_union_members(valid, unknown)
                 attr_members = merged
             holdings = _merge_holdings(attr_members)
+            unit_ids_out = tuple(
+                sorted({uid for m in attr_members for uid in m.unit_ids} | {h.unit_id for h in holdings})
+            )
             all_sources = {s for m in attr_members for s in m.source_ids}
             if chosen.problem is not None:
                 hit_count = None
@@ -158,6 +164,7 @@ def combine(
                 subject=subject,
                 source_ids=source_ids,
                 holdings=holdings,
+                unit_ids=unit_ids_out,
                 shares=sum(h.shares for h in holdings) if holdings else None,
                 strategy_hit_count=hit_count,
                 outputs=outputs,

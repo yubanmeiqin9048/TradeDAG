@@ -38,6 +38,7 @@ import {
   ComboboxList,
   ComboboxTrigger,
 } from "@/components/ui/combobox";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
@@ -61,10 +62,12 @@ import {
   ROUTE_OTHER_PORT_ID,
   constantOperand,
   defaultComparison,
+  defaultConfirmation,
   emptyCompareCondition,
   emptyCondition,
   emptyConditionGroup,
   emptyUse,
+  fieldOperand,
   formulaOperand,
   isSignalOperand,
   isSignalOutput,
@@ -73,10 +76,13 @@ import {
   signalComparison,
   signalComparisonValue,
   type Comparison,
+  type ConfirmationRule,
+  type FieldOperand,
   type FormulaUse,
   type InputSpec,
   type NodeConfig,
   type NumericOperand,
+  type PassMode,
   type TradeRule,
 } from "@/lib/graph";
 import { TRADING_SESSIONS, sessionsText } from "@/lib/labels";
@@ -987,6 +993,7 @@ export function NodeForm({
           c={c}
           onChange={onChange}
           formulas={catalog.formulas}
+          units={catalog.units}
           incomputableConnected={
             (routeContext?.outgoingCountByPort?.get(ROUTE_INCOMPUTABLE_PORT_ID) ?? 0) > 0 ||
             (connectedOutputPorts?.has(ROUTE_INCOMPUTABLE_PORT_ID) ?? false)
@@ -1560,12 +1567,14 @@ function RouteForm({
   c,
   onChange,
   formulas,
+  units = [],
   incomputableConnected = false,
   routeContext,
 }: {
   c: Of<"route">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
+  units?: Unit[];
   incomputableConnected?: boolean;
   routeContext?: RouteEditorContext;
 }) {
@@ -1573,6 +1582,9 @@ function RouteForm({
     () => routeContext?.focusedPortId ?? c.rules[0]?.port_id ?? "",
   );
   const [inlineRename, setInlineRename] = useState<{ portId: string; draft: string; error?: string } | null>(null);
+  const [pendingModeAction, setPendingModeAction] = useState<
+    { kind: "add" } | { kind: "duplicate"; index: number } | null
+  >(null);
   const draggingIdxRef = useRef<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const ruleRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -1622,14 +1634,33 @@ function RouteForm({
   };
 
   const handleAddRule = () => {
+    if (c.rules.length === 1) {
+      setPendingModeAction({ kind: "add" });
+      return;
+    }
     const { config: next, portId } = addRouteRule(c, formulas);
     onChange(next);
     focusPort(portId);
   };
 
   const handleDuplicateRule = (idx: number) => {
+    if (c.rules.length === 1) {
+      setPendingModeAction({ kind: "duplicate", index: idx });
+      return;
+    }
     const { config: next, portId } = duplicateRouteRule(c, idx);
     onChange(next);
+    focusPort(portId);
+  };
+
+  const confirmSecondRuleMode = (match_mode: "exclusive" | "independent") => {
+    if (!pendingModeAction) return;
+    const { config: next, portId } =
+      pendingModeAction.kind === "add"
+        ? addRouteRule({ ...c, match_mode }, formulas)
+        : duplicateRouteRule({ ...c, match_mode }, pendingModeAction.index);
+    setPendingModeAction(null);
+    onChange({ ...next, match_mode });
     focusPort(portId);
   };
 
@@ -1696,16 +1727,20 @@ function RouteForm({
         title="分流规则"
         aside={`${c.rules.length} 路`}
       >
-        <Segmented<"exclusive" | "independent">
-          label="匹配模式"
-          value={c.match_mode}
-          options={ROUTE_MODES.map(({ value, label }) => [value, label])}
-          onChange={(match_mode) => onChange({ ...c, match_mode })}
-        />
-        <p className="text-2xs leading-relaxed text-muted-foreground">
-          {ROUTE_MODES.find((mode) => mode.value === c.match_mode)!.description}
-          拖动或上下键调序，双击名称重命名，原连线随出口保留。
-        </p>
+        {c.rules.length >= 2 && (
+          <>
+            <Segmented<"exclusive" | "independent">
+              label="匹配模式"
+              value={c.match_mode}
+              options={ROUTE_MODES.map(({ value, label }) => [value, label])}
+              onChange={(match_mode) => onChange({ ...c, match_mode })}
+            />
+            <p className="text-2xs leading-relaxed text-muted-foreground">
+              {ROUTE_MODES.find((mode) => mode.value === c.match_mode)!.description}
+              拖动或上下键调序，双击名称重命名，原连线随出口保留。
+            </p>
+          </>
+        )}
         <div className="flex flex-col gap-1.5">
           {c.rules.map((rule, idx) => {
             const isFocused =
@@ -1934,6 +1969,101 @@ function RouteForm({
         hasStrategyHitCount={routeContext?.hasStrategyHitCount ?? false}
         actionsStickyAtPanelBottom={false}
       />
+
+      <Section
+        title="确认与放行"
+        aside={
+          (activeRule.confirmation?.mode ?? "immediate") === "immediate" &&
+          (activeRule.pass_mode ?? "every_match") === "every_match"
+            ? "默认立即 · 每次"
+            : "已启用门控"
+        }
+      >
+        <Segmented<ConfirmationRule["mode"]>
+          label="确认方式"
+          value={activeRule.confirmation?.mode ?? "immediate"}
+          options={[
+            ["immediate", "立即确认"],
+            ["consecutive_count", "连续次数"],
+            ["duration_seconds", "持续秒数"],
+          ]}
+          onChange={(mode) => {
+            const prev = activeRule.confirmation ?? defaultConfirmation();
+            updateRule(activeIdx, {
+              ...activeRule,
+              confirmation: {
+                mode,
+                count: mode === "consecutive_count" ? Math.max(1, prev.count || 3) : 1,
+                seconds: mode === "duration_seconds" ? Math.max(1, prev.seconds || 30) : 0,
+              },
+            });
+          }}
+        />
+        {activeRule.confirmation?.mode === "consecutive_count" && (
+          <Field label="连续满足次数">
+            <NumberInput
+              aria-label="连续满足次数"
+              integer
+              value={activeRule.confirmation.count}
+              onChange={(count) =>
+                updateRule(activeIdx, {
+                  ...activeRule,
+                  confirmation: { ...activeRule.confirmation!, count: Math.max(1, Math.trunc(count)) },
+                })
+              }
+            />
+          </Field>
+        )}
+        {activeRule.confirmation?.mode === "duration_seconds" && (
+          <Field label="持续满足秒数">
+            <NumberInput
+              aria-label="持续满足秒数"
+              integer
+              value={activeRule.confirmation.seconds}
+              onChange={(seconds) =>
+                updateRule(activeIdx, {
+                  ...activeRule,
+                  confirmation: { ...activeRule.confirmation!, seconds: Math.max(1, Math.trunc(seconds)) },
+                })
+              }
+            />
+          </Field>
+        )}
+        <Segmented<PassMode>
+          label="放行方式"
+          value={activeRule.pass_mode ?? "every_match"}
+          options={[
+            ["every_match", "每次满足"],
+            ["first_match", "首次满足"],
+            ["rising_edge", "由不满足转为满足"],
+          ]}
+          onChange={(pass_mode) => updateRule(activeIdx, { ...activeRule, pass_mode })}
+        />
+      </Section>
+
+      {units.length > 0 && (
+        <Section
+          title="逐单元判断（可选）"
+          aside={(c.unit_ids?.length ?? 0) > 0 ? `已选 ${c.unit_ids.length} 个` : "不限定"}
+        >
+          <p className="text-2xs text-muted-foreground">
+            对普通股票名单按所选单元的持仓或空仓分别判断，仅把通过的单元交给下游。
+          </p>
+          <CheckboxGroup
+            value={c.unit_ids ?? []}
+            onValueChange={(next) => onChange({ ...c, unit_ids: next })}
+            className="grid gap-1.5"
+          >
+            {units.filter((u) => !u.archived).map((u) => (
+              <Label key={u.unit_id} className="flex cursor-pointer items-center gap-2 text-xs font-normal">
+                <Checkbox value={u.unit_id} />
+                <span>{u.config.name}</span>
+              </Label>
+            ))}
+          </CheckboxGroup>
+        </Section>
+      )}
+
       <div
         ref={specialOtherRef}
         data-panel-special-port={ROUTE_OTHER_PORT_ID}
@@ -1960,7 +2090,7 @@ function RouteForm({
             </div>
             <Switch
               aria-label="在画布显示「其他」出口"
-              checked={c.show_other !== false || otherCount > 0}
+              checked={Boolean(c.show_other) || otherCount > 0}
               disabled={otherCount > 0}
               onCheckedChange={(checked) => {
                 if (!checked && otherCount > 0) return;
@@ -2002,11 +2132,36 @@ function RouteForm({
           </div>
         </Section>
       </div>
+      <Dialog open={!!pendingModeAction} onOpenChange={(open) => !open && setPendingModeAction(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>选择匹配模式</DialogTitle>
+            <DialogDescription>添加第二路普通规则前请选择匹配方式，之后可随时切换且保留规则与连线。</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            {ROUTE_MODES.map(({ value, label, description }) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={label}
+                aria-describedby={`route-mode-choice-${value}`}
+                className="grid cursor-pointer gap-1 rounded-lg border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => confirmSecondRuleMode(value)}
+              >
+                <span className="text-sm font-medium">{label}</span>
+                <span id={`route-mode-choice-${value}`} className="text-xs text-muted-foreground">
+                  {description}
+                </span>
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
 
-type OperandChoice = "constant" | "formula" | "rank" | "score" | "strategy_hit_count";
+type OperandChoice = "constant" | "formula" | "field" | "rank" | "score" | "strategy_hit_count";
 
 function operandChoiceOf(op: NumericOperand): OperandChoice {
   if (op.kind === "scalar") return op.value;
@@ -2037,6 +2192,7 @@ function OperandEditor({
   const choice = operandChoiceOf(operand);
   const options: [OperandChoice, string][] = [
     ["constant", "常量"],
+    ["field", "直接字段"],
     ["formula", "公式输出"],
     ...(hasStrategyHitCount || choice === "strategy_hit_count"
       ? ([["strategy_hit_count", "来源策略命中数"]] as [OperandChoice, string][])
@@ -2053,6 +2209,8 @@ function OperandEditor({
     if (nextKind === choice) return;
     if (nextKind === "constant") {
       onChange(constantOperand(0));
+    } else if (nextKind === "field") {
+      onChange(fieldOperand("market", "last"));
     } else if (nextKind === "formula") {
       onChange(formulaOperand());
     } else {
@@ -2078,6 +2236,38 @@ function OperandEditor({
             onChange={(value) => onChange(constantOperand(value))}
           />
         </Field>
+      )}
+      {operand.kind === "field" && (
+        <div className="grid gap-2">
+          <Field label="字段">
+            <Select
+              ariaLabel={`${label}字段`}
+              value={`${operand.namespace}.${operand.field}`}
+              options={[
+                ["market.last", "行情 · 最新价"],
+                ["market.change_pct", "行情 · 涨跌幅"],
+                ["market.amount", "行情 · 成交额"],
+                ["market.volume_shares", "行情 · 成交量"],
+                ["position.shares", "持仓 · 持仓股数"],
+                ["position.sellable_shares", "持仓 · 可卖股数"],
+                ["position.cost_price", "持仓 · 持仓成本"],
+                ["position.return_pct", "持仓 · 持仓收益率"],
+                ["position.held_days", "持仓 · 持有交易日数"],
+              ]}
+              onChange={(val) => {
+                const [ns, fld] = val.split(".") as [FieldOperand["namespace"], string];
+                onChange(
+                  fieldOperand(
+                    ns,
+                    fld,
+                    ns === "position" ? operand.unit_scope : "current",
+                    ns === "position" ? operand.unit_id ?? null : null,
+                  ),
+                );
+              }}
+            />
+          </Field>
+        </div>
       )}
       {operand.kind === "formula" && (
         <FormulaPicker
