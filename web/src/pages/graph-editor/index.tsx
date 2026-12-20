@@ -795,28 +795,12 @@ export function GraphEditor({
       dy: anchor.y - boxCenterY,
     });
 
-    const synthetic: Graph = {
-      nodes: [...current.nodes, ...clip.nodes.map((n) => ({ ...n, node_id: `__clip_${n.node_id}` }))],
-      edges: [
-        ...current.edges,
-        ...clip.edges.map((e) => ({
-          ...e,
-          edge_id: `__clip_${e.edge_id}`,
-          source_node_id: `__clip_${e.source_node_id}`,
-          target_node_id: `__clip_${e.target_node_id}`,
-        })),
-      ],
-    };
-    const clipIds = clip.nodes.map((n) => `__clip_${n.node_id}`);
-    const { graph: withClones, newIds } = cloneSubgraph(synthetic, clipIds, { dx, dy });
-    const addedNodes = withClones.nodes.filter((n) => newIds.includes(n.node_id));
-    const addedEdges = withClones.edges.filter(
-      (e) => newIds.includes(e.source_node_id) && newIds.includes(e.target_node_id),
-    );
+    const clipIds = clip.nodes.map((node) => node.node_id);
+    const { graph: withClones, newIds } = cloneSubgraph(clip, clipIds, { dx, dy });
     update({
       ...current,
-      nodes: [...current.nodes, ...addedNodes],
-      edges: [...current.edges, ...addedEdges],
+      nodes: [...current.nodes, ...withClones.nodes.slice(clip.nodes.length)],
+      edges: [...current.edges, ...withClones.edges.slice(clip.edges.length)],
     });
     setSel(normalizeNodeSelection(newIds));
   };
@@ -1249,9 +1233,15 @@ export function GraphEditor({
   const quickAddSource = quickAdd?.sourceId
     ? graph.nodes.find((n) => n.node_id === quickAdd.sourceId)
     : undefined;
-  const quickAddTypes = quickAddSource
-    ? nodeTypes.filter((t) => Boolean(connectionKind(quickAddSource.config.kind, t.kind as NodeKind)))
-    : nodeTypes;
+  const quickAddPort = quickAddSource && (quickAdd?.sourcePortId
+    ? findPort(quickAddSource.config, quickAdd.sourcePortId)
+    : defaultOutputPort(quickAddSource.config));
+  const quickAddTypes = nodeTypes.filter((type) => {
+    if (!quickAddSource) return true;
+    if (!quickAddPort) return false;
+    const probe = { node_id: "__quick_add__", config: defaultConfig(type.kind as NodeKind) };
+    return compatibleInputPorts({ edges: [] }, probe, quickAddPort).length > 0;
+  });
   const insertEdgeTarget = insertEdgeMenu
     ? graph.edges.find((e) => e.edge_id === insertEdgeMenu.edgeId)
     : undefined;

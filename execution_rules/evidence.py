@@ -80,6 +80,13 @@ def validate_amounts(plan: Plan, evidence: OrderEvidence) -> None:
     """
     unique = {f.fill_id: f for f in evidence.fills}
     for f in evidence.fills:
+        if f.occurred_at is not None:
+            _check(
+                f.occurred_at.utcoffset() is not None
+                and f.occurred_at.astimezone(BEIJING).date() == f.trading_date
+                and f.occurred_at <= evidence.observed_at,
+                "成交时刻须带时区、属于北京交易日且不晚于观察时刻",
+            )
         _check(
             f.shares > 0 and _amount_matches(plan, f.shares, f.amount),
             "成交数量、金额或限价不符",
@@ -272,10 +279,19 @@ def apply_evidence(
             "成交身份、原单归属或交易日不符",
         )
         identity = uuid5(NAMESPACE_URL, json.dumps([order_id, day.isoformat(), f.fill_id])).hex
-        booked = BookedFill(identity, order_id, f.external_order_id, day, f.shares, f.amount, f.fill_id)
+        booked = BookedFill(
+            identity, order_id, f.external_order_id, day, f.shares, f.amount, f.fill_id, occurred_at=f.occurred_at
+        )
         old = store.find_fill(tx, identity)
         if old is not None:
-            _check(old == booked, "同一成交身份内容不一致")
+            _check(
+                old == replace(booked, occurred_at=old.occurred_at)
+                and (old.occurred_at is None or booked.occurred_at is None or old.occurred_at == booked.occurred_at),
+                "同一成交身份内容不一致",
+            )
+            if old.occurred_at is None and booked.occurred_at is not None:
+                store.save_fill(tx, booked)
+                old = booked
             if notifications is not None:
                 notifications.append(
                     OrderFillNotification(

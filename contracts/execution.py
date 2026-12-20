@@ -3,7 +3,7 @@ P06 同轮收拢、固定计划、可靠发送及结构化原单核对的输入�
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
@@ -293,6 +293,9 @@ class Fill:
     trading_date: date
     shares: int
     amount: Decimal
+    occurred_at: Annotated[datetime | None, Field(description="终端记录的实际成交发生时刻；旧证据或模拟成交可为空")] = (
+        field(default=None, kw_only=True)
+    )
 
 
 @dataclass(frozen=True)
@@ -325,7 +328,7 @@ class FillRecord:
     side: Annotated[Side, Field(description="买卖方向")]
     trading_date: Annotated[date, Field(description="成交北京交易日")]
     filled_at: Annotated[
-        datetime | None, Field(description="成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）")
+        datetime | None, Field(description="成交事实发生时刻；旧实盘证据缺少该时刻时回退到首次观察时间")
     ]
     shares: Annotated[int, Field(description="本次成交股数")]
     price: Annotated[Decimal, Field(description="本次成交均价（元/股），按成交金额除以股数计算")]
@@ -418,9 +421,17 @@ class OpenOrderSnapshot:
     remaining_shares: Annotated[int, Field(description="当前未成交余量股数")]
     submitted_at: Annotated[datetime, Field(description="委托提交或本地生效时刻")]
     status: Annotated[str, Field(description="委托当前状态摘要")]
-    reconciliation: Literal["tracking", "needs_evidence", "reconciled"]
-    termination: Literal["unknown", "open", "filled", "remainder_cancelled", "rejected", "not_sent"]
-    cancel_state: Literal["none", "requested", "unknown", "confirmed", "rejected"]
+    reconciliation: Annotated[
+        Literal["tracking", "needs_evidence", "reconciled"], Field(description="原单证据核对进度")
+    ]
+    termination: Annotated[
+        Literal["unknown", "open", "filled", "remainder_cancelled", "rejected", "not_sent"],
+        Field(description="原单终结状态；remainder_cancelled 表示已成交部分保留且余量已撤销"),
+    ]
+    cancel_state: Annotated[
+        Literal["none", "requested", "unknown", "confirmed", "rejected"],
+        Field(description="最近撤单请求状态；确认撤单仅释放未成交余量"),
+    ]
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,3 @@
-"""
-独立具名股票池、入池快照与结构化变更差异契约；支持长期有效与北京时间自然日当日有效。
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

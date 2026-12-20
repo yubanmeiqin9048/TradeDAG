@@ -2649,6 +2649,11 @@ export interface components {
              * @description 券商凭证上的成交编号原文
              */
             broker_fill_id: string;
+            /**
+             * Occurred At
+             * @description 终端记录的实际成交发生时刻；旧证据或模拟成交可为空
+             */
+            occurred_at?: string | null;
         };
         /** @enum {string} */
         BuySizingMode: "fixed_shares" | "fixed_amount" | "available_cash_pct" | "total_assets_pct" | "equal_batch" | "remaining_quota";
@@ -2661,6 +2666,7 @@ export interface components {
         CancelNode: {
             /**
              * Kind
+             * @description 撤单意图节点类型标记
              * @constant
              */
             kind: "cancel";
@@ -2819,6 +2825,7 @@ export interface components {
             comparison: components["schemas"]["Comparison-Input"];
             /**
              * Kind
+             * @description 比较条件类型标记
              * @default compare
              * @constant
              */
@@ -2835,6 +2842,7 @@ export interface components {
             comparison: components["schemas"]["Comparison-Output"];
             /**
              * Kind
+             * @description 比较条件类型标记
              * @default compare
              * @constant
              */
@@ -2906,6 +2914,7 @@ export interface components {
         "ComputeNode-Input": {
             /**
              * Kind
+             * @description 计算节点类型标记
              * @constant
              */
             kind: "compute";
@@ -2922,6 +2931,7 @@ export interface components {
         "ComputeNode-Output": {
             /**
              * Kind
+             * @description 计算节点类型标记
              * @constant
              */
             kind: "compute";
@@ -2949,7 +2959,7 @@ export interface components {
              */
             unit: components["schemas"]["ValueUnit"];
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 单字段计算项类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "field";
@@ -2972,7 +2982,7 @@ export interface components {
              */
             unit: components["schemas"]["ValueUnit"];
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 单字段计算项类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "field";
@@ -2997,7 +3007,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 多输出公式计算项类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "formula_outputs";
@@ -3022,7 +3032,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 多输出公式计算项类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "formula_outputs";
@@ -3137,6 +3147,7 @@ export interface components {
             items: components["schemas"]["ConditionNode-Input"][];
             /**
              * Kind
+             * @description 条件组类型标记
              * @default group
              * @constant
              */
@@ -3162,6 +3173,7 @@ export interface components {
             items: components["schemas"]["ConditionNode-Output"][];
             /**
              * Kind
+             * @description 条件组类型标记
              * @default group
              * @constant
              */
@@ -3212,7 +3224,7 @@ export interface components {
              */
             unit: components["schemas"]["ValueUnit"];
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 常量值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "constant";
@@ -4039,7 +4051,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 内联表达式类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "expression";
@@ -4064,7 +4076,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 内联表达式类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "expression";
@@ -4211,7 +4223,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 字段引用类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "field";
@@ -4255,7 +4267,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 字段引用类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "field";
@@ -4283,6 +4295,11 @@ export interface components {
             shares: number;
             /** Amount */
             amount: number | string;
+            /**
+             * Occurred At
+             * @description 终端记录的实际成交发生时刻；旧证据或模拟成交可为空
+             */
+            occurred_at?: string | null;
         };
         /**
          * Fill
@@ -4307,6 +4324,11 @@ export interface components {
             shares: number;
             /** Amount */
             amount: string;
+            /**
+             * Occurred At
+             * @description 终端记录的实际成交发生时刻；旧证据或模拟成交可为空
+             */
+            occurred_at?: string | null;
         };
         /**
          * FillRecord
@@ -4372,7 +4394,7 @@ export interface components {
             trading_date: string;
             /**
              * Filled At
-             * @description 成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）
+             * @description 成交事实发生时刻；旧实盘证据缺少该时刻时回退到首次观察时间
              */
             filled_at: string | null;
             /**
@@ -4418,6 +4440,7 @@ export interface components {
             combine: "all" | "any";
             /**
              * Kind
+             * @description 公式条件类型标记
              * @default formula
              * @constant
              */
@@ -4445,6 +4468,7 @@ export interface components {
             combine: "all" | "any";
             /**
              * Kind
+             * @description 公式条件类型标记
              * @default formula
              * @constant
              */
@@ -4470,7 +4494,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 公式输出值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "formula";
@@ -4495,7 +4519,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 公式输出值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "formula";
@@ -5440,6 +5464,7 @@ export interface components {
         OpenOrdersNode: {
             /**
              * Kind
+             * @description 在途委托来源节点类型标记
              * @constant
              */
             kind: "open_orders";
@@ -5878,6 +5903,7 @@ export interface components {
             name: string;
             /**
              * Kind
+             * @description 输出类型：数值或 0/1 信号
              * @enum {string}
              */
             kind: "number" | "signal";
@@ -6784,6 +6810,7 @@ export interface components {
             name: string;
             /**
              * Kind
+             * @description 参数类型：整数或实数
              * @enum {string}
              */
             kind: "integer" | "number";
@@ -7569,6 +7596,7 @@ export interface components {
         PositionsNode: {
             /**
              * Kind
+             * @description 持仓来源节点类型标记
              * @constant
              */
             kind: "positions";
@@ -8015,6 +8043,7 @@ export interface components {
         "RouteNode-Input": {
             /**
              * Kind
+             * @description 条件分流节点类型标记
              * @constant
              */
             kind: "route";
@@ -8057,6 +8086,7 @@ export interface components {
         "RouteNode-Output": {
             /**
              * Kind
+             * @description 条件分流节点类型标记
              * @constant
              */
             kind: "route";
@@ -8483,6 +8513,7 @@ export interface components {
         "SecuritiesNode-Input": {
             /**
              * Kind
+             * @description 指定证券节点类型标记
              * @constant
              */
             kind: "securities";
@@ -8499,6 +8530,7 @@ export interface components {
         "SecuritiesNode-Output": {
             /**
              * Kind
+             * @description 指定证券节点类型标记
              * @constant
              */
             kind: "securities";
@@ -8586,6 +8618,7 @@ export interface components {
         SetNode: {
             /**
              * Kind
+             * @description 集合运算节点类型标记
              * @constant
              */
             kind: "set";
@@ -8661,7 +8694,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 集合统计值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "set_stat";
@@ -8683,7 +8716,7 @@ export interface components {
              */
             fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 集合统计值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "set_stat";
@@ -8954,6 +8987,7 @@ export interface components {
         "SortNode-Input": {
             /**
              * Kind
+             * @description 排序节点类型标记
              * @constant
              */
             kind: "sort";
@@ -8977,6 +9011,7 @@ export interface components {
         "SortNode-Output": {
             /**
              * Kind
+             * @description 排序节点类型标记
              * @constant
              */
             kind: "sort";
@@ -9040,6 +9075,7 @@ export interface components {
         SourceNode: {
             /**
              * Kind
+             * @description 选股来源节点类型标记
              * @constant
              */
             kind: "source";
@@ -9192,6 +9228,7 @@ export interface components {
         TakeNode: {
             /**
              * Kind
+             * @description 截取节点类型标记
              * @constant
              */
             kind: "take";
@@ -9378,6 +9415,7 @@ export interface components {
         "TradeNode-Input": {
             /**
              * Kind
+             * @description 交易意图节点类型标记
              * @constant
              */
             kind: "trade";
@@ -9435,6 +9473,7 @@ export interface components {
         "TradeNode-Output": {
             /**
              * Kind
+             * @description 交易意图节点类型标记
              * @constant
              */
             kind: "trade";
@@ -9692,6 +9731,7 @@ export interface components {
         TriggerNode: {
             /**
              * Kind
+             * @description 入口节点类型标记
              * @constant
              */
             kind: "trigger";
@@ -10309,6 +10349,7 @@ export interface components {
         WatchlistNode: {
             /**
              * Kind
+             * @description 股票池读取节点类型标记
              * @constant
              */
             kind: "watchlist";
@@ -10411,6 +10452,7 @@ export interface components {
         WatchlistWriteNode: {
             /**
              * Kind
+             * @description 股票池写入节点类型标记
              * @constant
              */
             kind: "watchlist_write";

@@ -166,7 +166,7 @@ class TriggerNode:
     配置启动条件的入口，节点身份跨修订保持。
     """
 
-    kind: Literal["trigger"]
+    kind: Annotated[Literal["trigger"], Field(description="入口节点类型标记")]
     name: Annotated[str, Field(description="画布显示的入口名称")]
     schedule: Annotated[EntrySchedule, Field(description="入口独立调度规则")]
     run_seconds: Annotated[int, Field(gt=0, strict=True, description="从实际接纳起算的最长轮次秒数")] = 300
@@ -182,7 +182,7 @@ class SourceNode:
     选择外部策略；发布、计批及轮询规则由选股来源管理。
     """
 
-    kind: Literal["source"]
+    kind: Annotated[Literal["source"], Field(description="选股来源节点类型标记")]
     plugin_id: Annotated[str, Field(description="提供该策略的选股来源插件标识")]
     strategy_id: Annotated[str, Field(description="外部策略标识")]
 
@@ -193,7 +193,7 @@ class PositionsNode:
     读取所选单元的持仓，按市场和代码汇聚并保留各单元归属。
     """
 
-    kind: Literal["positions"]
+    kind: Annotated[Literal["positions"], Field(description="持仓来源节点类型标记")]
     unit_ids: tuple[str, ...]
 
 
@@ -207,7 +207,7 @@ class OpenOrdersNode:
     读取指定交易单元当前未终结的在途委托；即使股票已离池或尚无成交也能找到原单，并保留原单明细与归属单元。
     """
 
-    kind: Literal["open_orders"]
+    kind: Annotated[Literal["open_orders"], Field(description="在途委托来源节点类型标记")]
     unit_ids: Annotated[tuple[str, ...], Field(description="待读取在途委托的交易单元标识列表")] = ()
     side: Annotated[Side | None, Field(description="可选买卖方向筛选；为空表示双向全部")] = None
     scope: Annotated[
@@ -224,7 +224,7 @@ class SecuritiesNode:
     手动指定的普通 A 股集合，按市场和代码确定身份。
     """
 
-    kind: Literal["securities"]
+    kind: Annotated[Literal["securities"], Field(description="指定证券节点类型标记")]
     securities: Annotated[tuple[Security, ...], Field(description="手动指定的普通 A 股列表")]
 
 
@@ -234,7 +234,7 @@ class WatchlistNode:
     读取具名股票池的当前有效成员及其冻结入池快照；当日池按北京时间自然日隔离。
     """
 
-    kind: Literal["watchlist"]
+    kind: Annotated[Literal["watchlist"], Field(description="股票池读取节点类型标记")]
     watchlist_id: Annotated[str, Field(description="目标股票池稳定标识")]
 
 
@@ -244,7 +244,7 @@ class WatchlistWriteNode:
     将上游股票集合写入具名股票池；添加与移除仅处理归属明确成员，覆盖遇未知归属或上游失败时保留原池。
     """
 
-    kind: Literal["watchlist_write"]
+    kind: Annotated[Literal["watchlist_write"], Field(description="股票池写入节点类型标记")]
     watchlist_id: Annotated[str, Field(description="目标股票池稳定标识")]
     operation: Annotated[
         WatchlistWriteOperation, Field(description="写入方式：add 添加、replace 覆盖、remove 移除")
@@ -321,7 +321,7 @@ class RouteNode:
     保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
     """
 
-    kind: Literal["route"]
+    kind: Annotated[Literal["route"], Field(description="条件分流节点类型标记")]
     rules: Annotated[tuple[RouteRule, ...], Field(description="普通规则，至少一条，顺序仅在互斥匹配时决定优先级")]
     match_mode: Annotated[
         Literal["exclusive", "independent"],
@@ -351,7 +351,7 @@ class ComputedField:
     name: Annotated[str, Field(min_length=1, description="本节点内唯一的命名字段名称")]
     value: Annotated[ValueSpec, Field(description="字段计算来源：常量、字段引用、内联表达式或公式输出")]
     unit: Annotated[ValueUnit, Field(description="展示单位提示，不改变底层数值口径")] = "number"
-    kind: Literal["field"] = "field"
+    kind: Annotated[Literal["field"], Field(description="单字段计算项类型标记")] = "field"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -370,7 +370,7 @@ class ComputedFormulaOutputs:
         ValueSpec | float | None,
         Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
     ] = None
-    kind: Literal["formula_outputs"] = "formula_outputs"
+    kind: Annotated[Literal["formula_outputs"], Field(description="多输出公式计算项类型标记")] = "formula_outputs"
 
 
 type ComputeFieldSpec = Annotated[
@@ -386,7 +386,7 @@ class ComputeNode:
     顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。
     """
 
-    kind: Literal["compute"]
+    kind: Annotated[Literal["compute"], Field(description="计算节点类型标记")]
     fields: Annotated[
         tuple[ComputeFieldSpec, ...],
         Field(description="按顺序求值的命名字段与多输出公式列表，至少一项"),
@@ -400,7 +400,7 @@ class SetNode:
     集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。
     """
 
-    kind: Literal["set"]
+    kind: Annotated[Literal["set"], Field(description="集合运算节点类型标记")]
     operation: Annotated[Literal["union", "intersection", "difference"], Field(description="并集、交集或差集")]
 
 
@@ -434,7 +434,7 @@ class SortNode:
     单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。
     """
 
-    kind: Literal["sort"]
+    kind: Annotated[Literal["sort"], Field(description="排序节点类型标记")]
     method: Literal["single", "lexicographic", "weighted"]
     terms: tuple[SortTerm, ...]
     top_n: Annotated[
@@ -449,7 +449,7 @@ class TakeNode:
     按当前顺序取前 count 项。
     """
 
-    kind: Literal["take"]
+    kind: Annotated[Literal["take"], Field(description="截取节点类型标记")]
     count: int
 
 
@@ -611,7 +611,7 @@ class TradeNode:
     unit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。
     """
 
-    kind: Literal["trade"]
+    kind: Annotated[Literal["trade"], Field(description="交易意图节点类型标记")]
     action: Annotated[TradeAction, Field(description="交易操作：buy（买入）、sell（卖出）、rebalance（调仓）")]
     unit_scope: Annotated[
         TradeUnitScope,
@@ -642,7 +642,7 @@ class CancelNode:
     按输入股票、交易单元、方向与工作流范围筛选在途委托并发起撤单；目标环境交易许可关闭时仅预览而不请求终端撤单。
     """
 
-    kind: Literal["cancel"]
+    kind: Annotated[Literal["cancel"], Field(description="撤单意图节点类型标记")]
     unit_scope: Annotated[
         CancelUnitScope,
         Field(description="交易单元范围：inherit（沿用输入归属，默认）或 fixed（指定单元）"),

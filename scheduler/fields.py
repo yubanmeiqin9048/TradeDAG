@@ -1,7 +1,3 @@
-"""
-工作流节点可用业务字段目录与草稿图上游字段静态推导（供节点校验、公式求值及字段搜索接口共用）。
-"""
-
 from __future__ import annotations
 
 from collections import Counter
@@ -797,7 +793,6 @@ def collect_available_fields(
     def upstream_caps(
         nid: str, *, only_port: str | None = None
     ) -> tuple[bool, bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
-        """返回 (has_source, has_units, has_open_orders, has_watchlist, wl_ids, ranked, scored, has_order_event, computed_fields)。"""
         if only_port is None and nid in memo:
             return memo[nid]
         if nid in visiting:

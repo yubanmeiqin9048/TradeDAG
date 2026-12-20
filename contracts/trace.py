@@ -1,7 +1,3 @@
-"""
-历史轮次运行追溯与按股搜索契约；仅基于冻结的原工作流修订、公式快照、持久化成员与交易依据回放，不触发外部行情重算。
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

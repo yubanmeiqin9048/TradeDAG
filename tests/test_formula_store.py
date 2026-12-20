@@ -273,6 +273,118 @@ def test_multiple_output_references_protect_all_names_and_restore_snapshot(disk_
     assert reopened.get_snapshot(snapshot.snapshot_id) == snapshot
 
 
+@pytest.fixture
+def draft_trial(library):
+    from unittest.mock import Mock
+
+    from app.plugin_api.sources import SourceObservation
+    from contracts.data import MarketData
+    from contracts.execution import Execution
+    from contracts.formulas import ConstantValue
+    from contracts.ledger import Ledger
+    from contracts.workflows import Edge, Graph, Node, SetNode, TakeNode
+    from scheduler.service import WorkflowService
+    from scheduler.trial import run_batch_trial
+    from scheduler.watchlists import WatchlistService
+    from sources.service import MultiSourceService, SourcePluginEntry
+    from tests.test_source_publication import FakeSourceReader
+    from tests.test_strategy_catalog import Clock
+
+    clock = Clock()
+    market = Mock(spec_set=MarketData)
+    ledger = Mock(spec_set=Ledger)
+    observations: list[SourceObservation] = []
+    reader = FakeSourceReader(lambda *_args: observations.pop(0))
+    sources = MultiSourceService(clock, library.uow, [SourcePluginEntry("sample", "测试来源", reader, "ctx")])
+    workflows = WorkflowService(
+        library.uow,
+        sources,
+        market,
+        library,
+        ledger,
+        Mock(spec_set=Execution),
+        clock,
+        watchlists=WatchlistService(library.uow, clock, market),
+    )
+
+    def trial(*configs):
+        nodes = tuple(Node(str(index), 0, 0, True, config) for index, config in enumerate(configs))
+        target = Node("end", 200, 0, True, TakeNode("take", 1))
+        if len(nodes) == 1:
+            graph = Graph((*nodes, target), (Edge("output", nodes[0].node_id, "out", "end", "in", "data"),))
+        else:
+            graph = Graph(
+                (*nodes, Node("union", 100, 0, True, SetNode("set", "union")), target),
+                (
+                    *(Edge(node.node_id, node.node_id, "out", "union", "in", "data") for node in nodes),
+                    Edge("output", "union", "out", "end", "in", "data"),
+                ),
+            )
+        return run_batch_trial(
+            library,
+            workflows,
+            market,
+            ledger,
+            clock,
+            mode="collection",
+            graph=graph,
+            node_id="end",
+            value_spec=ConstantValue(1),
+        )
+
+    try:
+        yield trial, observations, sources
+    finally:
+        workflows.close()
+        sources.close()
+
+
+def test_draft_trial_does_not_treat_missing_watchlist_as_empty(draft_trial):
+    from contracts.workflows import WatchlistNode
+
+    trial, _, _ = draft_trial
+    with pytest.raises(Rejected) as error:
+        trial(WatchlistNode("watchlist", "deleted"))
+    assert error.value.problem.code == "not_found"
+    assert "deleted" in error.value.problem.message
+
+
+def test_draft_trial_rejects_pending_source_without_publishing_partial_members(draft_trial):
+    from app.plugin_api.sources import SourceObservation
+    from contracts.workflows import SourceNode
+    from tests.test_source_publication import securities
+    from tests.test_strategy_catalog import END, START
+
+    trial, observations, sources = draft_trial
+    observations.extend(
+        [
+            SourceObservation("pending", securities("600001"), START),
+            SourceObservation("complete", (), START),
+        ]
+    )
+    with pytest.raises(Rejected, match="尚未完成"):
+        trial(SourceNode("source", "sample", "alpha"))
+    formal = sources.candidates("sample", "alpha", START.date(), END)
+    assert (formal.status, formal.members) == ("ready", ())
+
+
+def test_draft_trial_shares_snapshot_only_within_one_trial(draft_trial):
+    from app.plugin_api.sources import SourceObservation
+    from contracts.workflows import SourceNode
+    from tests.test_source_publication import securities
+    from tests.test_strategy_catalog import END, START
+
+    trial, observations, sources = draft_trial
+    observations.extend(
+        SourceObservation("complete", securities(code), START) for code in ("600001", "600002", "600003")
+    )
+    source = SourceNode("source", "sample", "alpha")
+    for code in ("600001", "600002"):
+        (item,) = trial(source, source).items
+        assert (item.subject, item.status, item.outputs) == (securities(code)[0], "ok", {"结果": 1.0})
+    assert sources.candidates("sample", "alpha", START.date(), END).members == securities("600003")
+
+
 def test_trial_returns_named_outputs_with_one_dependency_collection(library):
     from unittest.mock import Mock
 

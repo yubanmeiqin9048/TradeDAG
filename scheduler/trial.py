@@ -1,7 +1,3 @@
-"""
-公式与表达式的单股、单份持仓及草稿集合只读批量试算；复用工作流计算内核，不写数据库、不建轮次或计划。
-"""
-
 from __future__ import annotations
 
 from collections import deque
@@ -226,6 +222,7 @@ def _resolve_draft_input_members(
     day = now.astimezone(BEIJING).date()
     port_rows: dict[tuple[str, str], tuple[Member, ...]] = {}
     source_snapshots: dict[str, frozenset[Security]] = {}
+    source_publications: dict[object, object] = {}
 
     for nid in order:
         node = nodes[nid]
@@ -235,11 +232,10 @@ def _resolve_draft_input_members(
                 Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or market.cached_name(sec))
                 for sec in sorted(cfg.securities, key=order_key)
             )
-        elif isinstance(cfg, WatchlistNode) and proxy_service.watchlists is not None:
-            try:
-                _, members = proxy_service.watchlists.read_members(cfg.watchlist_id, now=now)
-            except Rejected:
-                members = ()
+        elif isinstance(cfg, WatchlistNode):
+            if proxy_service.watchlists is None:
+                raise Rejected(Problem("read_failed", "股票池服务不可用", node_id=nid))
+            _, members = proxy_service.watchlists.read_members(cfg.watchlist_id, now=now)
             port_rows[nid, "out"] = tuple(
                 Member(
                     wm.security,
@@ -277,20 +273,29 @@ def _resolve_draft_input_members(
                 ).with_name(sec.name or market.cached_name(sec))
                 for sec, holdings in sorted(by_sec.items(), key=lambda pair: order_key(pair[0]))
             )
-        elif isinstance(cfg, SourceNode) and proxy_service.sources is not None:
-            data = proxy_service.sources.candidates(cfg.plugin_id, cfg.strategy_id, day, evidence.deadline)
-            if data.status == "ready":
-                source_ref = f"{data.plugin_id}/{cfg.strategy_id}"
-                unique_members = tuple(sorted(set(data.members), key=order_key))
-                source_snapshots[source_ref] = frozenset(unique_members)
-                port_rows[nid, "out"] = tuple(
-                    Member(sec, (source_ref,), {}, (), None, None, None, None, strategy_hit_count=1).with_name(
-                        sec.name or market.cached_name(sec)
-                    )
-                    for sec in unique_members
+        elif isinstance(cfg, SourceNode):
+            if proxy_service.sources is None:
+                raise Rejected(Problem("read_failed", "选股来源服务不可用", node_id=nid))
+            data = proxy_service.sources.candidates_ephemeral(
+                cfg.plugin_id,
+                cfg.strategy_id,
+                day,
+                evidence.deadline,
+                source_publications,
+            )
+            if data.status == "pending":
+                raise Rejected(
+                    data.problem or Problem("missing_input", "选股来源尚未完成发布，请稍后重试", node_id=nid)
                 )
-            else:
-                port_rows[nid, "out"] = ()
+            source_ref = f"{data.plugin_id}/{cfg.strategy_id}"
+            unique_members = tuple(sorted(set(data.members), key=order_key))
+            source_snapshots[source_ref] = frozenset(unique_members)
+            port_rows[nid, "out"] = tuple(
+                Member(sec, (source_ref,), {}, (), None, None, None, None, strategy_hit_count=1).with_name(
+                    sec.name or market.cached_name(sec)
+                )
+                for sec in unique_members
+            )
         elif isinstance(cfg, SetNode):
             inputs_in = tuple(
                 (tgt_port, port_rows.get((src_id, src_port), ())) for src_id, src_port, tgt_port in incoming[nid]

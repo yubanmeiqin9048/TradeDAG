@@ -47,6 +47,7 @@ from .rules import (
 
 EXPIRED_REASON = "固定计划已过期"
 PLANNED_REASON = "已规划"
+MISSING_VALUATION = "持仓缺少有效估值，无法确定单元总资产"
 type ConflictScope = tuple[Literal["live"]] | tuple[Literal["simulated"], str]
 
 _ACTION_LABEL: dict[TradeAction, str] = {
@@ -117,7 +118,7 @@ def _describe_intent(intent: Intent, target_shares: int) -> str:
 class _UnitBaseline:
     unit: Unit
     available_cash: Decimal
-    total_assets: Decimal
+    total_assets: Decimal | None
     remaining_holding_quota: int
     fee_rule: FeeRule
 
@@ -225,7 +226,8 @@ class Planner:
                 sec = intent.position.security
                 deadlines[sec] = max(deadlines.get(sec, intent.deadline), intent.deadline)
                 if intent.sizing.mode in _TOTAL_ASSET_SIZING_MODES or (
-                    intent.sizing.min_delta is not None and intent.sizing.min_delta_unit == "weight_pct"
+                    (intent.sizing.min_delta is not None or intent.min_delta_value is not None)
+                    and intent.sizing.min_delta_unit == "weight_pct"
                 ):
                     asset_needed_uids.add(intent.position.unit_id)
         extra_valuation_secs: dict[Security, datetime] = {}
@@ -376,14 +378,19 @@ class Planner:
             except Rejected as exc:
                 unit_fee_errors[uid] = exc.problem
                 continue
-            market_value = Decimal(0)
+            total_assets: Decimal | None = unit.cash
             for held in unit_positions[uid]:
-                vp = _valuation_price(valuation_quotes.get(held.position.security)) or held.cost_price
-                market_value += vp * held.shares
+                if held.shares == 0:
+                    continue
+                valuation = _valuation_price(valuation_quotes.get(held.position.security))
+                if valuation is None:
+                    total_assets = None
+                    break
+                total_assets += valuation * held.shares
             baselines[uid] = _UnitBaseline(
                 unit=unit,
                 available_cash=max(Decimal(0), unit.cash - unit.reserved_cash),
-                total_assets=unit.cash + market_value,
+                total_assets=total_assets,
                 remaining_holding_quota=max(0, unit.config.max_holdings - unit.occupied_holding_quota),
                 fee_rule=fee_rule,
             )
@@ -768,6 +775,8 @@ class Planner:
         elif mode == "total_assets_pct":
             if val is None or val <= 0 or val > 1:
                 return None, "总资产比例须在 (0, 1] 范围内"
+            if baseline.total_assets is None:
+                return None, MISSING_VALUATION
             budget = baseline.total_assets * val
         elif mode == "equal_batch":
             if val is None or val <= 0 or val > 1:
@@ -905,7 +914,6 @@ class Planner:
             ref_price = val_price or resolved.price
             diff_shares = abs(Decimal(delta_shares))
             diff_amount = diff_shares * ref_price
-            diff_weight = diff_amount / baseline.total_assets if baseline.total_assets > 0 else None
         else:
             if val_price is None:
                 return None, "缺少当前有效估值，无法换算目标仓位"
@@ -916,6 +924,8 @@ class Planner:
             elif mode == "target_weight_pct":
                 if val is None or val < 0 or val > 1:
                     return None, "目标仓位比例须在 [0, 1] 范围内"
+                if baseline.total_assets is None:
+                    return None, MISSING_VALUATION
                 if baseline.total_assets <= 0:
                     if val == 0 and current_shares == 0:
                         return None, "当前持仓已达目标仓位，无需交易"
@@ -924,6 +934,8 @@ class Planner:
             elif mode == "equal_weight_batch":
                 if val is None or val <= 0 or val > 1:
                     return None, "本批等权总仓位比例须在 (0, 1] 范围内"
+                if baseline.total_assets is None:
+                    return None, MISSING_VALUATION
                 if baseline.total_assets <= 0:
                     return None, "单元总资产为零，无法按本批等权换算"
                 divisor = (
@@ -946,7 +958,6 @@ class Planner:
 
             diff_amount = abs(raw_diff_val)
             diff_shares = diff_amount / val_price
-            diff_weight = diff_amount / baseline.total_assets if baseline.total_assets > 0 else None
 
             if raw_diff_val > 0:
                 delta_shares = int(raw_diff_val // val_price)
@@ -961,13 +972,15 @@ class Planner:
             if min_delta_val is None or min_delta_val <= 0:
                 return None, "调仓最小调整差额阈值无效或缺失"
             if sizing.min_delta_unit == "shares":
-                actual_metric: Decimal | None = diff_shares
+                actual_metric = diff_shares
             elif sizing.min_delta_unit == "amount":
                 actual_metric = diff_amount
             else:
-                actual_metric = diff_weight
-            if actual_metric is None:
-                return None, "单元总资产为零，无法校验最小调整仓位比例"
+                if baseline.total_assets is None:
+                    return None, MISSING_VALUATION
+                if baseline.total_assets <= 0:
+                    return None, "单元总资产为零，无法校验最小调整仓位比例"
+                actual_metric = diff_amount / baseline.total_assets
             if actual_metric < min_delta_val:
                 return None, "调仓差额未达最小调整阈值，已跳过"
 
@@ -1017,6 +1030,12 @@ class Planner:
             )
             if conv is None:
                 self._record_decision(sink, batch, (item,), skip_reason or "无法换算交易目标")
+            elif (
+                conv.side == "buy"
+                and baseline.unit.config.max_single_position_pct is not None
+                and baseline.total_assets is None
+            ):
+                self._record_decision(sink, batch, (item,), MISSING_VALUATION)
             else:
                 valid_converted.append(conv)
         if not valid_converted:
@@ -1470,6 +1489,8 @@ class Planner:
         pct = baseline.unit.config.max_single_position_pct
         if pct is None:
             return None
+        if baseline.total_assets is None:
+            return 0
         max_value = baseline.total_assets * pct
         current_value = (val_price or price) * current_shares
         room = max(Decimal(0), max_value - current_value)

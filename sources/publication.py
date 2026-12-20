@@ -441,13 +441,11 @@ class SourcePublicationService:
             if state and state.snapshot_id:
                 return self._result(strategy_id, trading_date, cutoff, state)
             prior_members = state.members if state is not None else ()
-            read_deadline = window_cutoff if window_cutoff is not None else day_end
 
         with UntrustedBoundary() as boundary:
-            observation = self._reader.read(strategy_id, trading_date, read_deadline, observed=prior_members)
+            observation = self._reader.read(strategy_id, trading_date, cutoff, observed=prior_members)
             now = self.clock.now()
-            source_end = min(read_deadline, observation.cutoff) if observation.cutoff is not None else read_deadline
-            source_end = min(source_end, day_end)
+            source_end = min(cutoff, observation.cutoff) if observation.cutoff is not None else cutoff
             next_read_at = observation.next_check_at or (now + timedelta(seconds=self._default_retry_seconds))
             late = now >= source_end or (observation.received_at is not None and observation.received_at >= source_end)
             prior = state or Publication((), None, now, plugin_id=self.plugin_id)
@@ -457,7 +455,7 @@ class SourcePublicationService:
                 raise boundary.failure
             raise Rejected(Problem("read_failed", "来源响应无效，无法解析候选快照。"))
         ephemeral[key] = updated
-        return self._result(strategy_id, trading_date, min(caller_cutoff, source_end), updated)
+        return self._result(strategy_id, trading_date, source_end, updated)
 
     def stop_accepting(self) -> None:
         """

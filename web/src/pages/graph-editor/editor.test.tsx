@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, type NodeType, type Revision, type Workflow } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { constantOperand, fieldRefOperand } from "@/lib/graph";
 
 import { GraphEditor } from "./index";
 
@@ -82,6 +83,50 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("事件入口的事件股票和启动加号分别接通处理与获取节点", async () => {
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "watchlists").mockResolvedValue([]);
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  const user = userEvent.setup();
+  const revision: Revision = {
+    ...REV,
+    graph: {
+      nodes: [{
+        ...REV.graph.nodes[0],
+        config: {
+          kind: "trigger", name: "入池", schedule: { mode: "watchlist_event", watchlist_id: "pool", change: "joined" },
+          run_seconds: 300, result_seconds: 60, plan_seconds: 60,
+        },
+      }],
+      edges: [],
+    },
+  };
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "take", name: "截取", category: "process", input_types: ["stocks"], ports: [] },
+    { kind: "set", name: "集合运算", category: "process", input_types: ["stocks"], ports: [] },
+  ];
+  const { container } = render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={revision} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "在「事件股票」出口右侧追加下游节点" }));
+  const dataMenu = within(await screen.findByRole("menu", { name: "快捷添加节点" }));
+  expect(dataMenu.queryByRole("menuitem", { name: "选股来源" })).not.toBeInTheDocument();
+  expect(dataMenu.getByRole("menuitem", { name: "买入" })).toBeInTheDocument();
+  expect(dataMenu.getByRole("menuitem", { name: "集合运算" })).toBeInTheDocument();
+  await user.click(dataMenu.getByRole("menuitem", { name: "截取" }));
+  expect(container.querySelector('[data-source-node="n-trg"][data-source-port="out"][data-target-port="in"]')).not.toBeNull();
+  await user.click(screen.getByRole("button", { name: "在「启动」出口右侧追加下游节点" }));
+  const startMenu = within(await screen.findByRole("menu", { name: "快捷添加节点" }));
+  expect(startMenu.queryByRole("menuitem", { name: "截取" })).not.toBeInTheDocument();
+  await user.click(startMenu.getByRole("menuitem", { name: "选股来源" }));
+  expect(container.querySelector('[data-source-node="n-trg"][data-source-port="start"][data-target-port="start"]')).not.toBeNull();
+});
+
 it("节点菜单支持方向键和 Escape，画布快捷菜单可在原位置切换至快捷添加", async () => {
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -150,6 +195,56 @@ it("支持自动排版、撤销/重做（Ctrl+Z/Ctrl+Y）与 Ctrl+S 快捷保存
   const src = savedNodes.find((n) => n.node_id === "n-src")!;
   expect(trg.x).toBeLessThan(src.x);
   expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
+});
+
+it("Ctrl+C/V 保存的草稿使用副本内部连线和计算字段来源", async () => {
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "watchlists").mockResolvedValue([]);
+  vi.spyOn(api, "workflowDraft").mockResolvedValue({ workflow_id: "wf-1", draft_version: 0, draft: null });
+  const revision: Revision = {
+    ...REV,
+    graph: {
+      nodes: [
+        {
+          node_id: "producer", x: 0, y: 0, enabled: true, name: "原值",
+          config: { kind: "compute", fields: [{ kind: "field", name: "分数", unit: "number", value: constantOperand(3) }] },
+        },
+        {
+          node_id: "consumer", x: 300, y: 0, enabled: true, name: "复用",
+          config: { kind: "compute", fields: [{
+            kind: "field", name: "引用", unit: "number",
+            value: fieldRefOperand("computed", "分数", { source_node_id: "producer" }),
+          }] },
+        },
+      ],
+      edges: [{
+        kind: "data", edge_id: "original", source_node_id: "producer", source_port_id: "out",
+        target_node_id: "consumer", target_port_id: "in",
+      }],
+    },
+  };
+  const saveDraft = vi.spyOn(api, "saveWorkflowDraft").mockResolvedValue({
+    workflow_id: "wf-1", base_revision_id: "rev-1", draft_version: 1, updated_at: NOW, graph: revision.graph,
+  });
+  const types: NodeType[] = [{ kind: "compute", name: "计算", category: "process", input_types: ["stocks"], ports: [] }];
+  render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={revision} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+  for (const key of ["a", "c", "v"]) fireEvent.keyDown(window, { key, ctrlKey: true });
+  await waitFor(() => expect(saveDraft).toHaveBeenCalled());
+  const graph = saveDraft.mock.calls[0][1].graph;
+  expect(graph.nodes).toHaveLength(4);
+  expect(graph.edges).toHaveLength(2);
+  const edge = graph.edges.find((item) => item.edge_id !== "original")!;
+  expect(edge.source_node_id).not.toBe("producer");
+  expect(edge.target_node_id).not.toBe("consumer");
+  expect(graph.nodes.find((item) => item.node_id === edge.target_node_id)?.config).toMatchObject({
+    fields: [{ value: { source_node_id: edge.source_node_id } }],
+  });
 });
 
 it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量克隆", async () => {

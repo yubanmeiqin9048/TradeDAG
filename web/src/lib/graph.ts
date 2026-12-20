@@ -1182,8 +1182,17 @@ export function cloneSubgraph(
   const idMap = new Map<string, string>();
   for (const n of sourceNodes) idMap.set(n.node_id, newId("n"));
 
+  const remapInternalReferences = (value: unknown): void => {
+    if (!value || typeof value !== "object") return;
+    if ("namespace" in value && value.namespace === "computed" &&
+        "source_node_id" in value && typeof value.source_node_id === "string") {
+      value.source_node_id = idMap.get(value.source_node_id) ?? value.source_node_id;
+    }
+    Object.values(value).forEach(remapInternalReferences);
+  };
   const clonedNodes: DraftNode[] = sourceNodes.map((n) => {
     const config = structuredClone(n.config);
+    remapInternalReferences(config);
     if (config.kind === "trigger") {
       config.name = `${config.name} 副本`;
     }

@@ -1031,7 +1031,8 @@ def test_evidence_atomic_fill_rollback_dedup_late_fills_non_finality_and_notific
         order = execution.confirm_plan(plan.plan_id)
         assert order.external_order_id == "0007"
         day = clock.now().date()
-        fill_a = Fill("F001", order.order_id, "0007", day, 100, D(995))
+        fill_at = clock.now() - timedelta(seconds=4)
+        fill_a = Fill("F001", order.order_id, "0007", day, 100, D(995), occurred_at=fill_at)
         fill_b = Fill("F002", order.order_id, "0007", day, 200, D(1998))
 
         with uow.read() as tx:
@@ -1098,6 +1099,8 @@ def test_evidence_atomic_fill_rollback_dedup_late_fills_non_finality_and_notific
             assert len(execution.list_order_fills_in_tx(tx, order.order_id)) == 2
             assert len(execution.list_order_evidence_in_tx(tx, order.order_id)) >= 2
             assert ledger.get_unit(tx, unit.unit_id).reserved_cash == D(0)
+            records = exec_store.list_fill_records(tx, order_id=order.order_id)
+            assert next(record for record in records if record.fill.broker_fill_id == "F001").filled_at == fill_at
             assert ledger.get_unit(tx, unit.unit_id).cash == D(10000) - D(995) - D(1998) - D(5)
     finally:
         uow.close()

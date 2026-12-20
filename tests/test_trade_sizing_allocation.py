@@ -198,6 +198,57 @@ def test_buy_available_cash_pct_and_total_assets_pct_use_unified_batch_baseline(
     assert plan_assets.planned_budget == D(25_000)
 
 
+def test_missing_holding_valuation_blocks_total_asset_planning_instead_of_using_cost_price() -> None:
+    scene = _SizingScene(zero_fee=True)
+    scene.books.cash = D(60_000)
+    held_security = Security("SH", "600009")
+    scene.books.holdings = (Position(PositionKey("u", held_security), 4000, 4000, 0, D(10)),)
+    scene.missing_quote_codes.add(held_security.code)
+    intent = _intent(
+        scene,
+        "600001",
+        "n_assets",
+        sizing=TradeSizing("total_assets_pct", value=ConstantValue(0.25, "percent")),
+    )
+
+    threshold = _intent(
+        scene,
+        "600002",
+        "threshold",
+        action="rebalance",
+        sizing=TradeSizing("target_shares", 100, min_delta=ConstantValue(0.01, "percent"), min_delta_unit="weight_pct"),
+    )
+    independent = _intent(scene, "600003", "fixed", sizing=TradeSizing("fixed_shares", 100))
+    plans = scene.execution.plan_batch(Batch("b-no-valuation", "w", "r1", (intent, threshold, independent)))
+
+    assert [(plan.position, plan.shares) for plan in plans] == [(independent.position, 100)]
+    with scene.db.read() as tx:
+        skips = scene.execution.batch_skips_in_tx(tx, "b-no-valuation")
+    assert {skip.intent_id for skip in skips if "缺少有效估值" in skip.reason} == {
+        intent.intent_id,
+        threshold.intent_id,
+    }
+
+
+def test_missing_valuation_blocks_capped_increases_but_not_independent_sales() -> None:
+    scene = _SizingScene(zero_fee=True)
+    scene.books.config = UnitConfig("主仓", 5, max_single_position_pct=D("0.50"))
+    scene.books.cash = D(60_000)
+    scene.books.holdings = tuple(
+        Position(PositionKey("u", Security("SH", code)), 500, 500, 0, D(10)) for code in ("600002", "600009")
+    )
+    scene.missing_quote_codes.add("600009")
+    buy = _intent(scene, "600001", "buy", sizing=TradeSizing("fixed_shares", 100))
+    sell = _intent(scene, "600002", "sell", action="sell", sizing=TradeSizing("all"))
+    increase = _intent(scene, "600003", "rebalance", action="rebalance", sizing=TradeSizing("target_shares", 100))
+    plans = scene.execution.plan_batch(Batch("capped", "w", "r", (buy, sell, increase)))
+
+    assert [(plan.side, plan.shares) for plan in plans] == [("sell", 500)]
+    with scene.db.read() as tx:
+        skips = scene.execution.batch_skips_in_tx(tx, "capped")
+    assert {skip.intent_id for skip in skips if "缺少有效估值" in skip.reason} == {buy.intent_id, increase.intent_id}
+
+
 def test_buy_equal_batch_and_remaining_quota_new_opening_only() -> None:
     scene = _SizingScene(zero_fee=True)
     scene.books.cash = D(100_000)

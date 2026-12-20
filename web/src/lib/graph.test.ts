@@ -11,6 +11,7 @@ import {
   emptyUse,
   entryHasTradePath,
   extractRunBranches,
+  fieldRefOperand,
   formulaOperand,
   insertNodeOnEdge,
   insertableKindsForEdge,
@@ -1196,5 +1197,38 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     expect(cloned.newIds).toHaveLength(2);
     const clonedSrc = cloned.graph.nodes.find((n) => cloned.newIds.includes(n.node_id) && n.config.kind === "source");
     expect(clonedSrc?.name).toBe("早盘来源");
+  });
+
+  it("克隆子图时只重映射组内计算字段来源", () => {
+    const first = node("first", {
+      kind: "compute",
+      fields: [{ kind: "field", name: "value", unit: "number", value: constantOperand(1) }],
+    });
+    const second = node("second", {
+      kind: "compute",
+      fields: [
+        {
+          kind: "field",
+          name: "internal",
+          unit: "number",
+          value: fieldRefOperand("computed", "value", { source_node_id: "first" }),
+        },
+        {
+          kind: "field",
+          name: "external",
+          unit: "number",
+          value: fieldRefOperand("computed", "value", { source_node_id: "outside" }),
+        },
+      ],
+    });
+
+    const cloned = cloneSubgraph({ nodes: [first, second], edges: [edge("first", "second")] }, ["first", "second"], {
+      dx: 100,
+      dy: 100,
+    });
+    const clonedSecond = cloned.graph.nodes.find((item) => item.node_id === cloned.newIds[1])!;
+    expect(clonedSecond.config).toMatchObject({
+      fields: [{ value: { source_node_id: cloned.newIds[0] } }, { value: { source_node_id: "outside" } }],
+    });
   });
 });

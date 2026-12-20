@@ -989,14 +989,18 @@ class ExecutionStore:
             ):
                 ev = _EVIDENCE.validate_json(raw_ev)
                 for item in ev.fills:
-                    live_times.setdefault((ev.order_id, item.trading_date.isoformat(), item.fill_id), ev.observed_at)
+                    live_times.setdefault(
+                        (ev.order_id, item.trading_date.isoformat(), item.fill_id), item.occurred_at or ev.observed_at
+                    )
 
         results: list[FillRecordRow] = []
         for fill, order, plan, batch in decoded:
             if order.environment == "simulated":
                 filled_at = sim_times.get(fill.fill_id)
             else:
-                filled_at = live_times.get((order.order_id, fill.trading_date.isoformat(), fill.broker_fill_id))
+                filled_at = fill.occurred_at or live_times.get(
+                    (order.order_id, fill.trading_date.isoformat(), fill.broker_fill_id)
+                )
             results.append(FillRecordRow(fill=fill, order=order, plan=plan, batch=batch, filled_at=filled_at))
         return tuple(results)
 

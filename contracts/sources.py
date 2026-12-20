@@ -72,3 +72,16 @@ class Sources(Protocol):
     def strategies(self) -> tuple[Strategy, ...]: ...
     def strategy_groups(self) -> tuple[StrategyGroup, ...]: ...
     def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult: ...
+
+    def candidates_ephemeral(
+        self,
+        plugin_id: str,
+        strategy_id: str,
+        trading_date: date,
+        deadline: datetime,
+        ephemeral: dict[object, object],
+    ) -> SourceResult:
+        """
+        读取候选快照并将未完成进度限制在调用方提供的临时状态中。
+        """
+        ...

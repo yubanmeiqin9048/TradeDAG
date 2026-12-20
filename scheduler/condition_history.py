@@ -1,7 +1,3 @@
-"""
-条件分流规则的规范指纹计算与确认/放行状态机；全部为无 I/O 纯逻辑，供节点原子发布事务内执行。
-"""
-
 from __future__ import annotations
 
 import hashlib

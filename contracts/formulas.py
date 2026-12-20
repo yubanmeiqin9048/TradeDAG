@@ -40,7 +40,7 @@ class Parameter:
     """
 
     name: str
-    kind: Literal["integer", "number"]
+    kind: Annotated[Literal["integer", "number"], Field(description="参数类型：整数或实数")]
     default: float
     minimum: float
     maximum: float
@@ -53,7 +53,7 @@ class Output:
     """
 
     name: str
-    kind: Literal["number", "signal"]
+    kind: Annotated[Literal["number", "signal"], Field(description="输出类型：数值或 0/1 信号")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -90,7 +90,7 @@ class ConstantValue:
 
     value: Annotated[float, Field(description="有限常量数值；百分比以比例口径存储")]
     unit: Annotated[ValueUnit, Field(description="界面展示与输入换算单位提示")] = "number"
-    kind: Literal["constant"] = "constant"
+    kind: Annotated[Literal["constant"], Field(description="常量值类型标记")] = "constant"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -117,7 +117,7 @@ class FieldRefValue:
         ValueSpec | float | None,
         Field(description="单股该字段缺失时的显式替代值；不得掩盖公共行情故障"),
     ] = None
-    kind: Literal["field"] = "field"
+    kind: Annotated[Literal["field"], Field(description="字段引用类型标记")] = "field"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -137,7 +137,7 @@ class ExpressionValue:
         ValueSpec | float | None,
         Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
     ] = None
-    kind: Literal["expression"] = "expression"
+    kind: Annotated[Literal["expression"], Field(description="内联表达式类型标记")] = "expression"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -174,7 +174,7 @@ class FormulaOutputValue:
         ValueSpec | float | None,
         Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
     ] = None
-    kind: Literal["formula"] = "formula"
+    kind: Annotated[Literal["formula"], Field(description="公式输出值类型标记")] = "formula"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -205,7 +205,7 @@ class FormulaCondition:
     use: Annotated[FormulaUse, Field(description="共用参数与输入的公式引用")]
     comparisons: Annotated[dict[str, Comparison], Field(description="输出名到比较规则；仅筛选公式为空")]
     combine: Annotated[Literal["all", "any"], Field(description="所选输出全部或任一满足；仅筛选公式固定为 all")]
-    kind: Literal["formula"] = "formula"
+    kind: Annotated[Literal["formula"], Field(description="公式条件类型标记")] = "formula"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -217,7 +217,7 @@ class CompareCondition:
 
     left: Annotated[ValueSpec, Field(description="左侧数值操作数")]
     comparison: Annotated[Comparison, Field(description="比较运算符与右侧（及闭区间上限）数值操作数")]
-    kind: Literal["compare"] = "compare"
+    kind: Annotated[Literal["compare"], Field(description="比较条件类型标记")] = "compare"
 
 
 type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
@@ -239,7 +239,7 @@ class ConditionGroup:
         tuple[ConditionNode, ...],
         Field(description="按配置顺序排列的条件项或子条件组，至少一项"),
     ] = ()
-    kind: Literal["group"] = "group"
+    kind: Annotated[Literal["group"], Field(description="条件组类型标记")] = "group"
 
 
 def iter_conditions(group: ConditionGroup) -> Iterator[Condition]:
@@ -279,7 +279,7 @@ class SetStatValue:
         ValueSpec | float | None,
         Field(description="统计结果不可计算时的显式替代值；不得掩盖公共读取故障"),
     ] = None
-    kind: Literal["set_stat"] = "set_stat"
+    kind: Annotated[Literal["set_stat"], Field(description="集合统计值类型标记")] = "set_stat"
 
 
 @with_config(ConfigDict(extra="forbid"))

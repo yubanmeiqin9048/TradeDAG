@@ -1,7 +1,3 @@
-"""
-工作流试运行与事件样本契约；仅作用于内存中的编辑调试会话，不落盘且不影响正式状态。
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field

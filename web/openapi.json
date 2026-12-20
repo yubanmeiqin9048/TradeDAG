@@ -15523,6 +15523,19 @@
             "type": "string",
             "title": "Broker Fill Id",
             "description": "券商凭证上的成交编号原文"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At",
+            "description": "终端记录的实际成交发生时刻；旧证据或模拟成交可为空"
           }
         },
         "additionalProperties": false,
@@ -15566,7 +15579,8 @@
           "kind": {
             "type": "string",
             "const": "cancel",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "撤单意图节点类型标记"
           },
           "unit_scope": {
             "$ref": "#/components/schemas/CancelUnitScope",
@@ -15815,6 +15829,7 @@
             "type": "string",
             "const": "compare",
             "title": "Kind",
+            "description": "比较条件类型标记",
             "default": "compare"
           }
         },
@@ -15841,6 +15856,7 @@
             "type": "string",
             "const": "compare",
             "title": "Kind",
+            "description": "比较条件类型标记",
             "default": "compare"
           }
         },
@@ -16040,7 +16056,8 @@
           "kind": {
             "type": "string",
             "const": "compute",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "计算节点类型标记"
           },
           "fields": {
             "items": {
@@ -16065,7 +16082,8 @@
           "kind": {
             "type": "string",
             "const": "compute",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "计算节点类型标记"
           },
           "fields": {
             "items": {
@@ -16106,6 +16124,7 @@
             "type": "string",
             "const": "field",
             "title": "Kind",
+            "description": "单字段计算项类型标记",
             "default": "field"
           }
         },
@@ -16139,6 +16158,7 @@
             "type": "string",
             "const": "field",
             "title": "Kind",
+            "description": "单字段计算项类型标记",
             "default": "field"
           }
         },
@@ -16184,6 +16204,7 @@
             "type": "string",
             "const": "formula_outputs",
             "title": "Kind",
+            "description": "多输出公式计算项类型标记",
             "default": "formula_outputs"
           }
         },
@@ -16228,6 +16249,7 @@
             "type": "string",
             "const": "formula_outputs",
             "title": "Kind",
+            "description": "多输出公式计算项类型标记",
             "default": "formula_outputs"
           }
         },
@@ -16441,6 +16463,7 @@
             "type": "string",
             "const": "group",
             "title": "Kind",
+            "description": "条件组类型标记",
             "default": "group"
           }
         },
@@ -16474,6 +16497,7 @@
             "type": "string",
             "const": "group",
             "title": "Kind",
+            "description": "条件组类型标记",
             "default": "group"
           }
         },
@@ -16566,6 +16590,7 @@
             "type": "string",
             "const": "constant",
             "title": "Kind",
+            "description": "常量值类型标记",
             "default": "constant"
           }
         },
@@ -18030,6 +18055,7 @@
             "type": "string",
             "const": "expression",
             "title": "Kind",
+            "description": "内联表达式类型标记",
             "default": "expression"
           }
         },
@@ -18090,6 +18116,7 @@
             "type": "string",
             "const": "expression",
             "title": "Kind",
+            "description": "内联表达式类型标记",
             "default": "expression"
           }
         },
@@ -18395,6 +18422,7 @@
             "type": "string",
             "const": "field",
             "title": "Kind",
+            "description": "字段引用类型标记",
             "default": "field"
           }
         },
@@ -18493,6 +18521,7 @@
             "type": "string",
             "const": "field",
             "title": "Kind",
+            "description": "字段引用类型标记",
             "default": "field"
           }
         },
@@ -18539,6 +18568,19 @@
               }
             ],
             "title": "Amount"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At",
+            "description": "终端记录的实际成交发生时刻；旧证据或模拟成交可为空"
           }
         },
         "additionalProperties": false,
@@ -18581,6 +18623,19 @@
           "amount": {
             "type": "string",
             "title": "Amount"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At",
+            "description": "终端记录的实际成交发生时刻；旧证据或模拟成交可为空"
           }
         },
         "additionalProperties": false,
@@ -18679,7 +18734,7 @@
               }
             ],
             "title": "Filled At",
-            "description": "成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）"
+            "description": "成交事实发生时刻；旧实盘证据缺少该时刻时回退到首次观察时间"
           },
           "shares": {
             "type": "integer",
@@ -18753,6 +18808,7 @@
             "type": "string",
             "const": "formula",
             "title": "Kind",
+            "description": "公式条件类型标记",
             "default": "formula"
           }
         },
@@ -18793,6 +18849,7 @@
             "type": "string",
             "const": "formula",
             "title": "Kind",
+            "description": "公式条件类型标记",
             "default": "formula"
           }
         },
@@ -18854,6 +18911,7 @@
             "type": "string",
             "const": "formula",
             "title": "Kind",
+            "description": "公式输出值类型标记",
             "default": "formula"
           }
         },
@@ -18913,6 +18971,7 @@
             "type": "string",
             "const": "formula",
             "title": "Kind",
+            "description": "公式输出值类型标记",
             "default": "formula"
           }
         },
@@ -20822,7 +20881,8 @@
           "kind": {
             "type": "string",
             "const": "open_orders",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "在途委托来源节点类型标记"
           },
           "unit_ids": {
             "items": {
@@ -21726,7 +21786,8 @@
               "number",
               "signal"
             ],
-            "title": "Kind"
+            "title": "Kind",
+            "description": "输出类型：数值或 0/1 信号"
           }
         },
         "additionalProperties": false,
@@ -23291,7 +23352,8 @@
               "integer",
               "number"
             ],
-            "title": "Kind"
+            "title": "Kind",
+            "description": "参数类型：整数或实数"
           },
           "default": {
             "type": "number",
@@ -24816,7 +24878,8 @@
           "kind": {
             "type": "string",
             "const": "positions",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "持仓来源节点类型标记"
           },
           "unit_ids": {
             "items": {
@@ -25954,7 +26017,8 @@
           "kind": {
             "type": "string",
             "const": "route",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "条件分流节点类型标记"
           },
           "rules": {
             "items": {
@@ -26010,7 +26074,8 @@
           "kind": {
             "type": "string",
             "const": "route",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "条件分流节点类型标记"
           },
           "rules": {
             "items": {
@@ -26733,7 +26798,8 @@
           "kind": {
             "type": "string",
             "const": "securities",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "指定证券节点类型标记"
           },
           "securities": {
             "items": {
@@ -26758,7 +26824,8 @@
           "kind": {
             "type": "string",
             "const": "securities",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "指定证券节点类型标记"
           },
           "securities": {
             "items": {
@@ -26948,7 +27015,8 @@
           "kind": {
             "type": "string",
             "const": "set",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "集合运算节点类型标记"
           },
           "operation": {
             "type": "string",
@@ -27120,6 +27188,7 @@
             "type": "string",
             "const": "set_stat",
             "title": "Kind",
+            "description": "集合统计值类型标记",
             "default": "set_stat"
           }
         },
@@ -27178,6 +27247,7 @@
             "type": "string",
             "const": "set_stat",
             "title": "Kind",
+            "description": "集合统计值类型标记",
             "default": "set_stat"
           }
         },
@@ -27603,7 +27673,8 @@
           "kind": {
             "type": "string",
             "const": "sort",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "排序节点类型标记"
           },
           "method": {
             "type": "string",
@@ -27649,7 +27720,8 @@
           "kind": {
             "type": "string",
             "const": "sort",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "排序节点类型标记"
           },
           "method": {
             "type": "string",
@@ -27781,7 +27853,8 @@
           "kind": {
             "type": "string",
             "const": "source",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "选股来源节点类型标记"
           },
           "plugin_id": {
             "type": "string",
@@ -28041,7 +28114,8 @@
           "kind": {
             "type": "string",
             "const": "take",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "截取节点类型标记"
           },
           "count": {
             "type": "integer",
@@ -28377,7 +28451,8 @@
           "kind": {
             "type": "string",
             "const": "trade",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "交易意图节点类型标记"
           },
           "action": {
             "$ref": "#/components/schemas/TradeAction",
@@ -28451,7 +28526,8 @@
           "kind": {
             "type": "string",
             "const": "trade",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "交易意图节点类型标记"
           },
           "action": {
             "$ref": "#/components/schemas/TradeAction",
@@ -28858,7 +28934,8 @@
           "kind": {
             "type": "string",
             "const": "trigger",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "入口节点类型标记"
           },
           "name": {
             "type": "string",
@@ -30024,7 +30101,8 @@
           "kind": {
             "type": "string",
             "const": "watchlist",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "股票池读取节点类型标记"
           },
           "watchlist_id": {
             "type": "string",
@@ -30228,7 +30306,8 @@
           "kind": {
             "type": "string",
             "const": "watchlist_write",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "股票池写入节点类型标记"
           },
           "watchlist_id": {
             "type": "string",
