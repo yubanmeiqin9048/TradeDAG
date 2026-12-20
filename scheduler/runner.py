@@ -13,7 +13,7 @@ from typing import Literal
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
 from contracts.execution import Batch, Intent
-from contracts.formulas import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot
+from contracts.formulas import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot, SetStatSummary
 from contracts.sources import SourceResult
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
@@ -42,9 +42,9 @@ from scheduler.calculation import (
     Evidence,
     RoundCache,
     _collapse_by_security,
-    calculate,
-    calculate_compute,
+    calculate_compute_detailed,
     calculate_route,
+    calculate_sort,
 )
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
@@ -170,6 +170,7 @@ class NodeExecution:
     total: int | None = None
     skipped_total: int | None = None
     gating: RouteGatingInput | None = None
+    set_stats: tuple[SetStatSummary, ...] = ()
 
 
 def _has_problem(condition: ConditionEvaluation) -> bool:
@@ -252,23 +253,35 @@ def _sync_ports(
     state: NodeResult,
     status: ResultStatus,
     deliveries: dict[str, PortDelivery] | None = None,
+    *,
+    input_total: int | None = None,
 ) -> tuple[PortResult, ...]:
     if not state.ports:
         return ()
+    effective_input = state.input_total if input_total is None else input_total
     if deliveries is None:
-        return tuple(replace(port, status=status, total=0, skipped_total=0) for port in state.ports)
+        return tuple(
+            replace(port, status=status, total=0, skipped_total=0, input_total=effective_input, hit_ratio=None)
+            for port in state.ports
+        )
     updated: list[PortResult] = []
     for port in state.ports:
         delivery = deliveries.get(port.port_id, PortDelivery(port.port_id))
         port_status: ResultStatus = (
             "not_computable" if status == "not_computable" else "partial" if delivery.skipped else "succeeded"
         )
+        port_total = len(delivery.delivered)
+        hit_ratio = (
+            port_total / effective_input if effective_input > 0 and port_status in ("succeeded", "partial") else None
+        )
         updated.append(
             replace(
                 port,
                 status=port_status,
-                total=len(delivery.delivered),
+                total=port_total,
                 skipped_total=len(delivery.skipped),
+                input_total=effective_input,
+                hit_ratio=hit_ratio,
             )
         )
     return tuple(updated)
@@ -444,7 +457,10 @@ class Round:
                                     total = outcome.total
                                 if outcome.skipped_total is not None:
                                     skipped_total = outcome.skipped_total
-                                next_ports = _sync_ports(state, outcome.status, deliveries_by_port)
+                                effective_input = total + skipped_total if not step.inputs else state.input_total
+                                next_ports = _sync_ports(
+                                    state, outcome.status, deliveries_by_port, input_total=effective_input
+                                )
                             else:
                                 delivery = deliveries_by_port.get("", PortDelivery(""))
                                 deliveries_by_port[""] = delivery
@@ -458,15 +474,17 @@ class Round:
                                     member_batches.append(PortMemberBatch("", "delivered", delivery.delivered))
                                 if delivery.skipped:
                                     member_batches.append(PortMemberBatch("", "skipped", delivery.skipped))
+                                effective_input = total + skipped_total if not step.inputs else state.input_total
                                 next_ports = ()
                             state = replace(
                                 state,
                                 status=outcome.status,
                                 total=total,
                                 skipped_total=skipped_total,
-                                input_total=total + skipped_total if not step.inputs else state.input_total,
+                                input_total=effective_input,
                                 problem=outcome.problem,
                                 ports=next_ports,
+                                set_stats=outcome.set_stats,
                             )
                         except Rejected as exc:
                             p = replace(exc.problem, workflow_id=r.workflow_id, node_id=nid)
@@ -878,6 +896,76 @@ class Round:
                 total=routed_total,
                 skipped_total=len(routed.skipped),
                 gating=routed.gating,
+                set_stats=routed.set_stats,
+            )
+        if isinstance(s.node.config, ComputeNode):
+            inp = s.inputs[0]
+            members = rows[inp.source_node_id, inp.source_port_id]
+            comp = calculate_compute_detailed(
+                self.service,
+                s.node.node_id,
+                s.node.name,
+                s.node.config,
+                members,
+                self.snapshots,
+                cache,
+                e,
+                self.run.result_seconds,
+                lambda: self._check(e),
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+            )
+            self._check(e)
+            skipped = tuple(m for m in comp.members if m.problem is not None)
+            result = tuple(m for m in comp.members if m.problem is None)
+            if skipped and not result:
+                status = "not_computable"
+                problem = skipped[0].problem
+            else:
+                status = "partial" if skipped else "succeeded"
+                problem = None
+            port_id = s.output_ports[0].port.port_id if s.output_ports else ""
+            return NodeExecution(
+                status,
+                (PortDelivery(port_id, result, skipped),),
+                problem,
+                skipped_total=len(skipped),
+                set_stats=comp.set_stats,
+            )
+        if isinstance(s.node.config, SortNode):
+            inp = s.inputs[0]
+            members = rows[inp.source_node_id, inp.source_port_id]
+            sorted_res = calculate_sort(
+                self.service,
+                s.node.node_id,
+                s.node.config,
+                members,
+                self.snapshots,
+                cache,
+                e,
+                self.run.result_seconds,
+                lambda: self._check(e),
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+            )
+            self._check(e)
+            skipped = tuple(m for m in sorted_res.members if m.problem is not None)
+            result = tuple(m for m in sorted_res.members if m.problem is None)
+            if sorted_res.all_incomputable:
+                status = "not_computable"
+                problem = (
+                    skipped[0].problem
+                    if skipped
+                    else Problem("missing_input", "排序全员不可计算", node_id=s.node.node_id)
+                )
+            else:
+                status = "partial" if skipped else "succeeded"
+                problem = None
+            port_id = s.output_ports[0].port.port_id if s.output_ports else ""
+            return NodeExecution(
+                status,
+                (PortDelivery(port_id, result, skipped),),
+                problem,
+                skipped_total=len(skipped),
+                set_stats=sorted_res.set_stats,
             )
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
@@ -1042,33 +1130,6 @@ class Round:
             )
         inp = s.inputs[0]
         members = rows[inp.source_node_id, inp.source_port_id]
-        if isinstance(c, ComputeNode):
-            return calculate_compute(
-                svc,
-                s.node.node_id,
-                s.node.name,
-                c,
-                members,
-                self.snapshots,
-                cache,
-                e,
-                self.run.result_seconds,
-                lambda: self._check(e),
-                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
-            )
-        if isinstance(c, SortNode):
-            return calculate(
-                svc,
-                s.node.node_id,
-                c,
-                members,
-                self.snapshots,
-                cache,
-                e,
-                self.run.result_seconds,
-                lambda: self._check(e),
-                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
-            )
         if isinstance(c, TakeNode):
             valid = tuple(m for m in members if m.problem is None)
             return valid[: c.count] + tuple(m for m in members if m.problem is not None)

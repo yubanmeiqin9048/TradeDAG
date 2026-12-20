@@ -24,8 +24,8 @@ export const SET_LABEL = {
 
 export const SORT_LABEL = {
   single: "单项",
-  lexicographic: "逐条件",
-  weighted: "加权",
+  lexicographic: "同值再比",
+  weighted: "加权评分",
 } as const;
 
 /**
@@ -201,8 +201,10 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
     }
     case "set":
       return SET_LABEL[c.operation] ?? c.operation;
-    case "sort":
-      return `${SORT_LABEL[c.method]} · ${c.terms.length} 项`;
+    case "sort": {
+      const base = `${SORT_LABEL[c.method]} · ${c.terms.length} 项`;
+      return c.top_n != null ? `${base} · 前 ${c.top_n} 只` : base;
+    }
     case "take":
       return `取前 ${c.count} 只`;
     case "trade": {

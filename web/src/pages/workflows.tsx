@@ -103,6 +103,7 @@ import {
   FIELD_LABEL_BY_KEY,
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
+  SET_STAT_LABELS,
   extractRunBranches,
   isScalarFieldRef,
   isSignalOutput as isSignalDefOutput,
@@ -2178,6 +2179,12 @@ function operandLabel(op: AnyValueSpec, snaps?: FormulaSnapshot[]): string {
     const sec = op.security ? `@${op.security.market}.${op.security.code}` : "";
     return `${op.text}${sec}`;
   }
+  if (op.kind === "set_stat") {
+    const statName = SET_STAT_LABELS[op.stat] ?? op.stat;
+    if (op.stat === "count") return statName;
+    if (op.stat === "match_count" || op.stat === "match_ratio") return `${statName}(条件)`;
+    return op.target ? `${statName}(${operandLabel(op.target, snaps)})` : statName;
+  }
   return formulaLabel(op.use, snaps);
 }
 
@@ -3223,7 +3230,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             total: p.total,
             skippedTotal: p.skipped_total,
             status: p.status,
-            ratioPercent: calcPortRatioPercent(p.total, r.input_total, portKnown),
+            ratioPercent:
+              p.hit_ratio != null
+                ? Math.round(p.hit_ratio * 1000) / 10
+                : calcPortRatioPercent(p.total, r.input_total, portKnown),
             connected,
             abnormal: p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0,
           };
@@ -4185,6 +4195,34 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                     )}
                   </div>
                 </div>
+
+                {(drawerResult.set_stats?.length ?? 0) > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="集合统计汇总">
+                    {drawerResult.set_stats.map((st, idx) => (
+                      <div
+                        key={`${st.label || st.stat}-${idx}`}
+                        className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/30 px-2 py-1 text-2xs"
+                      >
+                        <span className="font-medium text-foreground">
+                          {st.label || SET_STAT_LABELS[st.stat] || st.stat}
+                        </span>
+                        <span className="font-mono tabular-nums text-body">
+                          {st.value != null
+                            ? st.stat === "match_ratio"
+                              ? `${(st.value * 100).toFixed(1)}%`
+                              : st.value.toFixed(4).replace(/\.?0+$/, "")
+                            : st.stat === "share_of_sum" && !st.problem
+                              ? "按股占比"
+                              : "不可计算"}
+                        </span>
+                        <span className="text-faint tabular-nums">
+                          有效 {st.valid_count} / 缺失 {st.missing_count}
+                          {st.denominator != null ? ` · 分母 ${st.denominator}` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {(drawerMeta.outcome || drawerMeta.skips.length > 0) && (
                   <div className="mt-2.5 flex flex-col gap-1.5">

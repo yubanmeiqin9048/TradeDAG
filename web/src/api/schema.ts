@@ -2579,7 +2579,7 @@ export interface components {
         };
         /**
          * CompareCondition
-         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
          */
         "CompareCondition-Input": {
             /** @description 左侧数值操作数 */
@@ -2595,7 +2595,7 @@ export interface components {
         };
         /**
          * CompareCondition
-         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
          */
         "CompareCondition-Output": {
             /** @description 左侧数值操作数 */
@@ -2620,7 +2620,7 @@ export interface components {
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /** @description 右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出） */
+            /** @description 右操作数（阈值或闭区间下限，可为常量、字段、表达式、公式输出或集合统计） */
             threshold: components["schemas"]["ValueSpec-Input"];
             /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
             upper?: components["schemas"]["ValueSpec-Input"] | null;
@@ -2636,7 +2636,7 @@ export interface components {
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /** @description 右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出） */
+            /** @description 右操作数（阈值或闭区间下限，可为常量、字段、表达式、公式输出或集合统计） */
             threshold: components["schemas"]["ValueSpec-Output"];
             /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
             upper?: components["schemas"]["ValueSpec-Output"] | null;
@@ -2661,6 +2661,10 @@ export interface components {
              * @description 闭区间上限实测值；非 between 或未求值时为空
              */
             upper_value?: number | null;
+            /** @description 左侧为集合统计时的有效数、缺失数与分母快照 */
+            left_stat?: components["schemas"]["SetStatSummary"] | null;
+            /** @description 右侧为集合统计时的有效数、缺失数与分母快照 */
+            right_stat?: components["schemas"]["SetStatSummary"] | null;
         };
         "ComputeFieldSpec-Input": components["schemas"]["ComputedField-Input"] | components["schemas"]["ComputedFormulaOutputs-Input"];
         "ComputeFieldSpec-Output": components["schemas"]["ComputedField-Output"] | components["schemas"]["ComputedFormulaOutputs-Output"];
@@ -2829,6 +2833,8 @@ export interface components {
             computed_at?: string | null;
             /** @description 单股字段不可计算原因；成功时为空 */
             problem?: components["schemas"]["Problem"] | null;
+            /** @description 集合统计字段的有效样本数、缺失数与分母快照 */
+            stat_summary?: components["schemas"]["SetStatSummary"] | null;
         };
         /**
          * ConditionEvaluation
@@ -4362,6 +4368,12 @@ export interface components {
              * @description 当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）
              */
             deadline_reason?: string | null;
+            /**
+             * Set Stats
+             * @description 本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）
+             * @default []
+             */
+            set_stats: components["schemas"]["SetStatSummary"][];
         };
         /**
          * NodeType
@@ -6195,6 +6207,17 @@ export interface components {
              * @default 0
              */
             skipped_total: number;
+            /**
+             * Input Total
+             * @description 本节点全部输入成员总数（出口命中占比分母）
+             * @default 0
+             */
+            input_total: number;
+            /**
+             * Hit Ratio
+             * @description 本出口命中占比（total / input_total）；全部输入数为 0 或节点未成功发布时为空
+             */
+            hit_ratio?: number | null;
         };
         /**
          * Position
@@ -7016,6 +7039,98 @@ export interface components {
             operation: "union" | "intersection" | "difference";
         };
         /** @enum {string} */
+        SetStatKind: "count" | "match_count" | "match_ratio" | "sum" | "avg" | "max" | "min" | "share_of_sum";
+        /**
+         * SetStatSummary
+         * @description 集合统计在轮次求值时的有效样本数、缺失数、分母与汇总值快照，供节点结果与计算字段追溯。
+         */
+        SetStatSummary: {
+            /** @description 集合统计类型 */
+            stat: components["schemas"]["SetStatKind"];
+            /**
+             * Valid Count
+             * @description 参与统计的有效样本数；条件占比以此为分母
+             */
+            valid_count: number;
+            /**
+             * Missing Count
+             * @description 因输入缺失或不可计算未纳入统计的样本数
+             */
+            missing_count: number;
+            /**
+             * Input Total
+             * @description 当前节点输入集合总样本数
+             */
+            input_total: number;
+            /**
+             * Label
+             * @description 字段名或统计展示名称
+             * @default
+             */
+            label: string;
+            /**
+             * Matched Count
+             * @description 条件计数或条件占比中满足条件的样本数
+             */
+            matched_count?: number | null;
+            /**
+             * Denominator
+             * @description 占比或均值统计使用的实际分母
+             */
+            denominator?: number | null;
+            /**
+             * Value
+             * @description 整批标量统计值；个体占比或不可计算时为空
+             */
+            value?: number | null;
+            /** @description 统计不可计算时的原因；成功时为空 */
+            problem?: components["schemas"]["Problem"] | null;
+        };
+        /**
+         * SetStatValue
+         * @description 面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。
+         */
+        "SetStatValue-Input": {
+            /** @description 集合统计类型：成员数、条件计数/占比、合计、均值、极值或个体占总和比例 */
+            stat: components["schemas"]["SetStatKind"];
+            /** @description 合计、均值、极值或个体占比的目标值来源 */
+            target?: components["schemas"]["ValueSpec-Input"] | null;
+            /** @description 条件计数与条件占比使用的条件组 */
+            condition?: components["schemas"]["ConditionGroup-Input"] | null;
+            /**
+             * Fallback
+             * @description 统计结果不可计算时的显式替代值；不得掩盖公共读取故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "set_stat";
+        };
+        /**
+         * SetStatValue
+         * @description 面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。
+         */
+        "SetStatValue-Output": {
+            /** @description 集合统计类型：成员数、条件计数/占比、合计、均值、极值或个体占总和比例 */
+            stat: components["schemas"]["SetStatKind"];
+            /** @description 合计、均值、极值或个体占比的目标值来源 */
+            target?: components["schemas"]["ValueSpec-Output"] | null;
+            /** @description 条件计数与条件占比使用的条件组 */
+            condition?: components["schemas"]["ConditionGroup-Output"] | null;
+            /**
+             * Fallback
+             * @description 统计结果不可计算时的显式替代值；不得掩盖公共读取故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "set_stat";
+        };
+        /** @enum {string} */
         ShortagePolicy: "best_effort" | "skip";
         /** @enum {string} */
         Side: "buy" | "sell";
@@ -7276,7 +7391,7 @@ export interface components {
         };
         /**
          * SortNode
-         * @description 单项、逐条件或当前完整集合归一化加权。
+         * @description 单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。
          */
         "SortNode-Input": {
             /**
@@ -7291,10 +7406,15 @@ export interface components {
             method: "single" | "lexicographic" | "weighted";
             /** Terms */
             terms: components["schemas"]["SortTerm-Input"][];
+            /**
+             * Top N
+             * @description 可选内联截取前 N 只；为空表示保留全部有序成员，等效于排序后立即接截取节点
+             */
+            top_n?: number | null;
         };
         /**
          * SortNode
-         * @description 单项、逐条件或当前完整集合归一化加权。
+         * @description 单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。
          */
         "SortNode-Output": {
             /**
@@ -7309,6 +7429,11 @@ export interface components {
             method: "single" | "lexicographic" | "weighted";
             /** Terms */
             terms: components["schemas"]["SortTerm-Output"][];
+            /**
+             * Top N
+             * @description 可选内联截取前 N 只；为空表示保留全部有序成员，等效于排序后立即接截取节点
+             */
+            top_n?: number | null;
         };
         /**
          * SortTerm
@@ -7947,8 +8072,8 @@ export interface components {
              */
             warnings: components["schemas"]["GraphWarning"][];
         };
-        "ValueSpec-Input": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Input"] | components["schemas"]["ExpressionValue-Input"] | components["schemas"]["FormulaOutputValue-Input"];
-        "ValueSpec-Output": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Output"] | components["schemas"]["ExpressionValue-Output"] | components["schemas"]["FormulaOutputValue-Output"];
+        "ValueSpec-Input": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Input"] | components["schemas"]["ExpressionValue-Input"] | components["schemas"]["FormulaOutputValue-Input"] | components["schemas"]["SetStatValue-Input"];
+        "ValueSpec-Output": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Output"] | components["schemas"]["ExpressionValue-Output"] | components["schemas"]["FormulaOutputValue-Output"] | components["schemas"]["SetStatValue-Output"];
         /** @enum {string} */
         ValueUnit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds";
         /**

@@ -744,13 +744,13 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
     fireEvent.keyDown(trigger, { key: "Escape" });
     return names;
   };
-  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出"]);
+  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "集合统计"]);
 
   rerender(<Editor initial={compareStart} ranked={true} scored={false} />);
-  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "排序名次"]);
+  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "集合统计", "排序名次"]);
 
   rerender(<Editor initial={compareStart} ranked={true} scored={true} />);
-  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "排序名次", "排序得分"]);
+  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "集合统计", "排序名次", "排序得分"]);
 
   cleanup();
 
