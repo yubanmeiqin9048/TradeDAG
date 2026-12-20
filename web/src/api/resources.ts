@@ -52,7 +52,19 @@ export type FeeRule = S["FeeRule-Output"];
 export type Backup = S["Backup"];
 export type BackupEntry = S["BackupEntry"];
 export type Restored = S["Restored"];
-export type UnitConfig = S["UnitConfig"];
+export type RetentionSettings = S["RetentionSettings"];
+export type RunStockTrace = S["RunStockTrace"];
+export type StockTraceMatch = S["StockTraceMatch"];
+export type UnitTradeTrace = S["UnitTradeTrace"];
+export type TraceNodeSummary = S["TraceNodeSummary"];
+export type TracePlanningSkip = S["TracePlanningSkip"];
+export type TraceDetailState = S["TraceDetailState"];
+export type UnitConfig = S["UnitConfig-Output"];
+export type UnitConfigInput = S["UnitConfig-Input"];
+export type TradeAction = S["TradeAction"];
+export type TradeUnitScope = S["TradeUnitScope"];
+export type TradeSizing = S["TradeSizing-Output"];
+export type ShortagePolicy = S["ShortagePolicy"];
 export type Position = S["Position"];
 export type Lot = S["Lot"];
 export type Reservation = S["Reservation"];
@@ -60,18 +72,61 @@ export type AllocationInput = S["Allocation-Input"];
 export type AllocationView = S["AllocationView"];
 export type BookedFill = S["BookedFill"];
 export type NodeType = S["NodeType"];
+export type NodeCategory = NodeType["category"];
+export type WorkflowDraft = S["WorkflowDraft"];
+export type WorkflowDraftState = S["WorkflowDraftState"];
+export type DryRunSourceKind = S["DryRunSourceKind"];
+export type DryRunStatus = S["DryRunStatus"];
+export type DryRunEventSample = S["DryRunEventSample"];
+export type DryRunEventSampleInput = S["DryRunEventSampleInput"];
+export type EventSamplesResponse = S["EventSamplesResponse"];
+export type DryRunPortMembers = S["DryRunPortMembers"];
+export type DryRunPreviewSkip = S["DryRunPreviewSkip"];
+export type DryRunPreviewCancel = S["DryRunPreviewCancel"];
+export type DryRunEntryReport = S["DryRunEntryReport"];
+export type DryRunResponse = S["DryRunResponse"];
+export type DryRunResetResult = S["DryRunResetResult"];
+export type DryRunRequest = S["DryRunRequest"];
+export type SaveDraft = S["SaveDraft"];
 export type Definition = S["Definition"];
 export type Preset = S["Preset"];
 export type Reference = S["Reference"];
 export type Trial = S["Trial"];
 export type TrialValue = S["TrialValue"];
-export type InputSpec = S["InputSpec-Input"];
+export type InputSpec = S["InputSpec"];
+export type ValueUnit = S["ValueUnit"];
+export type FieldNamespace = S["FieldNamespace"];
+export type ValueSpec = S["ValueSpec-Input"];
+export type ConstantValue = S["ConstantValue"];
+export type FieldRefValue = S["FieldRefValue-Input"];
+export type ExpressionValue = S["ExpressionValue-Input"];
+export type FormulaOutputValue = S["FormulaOutputValue-Input"];
+export type ComputedValue = S["ComputedValue"];
+export type AvailableField = S["AvailableField"];
+export type AvailableFieldsRequest = S["AvailableFieldsRequest"];
+export type AvailableFieldsResponse = S["AvailableFieldsResponse"];
+export type WatchlistLifetime = S["WatchlistLifetime"];
+export type WatchlistWriteOperation = S["WatchlistWriteOperation"];
+export type WatchlistSnapshotField = S["WatchlistSnapshotField-Output"];
+export type WatchlistMember = S["WatchlistMember-Output"];
+export type WatchlistSkippedMember = S["WatchlistSkippedMember"];
+export type Watchlist = S["Watchlist"];
+export type WatchlistDetail = S["WatchlistDetail"];
+export type WatchlistDiff = S["WatchlistDiff"];
+export type WatchlistMutationResult = S["WatchlistMutationResult"];
+export type BatchTrialRequest = S["BatchTrialRequest"];
+export type BatchTrialItem = S["BatchTrialItem"];
+export type BatchTrialResponse = S["BatchTrialResponse"];
 export type Strategy = S["Strategy"];
 export type StrategyGroup = S["StrategyGroup"];
 export type Entry = S["Entry"];
+export type EntryEvent = S["EntryEvent"];
+export type EntryEventStatus = S["EntryEventStatus"];
 export type EntryImpact = S["EntryImpact"];
 export type EntryOverview = S["EntryOverview"];
 export type ScheduleSkip = S["ScheduleSkip"];
+export type WatchlistEventSchedule = S["WatchlistEventSchedule"];
+export type OrderEventSchedule = S["OrderEventSchedule"];
 export type Revision = S["Revision"];
 export type GraphNode = S["Node-Output"];
 export type GraphInput = S["Graph-Input"];
@@ -191,6 +246,7 @@ export const api = {
   formulaImpact: (id: string) => get<EntryImpact[]>(`/formulas/${seg(id)}/impact`),
   validateFormula: (def: Definition) => write<{ valid: boolean }>("POST", "/formulas/validate", def),
   trialFormula: (body: Trial) => write<TrialValue>("POST", "/formulas/trial", body),
+  trialFormulaBatch: (body: BatchTrialRequest) => write<BatchTrialResponse>("POST", "/formulas/trial-batch", body),
   archiveFormula: (id: string) => write<Definition>("POST", `/formulas/${seg(id)}/archive`),
   references: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<Reference>>(`/formulas/${seg(id)}/references`, q, signal),
@@ -213,8 +269,31 @@ export const api = {
     write<Workflow>("PUT", `/workflows/${seg(id)}/authorization`, { environment, authorized }),
   revision: (wid: string, rid: string, signal?: AbortSignal) =>
     get<Revision>(`/workflows/${seg(wid)}/revisions/${seg(rid)}`, undefined, signal),
+  workflowDraft: (id: string, signal?: AbortSignal) =>
+    get<WorkflowDraftState>(`/workflows/${seg(id)}/draft`, undefined, signal),
+  saveWorkflowDraft: (id: string, body: SaveDraft) =>
+    write<WorkflowDraft>("PUT", `/workflows/${seg(id)}/draft`, body),
+  discardWorkflowDraft: (id: string, draftVersion?: number) =>
+    write<WorkflowDraftState>(
+      "DELETE",
+      draftVersion !== undefined
+        ? `/workflows/${seg(id)}/draft?draft_version=${draftVersion}`
+        : `/workflows/${seg(id)}/draft`,
+    ),
   validateGraph: (id: string, graph: GraphInput) =>
     write<S["Validation"]>("POST", `/workflows/${seg(id)}/validate`, graph),
+  dryRunWorkflow: (id: string, body: DryRunRequest) =>
+    write<DryRunResponse>("POST", `/workflows/${seg(id)}/dry-run`, body),
+  resetDryRunSession: (id: string, sessionId: string) =>
+    write<DryRunResetResult>("POST", `/workflows/${seg(id)}/dry-run/reset`, { session_id: sessionId }),
+  listEventSamples: (
+    id: string,
+    entryId: string,
+    query?: Record<string, string | number | boolean | undefined | null>,
+    signal?: AbortSignal,
+  ) => get<EventSamplesResponse>(`/workflows/${seg(id)}/entries/${seg(entryId)}/event-samples`, query, signal),
+  listAvailableFields: (id: string, body: AvailableFieldsRequest) =>
+    write<AvailableFieldsResponse>("POST", `/workflows/${seg(id)}/fields`, body),
   saveRevision: (id: string, body: SaveGraph) =>
     write<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, body),
   revisionImpact: (id: string, body: SaveGraph) =>
@@ -223,6 +302,12 @@ export const api = {
   entries: (id: string, q: Paging, signal?: AbortSignal) => get<Page<EntryOverview>>(`/workflows/${seg(id)}/entries`, q, signal),
   entrySkips: (id: string, entry: string, q: Paging, signal?: AbortSignal) =>
     get<Page<ScheduleSkip>>(`/workflows/${seg(id)}/entries/${seg(entry)}/skips`, q, signal),
+  entryEvents: (
+    id: string,
+    entry: string,
+    q: Paging & { status?: EntryEventStatus },
+    signal?: AbortSignal,
+  ) => get<Page<EntryEvent>>(`/workflows/${seg(id)}/entries/${seg(entry)}/events`, q, signal),
   entryAction: (id: string, entry: string, action: "pause" | "resume") =>
     write<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`),
   authorizeEntry: (id: string, entry: string, environment: TradingEnvironment, authorized: boolean) =>
@@ -232,6 +317,12 @@ export const api = {
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
+  traceRunStock: (runId: string, query: string, signal?: AbortSignal) =>
+    get<RunStockTrace>(`/runs/${seg(runId)}/trace`, { query }, signal),
+  retentionSettings: (signal?: AbortSignal) =>
+    get<RetentionSettings>("/settings/retention", undefined, signal),
+  updateRetentionSettings: (detailRetentionDays: number | null) =>
+    write<RetentionSettings>("PUT", "/settings/retention", { detail_retention_days: detailRetentionDays }),
   memberTrace: (runId: string, subject: Subject, signal?: AbortSignal) => {
     const query =
       "security" in subject
@@ -272,7 +363,7 @@ export const api = {
   resumeSimulation: (id: string, body: S["CurrentCycle"]) => write<Unit>("POST", `/units/${seg(id)}/resume`, body),
   saveUnitFee: (id: string, rule: FeeRule) => write<Unit>("PUT", `/units/${seg(id)}/fee-rule`, rule),
   createUnit: (config: S["CreateUnit"]) => write<Unit>("POST", "/units", config),
-  updateUnit: (id: string, config: UnitConfig) => write<Unit>("PUT", `/units/${seg(id)}`, config),
+  updateUnit: (id: string, config: UnitConfigInput) => write<Unit>("PUT", `/units/${seg(id)}`, config),
   archiveUnit: (id: string) => write<Unit>("POST", `/units/${seg(id)}/archive`),
   returnUnitCash: (id: string, amount: string) => write<Unit>("POST", `/units/${seg(id)}/return-cash`, { amount }),
   positions: (q: Paging & { unit_id?: string; environment?: TradingEnvironment }, signal?: AbortSignal) =>
@@ -290,4 +381,15 @@ export const api = {
   verifyBackup: (id: string) => write<Backup>("POST", `/backups/${seg(id)}/verify`),
   restoreBackup: (id: string, directory: string) =>
     write<Restored>("POST", `/backups/${seg(id)}/restore`, { directory }),
+
+  watchlists: (signal?: AbortSignal) => get<Watchlist[]>("/watchlists", undefined, signal),
+  createWatchlist: (body: S["CreateWatchlistRequest"]) => write<Watchlist>("POST", "/watchlists", body),
+  watchlist: (id: string, signal?: AbortSignal) => get<WatchlistDetail>(`/watchlists/${seg(id)}`, undefined, signal),
+  updateWatchlist: (id: string, body: S["UpdateWatchlistRequest"]) =>
+    write<Watchlist>("PATCH", `/watchlists/${seg(id)}`, body),
+  deleteWatchlist: (id: string) => write<void>("DELETE", `/watchlists/${seg(id)}`),
+  addWatchlistMembers: (id: string, body: S["AddWatchlistMembersRequest"]) =>
+    write<WatchlistMutationResult>("POST", `/watchlists/${seg(id)}/members`, body),
+  removeWatchlistMembers: (id: string, body: S["RemoveWatchlistMembersRequest"]) =>
+    write<WatchlistMutationResult>("DELETE", `/watchlists/${seg(id)}/members`, body),
 };

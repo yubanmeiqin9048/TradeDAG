@@ -653,6 +653,7 @@ class WorkbenchTerminal:
                         fill.fill_date,
                         fill.quantity,
                         fill.amount,
+                        occurred_at=fill.occurred_at,
                     )
                 )
             proof = OrderEvidence(
@@ -715,6 +716,7 @@ class WorkbenchTerminal:
                         fill.fill_date,
                         fill.quantity,
                         fill.amount,
+                        occurred_at=fill.occurred_at,
                     )
                 )
             fact = _ORDER_STATUS_FACT[original.status]

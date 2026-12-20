@@ -160,3 +160,51 @@ it("隔离恢复通过弹窗执行，失败时不带幂等键，且深链直接�
   expect(restoreDirs).toEqual(["D:\\恢复\\2026-12-05", "D:\\恢复\\2026-12-05"]);
   expect((await screen.findAllByText("D:\\恢复\\2026-12-05")).length).toBeGreaterThanOrEqual(1);
 });
+
+it("支持查看与更新工作台统一的运行明细保留天数及永久保留切换", async () => {
+  const savedPayloads: Array<{ detail_retention_days: number | null }> = [];
+  let currentDays: number | null = 30;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/backups")) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, refreshed_at: "2026-12-05T02:00:00Z" } satisfies Page<BackupEntry>),
+        );
+      }
+      if (path.endsWith("/settings/retention")) {
+        if (options?.method === "PUT") {
+          const body = JSON.parse(String(options.body)) as { detail_retention_days: number | null };
+          savedPayloads.push(body);
+          currentDays = body.detail_retention_days;
+        }
+        return new Response(JSON.stringify({ detail_retention_days: currentDays }));
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  render(
+    <TooltipProvider>
+      <BackupsPanel />
+    </TooltipProvider>,
+  );
+
+  const daysInput = (await screen.findByLabelText("运行明细保留天数")) as HTMLInputElement;
+  await waitFor(() => expect(daysInput.value).toBe("30"));
+
+  fireEvent.change(daysInput, { target: { value: "14" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存保留设置" }));
+  await waitFor(() => expect(savedPayloads).toEqual([{ detail_retention_days: 14 }]));
+  expect(await screen.findByText("保留 14 天")).toBeInTheDocument();
+
+  const permanentCheckbox = screen.getByLabelText("永久保留运行明细");
+  fireEvent.click(permanentCheckbox);
+  fireEvent.click(screen.getByRole("button", { name: "保存保留设置" }));
+  await waitFor(() =>
+    expect(savedPayloads).toEqual([{ detail_retention_days: 14 }, { detail_retention_days: null }]),
+  );
+  expect((await screen.findAllByText("永久保留")).length).toBeGreaterThanOrEqual(2);
+});

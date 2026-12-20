@@ -2,7 +2,8 @@
 按节点固定所需完整输入后求值；仅同轮复用完全相同计算。
 """
 
-from collections.abc import Callable, Iterable
+import math
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -10,31 +11,64 @@ from typing import cast
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
-from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
+from contracts.execution import FillRecord, OpenOrderSnapshot
+from contracts.formulas import (
+    ConstantValue,
+    Dependencies,
+    ExpressionValue,
+    FieldRefValue,
+    FormulaInputs,
+    FormulaOutputValue,
+    FormulaSnapshot,
+    FormulaUse,
+    PositionContext,
+    SetStatSummary,
+    SetStatValue,
+    ValueSpec,
+)
+from contracts.ledger import Position, Unit
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
     CompareCondition,
     Comparison,
     ComparisonMeasurement,
+    ComputedField,
+    ComputedValue,
+    ComputeNode,
     ConditionEvaluation,
     ConditionGroup,
     ConditionNode,
     ConditionStatus,
-    ConstantOperand,
     FormulaCondition,
-    FormulaOperand,
     Member,
-    NumericOperand,
+    MemberHolding,
+    MemberOpenOrder,
     RouteNode,
     RuleEvaluation,
-    ScalarOperand,
     SortNode,
+    TradeNode,
+    iter_conditions,
+    sort_term_value,
+    trade_sizing_value,
 )
+from factors.engine import evaluate_expression
 from factors.holding import holding_peak
+from factors.validation import compile_expression
 from market.calendar import closed_session_cutoff
 from scheduler.collections import compare_value, not_evaluated_tree, rank
 from scheduler.commands import WorkflowCommands
+from scheduler.condition_history import RawRouteDecision, RouteGatingInput
+from scheduler.fields import (
+    BUILTIN_EXPRESSION_FIELD_MAP,
+    MARKET_FIELDS_BY_NAME,
+    OPEN_ORDER_FIELDS_BY_NAME,
+    POSITION_FIELDS_BY_NAME,
+    TRADE_FIELDS_BY_NAME,
+    UNIT_FIELDS_BY_NAME,
+    UNIT_SCOPED_NAMESPACES,
+)
+from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.store import dump, identity
 
 _LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount"})
@@ -55,32 +89,188 @@ class RoundCache:
     contexts: dict[tuple[PositionKey, date, Decimal | None, bool], tuple[PositionContext, Stamp]] = field(
         default_factory=dict
     )
-    dependencies: dict[tuple[str, tuple[tuple[str, float], ...], InputSpec, tuple[str, ...]], Dependencies] = field(
-        default_factory=dict
+    dependencies: dict[tuple[str, tuple[tuple[str, float | str], ...], InputSpec, tuple[str, ...]], Dependencies] = (
+        field(default_factory=dict)
     )
-    formula_keys: dict[str, tuple[str, tuple[tuple[str, float], ...]]] = field(default_factory=dict)
+    formula_keys: dict[str, tuple[str, tuple[tuple[str, float | str], ...]]] = field(default_factory=dict)
     limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
     closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = field(default_factory=dict)
     boards: dict[date, DragonBoard] = field(default_factory=dict)
+    unit_positions: dict[str, tuple[dict[Security, Position], Stamp]] = field(default_factory=dict)
+    units: dict[str, tuple[Unit | None, Stamp]] = field(default_factory=dict)
+    unit_day_start: dict[tuple[str, date], tuple[dict[Security, int], Stamp]] = field(default_factory=dict)
+    unit_trade_fills: dict[str, tuple[tuple[FillRecord, ...], Stamp]] = field(default_factory=dict)
+    unit_open_orders: dict[str, tuple[tuple[OpenOrderSnapshot, ...], Stamp]] = field(default_factory=dict)
 
 
-def _position_subject(subject: Subject) -> PositionKey:
-    assert isinstance(subject, PositionKey)
-    return subject
+def _position_subject(member: Member) -> PositionKey | None:
+    if isinstance(member.subject, PositionKey):
+        return member.subject
+    if len(member.unit_ids) == 1:
+        return PositionKey(member.unit_ids[0], member.security)
+    if len(member.holdings) == 1:
+        return PositionKey(member.holdings[0].unit_id, member.security)
+    if len(member.open_orders) == 1:
+        return PositionKey(member.open_orders[0].unit_id, member.security)
+    return None
 
 
-def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
-    return tuple(sorted((k, 0.0 if float(v) == 0.0 else float(v)) for k, v in use.parameters.items()))
+def _value_spec_uses_position(spec: ValueSpec) -> bool:
+    if isinstance(spec, FieldRefValue):
+        if spec.namespace in UNIT_SCOPED_NAMESPACES and spec.unit_scope == "current":
+            return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_uses_position(spec.fallback)
+        return False
+    if isinstance(spec, ExpressionValue):
+        try:
+            sel = compile_expression(
+                spec.text,
+                spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                external_variables=set(BUILTIN_EXPRESSION_FIELD_MAP),
+            )
+            if sel.deps.position_fields or any(
+                v in BUILTIN_EXPRESSION_FIELD_MAP and BUILTIN_EXPRESSION_FIELD_MAP[v][0] in UNIT_SCOPED_NAMESPACES
+                for v in sel.deps.variable_fields
+            ):
+                return True
+        except Rejected:
+            pass
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_uses_position(spec.fallback)
+        return False
+    if isinstance(spec, FormulaOutputValue):
+        for p in spec.use.parameters.values():
+            if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
+                return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_uses_position(spec.fallback)
+    if isinstance(spec, SetStatValue):
+        if spec.target is not None and _value_spec_uses_position(spec.target):
+            return True
+        if spec.condition is not None:
+            for cond in iter_conditions(spec.condition):
+                if isinstance(cond, CompareCondition):
+                    if _value_spec_uses_position(cond.left) or _value_spec_uses_position(cond.comparison.threshold):
+                        return True
+                    if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
+                        return True
+                else:
+                    for p in cond.use.parameters.values():
+                        if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
+                            return True
+                    for comp in cond.comparisons.values():
+                        if _value_spec_uses_position(comp.threshold):
+                            return True
+                        if comp.upper is not None and _value_spec_uses_position(comp.upper):
+                            return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_uses_position(spec.fallback)
+    return False
+
+
+def _route_uses_position_fields(
+    service: WorkflowCommands, config: RouteNode, snapshots: dict[str, FormulaSnapshot]
+) -> bool:
+    for rule in config.rules:
+        for cond in iter_conditions(rule.condition):
+            if isinstance(cond, CompareCondition):
+                if _value_spec_uses_position(cond.left) or _value_spec_uses_position(cond.comparison.threshold):
+                    return True
+                if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
+                    return True
+            else:
+                for p in cond.use.parameters.values():
+                    if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
+                        return True
+                for comp in cond.comparisons.values():
+                    if _value_spec_uses_position(comp.threshold):
+                        return True
+                    if comp.upper is not None and _value_spec_uses_position(comp.upper):
+                        return True
+    for use in uses(config):
+        snap = snapshots.get(dump(use))
+        if snap is None:
+            continue
+        dep = service.formulas.dependencies(snap.definition, snap.use)
+        if isinstance(dep, Dependencies) and dep.position_fields:
+            return True
+    return False
+
+
+def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
+    grouped: dict[Security, list[Member]] = {}
+    for member in members:
+        grouped.setdefault(member.security, []).append(member)
+    collapsed: list[Member] = []
+    for sec, items in grouped.items():
+        first = items[0]
+        passing_units = tuple(sorted({uid for item in items for uid in item.unit_ids}))
+        by_unit: dict[str, MemberHolding] = {}
+        for item in items:
+            for holding in item.holdings:
+                by_unit.setdefault(holding.unit_id, holding)
+        holdings = tuple(by_unit[uid] for uid in sorted(by_unit) if not passing_units or uid in passing_units)
+        by_order: dict[str, MemberOpenOrder] = {}
+        for item in items:
+            for order in item.open_orders:
+                by_order.setdefault(order.order_id, order)
+        open_orders = tuple(
+            by_order[oid] for oid in sorted(by_order) if not passing_units or by_order[oid].unit_id in passing_units
+        )
+        by_comp: dict[tuple[str, str], ComputedValue] = {}
+        for item in items:
+            for cv in item.computed_fields:
+                by_comp.setdefault((cv.source_node_id, cv.name), cv)
+        computed_fields = tuple(by_comp[key] for key in sorted(by_comp))
+        collapsed.append(
+            replace(
+                first,
+                subject=replace(sec, name=next((item.security.name for item in items if item.security.name), sec.name)),
+                holdings=holdings,
+                open_orders=open_orders,
+                computed_fields=computed_fields,
+                unit_ids=passing_units,
+                shares=sum(h.shares for h in holdings) if holdings else None,
+                source_ids=tuple(sorted({s for item in items for s in item.source_ids})),
+                outputs={k: v for item in items for k, v in item.outputs.items()},
+                trade_restricted=all(item.trade_restricted for item in items),
+                problem=replace(first.problem, subject=sec) if first.problem is not None else None,
+            )
+        )
+    return tuple(collapsed)
+
+
+def _params_key(use: FormulaUse) -> tuple[tuple[str, float | str], ...]:
+    items: list[tuple[str, float | str]] = []
+    for k, v in sorted(use.parameters.items()):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            items.append((k, 0.0 if float(v) == 0.0 else float(v)))
+        elif isinstance(v, ConstantValue):
+            items.append((k, 0.0 if float(v.value) == 0.0 else float(v.value)))
+        else:
+            items.append((k, dump(v)))
+    return tuple(items)
 
 
 @dataclass
 class Evidence:
     """
-    原绝对期限只可缩短；以输入标识去重保留沿途采集依据。
+    原绝对期限只可缩短；以输入标识去重保留沿途采集依据及生效截止原因。
     """
 
     deadline: datetime
     stamps: dict[str, Stamp] = field(default_factory=dict)
+    deadline_reason: str = "本轮最长运行期限"
+
+    def tighten(self, deadline: datetime, reason: str) -> None:
+        if deadline < self.deadline:
+            self.deadline = deadline
+            self.deadline_reason = reason
+
+    def merge(self, other: Evidence) -> None:
+        self.tighten(other.deadline, other.deadline_reason)
+        self.stamps.update(other.stamps)
 
     def add(self, stamp: Stamp, ttl: int | None = None) -> None:
         """
@@ -88,7 +278,7 @@ class Evidence:
         """
         self.stamps[stamp.input_id] = stamp
         if ttl is not None:
-            self.deadline = min(self.deadline, deadline_after(stamp.received_at, ttl))
+            self.tighten(deadline_after(stamp.received_at, ttl), "实时结果有效期")
 
 
 @dataclass(frozen=True)
@@ -106,6 +296,29 @@ class RouteCalculation:
     incomputable: tuple[Member, ...]
     upstream_skipped: tuple[Member, ...]
     skipped_by_port: dict[str, tuple[Member, ...]]
+    gating: RouteGatingInput | None = None
+    set_stats: tuple[SetStatSummary, ...] = ()
+
+
+@dataclass(frozen=True)
+class ComputeCalculation:
+    """
+    计算节点单次求值的成员结果与集合统计汇总。
+    """
+
+    members: tuple[Member, ...]
+    set_stats: tuple[SetStatSummary, ...] = ()
+
+
+@dataclass(frozen=True)
+class SortCalculation:
+    """
+    排序节点单次求值的有序成员、集合统计汇总及全员不可计算阻断标识。
+    """
+
+    members: tuple[Member, ...]
+    all_incomputable: bool = False
+    set_stats: tuple[SetStatSummary, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -140,8 +353,7 @@ class _RouteDecision:
 def _merge_route_evidence(current: Evidence | None, proof: Evidence) -> Evidence:
     if current is None:
         return proof
-    current.deadline = min(current.deadline, proof.deadline)
-    current.stamps.update(proof.stamps)
+    current.merge(proof)
     return current
 
 
@@ -160,9 +372,15 @@ class _BatchEvaluator:
         evidence: Evidence,
         ttl: int,
         check: Callable[[], None],
+        *,
+        raw_input_rows: tuple[Member, ...] | None = None,
+        per_unit: bool = False,
     ) -> None:
         self.service = service
         self.node_id = node_id
+        self.all_rows = rows
+        self.raw_input_rows = rows if raw_input_rows is None else raw_input_rows
+        self.per_unit = per_unit
         self.round_cache = cache
         self.evidence = evidence
         self.ttl = ttl
@@ -172,9 +390,22 @@ class _BatchEvaluator:
         self.dependencies: dict[str, Dependencies] = {}
         self.leaf_dependencies: dict[tuple[str, str | None], Dependencies] = {}
         self.skipped: dict[Subject, Member] = {m.subject: m for m in rows if m.problem is not None}
-        self.member_evidence: dict[Subject, Evidence] = {m.subject: Evidence(evidence.deadline) for m in rows}
+        self.member_evidence: dict[Subject, Evidence] = {
+            m.subject: Evidence(evidence.deadline, deadline_reason=evidence.deadline_reason) for m in rows
+        }
+        for m in self.raw_input_rows:
+            self.member_evidence.setdefault(
+                m.subject, Evidence(evidence.deadline, deadline_reason=evidence.deadline_reason)
+            )
+        self._set_stats: dict[str, SetStatSummary] = {}
 
-    def _formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float], ...]]:
+    def record_set_stat(self, key: str, summary: SetStatSummary) -> None:
+        self._set_stats[key] = summary
+
+    def set_stat_summaries(self) -> tuple[SetStatSummary, ...]:
+        return tuple(self._set_stats.values())
+
+    def _formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float | str], ...]]:
         cached = self.round_cache.formula_keys.get(snap.snapshot_id)
         if cached is None:
             cached = dump(snap.definition), _params_key(snap.use)
@@ -192,11 +423,16 @@ class _BatchEvaluator:
     def _value_cache_key(
         self, eval_snap: FormulaSnapshot, output: str | None, subject: Subject, inputs: FormulaInputs
     ) -> tuple:
+        cache_subject: Subject = (
+            inputs.position.position
+            if inputs.position is not None
+            else (subject.security if isinstance(subject, PositionKey) else subject)
+        )
         return (
             *self._formula_key(eval_snap),
             eval_snap.use.inputs,
             output,
-            subject,
+            cache_subject,
             inputs.history.stamp.input_id if inputs.history else None,
             inputs.current.stamp.input_id if inputs.current else None,
             inputs.position,
@@ -273,6 +509,135 @@ class _BatchEvaluator:
         proof.add(ctx_stamp)
         return ctx
 
+    def _get_unit_positions(self, unit_id: str, proof: Evidence) -> dict[Security, Position]:
+        if unit_id not in self.round_cache.unit_positions:
+            self.check()
+            try:
+                with self.service.uow.read() as tx:
+                    positions = self.service.ledger.positions(tx, (unit_id,))
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.positions")
+            self.round_cache.unit_positions[unit_id] = ({p.position.security: p for p in positions}, stamp)
+        by_sec, stamp = self.round_cache.unit_positions[unit_id]
+        proof.add(stamp, self.ttl)
+        return by_sec
+
+    def _get_unit(self, unit_id: str, proof: Evidence) -> Unit | None:
+        if unit_id not in self.round_cache.units:
+            self.check()
+            try:
+                with self.service.uow.read() as tx:
+                    found = self.service.ledger.units(tx, (unit_id,))
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.units")
+            self.round_cache.units[unit_id] = (found[0] if found else None, stamp)
+        unit, stamp = self.round_cache.units[unit_id]
+        proof.add(stamp, self.ttl)
+        return unit
+
+    def _get_unit_day_start(self, unit_id: str, proof: Evidence) -> dict[Security, int]:
+        key = (unit_id, self.day)
+        if key not in self.round_cache.unit_day_start:
+            self.check()
+            try:
+                with self.service.uow.read() as tx:
+                    baseline = self.service.ledger.day_start_positions(tx, (unit_id,), as_of=self.day)
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.day_start")
+            self.round_cache.unit_day_start[key] = ({pk.security: shares for pk, shares in baseline.items()}, stamp)
+        by_sec, stamp = self.round_cache.unit_day_start[key]
+        proof.add(stamp, self.ttl)
+        return by_sec
+
+    def _get_unit_trade_fills(self, unit_id: str, proof: Evidence) -> tuple[FillRecord, ...]:
+        if unit_id not in self.round_cache.unit_trade_fills:
+            self.check()
+            unit = self._get_unit(unit_id, proof)
+            if unit is None:
+                fills: tuple[FillRecord, ...] = ()
+            else:
+                try:
+                    with self.service.uow.read() as tx:
+                        fills = self.service.execution.trade_fills_in_tx(
+                            tx,
+                            unit_id=unit.unit_id,
+                            environment=unit.environment,
+                            cycle_id=unit.cycle_id,
+                        )
+                except Rejected as exc:
+                    raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "execution.fills")
+            self.round_cache.unit_trade_fills[unit_id] = (fills, stamp)
+        fills, stamp = self.round_cache.unit_trade_fills[unit_id]
+        proof.add(stamp, self.ttl)
+        return fills
+
+    def _get_unit_open_orders(self, unit_id: str, proof: Evidence) -> tuple[OpenOrderSnapshot, ...]:
+        if unit_id not in self.round_cache.unit_open_orders:
+            self.check()
+            unit = self._get_unit(unit_id, proof)
+            if unit is None:
+                orders: tuple[OpenOrderSnapshot, ...] = ()
+            else:
+                try:
+                    with self.service.uow.read() as tx:
+                        orders = self.service.execution.open_orders_in_tx(
+                            tx,
+                            unit_ids=(unit.unit_id,),
+                            active_cycles={unit.unit_id: unit.cycle_id},
+                        )
+                except Rejected as exc:
+                    raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "execution.open_orders")
+            self.round_cache.unit_open_orders[unit_id] = (orders, stamp)
+        orders, stamp = self.round_cache.unit_open_orders[unit_id]
+        proof.add(stamp, self.ttl)
+        return orders
+
+    def _compute_unit_valuation(
+        self, unit_id: str, proof: Evidence
+    ) -> tuple[Decimal | None, Decimal | None, Problem | None]:
+        unit = self._get_unit(unit_id, proof)
+        if unit is None:
+            return None, None, Problem("missing_input", f"交易单元 {unit_id} 不存在", node_id=self.node_id)
+        positions = self._get_unit_positions(unit_id, proof)
+        if not positions:
+            return Decimal(0), unit.cash, None
+        need_set = frozenset(("last",))
+        missing_secs = tuple(sec for sec in positions if self._lookup_quote(sec, need_set) is None)
+        if missing_secs:
+            self.check()
+            try:
+                collected = self.service.market.quote_many(missing_secs, self.evidence.deadline, fields=("last",))
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            for sec, q_val in collected.items():
+                self._store_quote(sec, need_set, q_val)
+        total_mv = Decimal(0)
+        for sec, pos in positions.items():
+            q = self._lookup_quote(sec, need_set)
+            if isinstance(q, Problem):
+                if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                    raise Rejected(replace(q, node_id=self.node_id, field="last"))
+                return None, None, replace(q, node_id=self.node_id)
+            if q is None or q.last is None or not q.last.is_finite() or q.last <= 0:
+                return (
+                    None,
+                    None,
+                    Problem(
+                        "missing_input",
+                        f"单元持仓 {sec.market}.{sec.code} 缺少有效最新价，无法计算单元市值与总资产",
+                        node_id=self.node_id,
+                        field="last",
+                    ),
+                )
+            proof.add(q.stamp, self.ttl)
+            total_mv += q.last * pos.shares
+        return total_mv, unit.cash + total_mv, None
+
     def _classify_input_error(
         self, snap: FormulaSnapshot, member: Member, exc: Rejected, output: str | None = None
     ) -> Problem:
@@ -287,7 +652,11 @@ class _BatchEvaluator:
             output=exc.problem.output or default_output,
         )
         if exc.problem.code in {"history_short", "warmup_short"} or (
-            exc.problem.code in {"missing_input", "expired"} and exc.problem.subject in (sub, sec)
+            exc.problem.code in {"missing_input", "expired"}
+            and (
+                exc.problem.subject in (sub, sec)
+                or (isinstance(exc.problem.subject, PositionKey) and exc.problem.subject.security == sec)
+            )
         ):
             return problem
         raise Rejected(problem) from exc
@@ -311,13 +680,21 @@ class _BatchEvaluator:
         self.skipped[member.subject] = replace(member, problem=problem)
 
     def _fetch_facts_batch(
-        self, rows: Iterable[Member], fact_fields: tuple[str, ...], formula_id: str | None = None
+        self,
+        rows: Iterable[Member],
+        fact_fields: tuple[str, ...],
+        formula_id: str | None = None,
+        *,
+        security_override: Security | None = None,
     ) -> None:
         if not fact_fields:
             return
-        securities = tuple(
-            dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
-        )
+        if security_override is not None:
+            securities = (security_override,) if any(True for _ in rows) else ()
+        else:
+            securities = tuple(
+                dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
+            )
         if not securities:
             return
         fact_field_set = frozenset(fact_fields)
@@ -332,10 +709,17 @@ class _BatchEvaluator:
         for sec, value in collected.items():
             self._store_facts(sec, fact_field_set, value)
 
-    def _acquire_static_inputs(self, m: Member, dep: Dependencies, spec: InputSpec) -> FormulaInputs:
+    def _acquire_static_inputs(
+        self,
+        m: Member,
+        dep: Dependencies,
+        spec: InputSpec,
+        *,
+        security_override: Security | None = None,
+    ) -> FormulaInputs:
         self.check()
         sub = m.subject
-        sec = sub.security if isinstance(sub, PositionKey) else sub
+        sec = security_override or (sub.security if isinstance(sub, PositionKey) else sub)
         proof = self.member_evidence[sub]
         h = f = None
         if dep.fact_fields:
@@ -382,12 +766,22 @@ class _BatchEvaluator:
                 proof.add(board.stamp)
         return FormulaInputs(sub, h, None, None, f, events, boards)
 
-    def _fetch_quotes_batch(self, rows: Iterable[Member], current_fields: tuple[str, ...], formula_id: str) -> None:
+    def _fetch_quotes_batch(
+        self,
+        rows: Iterable[Member],
+        current_fields: tuple[str, ...],
+        formula_id: str | None = None,
+        *,
+        security_override: Security | None = None,
+    ) -> None:
         if not current_fields:
             return
-        securities = tuple(
-            dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
-        )
+        if security_override is not None:
+            securities = (security_override,) if any(True for _ in rows) else ()
+        else:
+            securities = tuple(
+                dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
+            )
         if not securities:
             return
         need_field_set = frozenset(current_fields)
@@ -403,11 +797,17 @@ class _BatchEvaluator:
             self._store_quote(sec, need_field_set, q_val)
 
     def _attach_live_inputs(
-        self, m: Member, base: FormulaInputs, dep: Dependencies, quote_fields: frozenset[str]
+        self,
+        m: Member,
+        base: FormulaInputs,
+        dep: Dependencies,
+        quote_fields: frozenset[str],
+        *,
+        security_override: Security | None = None,
     ) -> FormulaInputs:
         self.check()
         sub = m.subject
-        sec = sub.security if isinstance(sub, PositionKey) else sub
+        sec = security_override or (sub.security if isinstance(sub, PositionKey) else sub)
         proof = self.member_evidence[sub]
         q = p = None
         needs_return = "return_pct" in dep.position_fields
@@ -422,8 +822,18 @@ class _BatchEvaluator:
             if "main_net_inflow" in dep.current_fields and q.flow_stamp is not None:
                 proof.add(q.flow_stamp, self.ttl)
         if dep.position_fields:
+            pos_key = _position_subject(m)
+            if pos_key is None:
+                raise Rejected(
+                    Problem(
+                        "missing_input",
+                        "当前证券缺少明确持仓归属，无法计算持仓字段",
+                        node_id=self.node_id,
+                        subject=sub,
+                    )
+                )
             p = self._get_context(
-                _position_subject(sub),
+                pos_key,
                 q.last if q and needs_return else None,
                 "held_days" in dep.position_fields,
                 proof,
@@ -445,23 +855,29 @@ class _BatchEvaluator:
         return member
 
     def evaluate_leaf(
-        self, rows: list[Member], snap: FormulaSnapshot, output: str | None = None
+        self,
+        rows: list[Member],
+        snap: FormulaSnapshot,
+        output: str | None = None,
+        *,
+        security_override: Security | None = None,
+        parameter_values: Mapping[Subject, dict[str, float | Problem]] | None = None,
     ) -> dict[Subject, _LeafResult]:
         """
         仅对当前仍需判定该公式叶子（或单个命名输出）的成员按批次采集所需输入并求值。
         成员级输入或计算错误仅作为本叶子不可计算结果返回，不立即淘汰后续可短路的成员；公共失败立即上抛。
-
-        :param rows: 尚未短路、需要评估该叶子的成员列表。
-        :param snap: 所属公式快照。
-        :param output: 指定单个命名输出；仅筛选公式为 None。
-        :return: 主体到叶子求值结果的映射。
         """
         if not rows:
             return {}
+        effective_security = security_override or snap.use.security
         if output is None or (len(snap.use.outputs) == 1 and snap.use.outputs[0] == output):
-            eval_snap = snap
+            eval_snap = (
+                replace(snap, use=replace(snap.use, security=effective_security))
+                if effective_security != snap.use.security
+                else snap
+            )
         else:
-            eval_snap = replace(snap, use=replace(snap.use, outputs=(output,)))
+            eval_snap = replace(snap, use=replace(snap.use, outputs=(output,), security=effective_security))
 
         dep_key = (snap.snapshot_id, output)
         if dep_key not in self.leaf_dependencies:
@@ -471,10 +887,12 @@ class _BatchEvaluator:
         member_problems: dict[Subject, Problem] = {}
         fixed: dict[Subject, FormulaInputs] = {}
 
-        self._fetch_facts_batch(rows, dep.fact_fields, snap.use.formula_id)
+        self._fetch_facts_batch(rows, dep.fact_fields, snap.use.formula_id, security_override=effective_security)
         for m in rows:
             try:
-                fixed[m.subject] = self._acquire_static_inputs(m, dep, eval_snap.use.inputs)
+                fixed[m.subject] = self._acquire_static_inputs(
+                    m, dep, eval_snap.use.inputs, security_override=effective_security
+                )
             except Rejected as exc:
                 member_problems[m.subject] = self._classify_input_error(snap, m, exc, output)
 
@@ -483,16 +901,25 @@ class _BatchEvaluator:
         )
         need_field_set = frozenset(current_fields)
         self._fetch_quotes_batch(
-            (m for m in rows if m.subject not in member_problems), current_fields, snap.use.formula_id
+            (m for m in rows if m.subject not in member_problems),
+            current_fields,
+            snap.use.formula_id,
+            security_override=effective_security,
         )
         for m in rows:
             if m.subject in member_problems:
                 continue
             try:
-                fixed[m.subject] = self._attach_live_inputs(m, fixed[m.subject], dep, need_field_set)
+                attached = self._attach_live_inputs(
+                    m, fixed[m.subject], dep, need_field_set, security_override=effective_security
+                )
+                if parameter_values and m.subject in parameter_values:
+                    attached = replace(attached, parameter_values=parameter_values[m.subject])
+                fixed[m.subject] = attached
             except Rejected as exc:
                 member_problems[m.subject] = self._classify_input_error(snap, m, exc, output)
 
+        has_dynamic = bool(dep.dynamic_parameters or parameter_values)
         outcomes: dict[Subject, _LeafResult] = {}
         for m in rows:
             sub = m.subject
@@ -503,6 +930,25 @@ class _BatchEvaluator:
             proof = self.member_evidence[sub]
             self._check_deadline(min(self.evidence.deadline, proof.deadline))
             i = fixed[sub]
+            if has_dynamic:
+                try:
+                    if output is None:
+                        val: bool | float = self.service.formulas.matches(eval_snap, i)
+                    else:
+                        val = float(self.service.formulas.evaluate(eval_snap, i)[output])
+                except Rejected as exc:
+                    outcomes[sub] = _LeafResult(resolved, problem=self._classify_eval_error(snap, sub, exc, output))
+                    continue
+                if output is None:
+                    assert isinstance(val, bool)
+                    outcomes[sub] = _LeafResult(resolved, value=val)
+                else:
+                    next_outputs = m.outputs.copy()
+                    snap_outputs = dict(next_outputs.get(snap.snapshot_id, {}))
+                    snap_outputs[output] = float(val)
+                    next_outputs[snap.snapshot_id] = snap_outputs
+                    outcomes[sub] = _LeafResult(replace(resolved, outputs=next_outputs), value=float(val))
+                continue
             key = self._value_cache_key(eval_snap, output, sub, i)
             if key not in self.round_cache.values:
                 try:
@@ -528,6 +974,77 @@ class _BatchEvaluator:
                 snap_outputs[output] = num
                 next_outputs[snap.snapshot_id] = snap_outputs
                 outcomes[sub] = _LeafResult(replace(resolved, outputs=next_outputs), value=num)
+        return outcomes
+
+    def evaluate_formula_multi(
+        self,
+        rows: list[Member],
+        snap: FormulaSnapshot,
+        *,
+        security_override: Security | None = None,
+        parameter_values: Mapping[Subject, dict[str, float | Problem]] | None = None,
+    ) -> dict[Subject, tuple[Member, dict[str, float] | None, Problem | None]]:
+        """
+        对多输出公式在共享参数、行情与输入规范下一次性求值全部选定输出。
+        """
+        if not rows:
+            return {}
+        effective_security = security_override or snap.use.security
+        eval_snap = (
+            replace(snap, use=replace(snap.use, security=effective_security))
+            if effective_security != snap.use.security
+            else snap
+        )
+        dep = self._get_dependencies(eval_snap)
+        member_problems: dict[Subject, Problem] = {}
+        fixed: dict[Subject, FormulaInputs] = {}
+        self._fetch_facts_batch(rows, dep.fact_fields, snap.use.formula_id, security_override=effective_security)
+        for m in rows:
+            try:
+                fixed[m.subject] = self._acquire_static_inputs(
+                    m, dep, eval_snap.use.inputs, security_override=effective_security
+                )
+            except Rejected as exc:
+                member_problems[m.subject] = self._classify_input_error(snap, m, exc)
+        current_fields = tuple(
+            sorted(set(dep.current_fields) | ({"last"} if "return_pct" in dep.position_fields else set()))
+        )
+        need_field_set = frozenset(current_fields)
+        self._fetch_quotes_batch(
+            (m for m in rows if m.subject not in member_problems),
+            current_fields,
+            snap.use.formula_id,
+            security_override=effective_security,
+        )
+        for m in rows:
+            if m.subject in member_problems:
+                continue
+            try:
+                attached = self._attach_live_inputs(
+                    m, fixed[m.subject], dep, need_field_set, security_override=effective_security
+                )
+                if parameter_values and m.subject in parameter_values:
+                    attached = replace(attached, parameter_values=parameter_values[m.subject])
+                fixed[m.subject] = attached
+            except Rejected as exc:
+                member_problems[m.subject] = self._classify_input_error(snap, m, exc)
+        outcomes: dict[Subject, tuple[Member, dict[str, float] | None, Problem | None]] = {}
+        for m in rows:
+            sub = m.subject
+            resolved = self.resolved_member(m)
+            if sub in member_problems:
+                outcomes[sub] = (resolved, None, member_problems[sub])
+                continue
+            proof = self.member_evidence[sub]
+            self._check_deadline(min(self.evidence.deadline, proof.deadline))
+            try:
+                computed_map = self.service.formulas.evaluate(eval_snap, fixed[sub])
+            except Rejected as exc:
+                outcomes[sub] = (resolved, None, self._classify_eval_error(snap, sub, exc))
+                continue
+            next_outputs = m.outputs.copy()
+            next_outputs[snap.snapshot_id] = {k: float(v) for k, v in computed_map.items()}
+            outcomes[sub] = (replace(resolved, outputs=next_outputs), next_outputs[snap.snapshot_id], None)
         return outcomes
 
     def _check_deadline(self, deadline: datetime) -> None:
@@ -646,8 +1163,7 @@ class _BatchEvaluator:
         """
         for sub in valid_subjects:
             proof = self.member_evidence[sub]
-            self.evidence.deadline = min(self.evidence.deadline, proof.deadline)
-            self.evidence.stamps.update(proof.stamps)
+            self.evidence.merge(proof)
         self._check_deadline(self.evidence.deadline)
 
 
@@ -657,6 +1173,7 @@ class _OperandResult:
     value: float | None = None
     problem: Problem | None = None
     data_backed: bool = False
+    stat_summary: SetStatSummary | None = None
 
 
 @dataclass(frozen=True)
@@ -668,17 +1185,1384 @@ class _ComparisonOutcome:
     data_backed: bool = False
 
 
-def _evaluate_operand(
-    op: NumericOperand,
+def _lookup_computed_value(
+    member: Member,
+    name: str,
+    source_node_id: str | None,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> ComputedValue | None:
+    if source_node_id is None:
+        local = local_computed.get(member.subject, {}).get(name)
+        if local is not None:
+            return local
+    matches = [
+        cv
+        for cv in member.computed_fields
+        if cv.name == name and (source_node_id is None or cv.source_node_id == source_node_id)
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        return ComputedValue(
+            source_node_id="",
+            source_node_name="",
+            name=name,
+            value=None,
+            problem=Problem("invalid", f"计算字段「{name}」存在多个来源，请指定来源节点", field=name),
+        )
+    return None
+
+
+def _member_expression_variables(
+    member: Member,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+    now: datetime,
+) -> dict[str, float | Problem]:
+    variables: dict[str, float | Problem] = {}
+    name_counts: dict[str, int] = {}
+    for cv in member.computed_fields:
+        name_counts[cv.name] = name_counts.get(cv.name, 0) + 1
+    for cv in member.computed_fields:
+        if name_counts[cv.name] == 1:
+            if cv.problem is not None:
+                variables[cv.name] = cv.problem
+            elif cv.value is not None:
+                variables[cv.name] = cv.value
+    for name, cv in local_computed.get(member.subject, {}).items():
+        if cv.problem is not None:
+            variables[name] = cv.problem
+        elif cv.value is not None:
+            variables[name] = cv.value
+    if member.strategy_hit_count is not None:
+        variables["来源策略命中数"] = float(member.strategy_hit_count)
+    if member.watchlist_snapshot is not None:
+        wm = member.watchlist_snapshot
+        if wm.entry_price is not None:
+            variables["入池价格"] = float(wm.entry_price)
+        else:
+            variables["入池价格"] = wm.entry_price_problem or Problem(
+                "missing_input", "入池时缺少有效报价", subject=member.subject, field="entry_price"
+            )
+        if wm.entry_rank is not None:
+            variables["入池名次"] = float(wm.entry_rank)
+        if wm.entry_score is not None:
+            variables["入池评分"] = wm.entry_score
+        variables["入池天数"] = float(
+            max(0, (now.astimezone(BEIJING).date() - wm.entered_at.astimezone(BEIJING).date()).days)
+        )
+        variables["入池经过秒数"] = max(0.0, (now - wm.entered_at).total_seconds())
+        for sf in wm.snapshot_fields:
+            if sf.name not in variables:
+                if sf.problem is not None:
+                    variables[sf.name] = sf.problem
+                elif sf.value is not None:
+                    variables[sf.name] = sf.value
+    if member.order_event is not None:
+        oe = member.order_event
+        if oe.fill_price is not None:
+            variables["本笔成交价"] = float(oe.fill_price)
+        if oe.fill_shares is not None:
+            variables["本笔成交股数"] = float(oe.fill_shares)
+        if oe.fill_amount is not None:
+            variables["本笔成交金额"] = float(oe.fill_amount)
+        if oe.cumulative_filled_shares is not None:
+            variables["累计成交股数"] = float(oe.cumulative_filled_shares)
+        if oe.cumulative_filled_amount is not None:
+            variables["累计成交金额"] = float(oe.cumulative_filled_amount)
+        if oe.average_fill_price is not None:
+            variables["成交均价"] = float(oe.average_fill_price)
+        else:
+            variables["成交均价"] = Problem(
+                "missing_input", "零成交委托无成交均价", subject=member.subject, field="average_fill_price"
+            )
+    if member.rank is not None:
+        variables["排序名次"] = float(member.rank)
+    if member.score is not None:
+        variables["排序得分"] = float(member.score)
+    holding = member.holdings[0] if len(member.holdings) == 1 else None
+    if holding is not None:
+        variables["持仓股数"] = float(holding.shares)
+        variables["可卖股数"] = float(holding.sellable_shares)
+    elif member.shares is not None:
+        variables["持仓股数"] = float(member.shares)
+    return variables
+
+
+def _resolve_dynamic_params(
+    use: FormulaUse,
     members: list[Member],
     evaluator: _BatchEvaluator,
     snapshots: dict[str, FormulaSnapshot],
     *,
     rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> tuple[dict[Subject, dict[str, float | Problem]], dict[Subject, Member]]:
+    current_members = {m.subject: m for m in members}
+    param_values: dict[Subject, dict[str, float | Problem]] = {m.subject: {} for m in members}
+    for param_name, raw in use.parameters.items():
+        if isinstance(raw, (int, float, ConstantValue)):
+            continue
+        evaluated = _evaluate_operand(
+            raw,
+            [current_members[m.subject] for m in members],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
+        for m in members:
+            res = evaluated[m.subject]
+            current_members[m.subject] = res.member
+            if res.problem is not None:
+                param_values[m.subject][param_name] = res.problem
+            elif res.value is not None:
+                param_values[m.subject][param_name] = res.value
+    return param_values, current_members
+
+
+def _apply_missing_fallback(
+    fallback: ValueSpec | float | None,
+    out: dict[Subject, _OperandResult],
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+    fallback_codes: frozenset[str] = frozenset({"missing_input"}),
 ) -> dict[Subject, _OperandResult]:
+    if fallback is None:
+        return out
+    missing_members = [
+        res.member
+        for m in members
+        if (res := out[m.subject]).problem is not None and res.problem.code in fallback_codes
+    ]
+    if not missing_members:
+        return out
+    if isinstance(fallback, (int, float)):
+        val = float(fallback)
+        for m in missing_members:
+            prev = out[m.subject]
+            out[m.subject] = _OperandResult(prev.member, value=val, data_backed=False, stat_summary=prev.stat_summary)
+        return out
+    fb_map = _evaluate_operand(
+        fallback,
+        missing_members,
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
+    )
+    for m in missing_members:
+        prev = out[m.subject]
+        fb = fb_map[m.subject]
+        out[m.subject] = replace(fb, stat_summary=prev.stat_summary) if prev.stat_summary is not None else fb
+    return out
+
+
+def _evaluate_field_ref(
+    op: FieldRefValue,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> dict[Subject, _OperandResult]:
+    out: dict[Subject, _OperandResult] = {}
+    if op.namespace == "source":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            val = m.strategy_hit_count
+            if val is None:
+                prob = Problem(
+                    "missing_input",
+                    "缺少完整来源策略快照，无法计算来源策略命中数",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(val), data_backed=True)
+        return out
+
+    if op.namespace == "watchlist":
+        now = evaluator.service.clock.now()
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            wm = m.watchlist_snapshot
+            if wm is None:
+                prob = Problem(
+                    "missing_input",
+                    "当前股票缺少股票池入池快照",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                continue
+            if op.field == "entry_price":
+                if wm.entry_price is None:
+                    prob = (
+                        replace(wm.entry_price_problem, node_id=evaluator.node_id, subject=m.subject, field=op.field)
+                        if wm.entry_price_problem is not None
+                        else Problem(
+                            "missing_input",
+                            "入池时缺少有效报价",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        )
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(wm.entry_price), data_backed=True)
+            elif op.field == "entry_rank":
+                if wm.entry_rank is None:
+                    prob = Problem(
+                        "missing_input",
+                        "入池快照未记录名次",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(wm.entry_rank), data_backed=True)
+            elif op.field == "entry_score":
+                if wm.entry_score is None:
+                    prob = Problem(
+                        "missing_input",
+                        "入池快照未记录评分",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=wm.entry_score, data_backed=True)
+            elif op.field == "days_in_watchlist":
+                days = max(0, (now.astimezone(BEIJING).date() - wm.entered_at.astimezone(BEIJING).date()).days)
+                out[m.subject] = _OperandResult(updated, value=float(days), data_backed=True)
+            elif op.field == "elapsed_seconds_in_watchlist":
+                elapsed = max(0.0, (now - wm.entered_at).total_seconds())
+                out[m.subject] = _OperandResult(updated, value=elapsed, data_backed=True)
+            else:
+                prob = Problem(
+                    "invalid",
+                    f"不支持的股票池字段 {op.field}",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+        return out
+
+    if op.namespace == "event":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            oe = m.order_event
+            if oe is None:
+                prob = Problem(
+                    "missing_input",
+                    "当前股票缺少委托事件事实",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                continue
+            val_map: dict[str, tuple[Decimal | int | None, str]] = {
+                "fill_price": (oe.fill_price, "当前委托事件缺少本笔成交价"),
+                "fill_shares": (oe.fill_shares, "当前委托事件缺少本笔成交股数"),
+                "fill_amount": (oe.fill_amount, "当前委托事件缺少本笔成交金额"),
+                "cumulative_filled_shares": (oe.cumulative_filled_shares, "当前委托事件缺少累计成交股数"),
+                "cumulative_filled_amount": (oe.cumulative_filled_amount, "当前委托事件缺少累计成交金额"),
+                "average_fill_price": (oe.average_fill_price, "零成交委托无成交均价"),
+            }
+            if op.field not in val_map:
+                prob = Problem(
+                    "invalid",
+                    f"不支持的委托事件字段 {op.field}",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                continue
+            raw_val, missing_msg = val_map[op.field]
+            if raw_val is None:
+                prob = Problem(
+                    "missing_input",
+                    missing_msg,
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(raw_val), data_backed=True)
+        return out
+
+    if op.namespace == "watchlist_field":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            wm = m.watchlist_snapshot
+            if wm is None:
+                prob = Problem(
+                    "missing_input",
+                    "当前股票缺少股票池入池快照",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                continue
+            sf = next((item for item in wm.snapshot_fields if item.name == op.field), None)
+            if sf is None:
+                prob = Problem(
+                    "missing_input",
+                    f"入池快照缺少字段「{op.field}」",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            elif sf.problem is not None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=replace(sf.problem, node_id=evaluator.node_id, subject=m.subject, field=op.field),
+                    data_backed=False,
+                )
+            elif sf.value is None:
+                prob = Problem(
+                    "missing_input",
+                    f"入池快照字段「{op.field}」不可计算",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=sf.value, data_backed=True)
+        return out
+
+    if op.namespace == "sort":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            val = m.rank if op.field == "rank" else m.score
+            if val is None:
+                prob = Problem(
+                    "missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject, field=op.field
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(val), data_backed=rank_data_backed)
+        return out
+
+    if op.namespace == "computed":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            cv = _lookup_computed_value(m, op.field, op.source_node_id, local_computed)
+            if cv is None:
+                prob = Problem(
+                    "missing_input",
+                    f"缺少计算字段「{op.field}」",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            elif cv.problem is not None:
+                out[m.subject] = _OperandResult(updated, problem=cv.problem, data_backed=False)
+            elif cv.value is None or not math.isfinite(cv.value):
+                prob = Problem(
+                    "missing_input",
+                    f"计算字段「{op.field}」无效",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(cv.value), data_backed=True)
+        return out
+
+    if op.namespace == "market":
+        spec = MARKET_FIELDS_BY_NAME.get(op.field)
+        if spec is None:
+            raise Rejected(
+                Problem("invalid", f"不支持的行情字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        if spec.quote_field is not None:
+            qf = spec.quote_field
+            evaluator._fetch_quotes_batch(members, (qf,), security_override=op.security)
+            need_set = frozenset((qf,))
+            for m in members:
+                updated = evaluator.resolved_member(m)
+                sec = op.security or m.security
+                raw = evaluator._lookup_quote(sec, need_set)
+                if raw is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", "行情字段缺失", node_id=evaluator.node_id, subject=m.subject, field=qf
+                        ),
+                    )
+                    continue
+                if isinstance(raw, Problem):
+                    if raw.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(raw, node_id=evaluator.node_id, subject=m.subject, field=qf))
+                    out[m.subject] = _OperandResult(
+                        updated, problem=replace(raw, node_id=evaluator.node_id, subject=m.subject, field=qf)
+                    )
+                    continue
+                field_problem = next((p for p in raw.problems if p.field == qf), None)
+                if field_problem is not None:
+                    if field_problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=qf))
+                    out[m.subject] = _OperandResult(
+                        updated, problem=replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=qf)
+                    )
+                    continue
+                proof = evaluator.member_evidence[m.subject]
+                proof.add(raw.stamp, evaluator.ttl if qf in _LIVE_QUOTE_FIELDS else None)
+                if qf == "main_net_inflow":
+                    if raw.flow_stamp is None or raw.flow_stamp.trading_date != raw.stamp.trading_date:
+                        out[m.subject] = _OperandResult(
+                            updated,
+                            problem=Problem(
+                                "missing_input",
+                                "主力净流入缺失",
+                                node_id=evaluator.node_id,
+                                subject=m.subject,
+                                field=qf,
+                            ),
+                        )
+                        continue
+                    proof.add(raw.flow_stamp, evaluator.ttl)
+                v = getattr(raw, qf)
+                if v is None or not math.isfinite(v):
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"行情字段 {spec.label} 缺失",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=qf,
+                        ),
+                    )
+                    continue
+                val = float(v / 100) if qf == "change_pct" else float(v)
+                out[m.subject] = _OperandResult(updated, value=val, data_backed=True)
+            return out
+        assert spec.fact_field is not None
+        ff = spec.fact_field
+        evaluator._fetch_facts_batch(members, (ff,), security_override=op.security)
+        need_set = frozenset((ff,))
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            sec = op.security or m.security
+            raw = evaluator._lookup_facts(sec, need_set)
+            if raw is None or isinstance(raw, Problem):
+                prob = raw if isinstance(raw, Problem) else Problem("missing_input", "行情事实缺失", field=ff)
+                if prob.code not in _MEMBER_EVAL_ERROR_CODES:
+                    raise Rejected(replace(prob, node_id=evaluator.node_id, subject=m.subject, field=ff))
+                out[m.subject] = _OperandResult(
+                    updated, problem=replace(prob, node_id=evaluator.node_id, subject=m.subject, field=ff)
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            proof.add(raw.stamp)
+            if raw.finance_stamp is not None:
+                proof.add(raw.finance_stamp)
+            if ff == "listing_date":
+                if (
+                    raw.listing_date is None
+                    or raw.finance_stamp is None
+                    or raw.listing_date > raw.finance_stamp.trading_date
+                ):
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", "上市日期缺失", node_id=evaluator.node_id, subject=m.subject, field=ff
+                        ),
+                    )
+                    continue
+                out[m.subject] = _OperandResult(
+                    updated, value=float((raw.finance_stamp.trading_date - raw.listing_date).days), data_backed=True
+                )
+            else:
+                shares = getattr(raw, ff)
+                if shares is None or not math.isfinite(shares) or shares <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", f"{spec.label}缺失", node_id=evaluator.node_id, subject=m.subject, field=ff
+                        ),
+                    )
+                    continue
+                out[m.subject] = _OperandResult(updated, value=float(shares), data_backed=True)
+        return out
+
+    if op.namespace == "unit":
+        if op.field not in UNIT_FIELDS_BY_NAME:
+            raise Rejected(
+                Problem("invalid", f"不支持的单元字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            pos_key = (
+                PositionKey(op.unit_id, m.security) if op.unit_scope == "fixed" and op.unit_id else _position_subject(m)
+            )
+            if pos_key is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        "缺少明确交易单元归属",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            unit = evaluator._get_unit(pos_key.unit_id, proof)
+            if unit is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        f"交易单元 {pos_key.unit_id} 不存在",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            if op.field == "available_cash":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(max(Decimal(0), unit.cash - unit.reserved_cash)), data_backed=True
+                )
+            elif op.field == "holding_count":
+                positions = evaluator._get_unit_positions(unit.unit_id, proof)
+                out[m.subject] = _OperandResult(updated, value=float(len(positions)), data_backed=True)
+            elif op.field == "remaining_holding_quota":
+                rem = max(0, unit.config.max_holdings - unit.occupied_holding_quota)
+                out[m.subject] = _OperandResult(updated, value=float(rem), data_backed=True)
+            else:
+                mv, total_assets, prob = evaluator._compute_unit_valuation(unit.unit_id, proof)
+                val_dec = mv if op.field == "market_value" else total_assets
+                if prob is not None or val_dec is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=replace(prob, subject=m.subject, field=op.field)
+                        if prob is not None
+                        else Problem(
+                            "missing_input",
+                            f"无法计算单元字段 {op.field}",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(val_dec), data_backed=True)
+        return out
+
+    if op.namespace == "position":
+        if op.field not in POSITION_FIELDS_BY_NAME:
+            raise Rejected(
+                Problem("invalid", f"不支持的持仓字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        if op.field in ("return_pct", "market_value", "position_pct"):
+            evaluator._fetch_quotes_batch(members, ("last",))
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            pos_key = (
+                PositionKey(op.unit_id, m.security) if op.unit_scope == "fixed" and op.unit_id else _position_subject(m)
+            )
+            if pos_key is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        "缺少明确持仓归属",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            if op.field == "day_start_shares":
+                baseline = evaluator._get_unit_day_start(pos_key.unit_id, proof)
+                out[m.subject] = _OperandResult(updated, value=float(baseline.get(m.security, 0)), data_backed=True)
+                continue
+            unit_positions = evaluator._get_unit_positions(pos_key.unit_id, proof)
+            pos = unit_positions.get(m.security)
+            if op.field == "shares":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(pos.shares if pos is not None else 0), data_backed=True
+                )
+                continue
+            if op.field == "sellable_shares":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(pos.sellable_shares if pos is not None else 0), data_backed=True
+                )
+                continue
+            if op.field == "market_value":
+                if pos is None:
+                    out[m.subject] = _OperandResult(updated, value=0.0, data_backed=True)
+                    continue
+                q = evaluator._lookup_quote(m.security, frozenset(("last",)))
+                if isinstance(q, Problem):
+                    if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(q, node_id=evaluator.node_id, subject=m.subject, field="last"))
+                    out[m.subject] = _OperandResult(updated, problem=q)
+                    continue
+                if q is None or q.last is None or not q.last.is_finite() or q.last <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "缺少有效最新价，无法计算持仓市值",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                    continue
+                proof.add(q.stamp, evaluator.ttl)
+                out[m.subject] = _OperandResult(updated, value=float(q.last * pos.shares), data_backed=True)
+                continue
+            if op.field == "position_pct":
+                _mv, total_assets, prob = evaluator._compute_unit_valuation(pos_key.unit_id, proof)
+                if prob is not None or total_assets is None or total_assets <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=replace(prob, subject=m.subject, field=op.field)
+                        if prob is not None
+                        else Problem(
+                            "division_by_zero" if total_assets is not None else "missing_input",
+                            "单元总资产无效或为零，无法计算持仓占比",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                    continue
+                if pos is None:
+                    out[m.subject] = _OperandResult(updated, value=0.0, data_backed=True)
+                    continue
+                q = evaluator._lookup_quote(m.security, frozenset(("last",)))
+                if isinstance(q, Problem):
+                    if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(q, node_id=evaluator.node_id, subject=m.subject, field="last"))
+                    out[m.subject] = _OperandResult(updated, problem=q)
+                    continue
+                if q is None or q.last is None or not q.last.is_finite() or q.last <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "缺少有效最新价，无法计算持仓占比",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                    continue
+                proof.add(q.stamp, evaluator.ttl)
+                out[m.subject] = _OperandResult(
+                    updated, value=float((q.last * pos.shares) / total_assets), data_backed=True
+                )
+                continue
+            if pos is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        f"交易单元 {pos_key.unit_id} 当前空仓，{op.field} 不可计算",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            if op.field == "cost_price":
+                out[m.subject] = _OperandResult(updated, value=float(pos.cost_price), data_backed=True)
+                continue
+            last_price: Decimal | None = None
+            if op.field == "return_pct":
+                q = evaluator._lookup_quote(m.security, frozenset(("last",)))
+                if isinstance(q, Problem):
+                    if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(q, node_id=evaluator.node_id, subject=m.subject, field="last"))
+                    out[m.subject] = _OperandResult(updated, problem=q)
+                    continue
+                if q is None or q.last is None or not q.last.is_finite() or q.last <= 0 or pos.cost_price <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", "最新价缺失", node_id=evaluator.node_id, subject=m.subject, field="last"
+                        ),
+                    )
+                    continue
+                proof.add(q.stamp, evaluator.ttl)
+                out[m.subject] = _OperandResult(updated, value=float(q.last / pos.cost_price - 1), data_backed=True)
+                continue
+            try:
+                ctx = evaluator._get_context(pos_key, last_price, op.field == "held_days", proof)
+                if op.field == "holding_high":
+                    ctx, peak_stamp = holding_peak(
+                        evaluator.service.market, ctx, evaluator.now, evaluator.evidence.deadline
+                    )
+                    proof.add(peak_stamp, evaluator.ttl)
+            except Rejected as exc:
+                if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES and exc.problem.code != "expired":
+                    raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc
+                out[m.subject] = _OperandResult(
+                    updated, problem=replace(exc.problem, node_id=evaluator.node_id, subject=m.subject, field=op.field)
+                )
+                continue
+            raw_val = getattr(ctx, op.field)
+            if raw_val is None or not math.isfinite(raw_val):
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input", "持仓字段缺失", node_id=evaluator.node_id, subject=m.subject, field=op.field
+                    ),
+                )
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(raw_val), data_backed=True)
+        return out
+
+    if op.namespace == "trade":
+        if op.field not in TRADE_FIELDS_BY_NAME:
+            raise Rejected(
+                Problem("invalid", f"不支持的交易事实字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            pos_key = (
+                PositionKey(op.unit_id, m.security) if op.unit_scope == "fixed" and op.unit_id else _position_subject(m)
+            )
+            if pos_key is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        "缺少明确交易单元归属",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            unit_fills = evaluator._get_unit_trade_fills(pos_key.unit_id, proof)
+            sec_fills = [f for f in unit_fills if f.position.security == m.security and f.shares > 0]
+            today_fills = [f for f in sec_fills if f.trading_date == evaluator.day]
+            if op.field == "today_buy_shares":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(sum(f.shares for f in today_fills if f.side == "buy")), data_backed=True
+                )
+            elif op.field == "today_buy_amount":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(sum((f.amount for f in today_fills if f.side == "buy"), Decimal(0))),
+                    data_backed=True,
+                )
+            elif op.field == "today_buy_count":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(len({f.order_id for f in today_fills if f.side == "buy"})),
+                    data_backed=True,
+                )
+            elif op.field == "today_sell_shares":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(sum(f.shares for f in today_fills if f.side == "sell")), data_backed=True
+                )
+            elif op.field == "today_sell_amount":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(sum((f.amount for f in today_fills if f.side == "sell"), Decimal(0))),
+                    data_backed=True,
+                )
+            elif op.field == "today_sell_count":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(len({f.order_id for f in today_fills if f.side == "sell"})),
+                    data_backed=True,
+                )
+            else:
+                target_side = (
+                    "buy"
+                    if op.field in ("last_buy_price", "last_buy_elapsed_seconds")
+                    else "sell"
+                    if op.field in ("last_sell_price", "last_sell_elapsed_seconds")
+                    else None
+                )
+                latest = next((f for f in sec_fills if target_side is None or f.side == target_side), None)
+                if latest is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"交易单元 {pos_key.unit_id} 无对应成交记录，{op.field} 不可计算",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                elif op.field.endswith("_price"):
+                    out[m.subject] = _OperandResult(updated, value=float(latest.price), data_backed=True)
+                elif latest.filled_at is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"最近成交缺少成交时间记录，{op.field} 不可计算",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                else:
+                    elapsed = max(0.0, (evaluator.now - latest.filled_at).total_seconds())
+                    out[m.subject] = _OperandResult(updated, value=elapsed, data_backed=True)
+        return out
+
+    if op.namespace == "open_order":
+        if op.field not in OPEN_ORDER_FIELDS_BY_NAME:
+            raise Rejected(
+                Problem("invalid", f"不支持的在途委托字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            pos_key = (
+                PositionKey(op.unit_id, m.security) if op.unit_scope == "fixed" and op.unit_id else _position_subject(m)
+            )
+            if pos_key is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        "缺少明确交易单元归属",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            unit_orders = evaluator._get_unit_open_orders(pos_key.unit_id, proof)
+            sec_orders = [o for o in unit_orders if o.security == m.security]
+            if op.field == "inflight_buy_shares":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(sum(o.remaining_shares for o in sec_orders if o.side == "buy")),
+                    data_backed=True,
+                )
+            elif op.field == "inflight_sell_shares":
+                out[m.subject] = _OperandResult(
+                    updated,
+                    value=float(sum(o.remaining_shares for o in sec_orders if o.side == "sell")),
+                    data_backed=True,
+                )
+            elif op.field == "has_inflight_buy":
+                out[m.subject] = _OperandResult(
+                    updated, value=1.0 if any(o.side == "buy" for o in sec_orders) else 0.0, data_backed=True
+                )
+            elif op.field == "has_inflight_sell":
+                out[m.subject] = _OperandResult(
+                    updated, value=1.0 if any(o.side == "sell" for o in sec_orders) else 0.0, data_backed=True
+                )
+            else:
+                attached = (
+                    next((o for o in m.open_orders if o.unit_id == pos_key.unit_id), None)
+                    if op.unit_scope == "current"
+                    else None
+                )
+                active_order = attached if attached is not None else (sec_orders[0] if sec_orders else None)
+                if active_order is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"交易单元 {pos_key.unit_id} 当前无在途委托，{op.field} 不可计算",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                elif op.field == "order_price":
+                    out[m.subject] = _OperandResult(updated, value=float(active_order.order_price), data_backed=True)
+                elif op.field == "order_shares":
+                    out[m.subject] = _OperandResult(updated, value=float(active_order.order_shares), data_backed=True)
+                elif op.field == "filled_shares":
+                    out[m.subject] = _OperandResult(updated, value=float(active_order.filled_shares), data_backed=True)
+                elif op.field == "remaining_shares":
+                    out[m.subject] = _OperandResult(
+                        updated, value=float(active_order.remaining_shares), data_backed=True
+                    )
+                else:
+                    wait_s = (
+                        active_order.wait_seconds
+                        if isinstance(active_order, MemberOpenOrder)
+                        else max(0.0, (evaluator.now - active_order.submitted_at).total_seconds())
+                    )
+                    out[m.subject] = _OperandResult(updated, value=wait_s, data_backed=True)
+        return out
+
+    raise Rejected(Problem("invalid", f"不支持的字段命名空间 {op.namespace}", node_id=evaluator.node_id))
+
+
+def _evaluate_expression_value(
+    op: ExpressionValue,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    *,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> dict[Subject, _OperandResult]:
+    input_spec = op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC
+    ext_vars: set[str] = set(BUILTIN_EXPRESSION_FIELD_MAP)
+    for m in members:
+        ext_vars.update(cv.name for cv in m.computed_fields)
+        ext_vars.update(local_computed.get(m.subject, ()))
+        if m.watchlist_snapshot is not None:
+            ext_vars.update(sf.name for sf in m.watchlist_snapshot.snapshot_fields)
+    selection = compile_expression(op.text, input_spec, external_variables=ext_vars)
+    dep = selection.deps
+    member_problems: dict[Subject, Problem] = {}
+    fixed: dict[Subject, FormulaInputs] = {}
+
+    evaluator._fetch_facts_batch(members, dep.fact_fields, security_override=op.security)
+    for m in members:
+        try:
+            fixed[m.subject] = evaluator._acquire_static_inputs(m, dep, input_spec, security_override=op.security)
+        except Rejected as exc:
+            if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc
+            member_problems[m.subject] = replace(exc.problem, node_id=evaluator.node_id, subject=m.subject)
+
+    current_fields = tuple(
+        sorted(set(dep.current_fields) | ({"last"} if "return_pct" in dep.position_fields else set()))
+    )
+    need_field_set = frozenset(current_fields)
+    evaluator._fetch_quotes_batch(
+        (m for m in members if m.subject not in member_problems),
+        current_fields,
+        security_override=op.security,
+    )
+    builtin_var_values: dict[str, dict[Subject, _OperandResult]] = {}
+    for var_name in dep.variable_fields:
+        mapped = BUILTIN_EXPRESSION_FIELD_MAP.get(var_name)
+        if mapped is not None:
+            ns, fld = mapped
+            builtin_var_values[var_name] = _evaluate_field_ref(
+                FieldRefValue(ns, fld),
+                [m for m in members if m.subject not in member_problems],
+                evaluator,
+                rank_data_backed=True,
+                local_computed=local_computed,
+            )
+    for m in members:
+        if m.subject in member_problems:
+            continue
+        try:
+            attached = evaluator._attach_live_inputs(
+                m, fixed[m.subject], dep, need_field_set, security_override=op.security
+            )
+            now = evaluator.service.clock.now()
+            vars_map = _member_expression_variables(m, local_computed, now)
+            for var_name, res_map in builtin_var_values.items():
+                res = res_map.get(m.subject)
+                if res is None:
+                    continue
+                if res.problem is not None:
+                    vars_map[var_name] = res.problem
+                elif res.value is not None:
+                    vars_map[var_name] = res.value
+            fixed[m.subject] = replace(attached, variables=vars_map)
+        except Rejected as exc:
+            if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc
+            member_problems[m.subject] = replace(exc.problem, node_id=evaluator.node_id, subject=m.subject)
+
+    out: dict[Subject, _OperandResult] = {}
+    for m in members:
+        sub = m.subject
+        resolved = evaluator.resolved_member(m)
+        if sub in member_problems:
+            out[sub] = _OperandResult(resolved, problem=member_problems[sub], data_backed=False)
+            continue
+        proof = evaluator.member_evidence[sub]
+        evaluator._check_deadline(min(evaluator.evidence.deadline, proof.deadline))
+        try:
+            val = evaluate_expression(selection, input_spec, fixed[sub])
+        except Rejected as exc:
+            if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                raise Rejected(replace(exc.problem, node_id=evaluator.node_id, subject=sub)) from exc
+            out[sub] = _OperandResult(
+                resolved, problem=replace(exc.problem, node_id=evaluator.node_id, subject=sub), data_backed=False
+            )
+            continue
+        out[sub] = _OperandResult(resolved, value=float(val), data_backed=not dep.constant_only)
+    return out
+
+
+def _compute_set_stat_slice(
+    op: SetStatValue,
+    base_rows: tuple[Member, ...],
+    latest_by_subject: Mapping[Subject, Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+    label: str,
+) -> tuple[SetStatSummary, dict[Subject, _OperandResult], bool]:
+    input_total = len(base_rows)
+    base_active: list[Member] = []
+    upstream_skipped_count = 0
+    for m in base_rows:
+        if m.problem is not None or m.subject in evaluator.skipped:
+            upstream_skipped_count += 1
+        else:
+            base_active.append(latest_by_subject.get(m.subject, m))
+
+    if op.stat == "count":
+        valid_count = len(base_active)
+        if input_total == 0:
+            val: float | None = 0.0
+            prob: Problem | None = None
+        elif valid_count == 0:
+            val = None
+            prob = Problem("missing_input", "当前集合无确定归属成员，成员数不可计算", node_id=evaluator.node_id)
+        else:
+            val = float(valid_count)
+            prob = None
+        summary = SetStatSummary(
+            stat="count",
+            valid_count=valid_count,
+            missing_count=upstream_skipped_count,
+            input_total=input_total,
+            label=label,
+            value=val,
+            problem=prob,
+        )
+        return summary, {}, False
+
+    if op.stat in ("match_count", "match_ratio"):
+        assert op.condition is not None
+        if base_active:
+            outcomes = _eval_condition_node(
+                op.condition,
+                base_active,
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
+            )
+            matched_count = sum(1 for o in outcomes.values() if o.evaluation.status == "matched")
+            not_matched_count = sum(1 for o in outcomes.values() if o.evaluation.status == "not_matched")
+            incomp_count = sum(1 for o in outcomes.values() if o.evaluation.status == "not_computable")
+            valid_count = matched_count + not_matched_count
+            missing_count = upstream_skipped_count + incomp_count
+            any_real = any(o.data_backed for o in outcomes.values())
+            for sub in outcomes:
+                proof = evaluator.member_evidence.get(sub)
+                if proof is not None:
+                    evaluator.evidence.merge(proof)
+        else:
+            matched_count = 0
+            valid_count = 0
+            missing_count = upstream_skipped_count
+            any_real = False
+
+        if op.stat == "match_count":
+            if input_total == 0:
+                val = 0.0
+                prob = None
+            elif valid_count == 0:
+                val = None
+                prob = Problem("missing_input", "无有效条件判断样本，条件计数不可计算", node_id=evaluator.node_id)
+            else:
+                val = float(matched_count)
+                prob = None
+            summary = SetStatSummary(
+                stat="match_count",
+                valid_count=valid_count,
+                missing_count=missing_count,
+                input_total=input_total,
+                label=label,
+                matched_count=matched_count,
+                denominator=None,
+                value=val,
+                problem=prob,
+            )
+        else:
+            denom = float(valid_count)
+            if valid_count == 0:
+                val = None
+                prob = Problem("division_by_zero", "条件占比分母为 0（无有效判断样本）", node_id=evaluator.node_id)
+            else:
+                val = matched_count / valid_count
+                prob = None
+            summary = SetStatSummary(
+                stat="match_ratio",
+                valid_count=valid_count,
+                missing_count=missing_count,
+                input_total=input_total,
+                label=label,
+                matched_count=matched_count,
+                denominator=denom,
+                value=val,
+                problem=prob,
+            )
+        return summary, {}, any_real
+
+    assert op.target is not None
+    target_map: dict[Subject, _OperandResult] = {}
+    valid_vals: list[float] = []
+    any_real = False
+    if base_active:
+        target_map = _evaluate_operand(
+            op.target,
+            base_active,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
+        for sub, res in target_map.items():
+            proof = evaluator.member_evidence.get(sub)
+            if proof is not None:
+                evaluator.evidence.merge(proof)
+            if res.problem is None and res.value is not None and math.isfinite(res.value):
+                valid_vals.append(res.value)
+                any_real = any_real or res.data_backed
+    valid_count = len(valid_vals)
+    missing_count = upstream_skipped_count + (len(base_active) - valid_count)
+
+    if valid_count == 0:
+        prob = Problem("missing_input", "当前集合无有效数值样本，统计不可计算", node_id=evaluator.node_id)
+        summary = SetStatSummary(
+            stat=op.stat,
+            valid_count=0,
+            missing_count=missing_count,
+            input_total=input_total,
+            label=label,
+            denominator=0.0 if op.stat in ("avg", "share_of_sum") else None,
+            value=None,
+            problem=prob,
+        )
+        return summary, target_map, False
+
+    total_sum = math.fsum(valid_vals)
+    if op.stat == "share_of_sum":
+        if not math.isfinite(total_sum) or total_sum == 0.0:
+            prob = Problem("division_by_zero", "有效样本总和为 0，个体占比不可计算", node_id=evaluator.node_id)
+            summary = SetStatSummary(
+                stat="share_of_sum",
+                valid_count=valid_count,
+                missing_count=missing_count,
+                input_total=input_total,
+                label=label,
+                denominator=0.0,
+                value=None,
+                problem=prob,
+            )
+            return summary, target_map, False
+        summary = SetStatSummary(
+            stat="share_of_sum",
+            valid_count=valid_count,
+            missing_count=missing_count,
+            input_total=input_total,
+            label=label,
+            denominator=total_sum,
+            value=None,
+            problem=None,
+        )
+        return summary, target_map, any_real
+
+    if op.stat == "sum":
+        val = total_sum
+        denom = None
+    elif op.stat == "avg":
+        val = total_sum / valid_count
+        denom = float(valid_count)
+    elif op.stat == "max":
+        val = max(valid_vals)
+        denom = None
+    else:
+        val = min(valid_vals)
+        denom = None
+    summary = SetStatSummary(
+        stat=op.stat,
+        valid_count=valid_count,
+        missing_count=missing_count,
+        input_total=input_total,
+        label=label,
+        denominator=denom,
+        value=val,
+        problem=None,
+    )
+    return summary, target_map, any_real
+
+
+def _evaluate_set_stat(
+    op: SetStatValue,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
+    stat_label: str = "",
+) -> dict[Subject, _OperandResult]:
+    stat_key = stat_label or dump(op)
+    latest_by_sub = {m.subject: m for m in members}
+
+    if evaluator.per_unit and _value_spec_uses_position(op):
+        by_unit: dict[str, list[Member]] = {}
+        for m in evaluator.all_rows:
+            uid = m.subject.unit_id if isinstance(m.subject, PositionKey) else (m.unit_ids[0] if m.unit_ids else "")
+            by_unit.setdefault(uid, []).append(m)
+        out: dict[Subject, _OperandResult] = {}
+        for uid, unit_rows in by_unit.items():
+            unit_label = f"{stat_label}({uid})" if stat_label and uid else (stat_label or uid)
+            summary, target_map, any_real = _compute_set_stat_slice(
+                op,
+                tuple(unit_rows),
+                latest_by_sub,
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
+                label=unit_label,
+            )
+            evaluator.record_set_stat(f"{stat_key}:{uid}", summary)
+            for m in members:
+                m_uid = (
+                    m.subject.unit_id if isinstance(m.subject, PositionKey) else (m.unit_ids[0] if m.unit_ids else "")
+                )
+                if m_uid != uid:
+                    continue
+                resolved = evaluator.resolved_member(m)
+                if summary.problem is not None:
+                    out[m.subject] = _OperandResult(
+                        resolved, problem=summary.problem, data_backed=False, stat_summary=summary
+                    )
+                elif op.stat == "share_of_sum":
+                    t_res = target_map.get(m.subject)
+                    if t_res is None or t_res.problem is not None or t_res.value is None or not summary.denominator:
+                        prob = (
+                            t_res.problem
+                            if t_res is not None and t_res.problem is not None
+                            else Problem(
+                                "missing_input", "个体目标值缺失", node_id=evaluator.node_id, subject=m.subject
+                            )
+                        )
+                        out[m.subject] = _OperandResult(resolved, problem=prob, data_backed=False, stat_summary=summary)
+                    else:
+                        out[m.subject] = _OperandResult(
+                            resolved,
+                            value=t_res.value / summary.denominator,
+                            data_backed=t_res.data_backed,
+                            stat_summary=summary,
+                        )
+                else:
+                    out[m.subject] = _OperandResult(
+                        resolved, value=summary.value, data_backed=any_real, stat_summary=summary
+                    )
+        return _apply_missing_fallback(
+            op.fallback,
+            out,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+            fallback_codes=frozenset({"missing_input", "division_by_zero"}),
+        )
+
+    base_rows = evaluator.raw_input_rows if evaluator.per_unit else evaluator.all_rows
+    summary, target_map, any_real = _compute_set_stat_slice(
+        op,
+        base_rows,
+        latest_by_sub,
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
+        label=stat_label,
+    )
+    evaluator.record_set_stat(stat_key, summary)
+    target_by_sec = {sub.security if isinstance(sub, PositionKey) else sub: res for sub, res in target_map.items()}
+    out = {}
+    for m in members:
+        resolved = evaluator.resolved_member(m)
+        if summary.problem is not None:
+            out[m.subject] = _OperandResult(resolved, problem=summary.problem, data_backed=False, stat_summary=summary)
+        elif op.stat == "share_of_sum":
+            t_res = target_map.get(m.subject) or target_by_sec.get(m.security)
+            if t_res is None or t_res.problem is not None or t_res.value is None or not summary.denominator:
+                prob = (
+                    t_res.problem
+                    if t_res is not None and t_res.problem is not None
+                    else Problem("missing_input", "个体目标值缺失", node_id=evaluator.node_id, subject=m.subject)
+                )
+                out[m.subject] = _OperandResult(resolved, problem=prob, data_backed=False, stat_summary=summary)
+            else:
+                out[m.subject] = _OperandResult(
+                    resolved,
+                    value=t_res.value / summary.denominator,
+                    data_backed=t_res.data_backed,
+                    stat_summary=summary,
+                )
+        else:
+            out[m.subject] = _OperandResult(resolved, value=summary.value, data_backed=any_real, stat_summary=summary)
+    return _apply_missing_fallback(
+        op.fallback,
+        out,
+        members,
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
+        fallback_codes=frozenset({"missing_input", "division_by_zero"}),
+    )
+
+
+def _evaluate_operand(
+    op: ValueSpec,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
+    stat_label: str = "",
+) -> dict[Subject, _OperandResult]:
+    if isinstance(op, SetStatValue):
+        return _evaluate_set_stat(
+            op,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+            stat_label=stat_label,
+        )
     if not members:
         return {}
-    if isinstance(op, ConstantOperand):
+    if isinstance(op, ConstantValue):
         return {
             m.subject: _OperandResult(
                 evaluator.resolved_member(m),
@@ -687,20 +2571,43 @@ def _evaluate_operand(
             )
             for m in members
         }
-    if isinstance(op, ScalarOperand):
-        out: dict[Subject, _OperandResult] = {}
-        for m in members:
-            updated = evaluator.resolved_member(m)
-            val = m.rank if op.value == "rank" else m.score
-            if val is None:
-                prob = Problem("missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject)
-                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
-            else:
-                out[m.subject] = _OperandResult(updated, value=float(val), data_backed=rank_data_backed)
-        return out
-    assert isinstance(op, FormulaOperand)
+    if isinstance(op, FieldRefValue):
+        out = _evaluate_field_ref(
+            op, members, evaluator, rank_data_backed=rank_data_backed, local_computed=local_computed
+        )
+        return _apply_missing_fallback(
+            op.fallback,
+            out,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
+    if isinstance(op, ExpressionValue):
+        out = _evaluate_expression_value(op, members, evaluator, local_computed=local_computed)
+        return _apply_missing_fallback(
+            op.fallback,
+            out,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
+    assert isinstance(op, FormulaOutputValue)
     snap = snapshots[dump(op.use)]
-    leaf_map = evaluator.evaluate_leaf(members, snap, op.output)
+    param_values, updated_members = _resolve_dynamic_params(
+        op.use, members, evaluator, snapshots, rank_data_backed=rank_data_backed, local_computed=local_computed
+    )
+    has_dyn = any(bool(pv) for pv in param_values.values())
+    leaf_map = evaluator.evaluate_leaf(
+        [updated_members[m.subject] for m in members],
+        snap,
+        op.output,
+        security_override=op.security or op.use.security,
+        parameter_values=param_values if has_dyn else None,
+    )
     dep = evaluator.leaf_dependencies.get((snap.snapshot_id, op.output))
     real = not (isinstance(dep, Dependencies) and dep.constant_only)
     out = {}
@@ -709,9 +2616,17 @@ def _evaluate_operand(
         if res.problem is not None:
             out[m.subject] = _OperandResult(res.member, problem=res.problem, data_backed=False)
         else:
-            assert isinstance(res.value, (int, float)) and not isinstance(res.value, bool)
-            out[m.subject] = _OperandResult(res.member, value=float(res.value), data_backed=real)
-    return out
+            val = float(1.0 if res.value else 0.0) if isinstance(res.value, bool) else float(cast(float, res.value))
+            out[m.subject] = _OperandResult(res.member, value=val, data_backed=real)
+    return _apply_missing_fallback(
+        op.fallback,
+        out,
+        members,
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
+    )
 
 
 def _evaluate_comparison(
@@ -722,12 +2637,13 @@ def _evaluate_comparison(
     snapshots: dict[str, FormulaSnapshot],
     *,
     rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
 ) -> dict[Subject, _ComparisonOutcome]:
     current_member = {sub: left_map[sub].member for sub in subjects}
-    const_right = float(comparison.threshold.value) if isinstance(comparison.threshold, ConstantOperand) else None
+    const_right = float(comparison.threshold.value) if isinstance(comparison.threshold, ConstantValue) else None
     const_upper = (
         float(comparison.upper.value)
-        if comparison.operator == "between" and isinstance(comparison.upper, ConstantOperand)
+        if comparison.operator == "between" and isinstance(comparison.upper, ConstantValue)
         else None
     )
 
@@ -738,6 +2654,7 @@ def _evaluate_comparison(
         evaluator,
         snapshots,
         rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
     )
     for sub, res in right_map.items():
         current_member[sub] = res.member
@@ -751,6 +2668,7 @@ def _evaluate_comparison(
             evaluator,
             snapshots,
             rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
         )
         for sub, res in upper_map.items():
             current_member[sub] = res.member
@@ -765,7 +2683,12 @@ def _evaluate_comparison(
             outcomes[sub] = _ComparisonOutcome(
                 current_member[sub],
                 "not_computable",
-                ComparisonMeasurement(left_value=None, right_value=const_right, upper_value=const_upper),
+                ComparisonMeasurement(
+                    left_value=None,
+                    right_value=const_right,
+                    upper_value=const_upper,
+                    left_stat=left_res.stat_summary,
+                ),
                 problem=prob,
                 data_backed=False,
             )
@@ -778,7 +2701,13 @@ def _evaluate_comparison(
             outcomes[sub] = _ComparisonOutcome(
                 current_member[sub],
                 "not_computable",
-                ComparisonMeasurement(left_value=left_res.value, right_value=None, upper_value=const_upper),
+                ComparisonMeasurement(
+                    left_value=left_res.value,
+                    right_value=None,
+                    upper_value=const_upper,
+                    left_stat=left_res.stat_summary,
+                    right_stat=right_res.stat_summary,
+                ),
                 problem=prob,
                 data_backed=False,
             )
@@ -791,7 +2720,13 @@ def _evaluate_comparison(
                 outcomes[sub] = _ComparisonOutcome(
                     current_member[sub],
                     "not_computable",
-                    ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=None),
+                    ComparisonMeasurement(
+                        left_value=left_res.value,
+                        right_value=right_res.value,
+                        upper_value=None,
+                        left_stat=left_res.stat_summary,
+                        right_stat=right_res.stat_summary,
+                    ),
                     problem=prob,
                     data_backed=False,
                 )
@@ -804,7 +2739,13 @@ def _evaluate_comparison(
                 outcomes[sub] = _ComparisonOutcome(
                     current_member[sub],
                     "not_computable",
-                    ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=None),
+                    ComparisonMeasurement(
+                        left_value=left_res.value,
+                        right_value=right_res.value,
+                        upper_value=None,
+                        left_stat=left_res.stat_summary,
+                        right_stat=right_res.stat_summary,
+                    ),
                     problem=prob,
                     data_backed=False,
                 )
@@ -816,7 +2757,13 @@ def _evaluate_comparison(
         outcomes[sub] = _ComparisonOutcome(
             current_member[sub],
             "matched" if matched else "not_matched",
-            ComparisonMeasurement(left_value=left_res.value, right_value=right_res.value, upper_value=upper_val),
+            ComparisonMeasurement(
+                left_value=left_res.value,
+                right_value=right_res.value,
+                upper_value=upper_val,
+                left_stat=left_res.stat_summary,
+                right_stat=right_res.stat_summary,
+            ),
             problem=None,
             data_backed=left_res.data_backed or right_res.data_backed or upper_real,
         )
@@ -830,14 +2777,28 @@ def _eval_condition_node(
     snapshots: dict[str, FormulaSnapshot],
     *,
     rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
 ) -> dict[Subject, _EvalOutcome]:
     if not members:
         return {}
     if isinstance(node, CompareCondition):
         subjects = [m.subject for m in members]
-        left_map = _evaluate_operand(node.left, members, evaluator, snapshots, rank_data_backed=rank_data_backed)
+        left_map = _evaluate_operand(
+            node.left,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
         cmp_map = _evaluate_comparison(
-            subjects, left_map, node.comparison, evaluator, snapshots, rank_data_backed=rank_data_backed
+            subjects,
+            left_map,
+            node.comparison,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
         )
         return {
             sub: _EvalOutcome(
@@ -855,8 +2816,18 @@ def _eval_condition_node(
 
     if isinstance(node, FormulaCondition):
         snap = snapshots[dump(node.use)]
+        param_values, updated_members = _resolve_dynamic_params(
+            node.use, members, evaluator, snapshots, rank_data_backed=rank_data_backed, local_computed=local_computed
+        )
+        has_dyn = any(bool(pv) for pv in param_values.values())
         if not node.use.outputs:
-            leaf_map = evaluator.evaluate_leaf(members, snap, None)
+            leaf_map = evaluator.evaluate_leaf(
+                [updated_members[m.subject] for m in members],
+                snap,
+                None,
+                security_override=node.use.security,
+                parameter_values=param_values if has_dyn else None,
+            )
             dep = evaluator.leaf_dependencies.get((snap.snapshot_id, None))
             leaf_real = not (isinstance(dep, Dependencies) and dep.constant_only)
             outcomes: dict[Subject, _EvalOutcome] = {}
@@ -872,7 +2843,7 @@ def _eval_condition_node(
             return outcomes
 
         active_subjects = [m.subject for m in members]
-        current_member = {m.subject: m for m in members}
+        current_member = dict(updated_members)
         out_statuses: dict[Subject, dict[str, ConditionStatus]] = {m.subject: {} for m in members}
         out_measurements: dict[Subject, dict[str, ComparisonMeasurement]] = {m.subject: {} for m in members}
         out_problems: dict[Subject, dict[str, Problem]] = {m.subject: {} for m in members}
@@ -887,7 +2858,13 @@ def _eval_condition_node(
                     out_statuses[m.subject][out_name] = "not_evaluated"
             if not active_subjects:
                 continue
-            leaf_map = evaluator.evaluate_leaf([current_member[s] for s in active_subjects], snap, out_name)
+            leaf_map = evaluator.evaluate_leaf(
+                [current_member[s] for s in active_subjects],
+                snap,
+                out_name,
+                security_override=node.use.security,
+                parameter_values=param_values if has_dyn else None,
+            )
             dep = evaluator.leaf_dependencies.get((snap.snapshot_id, out_name))
             out_real = not (isinstance(dep, Dependencies) and dep.constant_only)
             left_map = {
@@ -906,6 +2883,7 @@ def _eval_condition_node(
                 evaluator,
                 snapshots,
                 rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
             )
             next_active: list[Subject] = []
             for sub in active_subjects:
@@ -987,6 +2965,7 @@ def _eval_condition_node(
             evaluator,
             snapshots,
             rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
         )
         next_active = []
         for sub in active_subjects:
@@ -1078,9 +3057,60 @@ def calculate_route(
     :param rank_data_backed: 上游携带的排序名次或评分是否基于非纯常量数据因子。
     :return: 各出口的确定和未知归属，以及本节点与上游的不可计算清单。
     """
-    evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
+    uses_current_pos = _route_uses_position_fields(service, config, snapshots)
+    per_unit = bool(config.unit_ids) or (
+        uses_current_pos
+        and any(
+            m.problem is None
+            and (
+                len(m.unit_ids) > 1
+                or len(m.holdings) > 1
+                or (len(m.unit_ids) == 1 and not isinstance(m.subject, PositionKey))
+            )
+            for m in rows
+        )
+    )
+    eval_rows: tuple[Member, ...]
+    if per_unit:
+        expanded: list[Member] = []
+        for m in rows:
+            if m.problem is not None:
+                expanded.append(m)
+                continue
+            if config.unit_ids:
+                target_units = config.unit_ids
+            else:
+                target_units = (
+                    m.unit_ids
+                    or tuple(h.unit_id for h in m.holdings)
+                    or ((m.subject.unit_id,) if isinstance(m.subject, PositionKey) else ())
+                )
+            if target_units:
+                by_uid = {h.unit_id: h for h in m.holdings}
+                for uid in target_units:
+                    holding = by_uid.get(uid)
+                    uid_orders = tuple(o for o in m.open_orders if o.unit_id == uid)
+                    expanded.append(
+                        replace(
+                            m,
+                            subject=PositionKey(uid, m.security),
+                            unit_ids=(uid,),
+                            holdings=(holding,) if holding is not None else (),
+                            open_orders=uid_orders,
+                            shares=holding.shares if holding is not None else None,
+                        )
+                    )
+            else:
+                expanded.append(m)
+        eval_rows = tuple(expanded)
+    else:
+        eval_rows = rows
+
+    evaluator = _BatchEvaluator(
+        service, node_id, eval_rows, cache, evidence, ttl, check, raw_input_rows=rows, per_unit=per_unit
+    )
     upstream_skipped = dict(evaluator.skipped)
-    undecided = [m for m in rows if m.subject not in upstream_skipped]
+    undecided = [m for m in eval_rows if m.subject not in upstream_skipped]
     decisions = {member.subject: _RouteDecision(member) for member in undecided}
     independent = config.match_mode == "independent"
     evaluation_order = {rule.port_id: index for index, rule in enumerate(config.rules)}
@@ -1088,7 +3118,10 @@ def calculate_route(
 
     for rule in rules:
         if independent:
-            evaluator.member_evidence = {member.subject: Evidence(evidence.deadline) for member in undecided}
+            evaluator.member_evidence = {
+                member.subject: Evidence(evidence.deadline, deadline_reason=evidence.deadline_reason)
+                for member in undecided
+            }
         if not independent:
             for decision in decisions.values():
                 if decision.matched_data_backed or decision.unknowns:
@@ -1125,12 +3158,13 @@ def calculate_route(
                 next_undecided.append(out.member)
         undecided = next_undecided
 
+    raw_decisions: dict[Subject, RawRouteDecision] = {}
     routed: dict[str, list[Member]] = {rule.port_id: [] for rule in config.rules}
     routed[ROUTE_OTHER_PORT_ID] = []
     skipped_list: list[Member] = []
     incomputable_list: list[Member] = []
     skipped_by_port: dict[str, list[Member]] = {port_id: [] if independent else skipped_list for port_id in routed}
-    for m in rows:
+    for m in eval_rows:
         sub = m.subject
         if sub in upstream_skipped:
             skipped_list.append(upstream_skipped[sub])
@@ -1141,7 +3175,15 @@ def calculate_route(
         decision = decisions[sub]
         if independent:
             decision.evaluations.sort(key=lambda evaluation: evaluation_order[evaluation.port_id])
-        cur = replace(evaluator.resolved_member(decision.member), evaluations=tuple(decision.evaluations))
+        resolved = evaluator.resolved_member(decision.member)
+        raw_decisions[sub] = RawRouteDecision(
+            member=resolved,
+            evaluations=tuple(decision.evaluations),
+            matched_data_backed=dict(decision.matched_data_backed),
+            unknowns=dict(decision.unknowns),
+            fallback_data_backed=decision.fallback_data_backed,
+        )
+        cur = replace(resolved, evaluations=tuple(decision.evaluations))
         if decision.unknowns:
             final_m = replace(
                 cur,
@@ -1180,12 +3222,256 @@ def calculate_route(
             and (proof := decision.matched_evidence or decision.fallback_evidence) is not None
         }
     evaluator.finalize_evidence(sub for sub, decision in decisions.items() if decision.matched_data_backed)
+    gating_input = RouteGatingInput(
+        eval_rows=eval_rows,
+        decisions=raw_decisions,
+        upstream_skipped=upstream_skipped,
+        per_unit=per_unit,
+    )
+    if per_unit:
+        return RouteCalculation(
+            by_port={port_id: _collapse_by_security(members) for port_id, members in routed.items()},
+            skipped=_collapse_by_security(skipped_list),
+            incomputable=_collapse_by_security(incomputable_list),
+            upstream_skipped=_collapse_by_security(upstream_skipped.values()),
+            skipped_by_port={port_id: _collapse_by_security(items) for port_id, items in skipped_by_port.items()},
+            gating=gating_input,
+            set_stats=evaluator.set_stat_summaries(),
+        )
     return RouteCalculation(
         by_port={port_id: tuple(members) for port_id, members in routed.items()},
         skipped=tuple(skipped_list),
         incomputable=tuple(incomputable_list),
         upstream_skipped=tuple(upstream_skipped.values()),
         skipped_by_port={port_id: tuple(items) for port_id, items in skipped_by_port.items()},
+        gating=gating_input,
+        set_stats=evaluator.set_stat_summaries(),
+    )
+
+
+def calculate_compute_detailed(
+    service: WorkflowCommands,
+    node_id: str,
+    node_name: str,
+    config: ComputeNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> ComputeCalculation:
+    """
+    顺序求值计算节点的命名字段与多输出公式，固定计算时点与结果到成员上，并返回集合统计汇总。
+    """
+    evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
+    computed_at = service.clock.now()
+    display_name = node_name.strip() or f"计算 {node_id[:6]}"
+    active = [m for m in rows if m.subject not in evaluator.skipped]
+    current_member = {m.subject: m for m in active}
+    local_computed: dict[Subject, dict[str, ComputedValue]] = {m.subject: {} for m in active}
+
+    for item in config.fields:
+        if isinstance(item, ComputedField):
+            field_name = item.name.strip()
+            evaluated = _evaluate_operand(
+                item.value,
+                [current_member[m.subject] for m in active],
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
+                stat_label=field_name,
+            )
+            for m in active:
+                res = evaluated[m.subject]
+                current_member[m.subject] = res.member
+                local_computed[m.subject][field_name] = ComputedValue(
+                    source_node_id=node_id,
+                    source_node_name=display_name,
+                    name=field_name,
+                    value=res.value if res.problem is None else None,
+                    unit=item.unit,
+                    computed_at=computed_at,
+                    problem=res.problem,
+                    stat_summary=res.stat_summary,
+                )
+        else:
+            snap = snapshots[dump(item.use)]
+            param_values, updated_members = _resolve_dynamic_params(
+                item.use,
+                [current_member[m.subject] for m in active],
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
+            )
+            has_dyn = any(bool(pv) for pv in param_values.values())
+            multi = evaluator.evaluate_formula_multi(
+                [updated_members[m.subject] for m in active],
+                snap,
+                security_override=item.use.security,
+                parameter_values=param_values if has_dyn else None,
+            )
+            for out_name in item.use.outputs:
+                field_name = item.aliases.get(out_name, out_name).strip()
+                per_out: dict[Subject, _OperandResult] = {}
+                for m in active:
+                    updated, values_map, prob = multi[m.subject]
+                    current_member[m.subject] = updated
+                    if prob is not None or values_map is None or out_name not in values_map:
+                        per_out[m.subject] = _OperandResult(
+                            updated,
+                            problem=prob
+                            or Problem(
+                                "missing_input",
+                                f"公式输出「{out_name}」缺失",
+                                node_id=node_id,
+                                subject=m.subject,
+                                output=out_name,
+                            ),
+                        )
+                    else:
+                        per_out[m.subject] = _OperandResult(updated, value=values_map[out_name], data_backed=True)
+                per_out = _apply_missing_fallback(
+                    item.fallback,
+                    per_out,
+                    active,
+                    evaluator,
+                    snapshots,
+                    rank_data_backed=rank_data_backed,
+                    local_computed=local_computed,
+                )
+                for m in active:
+                    res = per_out[m.subject]
+                    current_member[m.subject] = res.member
+                    local_computed[m.subject][field_name] = ComputedValue(
+                        source_node_id=node_id,
+                        source_node_name=display_name,
+                        name=field_name,
+                        value=res.value if res.problem is None else None,
+                        unit="number",
+                        computed_at=computed_at,
+                        problem=res.problem,
+                    )
+
+    evaluator.finalize_evidence(m.subject for m in active)
+    result: list[Member] = []
+    for m in rows:
+        if m.subject in evaluator.skipped:
+            result.append(evaluator.skipped[m.subject])
+            continue
+        cur = current_member[m.subject]
+        merged: dict[tuple[str, str], ComputedValue] = {(cv.source_node_id, cv.name): cv for cv in cur.computed_fields}
+        for cv in local_computed[m.subject].values():
+            merged[(cv.source_node_id, cv.name)] = cv
+        ordered_fields = tuple(merged[key] for key in sorted(merged))
+        result.append(replace(cur, computed_fields=ordered_fields))
+    return ComputeCalculation(tuple(result), evaluator.set_stat_summaries())
+
+
+def calculate_compute(
+    service: WorkflowCommands,
+    node_id: str,
+    node_name: str,
+    config: ComputeNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> tuple[Member, ...]:
+    """
+    顺序求值计算节点的命名字段与多输出公式，固定计算时点与结果到成员上；单股字段缺失保留原因，公共失败阻断节点。
+    """
+    return calculate_compute_detailed(
+        service,
+        node_id,
+        node_name,
+        config,
+        rows,
+        snapshots,
+        cache,
+        evidence,
+        ttl,
+        check,
+        rank_data_backed=rank_data_backed,
+    ).members
+
+
+def calculate_sort(
+    service: WorkflowCommands,
+    node_id: str,
+    config: SortNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> SortCalculation:
+    """
+    为排序节点固定输入、完成整批排序并应用可选内联前 N 截取；未知成员不占前 N 名额，非空全不可计算标记阻断。
+    """
+    active_terms = [t for t in config.terms if t.weight]
+    all_legacy_formula = all(
+        t.value is None
+        and t.use is not None
+        and t.use.security is None
+        and all(isinstance(v, (int, float)) for v in t.use.parameters.values())
+        for t in active_terms
+    )
+    evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
+    undecided = [m for m in rows if m.subject not in evaluator.skipped]
+    if all_legacy_formula:
+        needed = tuple(t.use for t in active_terms if t.use is not None)
+        active = [snapshots[k] for k in dict.fromkeys(dump(u) for u in needed)]
+        valid = evaluator.run_snapshots(undecided, active)
+        evaluator.finalize_evidence(m.subject for m in valid)
+        computed = rank(node_id, config, tuple(valid), snapshots)
+        if config.top_n is not None:
+            computed = computed[: config.top_n]
+        skipped_rows = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+        return SortCalculation(
+            members=computed + skipped_rows,
+            all_incomputable=bool(rows) and not valid and bool(skipped_rows),
+            set_stats=evaluator.set_stat_summaries(),
+        )
+
+    current_member = {m.subject: m for m in undecided}
+    term_values: dict[Subject, list[float]] = {m.subject: [] for m in undecided}
+    for term in active_terms:
+        spec = sort_term_value(term)
+        assert spec is not None
+        live = [current_member[m.subject] for m in undecided if m.subject not in evaluator.skipped]
+        evaluated = _evaluate_operand(spec, live, evaluator, snapshots, rank_data_backed=rank_data_backed)
+        for m in live:
+            res = evaluated[m.subject]
+            current_member[m.subject] = res.member
+            if res.problem is not None or res.value is None:
+                evaluator.skipped[m.subject] = replace(
+                    res.member,
+                    problem=res.problem or Problem("missing_input", "排序依据缺失", node_id=node_id, subject=m.subject),
+                )
+            else:
+                term_values[m.subject].append(res.value)
+    valid = [current_member[m.subject] for m in undecided if m.subject not in evaluator.skipped]
+    evaluator.finalize_evidence(m.subject for m in valid)
+    computed = rank(node_id, config, tuple(valid), snapshots, term_values=term_values)
+    if config.top_n is not None:
+        computed = computed[: config.top_n]
+    skipped_rows = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+    return SortCalculation(
+        members=computed + skipped_rows,
+        all_incomputable=bool(rows) and not valid and bool(skipped_rows),
+        set_stats=evaluator.set_stat_summaries(),
     )
 
 
@@ -1199,15 +3485,296 @@ def calculate(
     evidence: Evidence,
     ttl: int,
     check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
 ) -> tuple[Member, ...]:
     """
     为排序节点固定输入并完成整批计算后交付；单成员不可计算单独留据，公共失败仍抛出。缓存由单轮独占。
     """
-    needed = tuple(t.use for t in config.terms if t.weight)
-    active = [snapshots[k] for k in dict.fromkeys(dump(u) for u in needed)]
-    evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
-    undecided = [m for m in rows if m.subject not in evaluator.skipped]
-    valid = evaluator.run_snapshots(undecided, active)
-    evaluator.finalize_evidence(m.subject for m in valid)
-    computed = rank(node_id, config, tuple(valid), snapshots)
-    return computed + tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+    return calculate_sort(
+        service,
+        node_id,
+        config,
+        rows,
+        snapshots,
+        cache,
+        evidence,
+        ttl,
+        check,
+        rank_data_backed=rank_data_backed,
+    ).members
+
+
+@dataclass(frozen=True)
+class TradePriceEvaluation:
+    """
+    交易节点字段或公式定价的逐位置求值结果。
+    """
+
+    base_price: Decimal | None
+    input_ids: tuple[str, ...]
+    realtime: bool
+    observed_at: datetime | None
+    error: str | None = None
+
+
+def _value_spec_is_realtime(
+    spec: ValueSpec,
+    snapshots: dict[str, FormulaSnapshot],
+    service: WorkflowCommands,
+    computed_names: frozenset[str],
+) -> bool:
+    if isinstance(spec, ConstantValue):
+        return False
+    if isinstance(spec, FieldRefValue):
+        if spec.namespace == "market" and spec.field in _LIVE_QUOTE_FIELDS:
+            return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
+        return False
+    if isinstance(spec, ExpressionValue):
+        try:
+            sel = compile_expression(
+                spec.text,
+                spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                external_variables=set(BUILTIN_EXPRESSION_FIELD_MAP) | set(computed_names),
+            )
+            if set(sel.deps.current_fields) & _LIVE_QUOTE_FIELDS:
+                return True
+        except Rejected:
+            pass
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
+        return False
+    if isinstance(spec, SetStatValue):
+        if spec.target is not None and _value_spec_is_realtime(spec.target, snapshots, service, computed_names):
+            return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
+        return False
+    snap = snapshots[dump(spec.use)]
+    deps = service.formulas.dependencies(snap.definition, snap.use)
+    if isinstance(deps, Dependencies) and (set(deps.current_fields) & _LIVE_QUOTE_FIELDS):
+        return True
+    for param in spec.use.parameters.values():
+        if not isinstance(param, (int, float)) and _value_spec_is_realtime(param, snapshots, service, computed_names):
+            return True
+    if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
+    return False
+
+
+def trade_member_units(config: TradeNode, member: Member) -> tuple[str, ...]:
+    """
+    确定交易节点针对单个输入成员的目标交易单元列表，供节点求值与意图展开共用。
+    """
+    if config.unit_scope == "fixed":
+        return config.unit_ids
+    if member.unit_ids:
+        return member.unit_ids
+    if member.holdings:
+        return tuple(dict.fromkeys(holding.unit_id for holding in member.holdings))
+    if isinstance(member.subject, PositionKey):
+        return (member.subject.unit_id,)
+    return ()
+
+
+def calculate_trade_pricing(
+    service: WorkflowCommands,
+    node_id: str,
+    config: TradeNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> dict[PositionKey, TradePriceEvaluation]:
+    """
+    为采用字段或公式定价的交易节点求值基础价格，并区分实时行情定价与已固定的上游字段。
+    """
+    spec = config.rule.pricing.value
+    if config.rule.pricing.mode not in ("field", "formula") or spec is None or not rows:
+        return {}
+    computed_names = frozenset(cv.name for m in rows for cv in m.computed_fields)
+    is_realtime = _value_spec_is_realtime(spec, snapshots, service, computed_names)
+    per_unit = _value_spec_uses_position(spec)
+    eval_rows: list[Member] = []
+    pos_to_subject: list[tuple[PositionKey, Subject]] = []
+    seen_subjects: set[Subject] = set()
+    for m in rows:
+        target_units = trade_member_units(config, m)
+        if not target_units:
+            continue
+        if per_unit:
+            by_uid = {h.unit_id: h for h in m.holdings}
+            for uid in target_units:
+                pos = PositionKey(uid, m.security)
+                pos_to_subject.append((pos, pos))
+                if pos not in seen_subjects:
+                    seen_subjects.add(pos)
+                    holding = by_uid.get(uid)
+                    uid_orders = tuple(o for o in m.open_orders if o.unit_id == uid)
+                    eval_rows.append(
+                        replace(
+                            m,
+                            subject=pos,
+                            unit_ids=(uid,),
+                            holdings=(holding,) if holding is not None else (),
+                            open_orders=uid_orders,
+                            shares=holding.shares if holding is not None else None,
+                        )
+                    )
+        else:
+            if m.subject not in seen_subjects:
+                seen_subjects.add(m.subject)
+                eval_rows.append(m)
+            pos_to_subject.extend((PositionKey(uid, m.security), m.subject) for uid in target_units)
+
+    if not eval_rows:
+        return {}
+    evaluator = _BatchEvaluator(service, node_id, tuple(eval_rows), cache, evidence, ttl, check)
+    active = [m for m in eval_rows if m.subject not in evaluator.skipped]
+    evaluated = _evaluate_operand(spec, active, evaluator, snapshots, rank_data_backed=rank_data_backed)
+    evaluator.finalize_evidence(sub for sub, res in evaluated.items() if res.problem is None)
+
+    by_subject: dict[Subject, TradePriceEvaluation] = {}
+    now = service.clock.now()
+    for m in eval_rows:
+        sub = m.subject
+        if sub in evaluator.skipped:
+            prob = evaluator.skipped[sub].problem
+            by_subject[sub] = TradePriceEvaluation(
+                None, (), is_realtime, None, prob.message if prob else "定价依据缺失"
+            )
+            continue
+        res = evaluated[sub]
+        if res.problem is not None or res.value is None:
+            by_subject[sub] = TradePriceEvaluation(
+                None,
+                (),
+                is_realtime,
+                None,
+                res.problem.message if res.problem else "字段或公式定价结果缺失",
+            )
+            continue
+        if not math.isfinite(res.value) or res.value <= 0:
+            by_subject[sub] = TradePriceEvaluation(None, (), is_realtime, None, "字段或公式定价结果非正数或无效")
+            continue
+        proof = evaluator.member_evidence[sub]
+        input_ids = tuple(proof.stamps.keys())
+        observed_at = min((stamp.received_at for stamp in proof.stamps.values()), default=now) if is_realtime else None
+        by_subject[sub] = TradePriceEvaluation(
+            Decimal(str(res.value)),
+            input_ids,
+            is_realtime,
+            observed_at,
+        )
+    return {pos: by_subject[sub] for pos, sub in pos_to_subject if sub in by_subject}
+
+
+def evaluate_trade_sizing(
+    service: WorkflowCommands,
+    node_id: str,
+    config: TradeNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]]:
+    """
+    在交易节点阶段求值数量、金额、比例及最小调整差额等 ValueSpec；单股失败留给规划层记录跳过原因，公共失败上抛。
+    """
+    val_spec = trade_sizing_value(config.sizing)
+    min_spec = config.sizing.min_delta
+    if val_spec is None and min_spec is None:
+        return {}
+
+    valid_rows = [m for m in rows if m.problem is None and not m.trade_restricted]
+    if not valid_rows:
+        return {}
+
+    expanded: list[Member] = []
+    seen_pairs: set[tuple[Security, str]] = set()
+    for m in valid_rows:
+        target_units = trade_member_units(config, m)
+        by_uid = {h.unit_id: h for h in m.holdings}
+        for uid in target_units:
+            pair = (m.security, uid)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            holding = by_uid.get(uid)
+            expanded.append(
+                replace(
+                    m,
+                    subject=PositionKey(uid, m.security),
+                    unit_ids=(uid,),
+                    holdings=(holding,) if holding is not None else (),
+                    shares=holding.shares if holding is not None else None,
+                )
+            )
+    if not expanded:
+        return {}
+
+    evaluator = _BatchEvaluator(service, node_id, tuple(expanded), cache, evidence, ttl, check)
+    active = [m for m in expanded if m.subject not in evaluator.skipped]
+    current_member = {m.subject: m for m in active}
+    sizing_vals: dict[Subject, Decimal | None] = {m.subject: None for m in active}
+    min_vals: dict[Subject, Decimal | None] = {m.subject: None for m in active}
+    problems: dict[Subject, str | None] = {m.subject: None for m in active}
+
+    if val_spec is not None and active:
+        evaluated = _evaluate_operand(
+            val_spec,
+            [current_member[m.subject] for m in active],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+        )
+        for m in active:
+            res = evaluated[m.subject]
+            current_member[m.subject] = res.member
+            if res.problem is not None or res.value is None or not math.isfinite(res.value):
+                problems[m.subject] = (
+                    res.problem.message if res.problem is not None else "交易数量或金额依据缺失或不可计算"
+                )
+            else:
+                sizing_vals[m.subject] = Decimal(str(res.value))
+
+    if min_spec is not None and active:
+        evaluated_min = _evaluate_operand(
+            min_spec,
+            [current_member[m.subject] for m in active],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+        )
+        for m in active:
+            res = evaluated_min[m.subject]
+            current_member[m.subject] = res.member
+            if problems[m.subject] is not None:
+                continue
+            if res.problem is not None or res.value is None or not math.isfinite(res.value):
+                problems[m.subject] = (
+                    res.problem.message if res.problem is not None else "调仓最小调整差额阈值依据缺失或不可计算"
+                )
+            else:
+                min_vals[m.subject] = Decimal(str(res.value))
+
+    evaluator.finalize_evidence(m.subject for m in active if problems[m.subject] is None)
+    results: dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]] = {}
+    for m in active:
+        assert isinstance(m.subject, PositionKey)
+        results[(m.subject.security, m.subject.unit_id)] = (
+            sizing_vals[m.subject],
+            min_vals[m.subject],
+            problems[m.subject],
+        )
+    return results

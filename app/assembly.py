@@ -17,10 +17,13 @@ from factors.service import FormulaService
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate, WorkflowReferences
+from scheduler.watchlists import WatchlistService
 from storage.account import AccountStore
 from storage.execution import ExecutionStore
 from storage.formulas import FormulaStore
 from storage.portfolio import PortfolioStore
+from storage.registry import get_workbench_setting, set_workbench_setting
+from storage.watchlists import WatchlistStore
 from storage.workflows import WorkflowStore
 
 
@@ -31,6 +34,7 @@ class Workbench:
     """
 
     workflows: WorkflowService
+    watchlists: WatchlistService
     formulas: FormulaService
     ledger: WorkbenchLedger
     account: AccountService
@@ -82,8 +86,30 @@ def assemble(
     )
     collection = AccountCollection(execution, ledger, terminal, account, readiness=readiness)
     orchestrator = WorkbenchOrchestrator(uow, clock, account, execution, collection)
+    execution.cancel_reconciler = orchestrator.reconcile_order
     terminal.submission_permit = execution.permit_send
     terminal.on_dispatch = execution.mark_dispatched
     terminal.account_identity_failed = readiness.identity_failed
-    workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock, store=workflow_store)
-    return Workbench(workflows, formulas, ledger, account, execution, collection, orchestrator, sources, market)
+    watchlists = WatchlistService(
+        uow,
+        clock,
+        market,
+        store=WatchlistStore(),
+        workflow_references=refs.watchlist_references,
+    )
+    workflows = WorkflowService(
+        uow,
+        sources,
+        market,
+        formulas,
+        ledger,
+        execution,
+        clock,
+        store=workflow_store,
+        watchlists=watchlists,
+        read_setting=get_workbench_setting,
+        write_setting=set_workbench_setting,
+    )
+    return Workbench(
+        workflows, watchlists, formulas, ledger, account, execution, collection, orchestrator, sources, market
+    )

@@ -5,6 +5,7 @@
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError
 from threading import Event
 from time import monotonic_ns
@@ -13,34 +14,66 @@ from typing import Literal
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
 from contracts.execution import Batch, Intent
-from contracts.formulas import Dependencies, FormulaSnapshot
+from contracts.formulas import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot, SetStatSummary
 from contracts.sources import SourceResult
+from contracts.watchlists import WatchlistDiff, WatchlistSkippedMember, WatchlistSnapshotField
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
-    BuyNode,
+    CancelActionOutcome,
+    CancelNode,
+    ComputedValue,
+    ComputeNode,
     ConditionEvaluation,
+    EntryEvent,
     Member,
+    MemberCancelAction,
+    MemberHolding,
+    MemberOpenOrder,
     Node,
     NodeResult,
+    OpenOrdersNode,
     PortResult,
     PositionsNode,
     ResultStatus,
     RouteNode,
     Run,
-    SellNode,
+    SecuritiesNode,
     SetNode,
     SortNode,
     SourceNode,
-    StrategyHitsNode,
     TakeNode,
+    TradeNode,
+    TriggerNode,
+    WatchlistNode,
+    WatchlistWriteNode,
+    sort_term_value,
 )
 from diagnostics import logger
 from market.calendar import closed_session_cutoff
-from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
-from scheduler.collections import combine, count_strategy_hits, order_key
+from scheduler.calculation import (
+    Evidence,
+    RoundCache,
+    TradePriceEvaluation,
+    _collapse_by_security,
+    calculate_compute_detailed,
+    calculate_route,
+    calculate_sort,
+    calculate_trade_pricing,
+    evaluate_trade_sizing,
+    trade_member_units,
+)
+from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
+from scheduler.condition_history import (
+    RouteGatingInput,
+    apply_route_gating,
+    condition_fingerprint,
+    has_stateful_rules,
+    rule_is_stateful,
+)
 from scheduler.graph import Step
-from scheduler.store import dump, identity
+from scheduler.store import SubmissionGate, dump, identity
+from scheduler.watchlists import WatchlistWriteEntry, WatchlistWriteOrigin
 from storage.workflows import PortMemberBatch
 
 
@@ -62,7 +95,7 @@ def _input_total(step: Step, rows: dict[tuple[str, str], tuple[Member, ...]]) ->
         for member in rows[inp.source_node_id, inp.source_port_id]
         if member.problem is None
     )
-    if isinstance(step.node.config, (SetNode, StrategyHitsNode)):
+    if isinstance(step.node.config, SetNode):
         return len(set(valid))
     return sum(1 for _ in valid)
 
@@ -101,37 +134,51 @@ def _rejudge_incomputable_delivery(delivery: PortDelivery) -> tuple[Member, ...]
     return rejudged + delivery.skipped
 
 
-def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member) -> tuple[Intent, ...]:
+def _trade_intents(
+    node: Node,
+    state: NodeResult,
+    sequence: int,
+    member: Member,
+    *,
+    pricing_by_pos: dict[tuple[str, PositionKey], TradePriceEvaluation] | None = None,
+    evaluated: dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]],
+    batch_sizes: Counter[str],
+) -> tuple[Intent, ...]:
     cfg = node.config
-    if isinstance(cfg, BuyNode):
-        assert isinstance(member.subject, Security)
-        return tuple(
+    assert isinstance(cfg, TradeNode)
+    target_units = trade_member_units(cfg, member)
+    if not target_units:
+        return ()
+    intents: list[Intent] = []
+    for uid in target_units:
+        pos = PositionKey(uid, member.security)
+        ev = pricing_by_pos.get((node.node_id, pos)) if pricing_by_pos is not None else None
+        val, min_val, problem = evaluated.get((member.security, uid), (None, None, None))
+        intents.append(
             Intent(
                 identity(),
                 state.result_id,
                 node.node_id,
                 sequence,
-                PositionKey(uid, member.subject),
-                cfg.kind,
+                pos,
+                cfg.action,
+                cfg.sizing,
                 cfg.rule,
                 state.deadline,
+                deadline_reason=state.deadline_reason,
+                resolved_base_price=ev.base_price if ev is not None else None,
+                pricing_input_ids=ev.input_ids if ev is not None else (),
+                pricing_realtime=ev.realtime if ev is not None else None,
+                pricing_observed_at=ev.observed_at if ev is not None else None,
+                pricing_error=ev.error if ev is not None else None,
+                sizing_value=val,
+                min_delta_value=min_val,
+                batch_size=batch_sizes[uid] or None,
+                max_buy_count=cfg.max_buy_count if cfg.action == "buy" else None,
+                sizing_problem=problem,
             )
-            for uid in cfg.unit_ids
         )
-    assert isinstance(cfg, SellNode)
-    assert isinstance(member.subject, PositionKey)
-    return (
-        Intent(
-            identity(),
-            state.result_id,
-            node.node_id,
-            sequence,
-            member.subject,
-            cfg.kind,
-            cfg.rule,
-            state.deadline,
-        ),
-    )
+    return tuple(intents)
 
 
 @dataclass(frozen=True)
@@ -151,11 +198,14 @@ class NodeExecution:
     单个节点一次计算完成的全部出口交付与节点状态；提交前不向任何出口或存储写入部分结果。
     """
 
-    status: Literal["succeeded", "partial", "not_computable"]
+    status: Literal["succeeded", "partial", "not_computable", "failed"]
     deliveries: tuple[PortDelivery, ...]
     problem: Problem | None = None
     total: int | None = None
     skipped_total: int | None = None
+    gating: RouteGatingInput | None = None
+    watchlist_diff: WatchlistDiff | None = None
+    set_stats: tuple[SetStatSummary, ...] = ()
 
 
 def _has_problem(condition: ConditionEvaluation) -> bool:
@@ -172,8 +222,7 @@ class _PublishedPlan:
         """
         沿用首次计算的输入及其原期限，排序名次仍归属本次发布的节点。
         """
-        evidence.deadline = min(evidence.deadline, self.evidence.deadline)
-        evidence.stamps.update(self.evidence.stamps)
+        evidence.merge(self.evidence)
         if not isinstance(step.node.config, SortNode):
             return self.outcome
         delivery = self.outcome.deliveries[0]
@@ -193,7 +242,9 @@ class _RoundPlans:
         configs = {
             step.node.node_id: dump(step.node.config)
             for step in steps
-            if step.node.enabled and isinstance(step.node.config, (RouteNode, SortNode, TakeNode))
+            if step.node.enabled
+            and isinstance(step.node.config, (RouteNode, SortNode, TakeNode))
+            and not (isinstance(step.node.config, RouteNode) and has_stateful_rules(step.node.config))
         }
         counts = Counter(configs.values())
         self.configs = {node_id: config for node_id, config in configs.items() if counts[config] > 1}
@@ -237,23 +288,35 @@ def _sync_ports(
     state: NodeResult,
     status: ResultStatus,
     deliveries: dict[str, PortDelivery] | None = None,
+    *,
+    input_total: int | None = None,
 ) -> tuple[PortResult, ...]:
     if not state.ports:
         return ()
+    effective_input = state.input_total if input_total is None else input_total
     if deliveries is None:
-        return tuple(replace(port, status=status, total=0, skipped_total=0) for port in state.ports)
+        return tuple(
+            replace(port, status=status, total=0, skipped_total=0, input_total=effective_input, hit_ratio=None)
+            for port in state.ports
+        )
     updated: list[PortResult] = []
     for port in state.ports:
         delivery = deliveries.get(port.port_id, PortDelivery(port.port_id))
         port_status: ResultStatus = (
             "not_computable" if status == "not_computable" else "partial" if delivery.skipped else "succeeded"
         )
+        port_total = len(delivery.delivered)
+        hit_ratio = (
+            port_total / effective_input if effective_input > 0 and port_status in ("succeeded", "partial") else None
+        )
         updated.append(
             replace(
                 port,
                 status=port_status,
-                total=len(delivery.delivered),
+                total=port_total,
                 skipped_total=len(delivery.skipped),
+                input_total=effective_input,
+                hit_ratio=hit_ratio,
             )
         )
     return tuple(updated)
@@ -271,9 +334,15 @@ class Round:
     snapshots: dict[str, FormulaSnapshot]
     states: dict[str, NodeResult]
     stop: Event
+    event: EntryEvent | None = None
     wake: Event = field(default_factory=Event)
-    source_deadlines: dict[str, datetime] = field(default_factory=dict)
+    source_deadlines: dict[str, tuple[datetime, str]] = field(default_factory=dict)
     _rank_backed: dict[tuple[str, str], bool] = field(default_factory=dict)
+    _source_snapshots: dict[str, frozenset[Security]] = field(default_factory=dict)
+    _trade_pricing: dict[tuple[str, PositionKey], TradePriceEvaluation] = field(default_factory=dict)
+    _trade_sizing: dict[str, dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]]] = field(
+        default_factory=dict
+    )
 
     def _port_status(self, node_id: str, port_id: str) -> ResultStatus:
         state = self.states[node_id]
@@ -297,11 +366,14 @@ class Round:
         r = self.run
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         self._rank_backed.clear()
+        self._trade_pricing.clear()
+        self._trade_sizing.clear()
+        self._source_snapshots.clear()
         cache = RoundCache()
         plans = _RoundPlans(self.steps)
         next_read: dict[str, datetime] = {}
         steps = self.steps
-        trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
+        trades = {s.node.node_id for s in steps if isinstance(s.node.config, TradeNode)}
         required = _trade_dependencies(steps, trades)
         remaining = _trade_first_steps(steps, required)
         active_node: str | None = None
@@ -323,9 +395,18 @@ class Round:
                         continue
                     if nid in next_read and now < next_read[nid]:
                         continue
+                    parent_bounds = [
+                        (r.deadline, "本轮最长运行期限"),
+                        *(
+                            (self.states[i].deadline, self.states[i].deadline_reason or "本轮最长运行期限")
+                            for i in step.parents
+                        ),
+                    ]
+                    initial_deadline, initial_reason = min(parent_bounds, key=lambda item: item[0])
                     evidence = Evidence(
-                        min([r.deadline] + [self.states[i].deadline for i in step.parents]),
+                        initial_deadline,
                         {s.input_id: s for i in step.parents for s in self.states[i].inputs},
+                        deadline_reason=initial_reason,
                     )
                     state = self.states[nid]
                     active_node = nid
@@ -348,23 +429,34 @@ class Round:
                         self._port_status(inp.source_node_id, inp.source_port_id) not in ("succeeded", "partial")
                         for inp in step.inputs
                     ):
+                        block_msg = "上游未完整成功"
+                        if isinstance(step.node.config, WatchlistWriteNode):
+                            block_msg = (
+                                "依赖的上游读取或公共计算失败，覆盖已中止并保留原股票池"
+                                if step.node.config.operation == "replace"
+                                else "上游存在读取或公共计算失败，已保留原股票池"
+                            )
                         state = replace(
                             state,
                             status="blocked",
                             total=0,
                             skipped_total=0,
-                            problem=Problem("blocked", "上游未完整成功", node_id=nid),
+                            problem=Problem("blocked", block_msg, node_id=nid),
                             ports=_sync_ports(state, "blocked"),
                         )
                     else:
                         try:
                             state = replace(state, input_total=_input_total(step, rows))
                             self._check(evidence)
+                            running_deadline, running_reason = self.source_deadlines.get(
+                                nid, (evidence.deadline, evidence.deadline_reason)
+                            )
                             self._publish(
                                 replace(
                                     state,
                                     status="running",
-                                    deadline=self.source_deadlines.get(nid, evidence.deadline),
+                                    deadline=running_deadline,
+                                    deadline_reason=running_reason,
                                     inputs=tuple(evidence.stamps.values()),
                                     ports=_sync_ports(state, "running"),
                                 ),
@@ -379,7 +471,7 @@ class Round:
                                 with logger.bind(node_id=nid):
                                     outcome = self._execute_node(step, rows, cache, evidence)
                             if isinstance(outcome, SourceResult):
-                                wait_until = self.source_deadlines[nid]
+                                wait_until, wait_reason = self.source_deadlines[nid]
                                 next_read[nid] = _next_source_read_at(wait_until, outcome)
                                 phase = "来源等待状态写入"
                                 self._publish(
@@ -387,6 +479,7 @@ class Round:
                                         state,
                                         status="waiting",
                                         deadline=wait_until,
+                                        deadline_reason=wait_reason,
                                         problem=outcome.problem,
                                         ports=_sync_ports(state, "waiting"),
                                     ),
@@ -413,7 +506,10 @@ class Round:
                                     total = outcome.total
                                 if outcome.skipped_total is not None:
                                     skipped_total = outcome.skipped_total
-                                next_ports = _sync_ports(state, outcome.status, deliveries_by_port)
+                                effective_input = total + skipped_total if not step.inputs else state.input_total
+                                next_ports = _sync_ports(
+                                    state, outcome.status, deliveries_by_port, input_total=effective_input
+                                )
                             else:
                                 delivery = deliveries_by_port.get("", PortDelivery(""))
                                 deliveries_by_port[""] = delivery
@@ -427,15 +523,18 @@ class Round:
                                     member_batches.append(PortMemberBatch("", "delivered", delivery.delivered))
                                 if delivery.skipped:
                                     member_batches.append(PortMemberBatch("", "skipped", delivery.skipped))
+                                effective_input = total + skipped_total if not step.inputs else state.input_total
                                 next_ports = ()
                             state = replace(
                                 state,
                                 status=outcome.status,
                                 total=total,
                                 skipped_total=skipped_total,
-                                input_total=total + skipped_total if not step.inputs else state.input_total,
+                                input_total=effective_input,
                                 problem=outcome.problem,
                                 ports=next_ports,
+                                watchlist_diff=outcome.watchlist_diff,
+                                set_stats=outcome.set_stats,
                             )
                         except Rejected as exc:
                             p = replace(exc.problem, workflow_id=r.workflow_id, node_id=nid)
@@ -459,9 +558,30 @@ class Round:
                             )
                             member_batches = []
                             deliveries_by_port = None
-                    state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
+                    state = replace(
+                        state,
+                        deadline=evidence.deadline,
+                        deadline_reason=evidence.deadline_reason,
+                        inputs=tuple(evidence.stamps.values()),
+                    )
                     phase = "节点结果写入"
-                    self._publish(state, tuple(member_batches))
+                    if (
+                        isinstance(step.node.config, RouteNode)
+                        and isinstance(outcome, NodeExecution)
+                        and outcome.gating is not None
+                        and has_stateful_rules(step.node.config)
+                        and state.status in ("succeeded", "partial")
+                    ):
+                        state, deliveries_by_port = self._publish_gated_route(step, state, outcome.gating)
+                    else:
+                        interrupt_route = (
+                            step.node.config
+                            if isinstance(step.node.config, RouteNode)
+                            and has_stateful_rules(step.node.config)
+                            and state.status not in ("succeeded", "partial", "disabled")
+                            else None
+                        )
+                        self._publish(state, tuple(member_batches), interrupt_route=interrupt_route)
                     report = logger.warning if state.problem else logger.info
                     report(
                         "node.finished",
@@ -545,18 +665,36 @@ class Round:
             n = step.node
             cfg = n.config
             state = self.states[n.node_id]
-            if not isinstance(cfg, (BuyNode, SellNode)) or state.status not in ("succeeded", "partial"):
+            if not isinstance(cfg, TradeNode) or state.status not in ("succeeded", "partial"):
                 continue
             if svc.clock.now() >= state.deadline:
+                expired_msg = (
+                    f"收拢前结果已过期（{state.deadline_reason}）" if state.deadline_reason else "收拢前结果已过期"
+                )
                 self._publish(
-                    replace(state, status="expired", problem=Problem("expired", "收拢前结果已过期", node_id=n.node_id)),
+                    replace(state, status="expired", problem=Problem("expired", expired_msg, node_id=n.node_id)),
                     (),
                 )
                 continue
-            for sequence, m in enumerate(
-                (m for m in rows[n.node_id, ""] if m.problem is None and not m.trade_restricted), 1
-            ):
-                intents.extend(_trade_intents(n, state, sequence, m))
+            valid_members = tuple(m for m in rows[n.node_id, ""] if m.problem is None and not m.trade_restricted)
+            unit_secs: dict[str, set[Security]] = {}
+            for m in valid_members:
+                for uid in trade_member_units(cfg, m):
+                    unit_secs.setdefault(uid, set()).add(m.security)
+            batch_sizes = Counter({uid: len(secs) for uid, secs in unit_secs.items()})
+            evaluated = self._trade_sizing.get(n.node_id, {})
+            for sequence, m in enumerate(valid_members, 1):
+                intents.extend(
+                    _trade_intents(
+                        n,
+                        state,
+                        sequence,
+                        m,
+                        pricing_by_pos=self._trade_pricing,
+                        evaluated=evaluated,
+                        batch_sizes=batch_sizes,
+                    )
+                )
         if intents:
             unit_ids = tuple(dict.fromkeys(intent.position.unit_id for intent in intents))
             with svc.uow.read() as tx:
@@ -616,6 +754,8 @@ class Round:
         self,
         state: NodeResult,
         member_batches: tuple[PortMemberBatch, ...],
+        *,
+        interrupt_route: RouteNode | None = None,
     ) -> None:
         def publish(previous_error: OperationalError | None = None) -> None:
             with self.service.uow.write() as tx:
@@ -624,6 +764,22 @@ class Round:
                 if previous_error is not None and self._retry_publish_after_busy(tx, state, previous_error):
                     return
                 self.service.store.publish_node_result(tx, state, member_batches)
+                if interrupt_route is not None:
+                    trading_day = self.service.clock.now().astimezone(BEIJING).date()
+                    for rule in interrupt_route.rules:
+                        if not rule_is_stateful(rule):
+                            continue
+                        fp = condition_fingerprint(
+                            interrupt_route, rule, self.snapshots, steps=self.steps, node_id=state.node_id
+                        )
+                        self.service.store.interrupt_condition_streaks(
+                            tx,
+                            workflow_id=self.run.workflow_id,
+                            node_id=state.node_id,
+                            port_id=rule.port_id,
+                            fingerprint=fp,
+                            trading_date=trading_day,
+                        )
 
         with logger.bind(node_id=state.node_id):
             try:
@@ -637,11 +793,109 @@ class Round:
         if state.status in ("running", "waiting"):
             logger.info("node.published", node_id=state.node_id, status=state.status, input_total=state.input_total)
 
+    def _publish_gated_route(
+        self,
+        step: Step,
+        state: NodeResult,
+        gating: RouteGatingInput,
+    ) -> tuple[NodeResult, dict[str, PortDelivery]]:
+        config = step.node.config
+        assert isinstance(config, RouteNode)
+        fingerprints = {
+            rule.port_id: condition_fingerprint(
+                config, rule, self.snapshots, steps=self.steps, node_id=step.node.node_id
+            )
+            for rule in config.rules
+            if rule_is_stateful(rule)
+        }
+        published_state: NodeResult | None = None
+        published_deliveries: dict[str, PortDelivery] | None = None
+
+        def publish(previous_error: OperationalError | None = None) -> None:
+            nonlocal published_state, published_deliveries
+            with self.service.uow.write() as tx:
+                if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
+                    raise _Interrupted
+                if previous_error is not None:
+                    current = self.service._require_result(tx, state.result_id)
+                    if current.status in ("succeeded", "partial"):
+                        published_state = current
+                        return
+                    if self.service.clock.now() >= state.deadline:
+                        raise previous_error
+                observed_at = self.service.clock.now()
+                trading_day = observed_at.astimezone(BEIJING).date()
+                existing_by_port = {
+                    port_id: self.service.store.list_condition_history(
+                        tx, self.run.workflow_id, step.node.node_id, port_id, fp, trading_day
+                    )
+                    for port_id, fp in fingerprints.items()
+                }
+                gated = apply_route_gating(
+                    workflow_id=self.run.workflow_id,
+                    node_id=step.node.node_id,
+                    config=config,
+                    gating=gating,
+                    fingerprints=fingerprints,
+                    existing_by_port=existing_by_port,
+                    observed_at=observed_at,
+                    trading_date=trading_day,
+                    collapse=_collapse_by_security,
+                )
+                incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in gated.incomputable)
+                deliveries_map: dict[str, PortDelivery] = {}
+                batches: list[PortMemberBatch] = []
+                for ps in step.output_ports:
+                    pid = ps.port.port_id
+                    if pid == ROUTE_INCOMPUTABLE_PORT_ID:
+                        delivery = PortDelivery(pid, delivered=incomputable_delivered, skipped=gated.upstream_skipped)
+                    else:
+                        delivery = PortDelivery(
+                            pid,
+                            delivered=gated.by_port.get(pid, ()),
+                            skipped=gated.skipped_by_port[pid],
+                        )
+                    deliveries_map[pid] = delivery
+                    if delivery.delivered:
+                        batches.append(PortMemberBatch(pid, "delivered", delivery.delivered))
+                    if delivery.skipped:
+                        batches.append(PortMemberBatch(pid, "skipped", delivery.skipped))
+                status: Literal["succeeded", "partial"] = "partial" if gated.skipped else "succeeded"
+                routed_total = len({member.subject for items in gated.by_port.values() for member in items})
+                final_state = replace(
+                    state,
+                    status=status,
+                    total=routed_total,
+                    skipped_total=len(gated.skipped),
+                    ports=_sync_ports(state, status, deliveries_map),
+                )
+                self.service.store.publish_node_result(
+                    tx,
+                    final_state,
+                    tuple(batches),
+                    condition_history=gated.history_updates,
+                )
+                published_state = final_state
+                published_deliveries = deliveries_map
+
+        with logger.bind(node_id=state.node_id):
+            try:
+                publish()
+            except OperationalError as exc:
+                if not _database_busy(exc) or self.service.clock.now() >= state.deadline:
+                    raise
+                logger.warning("node.publish_retry", status=state.status, error_code="busy")
+                publish(exc)
+        assert published_state is not None
+        assert published_deliveries is not None
+        self.states[state.node_id] = published_state
+        return published_state, published_deliveries
+
     def _check(self, e: Evidence) -> None:
         if self.stop.is_set():
             raise _Interrupted
         if self.service.clock.now() >= e.deadline:
-            raise Rejected(Problem("expired", "本轮输入已过原期限"))
+            raise Rejected(Problem("expired", f"本轮输入已超过{e.deadline_reason}"))
 
     def _output_rank_backed(self, step: Step) -> bool:
         c = step.node.config
@@ -649,12 +903,18 @@ class Round:
             for term in c.terms:
                 if term.weight <= 0:
                     continue
-                snap = self.snapshots[dump(term.use)]
-                dep = self.service.formulas.dependencies(snap.definition, snap.use)
-                if not (isinstance(dep, Dependencies) and dep.constant_only):
-                    return True
+                val = sort_term_value(term)
+                if val is None or isinstance(val, ConstantValue):
+                    continue
+                if isinstance(val, FormulaOutputValue):
+                    snap = self.snapshots[dump(val.use)]
+                    dep = self.service.formulas.dependencies(snap.definition, snap.use)
+                    if not (isinstance(dep, Dependencies) and dep.constant_only):
+                        return True
+                    continue
+                return True
             return False
-        if isinstance(c, (TakeNode, RouteNode)) and step.inputs:
+        if isinstance(c, (TakeNode, RouteNode, ComputeNode)) and step.inputs:
             inp = step.inputs[0]
             return self._rank_backed.get((inp.source_node_id, inp.source_port_id), False)
         return False
@@ -666,6 +926,8 @@ class Round:
         cache: RoundCache,
         e: Evidence,
     ) -> NodeExecution | SourceResult:
+        if isinstance(s.node.config, TriggerNode):
+            return self._execute_event_trigger(s, e)
         if isinstance(s.node.config, RouteNode):
             inp = s.inputs[0]
             members = rows[inp.source_node_id, inp.source_port_id]
@@ -704,12 +966,115 @@ class Round:
                 deliveries,
                 total=routed_total,
                 skipped_total=len(routed.skipped),
+                gating=routed.gating,
+                set_stats=routed.set_stats,
             )
+        if isinstance(s.node.config, ComputeNode):
+            inp = s.inputs[0]
+            members = rows[inp.source_node_id, inp.source_port_id]
+            comp = calculate_compute_detailed(
+                self.service,
+                s.node.node_id,
+                s.node.name,
+                s.node.config,
+                members,
+                self.snapshots,
+                cache,
+                e,
+                self.run.result_seconds,
+                lambda: self._check(e),
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+            )
+            self._check(e)
+            skipped = tuple(m for m in comp.members if m.problem is not None)
+            result = tuple(m for m in comp.members if m.problem is None)
+            if skipped and not result:
+                status = "not_computable"
+                problem = skipped[0].problem
+            else:
+                status = "partial" if skipped else "succeeded"
+                problem = None
+            port_id = s.output_ports[0].port.port_id if s.output_ports else ""
+            return NodeExecution(
+                status,
+                (PortDelivery(port_id, result, skipped),),
+                problem,
+                skipped_total=len(skipped),
+                set_stats=comp.set_stats,
+            )
+        if isinstance(s.node.config, SortNode):
+            inp = s.inputs[0]
+            members = rows[inp.source_node_id, inp.source_port_id]
+            sorted_res = calculate_sort(
+                self.service,
+                s.node.node_id,
+                s.node.config,
+                members,
+                self.snapshots,
+                cache,
+                e,
+                self.run.result_seconds,
+                lambda: self._check(e),
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+            )
+            self._check(e)
+            skipped = tuple(m for m in sorted_res.members if m.problem is not None)
+            result = tuple(m for m in sorted_res.members if m.problem is None)
+            if sorted_res.all_incomputable:
+                status = "not_computable"
+                problem = (
+                    skipped[0].problem
+                    if skipped
+                    else Problem("missing_input", "排序全员不可计算", node_id=s.node.node_id)
+                )
+            else:
+                status = "partial" if skipped else "succeeded"
+                problem = None
+            port_id = s.output_ports[0].port.port_id if s.output_ports else ""
+            return NodeExecution(
+                status,
+                (PortDelivery(port_id, result, skipped),),
+                problem,
+                skipped_total=len(skipped),
+                set_stats=sorted_res.set_stats,
+            )
+        if isinstance(s.node.config, WatchlistWriteNode):
+            return self._execute_watchlist_write(s, rows, e)
+        if isinstance(s.node.config, CancelNode):
+            return self._execute_cancel(s, rows, e)
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
             return fetched
-        if isinstance(s.node.config, (BuyNode, SellNode)):
-            result = tuple(m for m in fetched if m.problem is None and not m.trade_restricted)
+        if isinstance(s.node.config, TradeNode):
+            inherit_units = s.node.config.unit_scope == "inherit"
+            missing_units = (
+                tuple(
+                    replace(
+                        m,
+                        problem=Problem(
+                            "missing_input",
+                            "该证券无交易单元归属，无法沿用输入归属生成交易意图",
+                            node_id=s.node.node_id,
+                            subject=m.subject,
+                        ),
+                    )
+                    for m in fetched
+                    if m.problem is None
+                    and not m.trade_restricted
+                    and not m.unit_ids
+                    and not m.holdings
+                    and not isinstance(m.subject, PositionKey)
+                )
+                if inherit_units
+                else ()
+            )
+            result = tuple(
+                m
+                for m in fetched
+                if m.problem is None
+                and not m.trade_restricted
+                and (not inherit_units or bool(m.unit_ids) or bool(m.holdings) or isinstance(m.subject, PositionKey))
+            )
             restricted = tuple(
                 replace(
                     m,
@@ -723,12 +1088,31 @@ class Round:
                 for m in fetched
                 if m.problem is None and m.trade_restricted
             )
-            skipped = tuple(m for m in fetched if m.problem is not None) + restricted
+            skipped = tuple(m for m in fetched if m.problem is not None) + restricted + missing_units
+            if result and s.node.config.rule.pricing.mode in ("field", "formula"):
+                evaluated = calculate_trade_pricing(
+                    self.service,
+                    s.node.node_id,
+                    s.node.config,
+                    result,
+                    self.snapshots,
+                    cache,
+                    e,
+                    self.run.result_seconds,
+                    lambda: self._check(e),
+                    rank_data_backed=(
+                        self._rank_backed.get((s.inputs[0].source_node_id, s.inputs[0].source_port_id), False)
+                        if s.inputs
+                        else False
+                    ),
+                )
+                for pos, ev in evaluated.items():
+                    self._trade_pricing[s.node.node_id, pos] = ev
         else:
             skipped = tuple(m for m in fetched if m.problem is not None)
             result = tuple(m for m in fetched if m.problem is None)
         self._check(e)
-        if skipped and not result and not isinstance(s.node.config, (SetNode, StrategyHitsNode, TakeNode)):
+        if skipped and not result and not isinstance(s.node.config, (SetNode, TakeNode)):
             status = "not_computable"
             problem = skipped[0].problem
         else:
@@ -742,10 +1126,344 @@ class Round:
             skipped_total=len(skipped),
         )
 
-    def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> datetime:
-        result_deadline = evidence.deadline
-        evidence.deadline = self.source_deadlines.get(node_id, result_deadline)
-        return result_deadline
+    def _execute_event_trigger(self, s: Step, e: Evidence) -> NodeExecution:
+        svc = self.service
+        now = svc.clock.now()
+        day = now.astimezone(BEIJING).date()
+        evt = self.event
+        if evt is None:
+            raise Rejected(Problem("invalid", "事件入口缺少触发事件载荷", node_id=s.node.node_id))
+        members: list[Member] = []
+        if evt.watchlist_event is not None:
+            we = evt.watchlist_event
+            e.add(Stamp(evt.event_id, we.event_time, None, day, f"watchlist_event:{we.watchlist_id}"))
+            for wm in we.members:
+                computed = tuple(
+                    ComputedValue(
+                        source_node_id=sf.source_node_id or "",
+                        source_node_name=sf.source_node_name or we.watchlist_name,
+                        name=sf.name,
+                        value=sf.value,
+                        unit=sf.unit,
+                        computed_at=sf.computed_at or wm.entered_at,
+                        problem=sf.problem,
+                    )
+                    for sf in wm.snapshot_fields
+                )
+                members.append(
+                    Member(
+                        wm.security,
+                        wm.source_ids,
+                        {},
+                        (),
+                        wm.entry_score,
+                        wm.entry_rank,
+                        None,
+                        None,
+                        computed_fields=computed,
+                        watchlist_snapshot=wm,
+                    ).with_name(wm.security.name or svc.market.cached_name(wm.security))
+                )
+        elif evt.order_event is not None:
+            oe = evt.order_event
+            e.add(Stamp(evt.event_id, oe.event_time, None, day, f"order_event:{oe.order_id}"))
+            with svc.uow.read() as tx:
+                positions = svc.ledger.positions(tx, (oe.unit_id,))
+            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
+            held = next((p for p in positions if p.position.security == oe.security), None)
+            holdings: tuple[MemberHolding, ...] = ()
+            shares: int = 0
+            if held is not None and held.shares > 0:
+                holdings = (MemberHolding(oe.unit_id, held.shares, held.sellable_shares, held.cost_price),)
+                shares = held.shares
+            members.append(
+                Member(
+                    oe.security,
+                    (),
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    shares,
+                    holdings=holdings,
+                    unit_ids=(oe.unit_id,),
+                    order_event=oe,
+                ).with_name(oe.security.name or svc.market.cached_name(oe.security))
+            )
+        ordered = tuple(members)
+        return NodeExecution(
+            "succeeded",
+            (PortDelivery("out", ordered), PortDelivery("start", ())),
+            total=len(ordered),
+            skipped_total=0,
+        )
+
+    def _execute_watchlist_write(
+        self,
+        s: Step,
+        rows: dict[tuple[str, str], tuple[Member, ...]],
+        e: Evidence,
+    ) -> NodeExecution:
+        cfg = s.node.config
+        assert isinstance(cfg, WatchlistWriteNode)
+        svc = self.service
+        if svc.watchlists is None:
+            raise Rejected(Problem("unsupported", "当前工作台未装配股票池服务", node_id=s.node.node_id))
+        inp = s.inputs[0]
+        upstream = rows[inp.source_node_id, inp.source_port_id]
+        definite = tuple(m for m in upstream if m.problem is None)
+        unknown = tuple(m for m in upstream if m.problem is not None)
+
+        if cfg.operation == "replace" and unknown:
+            prob = Problem(
+                "insufficient_evidence",
+                f"存在 {len(unknown)} 只归属未知股票，本次覆盖失败并保留原股票池",
+                node_id=s.node.node_id,
+            )
+            return NodeExecution(
+                "failed",
+                (PortDelivery("", (), unknown),),
+                problem=prob,
+                total=0,
+                skipped_total=len(unknown),
+            )
+
+        capture_set = frozenset(name.strip() for name in cfg.capture_fields if name.strip())
+        entries: list[WatchlistWriteEntry] = []
+        for m in definite:
+            by_name: dict[str, WatchlistSnapshotField] = {}
+            for cv in m.computed_fields:
+                if capture_set and cv.name not in capture_set:
+                    continue
+                by_name[cv.name] = WatchlistSnapshotField(
+                    name=cv.name,
+                    value=cv.value,
+                    unit=cv.unit,
+                    computed_at=cv.computed_at,
+                    problem=cv.problem,
+                    source_node_id=cv.source_node_id,
+                    source_node_name=cv.source_node_name,
+                )
+            if capture_set:
+                snap_fields = tuple(by_name[name] for name in cfg.capture_fields if name in by_name)
+            else:
+                snap_fields = tuple(by_name.values())
+            entries.append(
+                WatchlistWriteEntry(
+                    security=m.security,
+                    source_ids=m.source_ids,
+                    entry_rank=m.rank,
+                    entry_score=m.score,
+                    snapshot_fields=snap_fields,
+                )
+            )
+        skipped_members = tuple(
+            WatchlistSkippedMember(
+                security=m.security,
+                problem=m.problem or Problem("missing_input", "归属未知", node_id=s.node.node_id, subject=m.subject),
+            )
+            for m in unknown
+        )
+        now = svc.clock.now()
+        origin = WatchlistWriteOrigin(
+            workflow_id=self.run.workflow_id,
+            entry_id=self.run.entry_id,
+            node_id=s.node.node_id,
+            run_id=self.run.run_id,
+            chain_id=self.run.chain_id or f"run:{self.run.run_id}",
+            chain_path=self.run.chain_path or (f"{self.run.workflow_id}:{self.run.entry_id}",),
+        )
+        diff = svc.watchlists.write_from_workflow(
+            cfg.watchlist_id,
+            cfg.operation,
+            entries,
+            update_existing=cfg.update_existing,
+            skipped=skipped_members,
+            now=now,
+            deadline=e.deadline,
+            origin=origin,
+        )
+        day = now.astimezone(BEIJING).date()
+        e.add(Stamp(identity(), now, None, day, f"watchlist:{cfg.watchlist_id}"))
+        if unknown and not definite:
+            status: Literal["succeeded", "partial", "not_computable", "failed"] = "not_computable"
+            prob = unknown[0].problem
+        elif unknown:
+            status = "partial"
+            prob = None
+        else:
+            status = "succeeded"
+            prob = None
+        return NodeExecution(
+            status,
+            (PortDelivery("", definite, unknown),),
+            problem=prob,
+            total=len(definite),
+            skipped_total=len(unknown),
+            watchlist_diff=diff,
+        )
+
+    def _execute_cancel(
+        self,
+        s: Step,
+        rows: dict[tuple[str, str], tuple[Member, ...]],
+        e: Evidence,
+    ) -> NodeExecution:
+        svc, r = self.service, self.run
+        cfg = s.node.config
+        assert isinstance(cfg, CancelNode)
+        inp = s.inputs[0]
+        incoming = rows[inp.source_node_id, inp.source_port_id]
+        inherit_units = cfg.unit_scope == "inherit"
+        now = svc.clock.now()
+        if now >= e.deadline:
+            raise Rejected(Problem("expired", f"撤单前结果已过期（{e.deadline_reason}）"))
+
+        valid_members: list[Member] = []
+        skipped: list[Member] = []
+        for m in incoming:
+            if m.problem is not None:
+                skipped.append(m)
+            elif m.trade_restricted:
+                skipped.append(
+                    replace(
+                        m,
+                        problem=Problem(
+                            "blocked",
+                            "成员来自不可计算出口且未经有效替代判断，不得执行撤单",
+                            node_id=s.node.node_id,
+                            subject=m.subject,
+                        ),
+                    )
+                )
+            elif inherit_units and not (
+                m.unit_ids or m.holdings or m.open_orders or isinstance(m.subject, PositionKey)
+            ):
+                skipped.append(
+                    replace(
+                        m,
+                        problem=Problem(
+                            "missing_input",
+                            "该证券无交易单元归属，无法沿用输入归属执行撤单",
+                            node_id=s.node.node_id,
+                            subject=m.subject,
+                        ),
+                    )
+                )
+            else:
+                valid_members.append(m)
+
+        if not valid_members:
+            self._check(e)
+            status: ResultStatus = "not_computable" if skipped else "succeeded"
+            return NodeExecution(
+                status,
+                (PortDelivery("", (), tuple(skipped)),),
+                skipped[0].problem if skipped else None,
+                skipped_total=len(skipped),
+            )
+
+        member_target_units: dict[Security, tuple[str, ...]] = {}
+        all_unit_ids: list[str] = []
+        for m in valid_members:
+            if inherit_units:
+                uids = (
+                    m.unit_ids
+                    or tuple(dict.fromkeys([*(o.unit_id for o in m.open_orders), *(h.unit_id for h in m.holdings)]))
+                    or ((m.subject.unit_id,) if isinstance(m.subject, PositionKey) else ())
+                )
+            else:
+                uids = cfg.unit_ids
+            member_target_units[m.security] = uids
+            for uid in uids:
+                if uid not in all_unit_ids:
+                    all_unit_ids.append(uid)
+
+        with svc.uow.read() as tx:
+            active = svc.store.is_run_active(tx, r.run_id)
+            if not active:
+                raise _Interrupted
+            perms = SubmissionGate(svc.store).require_planning(tx, r.workflow_id, r.run_id, now)
+            units = {u.unit_id: u for u in svc.ledger.units(tx, tuple(all_unit_ids))}
+            active_cycles = {u.unit_id: u.cycle_id for u in units.values()}
+            open_orders = svc.execution.open_orders_in_tx(
+                tx,
+                unit_ids=tuple(units),
+                workflow_id=r.workflow_id if cfg.scope == "current_workflow" else None,
+                side=cfg.side,
+                active_cycles=active_cycles,
+            )
+        if self.stop.is_set():
+            raise _Interrupted
+
+        actions_by_sec: dict[Security, list[MemberCancelAction]] = {}
+        for o in open_orders:
+            target_uids = member_target_units.get(o.security)
+            if not target_uids or o.unit_id not in target_uids:
+                continue
+            wait_s = max(0.0, (now - o.submitted_at).total_seconds())
+            outcome: CancelActionOutcome
+            reason: str | None = None
+            if not perms.allows(o.environment):
+                outcome = "preview"
+                reason = "目标环境交易许可关闭，仅供预览"
+            elif o.cancel_state in ("requested", "unknown", "confirmed"):
+                outcome = "already_requested"
+                reason = "原单已申请撤单或等待确认"
+            else:
+                cancel_key = f"wf-cancel:{r.run_id}:{s.node.node_id}:{o.order_id}"
+                try:
+                    updated_order = svc.execution.cancel_order(o.order_id, cancel_key)
+                except Rejected as exc:
+                    outcome = "rejected"
+                    reason = exc.problem.message
+                else:
+                    if updated_order.cancel_state == "confirmed":
+                        outcome = "confirmed"
+                    elif updated_order.cancel_state == "requested":
+                        outcome = "requested"
+                    elif updated_order.cancel_state == "rejected":
+                        outcome = "rejected"
+                        reason = "终端拒绝撤单"
+                    else:
+                        outcome = "unknown"
+                        reason = "撤单结果未知，继续核对"
+            actions_by_sec.setdefault(o.security, []).append(
+                MemberCancelAction(
+                    order_id=o.order_id,
+                    plan_id=o.plan_id,
+                    workflow_id=o.workflow_id,
+                    source_node_id=o.source_node_id,
+                    unit_id=o.unit_id,
+                    environment=o.environment,
+                    side=o.side,
+                    order_price=o.order_price,
+                    order_shares=o.order_shares,
+                    filled_shares=o.filled_shares,
+                    remaining_shares=o.remaining_shares,
+                    wait_seconds=wait_s,
+                    outcome=outcome,
+                    reason=reason,
+                )
+            )
+
+        day = self.run.started_at.astimezone(BEIJING).date()
+        e.add(Stamp(identity(), now, None, day, "execution.cancel"), self.run.result_seconds)
+        delivered = tuple(replace(m, cancel_actions=tuple(actions_by_sec.get(m.security, ()))) for m in valid_members)
+        self._check(e)
+        return NodeExecution(
+            "partial" if skipped else "succeeded",
+            (PortDelivery("", delivered, tuple(skipped)),),
+            None,
+            skipped_total=len(skipped),
+        )
+
+    def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> tuple[datetime, str]:
+        result_bound = (evidence.deadline, evidence.deadline_reason)
+        if node_id in self.source_deadlines:
+            evidence.deadline, evidence.deadline_reason = self.source_deadlines[node_id]
+        return result_bound
 
     def _execute(
         self, s: Step, rows: dict[tuple[str, str], tuple[Member, ...]], cache: RoundCache, e: Evidence
@@ -763,16 +1481,43 @@ class Round:
                         "无法确认本次交易日" if trading == "unknown" else "今日不是交易日",
                     )
                 )
+        if isinstance(c, SecuritiesNode):
+            e.add(Stamp(identity(), now, None, day, "workflow.securities"))
+            return tuple(
+                Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or svc.market.cached_name(sec))
+                for sec in sorted(c.securities, key=order_key)
+            )
+        if isinstance(c, WatchlistNode):
+            if svc.watchlists is None:
+                raise Rejected(Problem("unsupported", "当前工作台未装配股票池服务", node_id=s.node.node_id))
+            _, members = svc.watchlists.read_members(c.watchlist_id, now=now)
+            e.add(Stamp(identity(), now, None, day, f"watchlist:{c.watchlist_id}"))
+            return tuple(
+                Member(
+                    wm.security,
+                    wm.source_ids,
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    None,
+                    watchlist_snapshot=wm,
+                ).with_name(wm.security.name or svc.market.cached_name(wm.security))
+                for wm in members
+            )
         if isinstance(c, SourceNode):
-            result_deadline = self._apply_source_fetch_deadline(s.node.node_id, e)
+            result_deadline, result_reason = self._apply_source_fetch_deadline(s.node.node_id, e)
             if now >= e.deadline:
-                raise Rejected(Problem("timeout", "已到来源等待截止时间"))
+                raise Rejected(Problem("timeout", f"已到{e.deadline_reason}"))
             data = svc.sources.candidates(c.plugin_id, c.strategy_id, day, e.deadline)
-            e.deadline = min(e.deadline, data.deadline or e.deadline)
+            if data.deadline is not None and data.deadline < e.deadline:
+                e.deadline = data.deadline
+                e.deadline_reason = "来源发布截止"
             if svc.clock.now() >= e.deadline or data.received_at >= e.deadline:
-                raise Rejected(Problem("timeout", "来源响应晚于本轮等待窗口"))
+                raise Rejected(Problem("timeout", f"来源响应晚于{e.deadline_reason}"))
             if data.status == "pending":
-                self.source_deadlines[s.node.node_id] = e.deadline
+                self.source_deadlines[s.node.node_id] = (e.deadline, e.deadline_reason)
                 return data
             assert data.snapshot_id is not None
             logger.info(
@@ -783,47 +1528,110 @@ class Round:
                 output_total=len(data.members),
             )
             e.deadline = result_deadline
+            e.deadline_reason = result_reason
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, data.plugin_id))
             source_ref = f"{data.plugin_id}/{c.strategy_id}"
+            unique_members = tuple(sorted(set(data.members), key=order_key))
+            self._source_snapshots[source_ref] = frozenset(unique_members)
             return tuple(
-                Member(sec, (source_ref,), {}, (), None, None, None, None).with_name(
+                Member(sec, (source_ref,), {}, (), None, None, None, None, strategy_hit_count=1).with_name(
                     sec.name or svc.market.cached_name(sec)
                 )
-                for sec in sorted(set(data.members), key=order_key)
+                for sec in unique_members
             )
-        if isinstance(c, PositionsNode):
+        if isinstance(c, OpenOrdersNode):
             with svc.uow.read() as tx:
-                positions = svc.ledger.positions(tx, c.unit_ids)
-            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
+                units = svc.ledger.units(tx, c.unit_ids)
+                active_cycles = {u.unit_id: u.cycle_id for u in units}
+                orders = svc.execution.open_orders_in_tx(
+                    tx,
+                    unit_ids=c.unit_ids,
+                    workflow_id=self.run.workflow_id if c.scope == "current_workflow" else None,
+                    side=c.side,
+                    active_cycles=active_cycles,
+                )
+            e.add(Stamp(identity(), now, None, day, "execution.open_orders"), self.run.result_seconds)
+            by_sec_orders: dict[Security, list[MemberOpenOrder]] = {}
+            order_names: dict[Security, str | None] = {}
+            for o in orders:
+                sec = o.security
+                by_sec_orders.setdefault(sec, []).append(
+                    MemberOpenOrder(
+                        order_id=o.order_id,
+                        plan_id=o.plan_id,
+                        workflow_id=o.workflow_id,
+                        source_node_id=o.source_node_id,
+                        unit_id=o.unit_id,
+                        environment=o.environment,
+                        side=o.side,
+                        order_price=o.order_price,
+                        order_shares=o.order_shares,
+                        filled_shares=o.filled_shares,
+                        remaining_shares=o.remaining_shares,
+                        status=o.status,
+                        submitted_at=o.submitted_at,
+                        wait_seconds=max(0.0, (now - o.submitted_at).total_seconds()),
+                    )
+                )
+                if sec not in order_names or (not order_names[sec] and sec.name):
+                    order_names[sec] = sec.name
             return tuple(
                 Member(
-                    p.position,
+                    replace(sec, name=order_names.get(sec)),
                     (),
                     {},
                     (),
                     None,
                     None,
                     None,
-                    p.shares,
-                ).with_name(p.position.security.name or svc.market.cached_name(p.position.security))
-                for p in sorted(positions, key=lambda p: order_key(p.position))
+                    None,
+                    unit_ids=tuple(sorted({item.unit_id for item in sec_orders})),
+                    open_orders=tuple(sec_orders),
+                ).with_name(order_names.get(sec) or svc.market.cached_name(sec))
+                for sec, sec_orders in sorted(by_sec_orders.items(), key=lambda pair: order_key(pair[0]))
+            )
+        if isinstance(c, PositionsNode):
+            with svc.uow.read() as tx:
+                positions = svc.ledger.positions(tx, c.unit_ids)
+            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
+            by_sec: dict[Security, list[MemberHolding]] = {}
+            names: dict[Security, str | None] = {}
+            for p in sorted(positions, key=lambda item: order_key(item.position)):
+                sec = p.position.security
+                by_sec.setdefault(sec, []).append(
+                    MemberHolding(p.position.unit_id, p.shares, p.sellable_shares, p.cost_price)
+                )
+                if sec not in names or (not names[sec] and sec.name):
+                    names[sec] = sec.name
+            return tuple(
+                Member(
+                    replace(sec, name=names.get(sec)),
+                    (),
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    sum(h.shares for h in holdings),
+                    holdings=tuple(holdings),
+                    unit_ids=tuple(h.unit_id for h in holdings),
+                ).with_name(names.get(sec) or svc.market.cached_name(sec))
+                for sec, holdings in sorted(by_sec.items(), key=lambda pair: order_key(pair[0]))
             )
         if isinstance(c, SetNode):
             return combine(
                 c,
                 tuple((inp.target_port_id, rows[inp.source_node_id, inp.source_port_id]) for inp in s.inputs),
-            )
-        if isinstance(c, StrategyHitsNode):
-            groups = tuple(rows[inp.source_node_id, inp.source_port_id] for inp in s.inputs)
-            return tuple(
-                member
-                for member in count_strategy_hits(groups)
-                if member.source_strategy_hits is None or member.source_strategy_hits >= c.minimum_hits
+                source_snapshots=self._source_snapshots,
+                required_sources=s.source_strategies,
             )
         inp = s.inputs[0]
         members = rows[inp.source_node_id, inp.source_port_id]
-        if isinstance(c, SortNode):
-            return calculate(
+        if isinstance(c, TakeNode):
+            valid = tuple(m for m in members if m.problem is None)
+            return valid[: c.count] + tuple(m for m in members if m.problem is not None)
+        if isinstance(c, TradeNode):
+            self._trade_sizing[s.node.node_id] = evaluate_trade_sizing(
                 svc,
                 s.node.node_id,
                 c,
@@ -833,8 +1641,7 @@ class Round:
                 e,
                 self.run.result_seconds,
                 lambda: self._check(e),
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
             )
-        if isinstance(c, TakeNode):
-            valid = tuple(m for m in members if m.problem is None)
-            return valid[: c.count] + tuple(m for m in members if m.problem is not None)
+            return members
         return members

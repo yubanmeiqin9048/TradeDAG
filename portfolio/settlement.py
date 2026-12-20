@@ -46,6 +46,15 @@ class Settlement(Book):
         pos = plan.position
         if plan.cycle_id is not None and not self.store.current_simulation_order(tx, fill.order_id, plan):
             raise Rejected(Problem("blocked", "模拟成交不属于当前周期的活动委托"))
+        pre_fill_shares = sum(lot.remaining_shares for lot in self.lots(tx, (pos.unit_id,)) if lot.position == pos)
+        self.store.ensure_day_start_position(
+            tx,
+            unit_id=pos.unit_id,
+            cycle_id=plan.cycle_id,
+            trading_date=fill.trading_date,
+            security=pos.security,
+            shares=pre_fill_shares,
+        )
         total = previous_amount + fill.amount
         total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total)
         fee = total_fee - self.cumulative_fee(plan.fee_rule, plan.side, previous_amount)
@@ -120,7 +129,7 @@ class Settlement(Book):
             cost,
             bought,
             self.market.held_days(bought, as_of) if need_held_days else None,
-            (last / cost - 1) * 100 if last is not None else None,
+            (last / cost - 1) if last is not None else None,
         )
 
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal) -> Decimal:

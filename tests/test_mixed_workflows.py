@@ -13,10 +13,15 @@ from tests.test_trading_journeys import Scene, source
 BEIJING = timezone(timedelta(hours=8))
 
 
-def buy_node(unit_ids: list[str], *, confirmation: str = "manual", priority: int = 1, price: str = "10") -> dict:
+def buy_node(
+    unit_ids: list[str], *, confirmation: str = "manual", priority: int = 1, price: str = "10", shares: int = 10000
+) -> dict:
     return {
-        "kind": "buy",
+        "kind": "trade",
+        "action": "buy",
+        "unit_scope": "fixed",
         "unit_ids": unit_ids,
+        "sizing": {"mode": "fixed_shares", "shares": shares},
         "rule": {
             "priority": priority,
             "pricing": {"mode": "fixed", "price": price},
@@ -30,7 +35,11 @@ def buy_node(unit_ids: list[str], *, confirmation: str = "manual", priority: int
 
 def sell_node(*, confirmation: str = "manual", priority: int = 1, price: str = "10") -> dict:
     return {
-        "kind": "sell",
+        "kind": "trade",
+        "action": "sell",
+        "unit_scope": "inherit",
+        "unit_ids": [],
+        "sizing": {"mode": "all", "shares": None},
         "rule": {
             "priority": priority,
             "pricing": {"mode": "fixed", "price": price},
@@ -42,9 +51,7 @@ def sell_node(*, confirmation: str = "manual", priority: int = 1, price: str = "
     }
 
 
-def _sim_unit(
-    scene: Scene, name: str, initial_cash: str = "20000", max_holdings: int = 2, allocation: str = "equal_batch"
-) -> dict:
+def _sim_unit(scene: Scene, name: str, initial_cash: str = "20000", max_holdings: int = 2) -> dict:
     return scene.call(
         "POST",
         "units",
@@ -52,7 +59,6 @@ def _sim_unit(
             "environment": "simulated",
             "name": name,
             "max_holdings": max_holdings,
-            "allocation": allocation,
             "initial_cash": initial_cash,
         },
     )
@@ -167,7 +173,6 @@ def test_multi_unit_buy_validation_and_dual_authorization_save_copy_lifecycle(tm
             assert entry["live_authorized"] is False
             assert entry["simulated_authorized"] is False
 
-        s.call("POST", f"workflows/{wid}/resume")
         s.call("POST", f"workflows/{wid}/entries/entry1/resume")
         e1 = s.call("PUT", f"workflows/{wid}/entries/entry1/authorization", {"environment": "live", "authorized": True})
         assert e1["live_authorized"] is True and e1["simulated_authorized"] is False
@@ -395,9 +400,7 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
                 }
             ],
         )
-        live2 = s.call(
-            "POST", "units", {"environment": "live", "name": "实盘二", "max_holdings": 2, "allocation": "equal_batch"}
-        )["unit_id"]
+        live2 = s.call("POST", "units", {"environment": "live", "name": "实盘二", "max_holdings": 2})["unit_id"]
         unassigned = s.call("GET", "account/unassigned")
         aid = s.call(
             "POST",
@@ -413,6 +416,23 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
         _seed_sim_holding(s, sim1, "000002", 200, Decimal(9), date(2026, 11, 19))
 
         pnl_formula = s.formula("持仓收益率")
+        s.call(
+            "PUT",
+            "formulas/price_sort",
+            {
+                "formula_id": "price_sort",
+                "name": "现价排序",
+                "text": "值:DYNAINFO(7);",
+                "parameters": [],
+                "outputs": [{"name": "值", "kind": "number"}],
+            },
+        )
+        price_formula = {
+            "formula_id": "price_sort",
+            "outputs": ["值"],
+            "parameters": {},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+        }
         wf = s.call("POST", "workflows", {"name": "混选持仓与反向隔离"})
         wid, rev = wf["workflow_id"], wf["revision_id"]
 
@@ -489,18 +509,18 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
                     "config": {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": pnl_formula, "direction": "descending", "weight": 1}],
+                        "terms": [{"use": price_formula, "direction": "descending", "weight": 1}],
                     },
                 },
                 {"node_id": "take", "x": 0, "y": 0, "enabled": True, "config": {"kind": "take", "count": 3}},
-                {"node_id": "sell", "x": 0, "y": 0, "enabled": True, "config": sell_node(price="10")},
+                {"node_id": "sell", "x": 0, "y": 0, "enabled": True, "config": sell_node(price="10", priority=1)},
                 {"node_id": "src", "x": 0, "y": 0, "enabled": True, "config": source("auction_long")},
                 {
                     "node_id": "buy",
                     "x": 0,
                     "y": 0,
                     "enabled": True,
-                    "config": buy_node([live2, sim2["unit_id"]], price="10"),
+                    "config": buy_node([live2, sim2["unit_id"]], price="10", priority=2, shares=500),
                 },
             ],
             "edges": [
@@ -617,17 +637,15 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
             ): sk["reason"]
             for sk in skips
         }
-        assert "同证券卖出" in skipped_pairs[live2, "000001"]
-        assert "同证券卖出" in skipped_pairs[sim2["unit_id"], "000001"]
+        assert "更高优先级" in skipped_pairs[live2, "000001"]
+        assert "更高优先级" in skipped_pairs[sim2["unit_id"], "000001"]
 
 
 def test_mixed_round_fault_isolation_terminal_funds_reset_and_shared_source(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "faults")
     scene.auction_codes = ["000001"]
     with scene.open(plugin_available=False) as s:
-        live = s.call(
-            "POST", "units", {"environment": "live", "name": "实盘", "max_holdings": 2, "allocation": "equal_batch"}
-        )["unit_id"]
+        live = s.call("POST", "units", {"environment": "live", "name": "实盘", "max_holdings": 2})["unit_id"]
         sim_poor = _sim_unit(s, "模拟缺资", "500")
         sim_ok = _sim_unit(s, "模拟正常", "20000")
         wf = s.call("POST", "workflows", {"name": "无终端故障隔离"})
@@ -827,11 +845,12 @@ def test_dual_authorization_revoke_pause_expire_and_restart_preserve_submitted_o
         wf_after = s.call("GET", f"workflows/{wid}")
         (entry_after,) = s.call("GET", f"workflows/{wid}/entries")["items"]
         assert wf_after["paused"] is False
+        assert wf_after["run_state"] == "running"
         assert entry_after["paused"] is False
-        assert wf_after["live_authorized"] is False
-        assert wf_after["simulated_authorized"] is False
-        assert entry_after["live_authorized"] is False
-        assert entry_after["simulated_authorized"] is False
+        assert wf_after["live_authorized"] is True
+        assert wf_after["simulated_authorized"] is True
+        assert entry_after["live_authorized"] is True
+        assert entry_after["simulated_authorized"] is True
         assert s.call("GET", f"plans/{p4[sim2]['plan_id']}")["status"] == "invalid"
         sim_after = s.call("GET", f"orders/{sim1_order['order_id']}")
         assert sim_after["environment"] == "simulated" and sim_after["reconciliation"] == "tracking"
@@ -840,4 +859,4 @@ def test_dual_authorization_revoke_pause_expire_and_restart_preserve_submitted_o
         rid5 = s.run(wid, rev)
         (b5,) = s.call("GET", f"batches?run_id={rid5}")["items"]
         p5 = s.call("GET", f"plans?batch_id={b5['batch_id']}")["items"]
-        assert p5 and all(p["status"] == "preview" for p in p5)
+        assert p5 and all(p["status"] == "pending" for p in p5)

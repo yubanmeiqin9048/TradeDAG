@@ -1,17 +1,36 @@
 """
-P03 当前公式及其对 P04 暴露的纯计算接口。实际参数由引用持有，预设不参与运行。
+P03 当前公式、统一值规范及其对 P04 暴露的纯计算接口。实际参数由引用持有，预设不参与运行。
 """
 
-from dataclasses import dataclass
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import EntryImpact, PositionKey, Subject
+from .common import EntryImpact, PositionKey, Problem, Security, Subject
 from .data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts
 from .runtime import ReadTx, WriteTx
+
+type ValueUnit = Literal["number", "percent", "yuan", "shares", "days", "seconds"]
+type SetStatKind = Literal["count", "match_count", "match_ratio", "sum", "avg", "max", "min", "share_of_sum"]
+type FieldNamespace = Literal[
+    "market",
+    "source",
+    "watchlist",
+    "watchlist_field",
+    "unit",
+    "position",
+    "trade",
+    "open_order",
+    "event",
+    "computed",
+    "sort",
+]
 
 
 @dataclass(frozen=True)
@@ -21,7 +40,7 @@ class Parameter:
     """
 
     name: str
-    kind: Literal["integer", "number"]
+    kind: Annotated[Literal["integer", "number"], Field(description="参数类型：整数或实数")]
     default: float
     minimum: float
     maximum: float
@@ -34,7 +53,7 @@ class Output:
     """
 
     name: str
-    kind: Literal["number", "signal"]
+    kind: Annotated[Literal["number", "signal"], Field(description="输出类型：数值或 0/1 信号")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -62,16 +81,229 @@ class SavedFormula:
     affected_entries: Annotated[tuple[EntryImpact, ...], Field(description="下一轮使用新公式快照的入口，按身份去重")]
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConstantValue:
+    """
+    固定数值常量；百分比字段与比率阈值以比例存储（如 0.2 表示 20%）。
+    """
+
+    value: Annotated[float, Field(description="有限常量数值；百分比以比例口径存储")]
+    unit: Annotated[ValueUnit, Field(description="界面展示与输入换算单位提示")] = "number"
+    kind: Annotated[Literal["constant"], Field(description="常量值类型标记")] = "constant"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class FieldRefValue:
+    """
+    直接引用行情、持仓、来源、排序或上游命名计算字段；行情字段可指定其他证券或指数。
+    """
+
+    namespace: Annotated[FieldNamespace, Field(description="字段命名空间")]
+    field: Annotated[str, Field(description="字段标识或命名计算字段名")]
+    unit_scope: Annotated[
+        Literal["current", "fixed"],
+        Field(description="持仓或单元字段作用域：当前归属单元或固定指定单元"),
+    ] = "current"
+    unit_id: Annotated[str | None, Field(description="固定交易单元标识；仅 unit_scope=fixed 时有效")] = None
+    source_node_id: Annotated[
+        str | None,
+        Field(description="异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"),
+    ] = None
+    security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示当前股票")] = None
+    input_spec: Annotated[InputSpec | None, Field(description="历史行情字段使用的 K 线口径")] = None
+    fallback: Annotated[
+        ValueSpec | float | None,
+        Field(description="单股该字段缺失时的显式替代值；不得掩盖公共行情故障"),
+    ] = None
+    kind: Annotated[Literal["field"], Field(description="字段引用类型标记")] = "field"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ExpressionValue:
+    """
+    与公式库共用通达信子集的内联表达式；支持百分号字面量、字段、历史末值混算及 COALESCE 缺失回退。
+    """
+
+    text: Annotated[str, Field(min_length=1, description="通达信子集表达式文本")]
+    input_spec: Annotated[
+        InputSpec | None,
+        Field(description="涉及历史 K 线时使用的周期、复权、进行中 K 线及窗口口径"),
+    ] = None
+    security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示当前股票")] = None
+    fallback: Annotated[
+        ValueSpec | float | None,
+        Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
+    ] = None
+    kind: Annotated[Literal["expression"], Field(description="内联表达式类型标记")] = "expression"
+
+
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class FormulaUse:
     """
-    一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。
+    一次公式引用共用实际参数、输入规范和可选基准证券；outputs 为空时使用末尾未命名信号。
     """
 
     formula_id: Annotated[str, Field(description="公式身份")]
-    outputs: Annotated[tuple[str, ...], Field(description="不重复的选定输出名称；仅筛选公式为空")]
-    parameters: Annotated[dict[str, float], Field(description="所有输出共用的显式实际参数")]
+    outputs: Annotated[tuple[str, ...], Field(description="不重复的选定输出名称；为空时使用末尾未命名信号")]
+    parameters: Annotated[
+        dict[str, float | ValueSpec],
+        Field(description="所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec"),
+    ]
     inputs: Annotated[InputSpec, Field(description="所有输出共用的行情输入规范")]
+    security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示针对当前股票")] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class FormulaOutputValue:
+    """
+    引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。
+    """
+
+    use: Annotated[FormulaUse, Field(description="包含所选输出、参数绑定与行情口径的公式引用")]
+    output: Annotated[str | None, Field(description="所选命名输出名称；为空时使用末尾未命名信号")] = None
+    security: Annotated[
+        Security | None,
+        Field(description="可选的基准证券或指数（优先于 use.security）；为空表示当前股票"),
+    ] = None
+    fallback: Annotated[
+        ValueSpec | float | None,
+        Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
+    ] = None
+    kind: Annotated[Literal["formula"], Field(description="公式输出值类型标记")] = "formula"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class Comparison:
+    """
+    一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
+    """
+
+    operator: Annotated[Literal["eq", "ne", "gt", "ge", "lt", "le", "between"], Field(description="比较运算符")]
+    threshold: Annotated[
+        ValueSpec,
+        Field(description="右操作数（阈值或闭区间下限，可为常量、字段、表达式、公式输出或集合统计）"),
+    ]
+    upper: Annotated[
+        ValueSpec | None,
+        Field(description="闭区间上限操作数；仅 between 运算符允许非空"),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class FormulaCondition:
+    """
+    命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
+    """
+
+    use: Annotated[FormulaUse, Field(description="共用参数与输入的公式引用")]
+    comparisons: Annotated[dict[str, Comparison], Field(description="输出名到比较规则；仅筛选公式为空")]
+    combine: Annotated[Literal["all", "any"], Field(description="所选输出全部或任一满足；仅筛选公式固定为 all")]
+    kind: Annotated[Literal["formula"], Field(description="公式条件类型标记")] = "formula"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class CompareCondition:
+    """
+    统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
+    """
+
+    left: Annotated[ValueSpec, Field(description="左侧数值操作数")]
+    comparison: Annotated[Comparison, Field(description="比较运算符与右侧（及闭区间上限）数值操作数")]
+    kind: Annotated[Literal["compare"], Field(description="比较条件类型标记")] = "compare"
+
+
+type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
+type ConditionNode = Annotated[
+    FormulaCondition | CompareCondition | ConditionGroup,
+    Field(discriminator="kind"),
+]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConditionGroup:
+    """
+    可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
+    """
+
+    combine: Annotated[Literal["all", "any"], Field(description="组内各项全部满足（且）或任一满足（或）")] = "all"
+    items: Annotated[
+        tuple[ConditionNode, ...],
+        Field(description="按配置顺序排列的条件项或子条件组，至少一项"),
+    ] = ()
+    kind: Annotated[Literal["group"], Field(description="条件组类型标记")] = "group"
+
+
+def iter_conditions(group: ConditionGroup) -> Iterator[Condition]:
+    """
+    按配置深度优先顺序遍历条件组及其全部嵌套子组中的叶子条件。
+
+    :param group: 待遍历的条件组。
+    :return: 按配置顺序产出的叶子条件迭代器。
+    """
+    for item in group.items:
+        if isinstance(item, ConditionGroup):
+            yield from iter_conditions(item)
+        else:
+            yield item
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class SetStatValue:
+    """
+    面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。
+    """
+
+    stat: Annotated[
+        SetStatKind,
+        Field(description="集合统计类型：成员数、条件计数/占比、合计、均值、极值或个体占总和比例"),
+    ]
+    target: Annotated[
+        ValueSpec | None,
+        Field(description="合计、均值、极值或个体占比的目标值来源"),
+    ] = None
+    condition: Annotated[
+        ConditionGroup | None,
+        Field(description="条件计数与条件占比使用的条件组"),
+    ] = None
+    fallback: Annotated[
+        ValueSpec | float | None,
+        Field(description="统计结果不可计算时的显式替代值；不得掩盖公共读取故障"),
+    ] = None
+    kind: Annotated[Literal["set_stat"], Field(description="集合统计值类型标记")] = "set_stat"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class SetStatSummary:
+    """
+    集合统计在轮次求值时的有效样本数、缺失数、分母与汇总值快照，供节点结果与计算字段追溯。
+    """
+
+    stat: Annotated[SetStatKind, Field(description="集合统计类型")]
+    valid_count: Annotated[int, Field(ge=0, description="参与统计的有效样本数；条件占比以此为分母")]
+    missing_count: Annotated[int, Field(ge=0, description="因输入缺失或不可计算未纳入统计的样本数")]
+    input_total: Annotated[int, Field(ge=0, description="当前节点输入集合总样本数")]
+    label: Annotated[str, Field(description="字段名或统计展示名称")] = ""
+    matched_count: Annotated[int | None, Field(ge=0, description="条件计数或条件占比中满足条件的样本数")] = None
+    denominator: Annotated[float | None, Field(description="占比或均值统计使用的实际分母")] = None
+    value: Annotated[float | None, Field(description="整批标量统计值；个体占比或不可计算时为空")] = None
+    problem: Annotated[Problem | None, Field(description="统计不可计算时的原因；成功时为空")] = None
+
+
+type ValueSpec = Annotated[
+    ConstantValue | FieldRefValue | ExpressionValue | FormulaOutputValue | SetStatValue,
+    Field(discriminator="kind"),
+]
 
 
 @dataclass(frozen=True)
@@ -103,7 +335,7 @@ class FormulaSnapshot:
 @dataclass(frozen=True)
 class PositionContext:
     """
-    剩余份额的含费成本（元/股）、持有日数、当前收益率（百分数）。未请求日数为空，不以零代替。
+    剩余份额的含费成本（元/股）、持有日数、当前收益率（比例，0.2 表示 20%）。未请求日数为空，不以零代替。
     """
 
     position: PositionKey
@@ -127,6 +359,8 @@ class FormulaInputs:
     facts: SecurityFacts | None = None
     limit_events: LimitEvents | None = None
     dragon_boards: tuple[DragonBoard, ...] = ()
+    variables: dict[str, float | Problem] = field(default_factory=dict)
+    parameter_values: dict[str, float | Problem] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -155,6 +389,8 @@ class Dependencies:
     event_days: int = 0
     board_days: int = 0
     needs_sealed: bool = False
+    variable_fields: tuple[str, ...] = ()
+    dynamic_parameters: tuple[str, ...] = ()
 
 
 class References(Protocol):

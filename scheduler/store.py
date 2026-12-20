@@ -11,8 +11,8 @@ from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import Reference
 from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx
-from contracts.workflows import SubmissionPermissions
-from scheduler.graph import analyze, dump, entry_scopes, unit_ids, uses
+from contracts.workflows import SortNode, SubmissionPermissions
+from scheduler.graph import analyze, dump, entry_scopes, unit_ids, uses, watchlist_ids
 from storage.workflows import WorkflowStore
 
 __all__ = ["SubmissionGate", "WorkflowReferences", "dump", "identity"]
@@ -59,7 +59,7 @@ class WorkflowReferences:
                     rev.workflow_id,
                     rev.revision_id,
                     s.node.node_id,
-                    s.context,
+                    "candidate" if isinstance(s.node.config, SortNode) and len(s.holding_unit_ids) > 1 else s.context,
                     u,
                     tuple(coverage.get(s.node.node_id, ())),
                 )
@@ -79,6 +79,20 @@ class WorkflowReferences:
             rev.workflow_id
             for wf, rev in self._store.list_current_revisions(tx)
             if not wf.archived and any(unit_id in unit_ids(n.config) for n in rev.graph.nodes)
+        )
+
+    def watchlist_references(self, tx: ReadTx, watchlist_id: str) -> tuple[str, ...]:
+        """
+        列出未归档工作流当前修订中引用了指定股票池的工作流标识；删除股票池前调用。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param watchlist_id: 股票池稳定标识。
+        :return: 引用该股票池的活动工作流标识元组。
+        """
+        return tuple(
+            rev.workflow_id
+            for wf, rev in self._store.list_current_revisions(tx)
+            if not wf.archived and any(watchlist_id in watchlist_ids(n.config) for n in rev.graph.nodes)
         )
 
 
@@ -108,8 +122,8 @@ class SubmissionGate:
         r = self._store.get_run(tx, run_id)
         if r is None:
             raise Rejected(Problem("not_found", "未找到指定工作流资源"))
-        if w.archived or w.paused:
-            raise Rejected(Problem("paused", "工作流已暂停或归档"))
+        if w.archived:
+            raise Rejected(Problem("paused", "工作流已归档"))
         gate = self._store.get_submission_gate_state(tx, workflow_id, run_id)
         if gate is None:
             raise Rejected(Problem("paused", "入口已删除", workflow_id, entry_id=r.entry_id))

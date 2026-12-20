@@ -4,7 +4,17 @@ from unittest.mock import ANY, Mock
 import pytest
 
 from contracts.common import Rejected
-from contracts.workflows import DailySchedule, Edge, Graph, ManualSchedule, Node, PositionsNode, SourceNode, TriggerNode
+from contracts.workflows import (
+    DailySchedule,
+    Edge,
+    Graph,
+    ManualSchedule,
+    Node,
+    PositionsNode,
+    SecuritiesNode,
+    SourceNode,
+    TriggerNode,
+)
 from scheduler.store import SubmissionGate
 
 
@@ -37,7 +47,7 @@ def _entry_graph(graph):
     edges = tuple(
         Edge(f"start-{n.node_id}", "entry", "start", n.node_id, "start", "start")
         for n in graph.nodes
-        if isinstance(n.config, (SourceNode, PositionsNode))
+        if isinstance(n.config, (SourceNode, PositionsNode, SecuritiesNode))
     )
     return Graph((entry, *graph.nodes), (*edges, *graph.edges))
 
@@ -102,7 +112,7 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
     due = now + timedelta(seconds=1)
     manual = Node("manual", 0, 0, True, TriggerNode("trigger", "手动", ManualSchedule("manual")))
     scheduled = Node(
-        "scheduled", 0, 0, True, TriggerNode("trigger", "定时", DailySchedule("daily", due.strftime("%H:%M:%S")))
+        "scheduled", 0, 0, True, TriggerNode("trigger", "定时", DailySchedule("daily", (due.strftime("%H:%M:%S"),)))
     )
     blocked = Node("blocked", 0, 0, True, TriggerNode("trigger", "禁止", ManualSchedule("manual")))
     source = Node("source", 0, 0, True, SourceNode("source", "niulai", "a"))
@@ -148,8 +158,17 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
 @pytest.mark.parametrize("second, expected", [(False, []), (True, [2])])
 def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, second, expected):
     from contracts.common import Security
+    from contracts.formulas import FieldRefValue
     from contracts.sources import SourceResult
-    from contracts.workflows import StrategyHitsNode
+    from contracts.workflows import (
+        CompareCondition,
+        Comparison,
+        ConditionGroup,
+        ConstantOperand,
+        RouteNode,
+        RouteRule,
+        SetNode,
+    )
 
     service, _, sources, _, _, _, _, clock = workflow_setup
     stock = Security("SZ", "000001")
@@ -166,13 +185,42 @@ def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, se
         Node(str(index), 0, 0, True, SourceNode("source", "niulai", strategy))
         for index, strategy in enumerate(("a", "a", "b"))
     )
-    edges = tuple(Edge(node.node_id, node.node_id, "out", "hits", "in", "data") for node in nodes)
-    graph = Graph((*nodes, Node("hits", 0, 0, True, StrategyHitsNode("strategy_hits", 2))), edges)
+    union = Node("union", 120, 0, True, SetNode("set", "union"))
+    route = Node(
+        "hits",
+        240,
+        0,
+        True,
+        RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "two_plus",
+                    "至少两家",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FieldRefValue("source", "strategy_hit_count"), Comparison("ge", ConstantOperand(2))
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            match_mode="exclusive",
+        ),
+    )
+    edges = tuple(Edge(node.node_id, node.node_id, "out", "union", "in", "data") for node in nodes) + (
+        Edge("union-hits", "union", "out", "hits", "in", "data"),
+    )
+    graph = Graph((*nodes, union, route), edges)
     workflow, revision = _ready(service, graph)
     run = service.trigger(workflow, "entry", revision, "count")
     assert _finished(service, run.run_id).status == "succeeded"
     result = service.results(run.run_id).items[-1]
-    assert [member.source_strategy_hits for member in service.members(result.result_id).items] == expected
+    assert [
+        member.strategy_hit_count for member in service.members(result.result_id, port_id="two_plus").items
+    ] == expected
 
 
 def test_observe_trade_and_historical_original_rank(workflow_setup):
@@ -180,10 +228,9 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
 
     from contracts.common import Security
     from contracts.data import InputSpec
-    from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output
+    from contracts.formulas import Definition, Dependencies, FieldRefValue, FormulaSnapshot, FormulaUse, Output
     from contracts.sources import SourceResult
     from contracts.workflows import (
-        BuyNode,
         CompareCondition,
         Comparison,
         ConditionGroup,
@@ -192,12 +239,13 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         Pricing,
         RouteNode,
         RouteRule,
-        ScalarOperand,
         SetNode,
         SortNode,
         SortTerm,
         TakeNode,
+        TradeNode,
         TradeRule,
+        TradeSizing,
     )
 
     service, _, sources, _, formulas, ledger, execution, clock = workflow_setup
@@ -228,13 +276,15 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
                     "满足",
                     ConditionGroup(
                         "all",
-                        (CompareCondition(ScalarOperand("rank"), Comparison("eq", ConstantOperand(2), None)),),
+                        (CompareCondition(FieldRefValue("sort", "rank"), Comparison("eq", ConstantOperand(2), None)),),
                     ),
                 ),
             ),
             match_mode="exclusive",
         ),
-        BuyNode("buy", ("unit",), TradeRule(0, Pricing("ask", rank=1))),
+        TradeNode(
+            "trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), TradeRule(0, Pricing("ask", rank=1))
+        ),
     ]
     graph = Graph(
         tuple(Node(str(i), 0, 0, True, c) for i, c in enumerate(cfg)),
@@ -298,7 +348,7 @@ def test_management_routes_use_contract(workflow_setup):
     data = client.post(url, json={"name": "测试图"}).json()
     assert data["paused"] and not data["live_authorized"] and not data["simulated_authorized"]
     assert client.get(url).json()["items"] == [data]
-    assert len(client.get("/api/workbench/node-types").json()) == 10
+    assert len(client.get("/api/workbench/node-types").json()) == 20
 
 
 @pytest.mark.parametrize("command", ["validate", "save"])

@@ -38,6 +38,10 @@ const workflows = createRoute({
   getParentRoute: () => root, path: "workflows", staticData: { page: "workflows" }, validateSearch: workflowSearch,
   component: lazy(() => import("@/pages/workflows").then(module => ({ default: module.WorkflowsPage }))),
 });
+const watchlists = createRoute({
+  getParentRoute: () => root, path: "watchlists", staticData: { page: "watchlists" },
+  component: lazy(() => import("@/pages/watchlists").then(module => ({ default: module.WatchlistsPage }))),
+});
 const formulas = createRoute({
   getParentRoute: () => root, path: "formulas", staticData: { page: "formulas" },
   component: lazy(() => import("@/pages/formulas").then(module => ({ default: module.FormulasPage }))),
@@ -71,6 +75,7 @@ const routeTree = root.addChildren([
   execution.addChildren([order]),
   fills,
   workflows.addChildren([workflow.addChildren([workflowEdit, workflowRun])]),
+  watchlists,
   formulas.addChildren([formula]),
   units.addChildren([unit, unassigned, fees]),
   plugins.addChildren([plugin, backups]),

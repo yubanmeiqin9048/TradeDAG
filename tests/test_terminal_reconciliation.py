@@ -1,4 +1,5 @@
 from dataclasses import asdict, replace
+from datetime import timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 from account import AccountCollection, AccountReadiness, AccountService
 from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api.terminal import AccountEvidence, AccountPosition, OrderFreeze, TerminalSecurity
+from contracts.common import Rejected
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from contracts.workbench import Allocation
@@ -202,7 +204,7 @@ def original(tmp_path):
     collection = AccountCollection(ex, ledger, terminal, account, readiness=readiness)
     orchestrator = WorkbenchOrchestrator(scene.db, scene.clock, account, ex, collection)
     register_fixture_orchestrator(account, orchestrator)
-    unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
+    unit = ledger.create_unit(UnitConfig("测试", 1))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)))
     snapshot = collection.reconcile().snapshot
     assert snapshot is not None
@@ -246,6 +248,8 @@ def test_same_broker_fill_is_booked_once(original, manual_first):
         ),
     )
     now = scene.clock.now()
+    occurred_at = now - timedelta(seconds=30)
+    control.fills = (replace(control.fills[-1], occurred_at=occurred_at),)
     oid = order.order_id
     proof = OrderEvidence(
         "manual",
@@ -269,15 +273,47 @@ def test_same_broker_fill_is_booked_once(original, manual_first):
     with scene.db.read() as tx:
         (booked,) = ExecutionStore().list_fills(tx, order_id=oid)
         assert booked.broker_fill_id == "F1" and booked.fill_id != booked.broker_fill_id
+        (record,) = ex.list_fill_records_in_tx(tx, order_id=oid, fee_by_fill={})
+        assert record.filled_at == booked.occurred_at == occurred_at
         u = ledger.get_unit(tx, unit.unit_id)
         assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1005, 1000, 100)
         assert ledger.lots(tx, ())[0].fill_id == booked.fill_id
 
 
+@pytest.mark.parametrize("invalid_time", ["naive", "previous_day", "after_observation"])
+def test_invalid_fill_time_rejected_before_booking(original, invalid_time):
+    scene, _, ledger, _, execution, order, unit = original
+    now = scene.clock.now()
+    occurred_at = {
+        "naive": now.replace(tzinfo=None),
+        "previous_day": now - timedelta(days=1),
+        "after_observation": now + timedelta(seconds=1),
+    }[invalid_time]
+    fill = Fill("F1", order.order_id, "0007", now.date(), 100, D(995), occurred_at=occurred_at)
+    proof = OrderEvidence("manual", order.order_id, "0007", now, now.date(), "柜台", "accepted", 100, None, (fill,))
+    with pytest.raises(Rejected, match="成交时刻"):
+        execution.reconcile_order(order.order_id, proof)
+    with scene.db.read() as tx:
+        assert execution.list_order_fills_in_tx(tx, order.order_id) == ()
+        assert ledger.get_unit(tx, unit.unit_id).cash == D(2005)
+
+
+def test_conflicting_known_fill_times_do_not_replace_booked_fact(original):
+    scene, _, _, _, execution, order, _ = original
+    now = scene.clock.now()
+    fill = Fill("F1", order.order_id, "0007", now.date(), 100, D(995), occurred_at=now)
+    proof = OrderEvidence("first", order.order_id, "0007", now, now.date(), "柜台", "accepted", 100, None, (fill,))
+    execution.reconcile_order(order.order_id, proof)
+    conflict = replace(fill, occurred_at=now - timedelta(seconds=1))
+    with pytest.raises(Rejected, match="同一成交身份"):
+        execution.reconcile_order(order.order_id, replace(proof, evidence_id="second", fills=(conflict,)))
+    with scene.db.read() as tx:
+        (record,) = execution.list_fill_records_in_tx(tx, order_id=order.order_id, fee_by_fill={})
+        assert (record.shares, record.filled_at) == (100, now)
+
+
 @pytest.mark.parametrize("manual", [False, True])
 def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, manual):
-    from contracts.common import Rejected
-
     scene, control, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
     if manual:
@@ -369,8 +405,6 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
 
 
 def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(original):
-    from contracts.common import Rejected
-
     scene, _, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
     report = OrderEvidence("early", oid, "0007", now, now.date(), "历史累计", "accepted", 20, None, (), D(180))
@@ -404,8 +438,6 @@ def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(
 
 
 def test_late_detail_cannot_close_order_against_known_cumulative_money(original):
-    from contracts.common import Rejected
-
     scene, _, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
     a = Fill("F1", oid, "0007", now.date(), 100, D(900))

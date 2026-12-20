@@ -102,6 +102,23 @@ def disk_setup(tmp_path):
         service.close()
 
 
+def test_ephemeral_source_reader_respects_trial_deadline_and_earlier_publication_cutoff(setup):
+    clock, create = setup
+    deadlines = []
+    cutoff = START + timedelta(seconds=20)
+
+    def read(strategy_id, trading_date, deadline, observed):
+        deadlines.append(deadline)
+        return SourceObservation("pending", received_at=clock.now(), cutoff=cutoff)
+
+    service = create(read)
+    progress = {}
+    trial_deadline = START + timedelta(seconds=10)
+    service.candidates_ephemeral(PLUGIN_ID, "alpha", START.date(), trial_deadline, progress)
+    service.candidates_ephemeral(PLUGIN_ID, "alpha", START.date(), END, progress)
+    assert deadlines == [trial_deadline, cutoff]
+
+
 def test_publication_waits_merges_new_members_and_retries_without_exposing_partial_list(setup):
     clock, create = setup
     first = [f"00000{i}" for i in range(1, 6)]

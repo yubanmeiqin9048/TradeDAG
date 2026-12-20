@@ -202,6 +202,8 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
         live_shares = live_plan["shares"]
         live_amount = Decimal(live_plan["limit_price"]) * live_shares
         live_ext = live_order["external_order_id"] or "LIVE-002"
+        fill_time = s.clock.now()
+        s.clock.at += timedelta(seconds=1)
         ev_time = s.clock.now().isoformat()
         s.call(
             "POST",
@@ -229,6 +231,7 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
                 ],
             },
         )
+        assert s.call("GET", "fills?environment=live")["items"][0]["filled_at"] == ev_time
 
         scene.asks[STOCK] = (
             BookLevel(1, Decimal("10.00"), Decimal(500)),
@@ -281,7 +284,7 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
                     quantity=live_shares,
                     amount=str(live_amount),
                 ),
-                occurred_at=s.clock.now(),
+                occurred_at=fill_time,
             ),
             replace(
                 fill_fact(
@@ -324,7 +327,7 @@ def test_global_fills_filtering_pagination_traceability_and_external_trade_isola
         assert Decimal(lf["price"]) == Decimal(live_plan["limit_price"])
         assert Decimal(lf["amount"]) == live_amount
         assert Decimal(lf["fee"]) > 0
-        assert lf["filled_at"] == ev_time
+        assert lf["filled_at"] == fill_time.isoformat()
         assert lf["workflow_id"] == ctx["wid"]
         assert lf["run_id"] == ctx["run_id"]
         assert lf["batch_id"] == ctx["batch_id"]

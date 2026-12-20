@@ -15,7 +15,17 @@ import { Tip } from "@/components/ui/tooltip";
 import { useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
-import { ENVIRONMENT_LABEL, ENVIRONMENT_TRADE_LABEL, RUN_STATUS, SEND_STATE, SIDE, pricingText, sessionsText } from "@/lib/labels";
+import {
+  ENVIRONMENT_LABEL,
+  ENVIRONMENT_TRADE_LABEL,
+  PRICING_SOURCE_KIND,
+  RUN_STATUS,
+  SEND_STATE,
+  SIDE,
+  TRADE_ACTION_LABEL,
+  pricingText,
+  sessionsText,
+} from "@/lib/labels";
 import { Link, linkOptions } from "@tanstack/react-router";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
@@ -190,9 +200,26 @@ export function PlanDetail({
               }
             />
             <Kv k="定价" v={pricingText(plan.rule.pricing)} />
+            <Kv k="定价依据" v={PRICING_SOURCE_KIND[plan.pricing_source_kind ?? "realtime"]} />
             <Kv k="确认方式" v={manual ? "人工" : "自动"} />
             <Kv k="允许时段" v={sessionsText(plan.rule)} />
             <Kv k="优先级" v={String(plan.rule.priority)} />
+            <Kv k="原意图" v={TRADE_ACTION_LABEL[plan.action ?? plan.side] ?? SIDE[plan.side]} />
+            <Kv
+              k="目标与差额"
+              v={`${shares(plan.current_shares ?? 0)} → ${shares(plan.target_shares ?? plan.shares)} 股（${(plan.delta_shares ?? 0) >= 0 ? "+" : ""}${shares(plan.delta_shares ?? plan.shares)}）`}
+            />
+            {(plan.source_node_ids?.length ?? 0) > 1 && (
+              <Kv
+                k="合并来源"
+                v={plan.source_node_ids
+                  .map((nid, idx) => {
+                    const act = plan.source_actions?.[idx];
+                    return act ? `${nid}（${TRADE_ACTION_LABEL[act]}）` : nid;
+                  })
+                  .join("、")}
+              />
+            )}
           </dl>
         </section>
 
@@ -296,6 +323,15 @@ export function PlanDetail({
                 mono
               />
             )}
+            {plan.replaces_plan_id && (
+              <Chain
+                k="替换"
+                v={shortId(plan.replaces_plan_id, "P-")}
+                peek={{ kind: "plan", id: plan.replaces_plan_id }}
+                tip={plan.replaces_plan_id}
+                mono
+              />
+            )}
             <Chain
               k="计划"
               v={shortId(plan.plan_id, "P-")}
@@ -303,11 +339,19 @@ export function PlanDetail({
               extra={
                 order
                   ? `原单 ${shortId(order.order_id, "O-")}`
-                  : mode === "submitted"
-                    ? "已生成原单"
-                    : "原单未生成"
+                  : plan.replaced_by_plan_id
+                    ? `替代计划 ${shortId(plan.replaced_by_plan_id, "P-")}`
+                    : mode === "submitted"
+                      ? "已生成原单"
+                      : "原单未生成"
               }
-              extraPeek={order ? { kind: "order", id: order.order_id } : undefined}
+              extraPeek={
+                order
+                  ? { kind: "order", id: order.order_id }
+                  : plan.replaced_by_plan_id
+                    ? { kind: "plan", id: plan.replaced_by_plan_id }
+                    : undefined
+              }
               mono
               current
             />
@@ -366,13 +410,24 @@ export function PlanDetail({
           </>
         ) : (
           <Banner tone={mode === "invalid" ? "mute" : "info"} variant="inline">
-            <span className="text-xs">
-              {mode === "invalid"
-                ? `失效原因：${planNote(plan, mode, now)}`
-                : mode === "authorized"
-                  ? `${planNote(plan, mode, now)}，不能重复确认。`
-                  : "计划已提交，等待原单核对。"}
-            </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span>
+                {mode === "invalid"
+                  ? `失效原因：${planNote(plan, mode, now)}`
+                  : mode === "authorized"
+                    ? `${planNote(plan, mode, now)}，不能重复确认。`
+                    : "计划已提交，等待原单核对。"}
+              </span>
+              {mode === "invalid" && plan.replaced_by_plan_id && (
+                <PeekLink
+                  target={{ kind: "plan", id: plan.replaced_by_plan_id }}
+                  className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
+                >
+                  查看替代计划
+                  <ArrowUpRight className="size-3" />
+                </PeekLink>
+              )}
+            </div>
           </Banner>
         )}
 

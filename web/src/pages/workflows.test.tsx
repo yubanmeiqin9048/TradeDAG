@@ -32,6 +32,8 @@ const RUN: Run = {
   entry_id:"entry-1", node_ids:["n-filter","n-sort"], run_seconds:300, result_seconds:60, plan_seconds:60,
   trigger_id: "trig-1",
   scheduled_at: null,
+  chain_path: [],
+  details_pruned: false,
   started_at: NOW,
   deadline: "2026-11-29T01:35:00+00:00",
   ended_at: "2026-11-29T01:30:05+00:00",
@@ -51,7 +53,7 @@ const CATALOG: NodeCatalog = {
   units: [
     {
       unit_id: "u1",
-      config: { name: "主板单元", max_holdings: 5, allocation: "equal_batch" },
+      config: { name: "主板单元", max_holdings: 5, max_single_position_pct: null },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
@@ -77,15 +79,17 @@ const FILTER_NODE: GraphNode = {
   x: 0,
   y: 0,
   enabled: true,
+  name: "",
   config: {
     kind: "route",
     match_mode: "exclusive",
     show_other: true,
+    unit_ids: [],
     rules: [
       {
         port_id: "rule-1",
         name: "满足",
-        custom_name: false,
+        custom_name: false, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -99,7 +103,7 @@ const FILTER_NODE: GraphNode = {
                 parameters: { N: 5 },
                 inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
               },
-              comparisons: { 涨幅: { operator: "gt", threshold: { kind: "constant", value: 3 }, upper: null } },
+              comparisons: { 涨幅: { operator: "gt", threshold: { kind: "constant", value: 3 , unit: "number"}, upper: null } },
             },
           ],
         },
@@ -114,6 +118,7 @@ const SORT_NODE: GraphNode = {
   x: 100,
   y: 0,
   enabled: true,
+  name: "",
   config: {
     kind: "sort",
     method: "weighted",
@@ -159,10 +164,12 @@ function historyPage() {
     x: 280,
     y: 40,
     enabled: true,
+    name: "",
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" },
   };
   const entry = (id: string, name: string, y: number): GraphNode => ({
     node_id: id, x: 16, y, enabled: true,
+    name: "",
     config: { kind: "trigger", name, schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
   });
   const start = (id: string) => ({
@@ -184,7 +191,8 @@ function historyPage() {
   vi.spyOn(api, "workflows").mockResolvedValue(page([{
     workflow_id: old.workflow_id, name: "两轮历史", revision_id: current.revision_id,
     paused: true, live_authorized: false, simulated_authorized: false, archived: false,
-    entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 0, run_state: "paused",
+    has_draft: false,
   }]));
   const revision = vi.spyOn(api, "revision").mockImplementation(async (_, id) => id === old.revision_id ? original : current);
   vi.spyOn(api, "workflowRuns").mockResolvedValue(page([recent, old]));
@@ -194,16 +202,16 @@ function historyPage() {
   vi.spyOn(api, "units").mockResolvedValue(page([]));
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
-    { kind: "source", name: "选股来源", input_types: [], ports: [] },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
+    { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
   ]);
   vi.spyOn(api, "runResults").mockImplementation(async id => page([{
     run_id: id, result_id: id + "-result", node_id: "shared", status: "succeeded",
     total: id === old.run_id ? 3 : 7, skipped_total: 0, input_total: id === old.run_id ? 3 : 7,
-    deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+    deadline: RUN.deadline, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
     ports: [{
       result_id: id + "-result", run_id: id, node_id: "shared", port_id: "out", status: "succeeded",
-      total: id === old.run_id ? 3 : 7, skipped_total: 0,
+      total: id === old.run_id ? 3 : 7, skipped_total: 0, input_total: 0,
     }],
   }]));
   HTMLElement.prototype.scrollTo = vi.fn();
@@ -215,7 +223,7 @@ function entryControl(id: string): EntryOverview {
   return {
     entry_id: id, name: id, paused: false, live_authorized: false, simulated_authorized: false, schedule: {mode: "manual"},
     next_scheduled_at: null, schedule_problem: null, current_run_id: null,
-    latest_skip: null, skip_count: 0,
+    latest_skip: null, skip_count: 0, queued_event_count: 0, loop_blocked_event_count: 0,
   };
 }
 
@@ -245,7 +253,8 @@ it("按环境批量允许需确认，两种批量操作都会立即同步入口�
   const workflow = {
     workflow_id: "wf-1", name: "两轮历史", revision_id: "rev-2", paused: false, archived: false,
     live_authorized: false, simulated_authorized: false,
-    entry_count: 2, live_authorized_entries: 1, simulated_authorized_entries: 0,
+    entry_count: 2, live_authorized_entries: 1, simulated_authorized_entries: 0, running_entries: 2, run_state: "running" as const,
+    has_draft: false,
   };
   vi.mocked(api.workflows).mockImplementation(async () => ({ items: [workflow], total: 1, refreshed_at: NOW }));
   vi.mocked(api.entries).mockImplementation(async () => ({ items, total: items.length, refreshed_at: NOW }));
@@ -307,7 +316,8 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
   vi.mocked(api.workflows).mockImplementation(async () => ({
     items: [{
       workflow_id: "wf-1", name: "买卖", paused: false, live_authorized: false, simulated_authorized: false,
-      archived: false, revision_id: revision, entry_count: 2, live_authorized_entries: 0, simulated_authorized_entries: 0,
+      archived: false, revision_id: revision, entry_count: 2, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 2, run_state: "running",
+      has_draft: false,
     }],
     total: 1, refreshed_at: NOW,
   }));
@@ -428,10 +438,10 @@ it("事件连接可用且轮次仍在运行时刷新已完成的分支", async (
     const result: NodeResult = {
       result_id: "part", node_id: FILTER_NODE.node_id, run_id: RUN.run_id, status: "waiting",
       total: 0, skipped_total: 0, input_total: 0, deadline: RUN.deadline,
-      inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+      inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
       ports: [
-        { result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "waiting", total: 0, skipped_total: 0 },
-        { result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "waiting", total: 0, skipped_total: 0 },
+        { result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "waiting", total: 0, skipped_total: 0 , input_total: 0},
+        { result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "waiting", total: 0, skipped_total: 0 , input_total: 0},
       ],
     };
     const load = vi.spyOn(api, "runResults").mockImplementation(async () => ({
@@ -467,12 +477,12 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
       input_total: 2,
       deadline: RUN.deadline,
       inputs: [],
-      snapshot_ids: [SNAP.snapshot_id],
+      snapshot_ids: [SNAP.snapshot_id], set_stats: [],
       problem: null,
       submission_problem: null,
       ports: [
-        { result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 1, skipped_total: 0 },
-        { result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 1, skipped_total: 0 },
+        { result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
+        { result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
       ],
     },
     {
@@ -485,12 +495,12 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
       input_total: 1,
       deadline: RUN.deadline,
       inputs: [],
-      snapshot_ids: [SNAP.snapshot_id],
+      snapshot_ids: [SNAP.snapshot_id], set_stats: [],
       problem: null,
       submission_problem: null,
       ports: [{
         result_id: "res-sort", run_id: RUN.run_id, node_id: SORT_NODE.node_id, port_id: "out",
-        status: "succeeded", total: 1, skipped_total: 0,
+        status: "succeeded", total: 1, skipped_total: 0, input_total: 0,
       }],
     },
   ];
@@ -508,8 +518,9 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
       rank: null,
       sort_node_id: null,
       shares: null,
+      holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false,
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
   const sortMembers: Member[] = [
@@ -522,8 +533,9 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
       rank: 1,
       sort_node_id: SORT_NODE.node_id,
       shares: null,
+      holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false,
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
 
@@ -571,7 +583,7 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
   expect(drawer.getByText("条件（全部）")).toBeInTheDocument();
 
   fireEvent.click(drawer.getByRole("button", { name: "下一节点" }));
-  expect(await drawer.findByText("排序规则（加权）")).toBeInTheDocument();
+  expect(await drawer.findByText("排序规则（加权评分）")).toBeInTheDocument();
   expect(drawer.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
   expect(drawer.getByText("名次")).toBeInTheDocument();
   expect(drawer.getByText("综合分")).toBeInTheDocument();
@@ -583,10 +595,10 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
   const result: NodeResult = {
     result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, status: "succeeded",
     total: 1, skipped_total: 0, input_total: 1, deadline: RUN.deadline, inputs: [],
-    snapshot_ids: [SNAP.snapshot_id], problem: null, submission_problem: null,
+    snapshot_ids: [SNAP.snapshot_id], set_stats: [], problem: null, submission_problem: null,
     ports: [
-      { result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 1, skipped_total: 0 },
-      { result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 0, skipped_total: 0 },
+      { result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
+      { result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
     ],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
@@ -597,7 +609,7 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
       status: "matched",
       condition: { kind: "group", status: "matched", combine: "all", items: [{ kind: "formula", status: "matched", combine: "all", items: [], outputs: { 涨幅: "matched" }, problem: null }], outputs: {}, problem: null },
     }],
-    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
+    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   }], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
@@ -612,17 +624,17 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
 it("翻页读取所选节点的成员，切换出口或结果类别从第一页开始", async () => {
   const result: NodeResult = {
     result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, status: "succeeded",
-    total: 102, skipped_total: 0, input_total: 102, deadline: RUN.deadline, inputs: [], snapshot_ids: [],
+    total: 102, skipped_total: 0, input_total: 102, deadline: RUN.deadline, inputs: [], snapshot_ids: [], set_stats: [],
     problem: null, submission_problem: null,
     ports: [
-      { result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 101, skipped_total: 0 },
-      { result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 1, skipped_total: 0 },
+      { result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 101, skipped_total: 0 , input_total: 0},
+      { result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
     ],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
     subject: { market: "SZ", code: String(i).padStart(6, "0"), name: `成员${i}` }, source_ids: [],
-    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
+    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
   vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100 }) => {
@@ -644,8 +656,9 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
 
 const RULE: Plan["rule"] = {
   priority: 0,
-  pricing: { mode: "fixed", price: "10", rank: null, offset_pct: "0" },
+  pricing: { mode: "fixed", price: "10", rank: null, offset_mode: "none", offset_value: "0" },
   confirmation: "manual",
+  shortage_policy: "best_effort",
   opening_auction: false,
   closing_auction: false,
   pre_submit: false,
@@ -653,17 +666,17 @@ const RULE: Plan["rule"] = {
 
 it("轮次详情按实际截止显示来源超时原因和本轮固定期限", async () => {
   const node: GraphNode = {
-    node_id: "source", x: 0, y: 0, enabled: true, config: {kind: "source", plugin_id: "niulai", strategy_id: "auction_long"},
+    node_id: "source", x: 0, y: 0, enabled: true, name: "", config: {kind: "source", plugin_id: "niulai", strategy_id: "auction_long"},
   };
   const run: Run = {...RUN, status: "failed", run_seconds: 180, result_seconds: 41, plan_seconds: 19,
     started_at: "2026-11-29T01:29:00Z", deadline: "2026-11-29T01:32:00Z", node_ids: [node.node_id]};
   vi.spyOn(api, "runResults").mockResolvedValue({
     items: [{
       result_id: "source-result", run_id: run.run_id, node_id: node.node_id, status: "timed_out",
-      total: 0, skipped_total: 0, input_total: 0, deadline: NOW, inputs: [], snapshot_ids: [], submission_problem: null,
+      total: 0, skipped_total: 0, input_total: 0, deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], submission_problem: null,
       ports: [{
         result_id: "source-result", run_id: run.run_id, node_id: node.node_id, port_id: "out",
-        status: "timed_out", total: 0, skipped_total: 0,
+        status: "timed_out", total: 0, skipped_total: 0, input_total: 0,
       }],
       problem: {code: "timeout", message: "已到来源等待截止时间", workflow_id: run.workflow_id, node_id: node.node_id,
         entry_id: run.entry_id, revision_id: run.revision_id, current_run_id: null, expected_revision_id: null, current_revision_id: null, edge_id: null,
@@ -682,12 +695,12 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
 
 it("未授权时买入节点显示没有提交及其原因", async () => {
   const node: GraphNode = {
-    node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE },
+    node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE },
   };
   vi.spyOn(api, "runResults").mockResolvedValue({
     items: [{
       result_id: "res-buy", run_id: RUN.run_id, node_id: node.node_id, status: "succeeded", total: 1,
-      skipped_total: 0, input_total: 1, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
+      skipped_total: 0, input_total: 1, deadline: RUN.deadline, inputs: [], snapshot_ids: [], set_stats: [], problem: null,
       ports: [],
       submission_problem: {
         entry_id: RUN.entry_id, current_run_id: null, code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
@@ -711,9 +724,9 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
 
 it("买卖节点区分计算和执行，合并计划也显示在参与节点上", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
-    { node_id: "buy-merged", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
-    { node_id: "sell", x: 0, y: 0, enabled: true, config: { kind: "sell", rule: RULE } },
+    { node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
+    { node_id: "buy-merged", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
+    { node_id: "sell", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "sell", unit_scope: "inherit", unit_ids: [], sizing: { mode: "all", shares: null, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
   ];
   const results: NodeResult[] = nodes.map(({ node_id }) => ({
     result_id: `res-${node_id}`,
@@ -725,7 +738,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
     input_total: node_id === "sell" ? 2 : 1,
     deadline: RUN.deadline,
     inputs: [],
-    snapshot_ids: [],
+    snapshot_ids: [], set_stats: [],
     problem: null,
     submission_problem: null,
     ports: [],
@@ -750,6 +763,13 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       status: "pending",
       reason: null,
       environment: "live",
+      action: "buy",
+      current_shares: 0,
+      target_shares: 100,
+      delta_shares: 100,
+      source_node_ids: ["buy", "buy-merged"],
+      source_actions: ["buy", "buy"],
+      pricing_source_kind: "frozen",
     },
   ];
   plans.push(
@@ -769,7 +789,10 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       intents: [...results, results[2], results[0], results[2]].map((r, i) => ({
         intent_id: ["buy", "buy-merged", "sell", "sell-submitted", "blocked-buy", "blocked-sell"][i],
         result_id: r.result_id, node_id: r.node_id, sequence: i,
-        position, side: r.node_id === "sell" ? "sell" : "buy", rule: RULE, deadline: RUN.deadline, environment: "live" as const,
+        position,
+        action: r.node_id === "sell" ? ("sell" as const) : ("buy" as const),
+        sizing: r.node_id === "sell" ? { mode: "all" as const, shares: null, direction: "both" as const, min_delta_unit: "amount" as const } : { mode: "fixed_shares" as const, shares: 100, direction: "both" as const, min_delta_unit: "amount" as const },
+        rule: RULE, deadline: RUN.deadline, environment: "live" as const, pricing_input_ids: [],
       })),
     }],
     total: 1,
@@ -778,8 +801,8 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   vi.spyOn(api, "plans").mockResolvedValue({ items: plans, total: plans.length, refreshed_at: NOW });
   vi.spyOn(api, "batchSkips").mockResolvedValue({
     items: [
-      { intent_id: "blocked-buy", reason: "已有同向计划", blocking_plan_id: "previous-plan", blocking_order_id: null },
-      { intent_id: "blocked-sell", reason: "已有反向未决原单", blocking_plan_id: null, blocking_order_id: "original-order" },
+      { intent_id: "blocked-buy", reason: "已有同向计划", blocking_plan_id: "previous-plan", blocking_order_id: null, conflicting_intent_ids: [], conflicting_node_ids: [] },
+      { intent_id: "blocked-sell", reason: "已有反向未决原单", blocking_plan_id: null, blocking_order_id: "original-order", conflicting_intent_ids: [], conflicting_node_ids: [] },
     ],
     total: 2, refreshed_at: NOW,
   });
@@ -799,8 +822,8 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
 
   fireEvent.click(drawer.getByRole("tab", { name: /需关注/ }));
   expect(drawer.getByRole("list", { name: "本轮节点总览" }).querySelectorAll("li")).toHaveLength(2);
-  fireEvent.click(overview.getByRole("button", { name: "查看sell成员" }));
-  expect(await drawer.findByText("sell · 成员明细")).toBeInTheDocument();
+  fireEvent.click(overview.getByRole("button", { name: "查看卖出成员" }));
+  expect(await drawer.findByText("卖出 · 成员明细")).toBeInTheDocument();
   fireEvent.click(drawer.getByRole("button", { name: "返回节点总览" }));
   expect(await drawer.findByRole("list", { name: "本轮节点总览" })).toBeInTheDocument();
 });
@@ -808,9 +831,10 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
 it("从画布连接一个新入口，保存后手动运行并查看归属", async () => {
   const wf = {
     workflow_id: "graph", name: "同图检查", revision_id: "r1", paused: false, live_authorized: false,
-    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 0, run_state: "paused" as const,
+    has_draft: false,
   };
-  const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",plugin_id:"niulai",strategy_id:"auction_long"}};
+  const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, name: "", config:{kind:"source",plugin_id:"niulai",strategy_id:"auction_long"}};
   const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
   let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
   let control: EntryOverview[] = [];
@@ -824,20 +848,20 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   vi.spyOn(api,"formulas").mockResolvedValue(page([]));
   vi.spyOn(api,"runResults").mockResolvedValue(page([]));
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
-    { kind: "source", name: "选股来源", input_types: [], ports: [] },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
+    { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
   ]);
   const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_wid,body)=>{
     const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
     if (entry.config.kind !== "trigger") throw new Error("缺少入口");
-    expect(entry.config).toMatchObject({run_seconds: 90, result_seconds: 25, plan_seconds: 18});
+    expect(entry.config).toMatchObject({run_seconds: 90, result_seconds: 25, plan_seconds: 60});
     expect(entry.config.schedule).toEqual({
       mode:"interval", seconds:45,
       windows:[{start:"09:30:00",end:"11:30:00"},{start:"13:01:05",end:"15:00:00"}],
     });
     control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,live_authorized:false,simulated_authorized:false,
       schedule:entry.config.schedule,next_scheduled_at:null,schedule_problem:null,current_run_id:null,
-      latest_skip:null,skip_count:0}];
+      latest_skip:null,skip_count:0,queued_event_count:0,loop_blocked_event_count:0}];
     rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:entry.config}],edges:body.graph.edges}};
     return {...rev, affected_entries: [{workflow_id:"graph", workflow_name:wf.name,
       entry_id:entry.node_id, entry_name:"开盘检查", change:"created" as const}]};
@@ -870,8 +894,10 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   fireEvent.click(await screen.findByRole("button", { name: "添加节点" }));
   fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
   fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
+  fireEvent.click(screen.getByRole("button", { name: "展开或收起执行期限" }));
+  expect(screen.queryByRole("textbox", { name: "计划有效期（秒）" })).not.toBeInTheDocument();
   for (const [label, initial, value] of [
-    ["最长轮次（秒）", 300, 90], ["实时结果有效期（秒）", 60, 25], ["计划有效期（秒）", 60, 18],
+    ["最长轮次（秒）", 300, 90], ["实时结果有效期（秒）", 60, 25],
   ] as const) {
     const input = screen.getByRole("textbox", {name: label});
     expect(input).toHaveValue(String(initial));
@@ -880,7 +906,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     fireEvent.change(input, {target: {value: String(value)}});
   }
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
-  fireEvent.change(screen.getByLabelText("每日指定时刻"), {target:{value:"09:35:07"}});
+  fireEvent.change(screen.getByLabelText("每日指定时刻 1"), {target:{value:"09:35:07"}});
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日窗口内固定间隔");
   fireEvent.change(screen.getByLabelText("间隔秒数"), {target:{value:"45"}});
   fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
@@ -945,11 +971,14 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
 it("复制入口并删除原入口时，在同一次保存前说明两者的运行影响", async () => {
   const wf = {
     workflow_id: "w", name: "盘中", revision_id: "r", paused: false, live_authorized: true,
-    simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 1, simulated_authorized_entries: 0,
+    simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 1, simulated_authorized_entries: 0, running_entries: 1, run_state: "running" as const,
+    has_draft: false,
   };
   const source: GraphNode = { node_id: "src", x: 240, y: 0, enabled: true,
+    name: "",
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } };
   const entry: GraphNode = { node_id: "original", x: 0, y: 0, enabled: true,
+    name: "",
     config: { kind: "trigger", name: "观察", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 } };
   const edge = {
     edge_id: "start",
@@ -1014,12 +1043,12 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
         input_total: 1,
         deadline: RUN.deadline,
         inputs: [],
-        snapshot_ids: [SNAP.snapshot_id],
+        snapshot_ids: [SNAP.snapshot_id], set_stats: [],
         problem: null,
         submission_problem: null,
         ports: [{
           result_id: "res-drawer", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1",
-          status: "succeeded", total: 1, skipped_total: 0,
+          status: "succeeded", total: 1, skipped_total: 0, input_total: 0,
         }],
       },
     ],
@@ -1041,8 +1070,9 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
         rank: null,
         sort_node_id: null,
         shares: null,
+        holdings: [], unit_ids: [],
         problem: null,
-        trade_restricted: false,
+        trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
       },
     ],
     total: 1,
@@ -1070,12 +1100,12 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
 
 it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动容器 top-0 吸顶不压住首行", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
+    { node_id: "n-source", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     { ...FILTER_NODE, node_id: "n-filter-1" },
     { ...SORT_NODE, node_id: "n-sort" },
-    { node_id: "n-take", x: 200, y: 0, enabled: true, config: { kind: "take", count: 2 } },
+    { node_id: "n-take", x: 200, y: 0, enabled: true, name: "", config: { kind: "take", count: 2 } },
     { ...FILTER_NODE, node_id: "n-filter-2" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
     { ...FILTER_NODE, node_id: "n-filter-pending" },
   ];
   const counts = [8, 8, 8, 2, 2, 2, 0];
@@ -1089,10 +1119,10 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
     input_total: counts[idx],
     deadline: RUN.deadline,
     inputs: [],
-    snapshot_ids: [SNAP.snapshot_id],
+    snapshot_ids: [SNAP.snapshot_id], set_stats: [],
     problem: null,
     submission_problem: null,
-    ports: n.config.kind === "buy" ? [] : [{
+    ports: n.config.kind === "trade" ? [] : [{
       result_id: `res-${n.node_id}`,
       run_id: RUN.run_id,
       node_id: n.node_id,
@@ -1100,6 +1130,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       status: n.node_id === "n-filter-pending" ? "waiting" : "succeeded",
       total: counts[idx],
       skipped_total: 0,
+      input_total: counts[idx],
     }],
   }));
   const sortMembers: Member[] = [
@@ -1112,8 +1143,9 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       rank: 1,
       sort_node_id: "n-sort",
       shares: null,
+      holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false,
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
     {
       subject: { market: "SH", code: "600000", name: "浦发银行" },
@@ -1124,8 +1156,9 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       rank: 2,
       sort_node_id: "n-sort",
       shares: null,
+      holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false,
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
 
@@ -1167,11 +1200,11 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
 
 it("多分支运行结果按分支链路展示步骤条，并支持在底栏与抽屉中切换分支", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
+    { node_id: "n-source", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     { ...FILTER_NODE, node_id: "n-main-flt" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
     { ...SORT_NODE, node_id: "n-var-sort" },
-    { node_id: "n-var-take", x: 300, y: 120, enabled: true, config: { kind: "take", count: 2 } },
+    { node_id: "n-var-take", x: 300, y: 120, enabled: true, name: "", config: { kind: "take", count: 2 } },
   ];
   const edges = [
     { edge_id: "e1", kind: "data" as const, source_node_id: "n-source", source_port_id: "out", target_node_id: "n-main-flt", target_port_id: "in" },
@@ -1191,7 +1224,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
     input_total: counts[node_id],
     deadline: RUN.deadline,
     inputs: [],
-    snapshot_ids: [SNAP.snapshot_id],
+    snapshot_ids: [SNAP.snapshot_id], set_stats: [],
     problem: null,
     submission_problem: null,
     ports: node_id === "n-buy" ? [] : [{
@@ -1202,6 +1235,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
       status: "succeeded",
       total: counts[node_id],
       skipped_total: 0,
+      input_total: counts[node_id],
     }],
   }));
 
@@ -1244,43 +1278,44 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
 
 it("多出口条件分流泳道按出口命名分支、展示对应出口计数，并与抽屉端口切页双向联动且去除重复出口堆叠", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "src", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
+    { node_id: "src", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     {
       node_id: "rt",
       x: 224,
       y: 0,
       enabled: true,
+      name: "",
       config: {
         kind: "route",
         match_mode: "independent",
         show_other: true,
-        show_incomputable: false,
+        show_incomputable: false, unit_ids: [],
         rules: [
           {
             port_id: "r1",
             name: "涨幅≥-10%",
-            custom_name: true,
+            custom_name: true, pass_mode: "every_match" as const,
             condition: {
               kind: "group",
               combine: "all",
-              items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null } }],
+              items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 , unit: "number"}, upper: null } }],
             },
           },
           {
             port_id: "r2",
             name: "量比≥1.2",
-            custom_name: true,
+            custom_name: true, pass_mode: "every_match" as const,
             condition: {
               kind: "group",
               combine: "all",
-              items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null } }],
+              items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null } }],
             },
           },
         ],
       },
     },
-    { node_id: "tk1", x: 480, y: 0, enabled: true, config: { kind: "take", count: 2 } },
-    { node_id: "tk2", x: 480, y: 120, enabled: true, config: { kind: "take", count: 1 } },
+    { node_id: "tk1", x: 480, y: 0, enabled: true, name: "", config: { kind: "take", count: 2 } },
+    { node_id: "tk2", x: 480, y: 120, enabled: true, name: "", config: { kind: "take", count: 1 } },
   ];
   const edges = [
     { kind: "data" as const, edge_id: "e1", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
@@ -1291,28 +1326,28 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
   const results: NodeResult[] = [
     {
       result_id: "res-src", run_id: RUN.run_id, node_id: "src", status: "succeeded", total: 8, skipped_total: 0, input_total: 8,
-      deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
-      ports: [{ result_id: "res-src", run_id: RUN.run_id, node_id: "src", port_id: "out", status: "succeeded", total: 8, skipped_total: 0 }],
+      deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
+      ports: [{ result_id: "res-src", run_id: RUN.run_id, node_id: "src", port_id: "out", status: "succeeded", total: 8, skipped_total: 0 , input_total: 0}],
     },
     {
       result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", status: "succeeded", total: 5, skipped_total: 0, input_total: 8,
-      deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+      deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
       ports: [
-        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r1", status: "succeeded", total: 3, skipped_total: 0 },
-        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r2", status: "succeeded", total: 2, skipped_total: 0 },
-        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "other", status: "succeeded", total: 3, skipped_total: 0 },
-        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 },
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r1", status: "succeeded", total: 3, skipped_total: 0 , input_total: 0},
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r2", status: "succeeded", total: 2, skipped_total: 0 , input_total: 0},
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "other", status: "succeeded", total: 3, skipped_total: 0 , input_total: 0},
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
       ],
     },
     {
       result_id: "res-tk1", run_id: RUN.run_id, node_id: "tk1", status: "succeeded", total: 2, skipped_total: 0, input_total: 3,
-      deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
-      ports: [{ result_id: "res-tk1", run_id: RUN.run_id, node_id: "tk1", port_id: "out", status: "succeeded", total: 2, skipped_total: 0 }],
+      deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
+      ports: [{ result_id: "res-tk1", run_id: RUN.run_id, node_id: "tk1", port_id: "out", status: "succeeded", total: 2, skipped_total: 0 , input_total: 0}],
     },
     {
       result_id: "res-tk2", run_id: RUN.run_id, node_id: "tk2", status: "succeeded", total: 1, skipped_total: 0, input_total: 2,
-      deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
-      ports: [{ result_id: "res-tk2", run_id: RUN.run_id, node_id: "tk2", port_id: "out", status: "succeeded", total: 1, skipped_total: 0 }],
+      deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
+      ports: [{ result_id: "res-tk2", run_id: RUN.run_id, node_id: "tk2", port_id: "out", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0}],
     },
   ];
   vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
@@ -1364,7 +1399,8 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {
   const wf = {
     workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, live_authorized: false,
-    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 0, run_state: "paused" as const,
+    has_draft: false,
   };
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
   const empty = { items: [], total: 0, refreshed_at: NOW };
@@ -1378,7 +1414,7 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
     <GraphEditor
       wf={wf}
       revision={revision}
-      nodeTypes={[{ kind: "trigger", name: "触发入口", input_types: [], ports: [] }]}
+      nodeTypes={[{ kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] }]}
       onSaved={() => {}}
       onClose={onClose}
     />,
@@ -1410,6 +1446,9 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
     entry_count: 3,
     live_authorized_entries: 0,
     simulated_authorized_entries: 0,
+    running_entries: 3,
+    run_state: "running" as const,
+    has_draft: false,
   };
   const makeEntry = (idx: number): EntryOverview => ({
     entry_id: `e-${idx}`,
@@ -1423,6 +1462,8 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
     current_run_id: null,
     skip_count: 0,
     latest_skip: null,
+    queued_event_count: 0,
+    loop_blocked_event_count: 0,
   });
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
@@ -1472,6 +1513,9 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     entry_count: 6,
     live_authorized_entries: 1,
     simulated_authorized_entries: 0,
+    running_entries: 5,
+    run_state: "partial" as const,
+    has_draft: false,
   };
   const entriesList: EntryOverview[] = Array.from({ length: 6 }, (_, idx) => ({
     entry_id: `e-${idx + 1}`,
@@ -1485,6 +1529,8 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     current_run_id: null,
     skip_count: 0,
     latest_skip: null,
+    queued_event_count: 0,
+    loop_blocked_event_count: 0,
   }));
   const runsList: Run[] = [
     { ...RUN, run_id: "run-a", workflow_id: wf.workflow_id, revision_id: "r1", entry_id: "e-1", node_ids: [] },
@@ -1587,6 +1633,7 @@ it("旧修订轮次上下文条采用可换行自适应布局，避免期限说�
     x: 0,
     y: 0,
     enabled: true,
+    name: "",
     config: { kind: "trigger", name: "卖出入口", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
   };
   const runResultsSpy = vi.spyOn(api, "runResults").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -1642,27 +1689,29 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     x: 0,
     y: 0,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
       show_other: true,
+      unit_ids: [],
       rules: [
         {
           port_id: "rule-1",
           name: "满足",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "any",
             items: [
               FILTER_NODE.config.kind === "route"
                 ? FILTER_NODE.config.rules[0]!.condition.items[0]!
-                : { kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "gt", threshold: { kind: "constant", value: 0 }, upper: null } },
+                : { kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "gt", threshold: { kind: "constant", value: 0 , unit: "number"}, upper: null } },
               {
                 kind: "formula",
                 combine: "all",
                 use: signalSnap.use,
-                comparisons: { OUT: { operator: "eq", threshold: { kind: "constant", value: 1 }, upper: null } },
+                comparisons: { OUT: { operator: "eq", threshold: { kind: "constant", value: 1 , unit: "number"}, upper: null } },
               },
             ],
           },
@@ -1676,7 +1725,8 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     x: 200,
     y: 0,
     enabled: true,
-    config: { kind: "buy", unit_ids: ["u1"], rule: RULE },
+    name: "",
+    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" }, rule: RULE },
   };
   const results: NodeResult[] = [
     {
@@ -1689,12 +1739,12 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       input_total: 2,
       deadline: RUN.deadline,
       inputs: [],
-      snapshot_ids: [SNAP.snapshot_id, signalSnap.snapshot_id],
+      snapshot_ids: [SNAP.snapshot_id, signalSnap.snapshot_id], set_stats: [],
       problem: null,
       submission_problem: null,
       ports: [{
         result_id: "res-filter-mix", run_id: RUN.run_id, node_id: filterNode.node_id, port_id: "rule-1",
-        status: "succeeded", total: 2, skipped_total: 0,
+        status: "succeeded", total: 2, skipped_total: 0, input_total: 0,
       }],
     },
     {
@@ -1707,7 +1757,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       input_total: 1,
       deadline: RUN.deadline,
       inputs: [],
-      snapshot_ids: [signalSnap.snapshot_id],
+      snapshot_ids: [signalSnap.snapshot_id], set_stats: [],
       problem: null,
       submission_problem: null,
       ports: [],
@@ -1737,8 +1787,9 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       rank: null,
       sort_node_id: null,
       shares: null,
+      holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false,
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
     {
       subject: { market: "SH", code: "601919", name: "中远海控" },
@@ -1763,8 +1814,9 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       rank: null,
       sort_node_id: null,
       shares: null,
+      holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false,
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
   const buyMembers: Member[] = [
@@ -1777,8 +1829,9 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       rank: 1,
       sort_node_id: "n-sort",
       shares: null,
+      holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false,
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     },
   ];
   const position: Plan["position"] = { unit_id: "u1", security: { market: "SH", code: "600059" } };
@@ -1802,10 +1855,12 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
         node_id: buyNode.node_id,
         sequence: 0,
         position,
-        side: "buy",
+        action: "buy",
+        sizing: { mode: "fixed_shares", shares: 100, direction: "both", min_delta_unit: "amount" },
         rule: RULE,
         deadline: RUN.deadline,
         environment: "live",
+        pricing_input_ids: [],
       }],
     }],
     total: 1,
@@ -1813,7 +1868,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   });
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "batchSkips").mockResolvedValue({
-    items: [{ intent_id: "i-1", reason: "不在提交时段", blocking_plan_id: null, blocking_order_id: null }],
+    items: [{ intent_id: "i-1", reason: "不在提交时段", blocking_plan_id: null, blocking_order_id: null, conflicting_intent_ids: [], conflicting_node_ids: [] }],
     total: 1,
     refreshed_at: NOW,
   });
@@ -1868,7 +1923,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
 });
 
 it("多出口结果展示全部出口（含零命中与未连接）并按出口查询成员", async () => {
-  const targetTake: GraphNode = { node_id: "n-take", x: 300, y: 0, enabled: true, config: { kind: "take", count: 5 } };
+  const targetTake: GraphNode = { node_id: "n-take", x: 300, y: 0, enabled: true, name: "", config: { kind: "take", count: 5 } };
   const multiResult: NodeResult = {
     result_id: "res-multi",
     run_id: RUN.run_id,
@@ -1879,13 +1934,13 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
     input_total: 2,
     deadline: RUN.deadline,
     inputs: [],
-    snapshot_ids: [],
+    snapshot_ids: [], set_stats: [],
     problem: null,
     submission_problem: null,
     ports: [
-      { result_id: "res-multi", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "high", status: "succeeded", total: 1, skipped_total: 0 },
-      { result_id: "res-multi", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "low", status: "succeeded", total: 0, skipped_total: 0 },
-      { result_id: "res-multi", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "unconnected", status: "succeeded", total: 1, skipped_total: 0 },
+      { result_id: "res-multi", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "high", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
+      { result_id: "res-multi", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "low", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
+      { result_id: "res-multi", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "unconnected", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
     ],
   };
   const takeResult: NodeResult = {
@@ -1898,11 +1953,11 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
     input_total: 1,
     deadline: RUN.deadline,
     inputs: [],
-    snapshot_ids: [],
+    snapshot_ids: [], set_stats: [],
     problem: null,
     submission_problem: null,
     ports: [
-      { result_id: "res-take", run_id: RUN.run_id, node_id: targetTake.node_id, port_id: "out", status: "succeeded", total: 1, skipped_total: 0 },
+      { result_id: "res-take", run_id: RUN.run_id, node_id: targetTake.node_id, port_id: "out", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
     ],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [multiResult, takeResult], total: 2, refreshed_at: NOW });
@@ -1911,7 +1966,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SH", code: "600000", name: "浦发银行" }, source_ids: [],
-          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
         }],
         total: 1,
         refreshed_at: NOW,
@@ -1921,7 +1976,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       return {
         items: [{
           subject: { market: "SZ", code: "000002", name: "万科A" }, source_ids: [],
-          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null, trade_restricted: false,
+          evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
         }],
         total: 1,
         refreshed_at: NOW,
@@ -1981,8 +2036,9 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
       rank: null,
       sort_node_id: null,
       shares: null,
+      holdings: [], unit_ids: [],
       problem: null,
-      trade_restricted: false,
+      trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
     }],
     total: 1,
     refreshed_at: NOW,
@@ -2014,13 +2070,13 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
     input_total: 2,
     deadline: RUN.deadline,
     inputs: [],
-    snapshot_ids: [],
+    snapshot_ids: [], set_stats: [],
     problem: null,
     submission_problem: null,
     ports: [
-      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "partial", total: 0, skipped_total: 2 },
-      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "partial", total: 0, skipped_total: 2 },
-      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "incomputable", status: "succeeded", total: 2, skipped_total: 0 },
+      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "partial", total: 0, skipped_total: 2 , input_total: 0},
+      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "partial", total: 0, skipped_total: 2 , input_total: 0},
+      { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "incomputable", status: "succeeded", total: 2, skipped_total: 0 , input_total: 0},
     ],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [routeResult], total: 1, refreshed_at: NOW });
@@ -2037,8 +2093,9 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             rank: null,
             sort_node_id: null,
             shares: null,
+            holdings: [], unit_ids: [],
             problem: { code: "history_short", message: "历史 K 线不足 60 根" },
-            trade_restricted: true,
+            trade_restricted: true, computed_fields: [], open_orders: [], cancel_actions: [],
           },
           {
             subject: { market: "SH", code: "600002", name: "齐鲁石化" },
@@ -2049,8 +2106,9 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
             rank: null,
             sort_node_id: null,
             shares: null,
+            holdings: [], unit_ids: [],
             problem: { code: "history_short", message: "历史 K 线不足 60 根" },
-            trade_restricted: true,
+            trade_restricted: true, computed_fields: [], open_orders: [], cancel_actions: [],
           },
         ],
         total: 2,
@@ -2105,16 +2163,17 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
     x: 200,
     y: 0,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
       show_other: true,
-      show_incomputable: true,
+      show_incomputable: true, unit_ids: [],
       rules: [
         {
           port_id: "golden",
           name: "均线(5) > 均线(20)",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -2144,13 +2203,13 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
     input_total: 1,
     deadline: NOW,
     inputs: [],
-    snapshot_ids: ["snap-ma5", "snap-ma20"],
+    snapshot_ids: ["snap-ma5", "snap-ma20"], set_stats: [],
     problem: null,
     submission_problem: null,
     ports: [
-      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "golden", status: "succeeded", total: 1, skipped_total: 0 },
-      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 },
-      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 },
+      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "golden", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
+      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
+      { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
     ],
   };
 
@@ -2201,8 +2260,9 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
             rank: null,
             sort_node_id: null,
             shares: null,
+            holdings: [], unit_ids: [],
             problem: null,
-            trade_restricted: false,
+            trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
           },
         ],
         total: 1,
@@ -2249,6 +2309,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 0,
     y: 80,
     enabled: true,
+    name: "",
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" },
   };
   const routeNode: GraphNode = {
@@ -2256,16 +2317,17 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 240,
     y: 40,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
       show_other: true,
-      show_incomputable: false,
+      show_incomputable: false, unit_ids: [],
       rules: [
         {
           port_id: "r_high",
           name: "原高价档",
-          custom_name: true,
+          custom_name: true, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -2275,8 +2337,8 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
                 combine: "any",
                 use: { ...priceUse, outputs: ["均线", "价"] },
                 comparisons: {
-                  均线: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null },
-                  价: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null },
+                  均线: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null },
+                  价: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null },
                 },
               },
             ],
@@ -2285,7 +2347,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
         {
           port_id: "r_zero",
           name: "零命中未连档",
-          custom_name: true,
+          custom_name: true, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -2293,7 +2355,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
               {
                 kind: "compare",
                 left: { kind: "formula", use: priceUse, output: "价" },
-                comparison: { operator: "ge", threshold: { kind: "constant", value: 99 }, upper: null },
+                comparison: { operator: "ge", threshold: { kind: "constant", value: 99 , unit: "number"}, upper: null },
               },
             ],
           },
@@ -2306,6 +2368,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 560,
     y: 60,
     enabled: true,
+    name: "",
     config: { kind: "take", count: 5 },
   };
   const emptyRoute: GraphNode = {
@@ -2313,16 +2376,17 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 240,
     y: 280,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
       show_other: true,
-      show_incomputable: false,
+      show_incomputable: false, unit_ids: [],
       rules: [
         {
           port_id: "e1",
           name: "空输入规则",
-          custom_name: true,
+          custom_name: true, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -2330,7 +2394,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
               {
                 kind: "compare",
                 left: { kind: "formula", use: priceUse, output: "价" },
-                comparison: { operator: "ge", threshold: { kind: "constant", value: 1 }, upper: null },
+                comparison: { operator: "ge", threshold: { kind: "constant", value: 1 , unit: "number"}, upper: null },
               },
             ],
           },
@@ -2343,6 +2407,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 560,
     y: 280,
     enabled: true,
+    name: "",
     config: { kind: "sort", method: "single", terms: [{ use: priceUse, direction: "descending", weight: 1 }] },
   };
   const edges = [
@@ -2354,36 +2419,36 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   const results: NodeResult[] = [
     {
       result_id: "res-src", run_id: RUN.run_id, node_id: "src", status: "succeeded",
-      total: 4, skipped_total: 0, input_total: 4, deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
-      ports: [{ result_id: "res-src", run_id: RUN.run_id, node_id: "src", port_id: "out", status: "succeeded", total: 4, skipped_total: 0 }],
+      total: 4, skipped_total: 0, input_total: 4, deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
+      ports: [{ result_id: "res-src", run_id: RUN.run_id, node_id: "src", port_id: "out", status: "succeeded", total: 4, skipped_total: 0 , input_total: 0}],
     },
     {
       result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", status: "partial",
-      total: 3, skipped_total: 1, input_total: 4, deadline: NOW, inputs: [], snapshot_ids: ["snap-price"], problem: null, submission_problem: null,
+      total: 3, skipped_total: 1, input_total: 4, deadline: NOW, inputs: [], snapshot_ids: ["snap-price"], set_stats: [], problem: null, submission_problem: null,
       ports: [
-        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r_high", status: "partial", total: 2, skipped_total: 1 },
-        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r_zero", status: "partial", total: 0, skipped_total: 1 },
-        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "other", status: "partial", total: 1, skipped_total: 1 },
-        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "incomputable", status: "succeeded", total: 1, skipped_total: 0 },
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r_high", status: "partial", total: 2, skipped_total: 1 , input_total: 0},
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r_zero", status: "partial", total: 0, skipped_total: 1 , input_total: 0},
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "other", status: "partial", total: 1, skipped_total: 1 , input_total: 0},
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "incomputable", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
       ],
     },
     {
       result_id: "res-take", run_id: RUN.run_id, node_id: "take_1", status: "succeeded",
-      total: 2, skipped_total: 0, input_total: 2, deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
-      ports: [{ result_id: "res-take", run_id: RUN.run_id, node_id: "take_1", port_id: "out", status: "succeeded", total: 2, skipped_total: 0 }],
+      total: 2, skipped_total: 0, input_total: 2, deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
+      ports: [{ result_id: "res-take", run_id: RUN.run_id, node_id: "take_1", port_id: "out", status: "succeeded", total: 2, skipped_total: 0 , input_total: 0}],
     },
     {
       result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", status: "succeeded",
-      total: 0, skipped_total: 0, input_total: 0, deadline: NOW, inputs: [], snapshot_ids: ["snap-price"], problem: null, submission_problem: null,
+      total: 0, skipped_total: 0, input_total: 0, deadline: NOW, inputs: [], snapshot_ids: ["snap-price"], set_stats: [], problem: null, submission_problem: null,
       ports: [
-        { result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", port_id: "e1", status: "succeeded", total: 0, skipped_total: 0 },
-        { result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 },
-        { result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 },
+        { result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", port_id: "e1", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
+        { result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
+        { result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
       ],
     },
     {
       result_id: "res-fail", run_id: RUN.run_id, node_id: "n_fail", status: "read_failed",
-      total: 0, skipped_total: 0, input_total: 0, deadline: NOW, inputs: [], snapshot_ids: [],
+      total: 0, skipped_total: 0, input_total: 0, deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [],
       problem: {
         code: "read_failed", message: "公共行情服务不可用", workflow_id: RUN.workflow_id, node_id: "n_fail",
         expected_revision_id: null, current_revision_id: null, edge_id: null, field: null, formula_id: null,
@@ -2391,7 +2456,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
         entry_id: null, current_run_id: null, revision_id: null, port_id: null,
       },
       submission_problem: null,
-      ports: [{ result_id: "res-fail", run_id: RUN.run_id, node_id: "n_fail", port_id: "out", status: "read_failed", total: 0, skipped_total: 0 }],
+      ports: [{ result_id: "res-fail", run_id: RUN.run_id, node_id: "n_fail", port_id: "out", status: "read_failed", total: 0, skipped_total: 0 , input_total: 0}],
     },
   ];
 
@@ -2457,8 +2522,9 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     rank: null,
     sort_node_id: null,
     shares: null,
+    holdings: [], unit_ids: [],
     problem: null,
-    trade_restricted: false,
+    trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   };
 
   vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
@@ -2482,21 +2548,25 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     edge_ids: ["e-src-rt", "e-rt-take"],
     hops: [
       {
-        node_id: "src", node_kind: "source", result_id: "res-src", result_status: "succeeded",
+        node_id: "src", node_kind: "source", node_name: "选股来源", result_id: "res-src", result_status: "succeeded",
         port_id: "out", member_kind: "delivered", matched_port_id: null, stop_reason: null,
         evaluations: [], outputs: {}, snapshot_ids: [], rank: null, score: null, shares: null,
+        source_ids: ["niulai/auction_long"], holdings: [], computed_fields: [], unit_ids: [], open_orders: [], cancel_actions: [],
         trade_restricted: false, problem: null,
       },
       {
-        node_id: "rt", node_kind: "route", result_id: "res-rt", result_status: "partial",
+        node_id: "rt", node_kind: "route", node_name: "条件分流", result_id: "res-rt", result_status: "partial",
         port_id: "r_high", member_kind: "delivered", matched_port_id: "r_high", stop_reason: "matched_rule",
         evaluations: hitMember.evaluations, outputs: hitMember.outputs, snapshot_ids: ["snap-price"],
-        rank: null, score: null, shares: null, trade_restricted: false, problem: null,
+        rank: null, score: null, shares: null, source_ids: ["niulai/auction_long"], holdings: [],
+        computed_fields: [], unit_ids: [], open_orders: [], cancel_actions: [],
+        trade_restricted: false, problem: null,
       },
       {
-        node_id: "take_1", node_kind: "take", result_id: "res-take", result_status: "succeeded",
+        node_id: "take_1", node_kind: "take", node_name: "截取", result_id: "res-take", result_status: "succeeded",
         port_id: "out", member_kind: "delivered", matched_port_id: null, stop_reason: null,
         evaluations: [], outputs: hitMember.outputs, snapshot_ids: [], rank: null, score: null, shares: null,
+        source_ids: ["niulai/auction_long"], holdings: [], computed_fields: [], unit_ids: [], open_orders: [], cancel_actions: [],
         trade_restricted: false, problem: null,
       },
     ],
@@ -2592,12 +2662,12 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     kind: "route",
     match_mode: independent ? "independent" : "exclusive",
     show_other: true,
-    show_incomputable: true,
+    show_incomputable: true, unit_ids: [],
     rules: [
       {
         port_id: "r1",
         name: "原第一档",
-        custom_name: true,
+        custom_name: true, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -2605,7 +2675,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
             {
               kind: "compare",
               left: { kind: "formula", use: priceUse, output: "价" },
-              comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null },
+              comparison: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null },
             },
           ],
         },
@@ -2613,7 +2683,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
       {
         port_id: "r2",
         name: "原第二档",
-        custom_name: true,
+        custom_name: true, pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
@@ -2621,7 +2691,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
             {
               kind: "compare",
               left: { kind: "formula", use: priceUse, output: "价" },
-              comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null },
+              comparison: { operator: "ge", threshold: { kind: "constant", value: 10 , unit: "number"}, upper: null },
             },
           ],
         },
@@ -2633,6 +2703,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     x: 240,
     y: 40,
     enabled: true,
+    name: "",
     config: origRouteConfig,
   };
   const newRoute: GraphNode = {
@@ -2651,6 +2722,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     x: 0,
     y: 40,
     enabled: true,
+    name: "",
     config: {
       kind: "trigger",
       name: "主入口",
@@ -2668,7 +2740,8 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   vi.spyOn(api, "workflows").mockResolvedValue(
     page([{
       workflow_id: "wf-1", name: "历史复盘", revision_id: "rev-new", paused: false, live_authorized: false,
-      simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0,
+      simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 1, run_state: "running",
+      has_draft: false,
     }]),
   );
   vi.spyOn(api, "entries").mockResolvedValue(page([]));
@@ -2679,8 +2752,8 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "units").mockResolvedValue(page(CATALOG.units));
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
-    { kind: "route", name: "条件分流", input_types: [], ports: [] },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
+    { kind: "route", name: "条件分流", category: "process", input_types: [], ports: [] },
   ]);
   vi.spyOn(api, "runResults").mockResolvedValue(
     page([
@@ -2694,14 +2767,14 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
         input_total: 1,
         deadline: NOW,
         inputs: [],
-        snapshot_ids: ["snap-old"],
+        snapshot_ids: ["snap-old"], set_stats: [],
         problem: null,
         submission_problem: null,
         ports: [
-          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "r1", status: "succeeded", total: 1, skipped_total: 0 },
-          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "r2", status: "succeeded", total: independent ? 1 : 0, skipped_total: 0 },
-          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 },
-          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 },
+          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "r1", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
+          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "r2", status: "succeeded", total: independent ? 1 : 0, skipped_total: 0 , input_total: 0},
+          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
+          { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
         ],
       },
     ]),
@@ -2774,8 +2847,9 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     rank: null,
     sort_node_id: null,
     shares: null,
+    holdings: [], unit_ids: [],
     problem: null,
-    trade_restricted: false,
+    trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   };
   if (independent) {
     const second = structuredClone(m1.evaluations[0]!);
@@ -2793,6 +2867,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     hops: (independent ? ["r1", "r2"] : ["r1"]).map((port_id) => ({
         node_id: "rt",
         node_kind: "route",
+        node_name: "条件分流",
         result_id: "res-old-rt",
         result_status: "succeeded",
         port_id,
@@ -2801,10 +2876,16 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
         stop_reason: m1.stop_reason,
         evaluations: m1.evaluations,
         outputs: m1.outputs,
-        snapshot_ids: ["snap-old"],
+        snapshot_ids: ["snap-old"], set_stats: [],
         rank: null,
         score: null,
         shares: null,
+        source_ids: [],
+        holdings: [],
+        computed_fields: [],
+        unit_ids: [],
+        open_orders: [],
+        cancel_actions: [],
         trade_restricted: false,
         problem: null,
       })),
@@ -2854,7 +2935,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     units: [
       {
         unit_id: "u-live",
-        config: { name: "实盘主仓", max_holdings: 2, allocation: "remaining_holding_quota" },
+        config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null },
         archived: false,
         cash: "10000",
         reserved_cash: "0",
@@ -2865,7 +2946,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
       },
       {
         unit_id: "u-sim",
-        config: { name: "模拟对照", max_holdings: 2, allocation: "remaining_holding_quota" },
+        config: { name: "模拟对照", max_holdings: 2, max_single_position_pct: null },
         archived: false,
         cash: "20000",
         reserved_cash: "0",
@@ -2881,7 +2962,8 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     x: 0,
     y: 0,
     enabled: true,
-    config: { kind: "buy", unit_ids: ["u-live", "u-sim"], rule: RULE },
+    name: "",
+    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u-live", "u-sim"], sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" }, rule: RULE },
   };
   const result: NodeResult = {
     result_id: "res-buy-mixed",
@@ -2893,7 +2975,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     input_total: 1,
     deadline: RUN.deadline,
     inputs: [],
-    snapshot_ids: [],
+    snapshot_ids: [], set_stats: [],
     problem: null,
     submission_problem: null,
     ports: [],
@@ -2916,6 +2998,13 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     status: "preview",
     reason: "未获实盘提交授权，仅供预览",
     environment: "live",
+    action: "buy",
+    current_shares: 0,
+    target_shares: 200,
+    delta_shares: 200,
+    source_node_ids: [buyNode.node_id],
+    source_actions: ["buy"],
+    pricing_source_kind: "frozen",
   };
   const simPlan: Plan = {
     ...livePlan,
@@ -2942,10 +3031,12 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
             node_id: buyNode.node_id,
             sequence: 0,
             position: livePlan.position,
-            side: "buy",
+            action: "buy",
+            sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" },
             rule: RULE,
             deadline: RUN.deadline,
             environment: "live",
+            pricing_input_ids: [],
           },
           {
             intent_id: "i-sim",
@@ -2953,10 +3044,12 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
             node_id: buyNode.node_id,
             sequence: 0,
             position: simPlan.position,
-            side: "buy",
+            action: "buy",
+            sizing: { mode: "fixed_shares", shares: 500, direction: "both", min_delta_unit: "amount" },
             rule: RULE,
             deadline: RUN.deadline,
             environment: "simulated",
+            pricing_input_ids: [],
           },
         ],
       },
@@ -3001,6 +3094,9 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
     entry_count: 2,
     live_authorized_entries: 1,
     simulated_authorized_entries: 0,
+    running_entries: 2,
+    run_state: "running" as const,
+    has_draft: false,
   };
   const nextIso = "2099-05-06T09:26:00+08:00";
   const entriesList: EntryOverview[] = [
@@ -3010,12 +3106,14 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
       paused: false,
       live_authorized: true,
       simulated_authorized: false,
-      schedule: { mode: "daily", at: "09:26:00" },
+      schedule: { mode: "daily", times: ["09:26:00"] },
       next_scheduled_at: nextIso,
       schedule_problem: null,
       current_run_id: null,
       latest_skip: null,
       skip_count: 0,
+      queued_event_count: 0,
+      loop_blocked_event_count: 0,
     },
     {
       entry_id: "trg-sell",
@@ -3023,18 +3121,20 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
       paused: false,
       live_authorized: false,
       simulated_authorized: true,
-      schedule: { mode: "daily", at: "09:26:00" },
+      schedule: { mode: "daily", times: ["09:26:00"] },
       next_scheduled_at: nextIso,
       schedule_problem: null,
       current_run_id: null,
       latest_skip: null,
       skip_count: 0,
+      queued_event_count: 0,
+      loop_blocked_event_count: 0,
     },
   ];
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
   ]);
   vi.spyOn(api, "units").mockResolvedValue(empty);
   vi.spyOn(api, "strategies").mockResolvedValue([]);
@@ -3055,10 +3155,11 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
           x: 0,
           y: 0,
           enabled: true,
+          name: "",
           config: {
             kind: "trigger",
             name: "买入入口",
-            schedule: { mode: "daily", at: "09:26:00" },
+            schedule: { mode: "daily", times: ["09:26:00"] },
             run_seconds: 300,
             result_seconds: 60,
             plan_seconds: 60,
@@ -3069,10 +3170,11 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
           x: 0,
           y: 160,
           enabled: true,
+          name: "",
           config: {
             kind: "trigger",
             name: "T+1 卖出",
-            schedule: { mode: "daily", at: "09:26:00" },
+            schedule: { mode: "daily", times: ["09:26:00"] },
             run_seconds: 300,
             result_seconds: 60,
             plan_seconds: 60,

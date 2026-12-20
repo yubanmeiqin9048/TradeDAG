@@ -6,8 +6,9 @@
 
 export interface FunctionSpec {
   name: string;
-  /** 参数占位名，长度即服务端要求的参数个数 */
+  /** 参数占位名，长度即服务端要求的参数个数（变长函数见 minParams） */
   params: string[];
+  minParams?: number;
   summary: string;
 }
 
@@ -35,6 +36,8 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "LONGCROSS", params: ["A", "B", "N"], summary: "前 N 周期 A 严格小于 B，末根上穿 B" },
   { name: "BETWEEN", params: ["A", "B", "C"], summary: "A 介于 B 和 C 之间，包含两端，顺序不限" },
   { name: "IF", params: ["条件", "A", "B"], summary: "条件非 0 取 A，否则取 B" },
+  { name: "COALESCE", params: ["X", "Y"], minParams: 2, summary: "依次取首个非缺失输入；仅回退输入缺失，不掩盖行情读取故障" },
+  { name: "IFNULL", params: ["X", "替代值"], summary: "X 缺失时取替代值；不掩盖行情读取故障" },
   { name: "ABS", params: ["X"], summary: "绝对值" },
   { name: "MIN", params: ["A", "B"], summary: "较小值" },
   { name: "MAX", params: ["A", "B"], summary: "较大值" },
@@ -42,7 +45,7 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   {
     name: "DYNAINFO",
     params: ["N"],
-    summary: "即时行情，N 为固定编号：3 昨收、4 今开、5 最高、6 最低、7 现价、8 总量（手）、10 总金额（元）、14 涨幅比例、26 涨停价",
+    summary: "即时行情，N 为固定编号：3 昨收、4 今开、5 最高、6 最低、7 现价、8 总量（手）、10 总金额（元）、14 涨跌幅比例（0.05 表示 5%）、26 涨停价",
   },
   { name: "CODELIKE", params: ["'前缀'"], summary: "证券代码以该文本开头" },
   { name: "NAMELIKE", params: ["'前缀'"], summary: "证券名称以该文本开头" },
@@ -70,11 +73,23 @@ export const FIELDS: readonly FieldSpec[] = [
   { name: "V", group: "history", summary: "成交量（手）" },
   { name: "VOL", group: "history", summary: "成交量（手）" },
   { name: "AMOUNT", group: "history", summary: "成交额（元）" },
+  { name: "最新价", group: "facts", summary: "即时最新成交价（元）" },
+  { name: "开盘价", group: "facts", summary: "当日开盘价（元）" },
+  { name: "最高价", group: "facts", summary: "当日最高价（元）" },
+  { name: "最低价", group: "facts", summary: "当日最低价（元）" },
+  { name: "昨收价", group: "facts", summary: "有效昨收价（元）" },
+  { name: "涨跌幅", group: "facts", summary: "当日涨跌幅比例（0.05 表示 5%）" },
+  { name: "成交股数", group: "facts", summary: "当日成交股数（股）" },
+  { name: "成交额", group: "facts", summary: "当日成交额（元）" },
+  { name: "涨停价", group: "facts", summary: "当日涨停价（元）" },
+  { name: "跌停价", group: "facts", summary: "当日跌停价（元）" },
+  { name: "流通股本", group: "facts", summary: "流通股本（手）" },
+  { name: "总股本", group: "facts", summary: "总股本（手）" },
   { name: "CAPITAL", group: "facts", summary: "流通股本（手）" },
   { name: "TOTALCAPITAL", group: "facts", summary: "总股本（手）" },
   { name: "上市自然日数", group: "facts", summary: "上市日期起算的自然日数" },
   { name: "持仓成本价", group: "position", summary: "含费成本（元/股），仅持仓上下文" },
-  { name: "持仓收益率", group: "position", summary: "百分数，5 表示 5%，仅持仓上下文" },
+  { name: "持仓收益率", group: "position", summary: "比例口径（0.05 表示 5%，可用 5% 直接比较），仅持仓上下文" },
   { name: "持有交易日数", group: "position", summary: "买入当天为 0，仅持仓上下文" },
 ];
 
@@ -113,7 +128,7 @@ const SERIES_FUNCTIONS = new Set([
 ]);
 
 const IDENT_SOURCE = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
-const NUMBER_SOURCE = String.raw`(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?`;
+const NUMBER_SOURCE = String.raw`(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?`;
 const UNTERMINATED_COMMENT_SOURCE = String.raw`\{[^{}]*\}?`;
 const UNTERMINATED_SINGLE_QUOTED_SOURCE = String.raw`'[^'\r\n]*'?`;
 const UNTERMINATED_DOUBLE_QUOTED_SOURCE = String.raw`"[^"\r\n]*"?`;
@@ -241,7 +256,11 @@ function reportCallClosing(
   const spec = call.name && FUNCTION_MAP.get(up(call.name.text));
   if (!call.name || !spec) return;
   const count = closingIndex === call.open + 1 ? 0 : call.commas + 1;
-  if (count !== spec.params.length) {
+  if (spec.minParams !== undefined) {
+    if (count < spec.minParams) {
+      flag(call.name, `${spec.name} 至少需要 ${spec.minParams} 个参数，当前 ${count} 个`);
+    }
+  } else if (count !== spec.params.length) {
     flag(call.name, `${spec.name} 需要 ${spec.params.length} 个参数，当前 ${count} 个`);
   } else if (spec.name === "DYNAINFO") {
     const args = sig.slice(call.open + 1, closingIndex);
@@ -311,7 +330,6 @@ export function analyzeFormula(text: string): FormulaAnalysis {
     if (statement.named) continue;
     bareCount += 1;
     if (statement !== last) flag(statement.token, "未命名的表达式只能写在公式末尾");
-    else if (outputs.length > 0) flag(statement.token, "已有 名称: 输出时，末尾表达式也要写成 名称:表达式");
   }
 
   const parameters: string[] = [];

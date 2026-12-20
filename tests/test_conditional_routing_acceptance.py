@@ -116,12 +116,8 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                 "stamp_tax_rate": "0.001",
             },
         )
-        unit_a = s.call(
-            "POST", "units", {"environment": "live", "name": "单元甲", "max_holdings": 5, "allocation": "equal_batch"}
-        )["unit_id"]
-        unit_b = s.call(
-            "POST", "units", {"environment": "live", "name": "单元乙", "max_holdings": 5, "allocation": "equal_batch"}
-        )["unit_id"]
+        unit_a = s.call("POST", "units", {"environment": "live", "name": "单元甲", "max_holdings": 5})["unit_id"]
+        unit_b = s.call("POST", "units", {"environment": "live", "name": "单元乙", "max_holdings": 5})["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         alloc_a = s.call(
             "POST",
@@ -207,10 +203,10 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                         "show_incomputable": False,
                         "rules": [
                             _route_rule(
-                                "r_20", "至少20%", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(20))]
+                                "r_20", "至少20%", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(0.2))]
                             ),
                             _route_rule(
-                                "r_10", "至少10%", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(10))]
+                                "r_10", "至少10%", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(0.1))]
                             ),
                         ],
                     },
@@ -250,19 +246,20 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
         results = {r["node_id"]: r for r in s.call("GET", f"runs/{run_id}/results")["items"]}
 
         tiers_res = results["tiers"]
-        assert tiers_res["input_total"] == 4
+        assert tiers_res["input_total"] == 3
         port_totals = {p["port_id"]: p["total"] for p in tiers_res["ports"]}
         assert port_totals == {"r_20": 1, "r_10": 1, "other": 1, "incomputable": 1}
-        assert sum(port_totals.values()) == tiers_res["input_total"]
 
         p20 = s.call("GET", f"runs/{run_id}/nodes/tiers/ports/r_20/members")["items"]
         p10 = s.call("GET", f"runs/{run_id}/nodes/tiers/ports/r_10/members")["items"]
         p_other = s.call("GET", f"runs/{run_id}/nodes/tiers/ports/other/members")["items"]
         p_inc = s.call("GET", f"runs/{run_id}/nodes/tiers/ports/incomputable/members")["items"]
-        assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p20] == [(unit_a, "600001")]
-        assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p10] == [(unit_a, "600002")]
-        assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p_other] == [(unit_b, "600001")]
-        assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p_inc] == [(unit_a, "600003")]
+        assert [([h["unit_id"] for h in m["holdings"]], m["subject"]["code"]) for m in p20] == [([unit_a], "600001")]
+        assert [([h["unit_id"] for h in m["holdings"]], m["subject"]["code"]) for m in p10] == [([unit_a], "600002")]
+        assert [([h["unit_id"] for h in m["holdings"]], m["subject"]["code"]) for m in p_other] == [
+            ([unit_b], "600001")
+        ]
+        assert [([h["unit_id"] for h in m["holdings"]], m["subject"]["code"]) for m in p_inc] == [([unit_a], "600003")]
         assert p_inc[0]["problem"]["code"] == "missing_input"
 
         plans = s.call("GET", "plans?status=pending")["items"]
@@ -321,10 +318,10 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                         "show_incomputable": False,
                         "rules": [
                             _route_rule(
-                                "r_10", "改名十档", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(10))]
+                                "r_10", "改名十档", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(0.1))]
                             ),
                             _route_rule(
-                                "r_20", "改名二十档", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(20))]
+                                "r_20", "改名二十档", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(0.2))]
                             ),
                         ],
                     },
@@ -341,7 +338,7 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
         source_before = list(scene.requests)
 
         reopened_entries = s.call("GET", f"{wf_path}/entries")["items"]
-        assert reopened_entries[0]["live_authorized"] is False and reopened_entries[0]["simulated_authorized"] is False
+        assert reopened_entries[0]["live_authorized"] is True and reopened_entries[0]["simulated_authorized"] is False
 
         orig_rev = s.call("GET", f"{revisions_path}/{rev1_id}")
         orig_tiers = next(n for n in orig_rev["graph"]["nodes"] if n["node_id"] == "tiers")
@@ -372,12 +369,12 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
         hop_b = next(h for h in trace_b["hops"] if h["node_id"] == "tiers")
         assert (hop_a["port_id"], hop_a["stop_reason"]) == ("r_20", "matched_rule")
         assert [ev["status"] for ev in hop_a["evaluations"]] == ["matched", "not_evaluated"]
-        assert hop_a["evaluations"][0]["condition"]["items"][0]["measurement"]["left_value"] == 25.0
+        assert hop_a["evaluations"][0]["condition"]["items"][0]["measurement"]["left_value"] == pytest.approx(0.25)
         assert hop_a["evaluations"][1]["condition"]["items"][0]["measurement"] is None
 
         assert (hop_b["port_id"], hop_b["stop_reason"]) == ("other", "fallback_other")
         assert [ev["status"] for ev in hop_b["evaluations"]] == ["not_matched", "not_matched"]
-        assert hop_b["evaluations"][0]["condition"]["items"][0]["measurement"]["left_value"] == 5.0
+        assert hop_b["evaluations"][0]["condition"]["items"][0]["measurement"]["left_value"] == pytest.approx(0.05)
 
         trace_inc = s.call("GET", f"runs/{run_id}/member-trace?market=SH&code=600003&unit_id={unit_a}")
         hop_inc = next(h for h in trace_inc["hops"] if h["node_id"] == "tiers")
@@ -792,6 +789,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                     {
                         "kind": "route",
                         "match_mode": "exclusive",
+                        "show_other": True,
                         "show_incomputable": True,
                         "rules": [
                             _route_rule(
@@ -893,3 +891,343 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         assert "000004" not in planned_codes
         assert planned_codes <= {"000001", "000002", "000003"}
         assert "000001" in planned_codes
+
+
+def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+    from threading import Event
+
+    scene = Scene(tmp_path / "cond-hist-http")
+    sec_a = Security("SZ", "000001", "平安银行")
+    pending_once = {"flag": False}
+    release_slow = Event()
+    entered_slow = Event()
+
+    def observe(strategy_id: str, trading_date, deadline, observed=()):
+        if strategy_id == "morning_star" and pending_once["flag"]:
+            pending_once["flag"] = False
+            entered_slow.set()
+            release_slow.wait(10)
+        return SourceObservation("complete", members=(sec_a,), received_at=scene.clock.now(), cutoff=None, replace=True)
+
+    monkeypatch.setattr(scene, "source", observe)
+
+    with scene.open() as s:
+        assert s.http.put(
+            "formulas/f_cond",
+            json={
+                "formula_id": "f_cond",
+                "name": "条件信号",
+                "text": "值:20;",
+                "parameters": [],
+                "outputs": [{"name": "值", "kind": "number"}],
+                "archived": False,
+            },
+        ).is_success
+        use = _formula_use("f_cond", ["值"])
+        rule = {
+            **_route_rule("hit", "连续三次首次", [_compare_item(_formula_op(use, "值"), "ge", _const(10))]),
+            "confirmation": {"mode": "consecutive_count", "count": 3, "seconds": 0},
+            "pass_mode": "first_match",
+        }
+        wf = s.call("POST", "workflows", {"name": "连续确认验收"})
+        wid = wf["workflow_id"]
+        wf_path = f"workflows/{wid}"
+        graph = {
+            "nodes": [
+                node("e_fast", {"kind": "trigger", "name": "快入口", "schedule": {"mode": "manual"}}),
+                node("e_slow", {"kind": "trigger", "name": "慢入口", "schedule": {"mode": "manual"}}),
+                node("src_fast", source("half_past_ten")),
+                node("src_slow", source("morning_star")),
+                node("rt", {"kind": "route", "match_mode": "exclusive", "rules": [rule]}),
+            ],
+            "edges": [
+                edge("e_fast", "src_fast", "start"),
+                edge("e_slow", "src_slow", "start"),
+                edge("src_fast", "rt", "data"),
+            ],
+        }
+        graph = {
+            "nodes": [
+                node("e_fast", {"kind": "trigger", "name": "快入口", "schedule": {"mode": "manual"}}),
+                node("e_slow", {"kind": "trigger", "name": "慢入口", "schedule": {"mode": "manual"}}),
+                node("src", source("morning_star")),
+                node("rt", {"kind": "route", "match_mode": "exclusive", "rules": [rule]}),
+            ],
+            "edges": [
+                edge("e_fast", "src", "start"),
+                edge("e_slow", "src", "start"),
+                edge("src", "rt", "data"),
+            ],
+        }
+        rev = s.call("POST", f"{wf_path}/revisions", {"expected_revision_id": wf["revision_id"], "graph": graph})[
+            "revision_id"
+        ]
+        s.call("POST", f"{wf_path}/resume")
+
+        def trigger_fast() -> list[str]:
+            run = s.call("POST", f"{wf_path}/entries/e_fast/runs", {"revision_id": rev})
+            s.wait_run(run["run_id"], expected_status="succeeded")
+            return [
+                m["subject"]["code"] for m in s.call("GET", f"runs/{run['run_id']}/nodes/rt/ports/hit/members")["items"]
+            ]
+
+        assert trigger_fast() == []
+        assert trigger_fast() == []
+        assert trigger_fast() == ["000001"]
+        assert trigger_fast() == []
+
+    with scene.open() as s2:
+
+        def trigger_fast_http() -> list[str]:
+            run = s2.call("POST", f"{wf_path}/entries/e_fast/runs", {"revision_id": rev})
+            s2.wait_run(run["run_id"], expected_status="succeeded")
+            return [
+                m["subject"]["code"]
+                for m in s2.call("GET", f"runs/{run['run_id']}/nodes/rt/ports/hit/members")["items"]
+            ]
+
+        assert trigger_fast_http() == []
+
+        assert s2.http.put(
+            "formulas/f_cond",
+            json={
+                "formula_id": "f_cond",
+                "name": "条件信号",
+                "text": "值:25;",
+                "parameters": [],
+                "outputs": [{"name": "值", "kind": "number"}],
+                "archived": False,
+            },
+        ).is_success
+        assert trigger_fast_http() == []
+        assert trigger_fast_http() == []
+
+    with scene.open() as s3:
+
+        def fast_hits() -> list[str]:
+            run = s3.call("POST", f"{wf_path}/entries/e_fast/runs", {"revision_id": rev})
+            s3.wait_run(run["run_id"], expected_status="succeeded")
+            return [
+                m["subject"]["code"]
+                for m in s3.call("GET", f"runs/{run['run_id']}/nodes/rt/ports/hit/members")["items"]
+            ]
+
+        assert fast_hits() == []
+        assert fast_hits() == []
+        assert fast_hits() == ["000001"]
+
+        s3.clock.at += timedelta(days=3 if s3.clock.at.weekday() == 4 else 1)
+        assert s3.http.put(
+            "formulas/f_cond",
+            json={
+                "formula_id": "f_cond",
+                "name": "条件信号",
+                "text": "值:0;",
+                "parameters": [],
+                "outputs": [{"name": "值", "kind": "number"}],
+                "archived": False,
+            },
+        ).is_success
+        pending_once["flag"] = True
+        release_slow.clear()
+        entered_slow.clear()
+        slow_run = s3.call("POST", f"{wf_path}/entries/e_slow/runs", {"revision_id": rev})
+        assert entered_slow.wait(5)
+
+        assert s3.http.put(
+            "formulas/f_cond",
+            json={
+                "formula_id": "f_cond",
+                "name": "条件信号",
+                "text": "值:30;",
+                "parameters": [],
+                "outputs": [{"name": "值", "kind": "number"}],
+                "archived": False,
+            },
+        ).is_success
+        assert fast_hits() == []
+        assert fast_hits() == []
+
+        s3.clock.at += timedelta(seconds=1)
+        release_slow.set()
+        s3.wait_run(slow_run["run_id"], expected_status="succeeded")
+        assert s3.call("GET", f"runs/{slow_run['run_id']}/nodes/rt/ports/other/members")["total"] == 1
+
+        assert fast_hits() == ["000001"]
+
+
+def test_http_per_unit_flat_filtering_and_incomputable_trading_guard(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "per-unit-flat-http")
+    scene.window.holdings = (
+        position_fact("600001", "SH", "200", "200"),
+        position_fact("600002", "SH", "200", "200"),
+    )
+    with scene.open() as s:
+        unit_a = s.setup_unit(
+            "单元甲",
+            20000,
+            lots=[
+                {
+                    "security": {"market": "SH", "code": "600001"},
+                    "shares": 200,
+                    "amount": 2000,
+                    "fee": 0,
+                    "bought": "2026-11-10",
+                }
+            ],
+        )
+        unit_b = s.setup_unit(
+            "单元乙",
+            20000,
+            lots=[
+                {
+                    "security": {"market": "SH", "code": "600002"},
+                    "shares": 200,
+                    "amount": 2000,
+                    "fee": 0,
+                    "bought": "2026-11-10",
+                }
+            ],
+        )
+        s.call("PUT", f"units/{unit_a}", {"name": "单元甲", "max_holdings": 5})
+        s.call("PUT", f"units/{unit_b}", {"name": "单元乙", "max_holdings": 5})
+
+        wf = s.call("POST", "workflows", {"name": "逐单元空仓筛选"})
+        wid = wf["workflow_id"]
+        wf_path = f"workflows/{wid}"
+        flat_rule = _route_rule(
+            "flat",
+            "空仓",
+            [
+                _compare_item(
+                    {"kind": "field", "namespace": "position", "field": "shares", "unit_scope": "current"},
+                    "eq",
+                    _const(0),
+                )
+            ],
+        )
+        graph = {
+            "nodes": [
+                node("entry", {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}}),
+                node(
+                    "secs",
+                    {
+                        "kind": "securities",
+                        "securities": [
+                            {"market": "SH", "code": "600001", "name": "股票A"},
+                            {"market": "SH", "code": "600002", "name": "股票B"},
+                            {"market": "SH", "code": "600003", "name": "股票C"},
+                        ],
+                    },
+                ),
+                node(
+                    "rt",
+                    {"kind": "route", "match_mode": "exclusive", "unit_ids": [unit_a, unit_b], "rules": [flat_rule]},
+                ),
+                node("buy", {**trade([unit_a, unit_b], priority=1), "unit_scope": "inherit", "unit_ids": []}),
+            ],
+            "edges": [
+                edge("entry", "secs", "start"),
+                edge("secs", "rt", "data"),
+                edge("rt", "buy", "data", source_port="flat"),
+            ],
+        }
+        rev = s.call("POST", f"{wf_path}/revisions", {"expected_revision_id": wf["revision_id"], "graph": graph})[
+            "revision_id"
+        ]
+        s.call("POST", f"{wf_path}/resume")
+        s.call("PUT", f"{wf_path}/entries/entry/authorization", {"environment": "live", "authorized": True})
+
+        run = s.call("POST", f"{wf_path}/entries/entry/runs", {"revision_id": rev})
+        s.wait_run(run["run_id"], expected_status="succeeded")
+        flat_members = {
+            m["subject"]["code"]: sorted(m["unit_ids"])
+            for m in s.call("GET", f"runs/{run['run_id']}/nodes/rt/ports/flat/members")["items"]
+        }
+        assert flat_members == {
+            "600001": [unit_b],
+            "600002": [unit_a],
+            "600003": sorted([unit_a, unit_b]),
+        }
+        plans = s.call("GET", "plans?status=pending")["items"]
+        planned_by_unit: dict[str, set[str]] = {unit_a: set(), unit_b: set()}
+        for plan in plans:
+            planned_by_unit[plan["position"]["unit_id"]].add(plan["position"]["security"]["code"])
+        assert planned_by_unit == {
+            unit_a: {"600002", "600003"},
+            unit_b: {"600001", "600003"},
+        }
+
+        illegal_graph = {
+            "nodes": [
+                node("entry", {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}}),
+                node("secs", {"kind": "securities", "securities": [{"market": "SH", "code": "600001"}]}),
+                node(
+                    "r1",
+                    {
+                        "kind": "route",
+                        "match_mode": "exclusive",
+                        "show_incomputable": True,
+                        "rules": [
+                            _route_rule(
+                                "p1",
+                                "现价",
+                                [
+                                    _compare_item(
+                                        {"kind": "field", "namespace": "market", "field": "last"}, "gt", _const(10)
+                                    )
+                                ],
+                            )
+                        ],
+                    },
+                ),
+                node(
+                    "r_const",
+                    {
+                        "kind": "route",
+                        "match_mode": "exclusive",
+                        "rules": [_route_rule("c1", "纯常量", [_compare_item(_const(1), "eq", _const(1))])],
+                    },
+                ),
+                node("buy", trade(unit_a, priority=1)),
+            ],
+            "edges": [
+                edge("entry", "secs", "start"),
+                edge("secs", "r1", "data"),
+                edge("r1", "r_const", "data", source_port="incomputable"),
+                edge("r_const", "buy", "data", source_port="c1"),
+            ],
+        }
+        resp = s.http.post(f"{wf_path}/validate", json=illegal_graph)
+        assert resp.status_code == 422
+        assert resp.json()["node_id"] == "buy"
+
+        legal_graph = {
+            **illegal_graph,
+            "nodes": [
+                *illegal_graph["nodes"][:-2],
+                node(
+                    "r_const",
+                    {
+                        "kind": "route",
+                        "match_mode": "exclusive",
+                        "rules": [
+                            _route_rule(
+                                "c1",
+                                "独立行情重判",
+                                [
+                                    _compare_item(
+                                        {"kind": "field", "namespace": "market", "field": "last"}, "gt", _const(5)
+                                    )
+                                ],
+                            )
+                        ],
+                    },
+                ),
+                node("buy", trade(unit_a, priority=1)),
+            ],
+        }
+        assert s.http.post(f"{wf_path}/validate", json=legal_graph).status_code == 200

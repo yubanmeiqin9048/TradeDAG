@@ -141,7 +141,6 @@ def _create_sim_unit(
     initial_cash: str = "100000",
     *,
     max_holdings: int = 1,
-    allocation: str = "equal_batch",
     fee_rule: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     unit = scene.call(
@@ -151,7 +150,6 @@ def _create_sim_unit(
             "environment": "simulated",
             "name": name,
             "max_holdings": max_holdings,
-            "allocation": allocation,
             "initial_cash": initial_cash,
         },
     )
@@ -335,7 +333,7 @@ def test_mirror_sell_partial_cancel_t_plus_one_next_day_sell_and_zero_terminal_c
         (batch_day1,) = s.call("GET", f"batches?run_id={rid_sell_day1}")["items"]
         assert s.call("GET", f"plans?batch_id={batch_day1['batch_id']}")["total"] == 0
         skips_day1 = s.call("GET", f"batches/{batch_day1['batch_id']}/skips")["items"]
-        assert skips_day1 and "无合法可申报数量" in skips_day1[0]["reason"]
+        assert skips_day1 and "无可卖股数" in skips_day1[0]["reason"]
 
     scene.clock.at = datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING)
     scene.bids[STOCK] = (BookLevel(1, Decimal("9.95"), Decimal(1000)),)
@@ -895,8 +893,11 @@ def test_auto_submit_odd_lot_sell_clearing_and_confirm_revalidation(tmp_path: Pa
                 "src": source("auction_long"),
                 "buy_auto": buy_node([uid_auto], confirmation="auto", priority=1, price="10.01"),
                 "buy_ask1": {
-                    "kind": "buy",
+                    "kind": "trade",
+                    "action": "buy",
+                    "unit_scope": "fixed",
                     "unit_ids": [uid_recheck],
+                    "sizing": {"mode": "fixed_shares", "shares": 10000},
                     "rule": {
                         "priority": 2,
                         "pricing": {"mode": "ask", "rank": 1},
@@ -932,8 +933,11 @@ def test_auto_submit_odd_lot_sell_clearing_and_confirm_revalidation(tmp_path: Pa
 
         s.asks[STOCK] = (BookLevel(1, Decimal("10.02"), Decimal(1000)),)
         s.clock.at += timedelta(seconds=6)
-        rejected = s.http.post(f"plans/{plans[uid_recheck]['plan_id']}/confirm")
-        assert rejected.is_error and "定价依据已变更" in rejected.json()["message"]
+        confirmed = s.call("POST", f"plans/{plans[uid_recheck]['plan_id']}/confirm")
+        assert confirmed["acceptance"] == "accepted" and confirmed["termination"] == "open"
+        assert Decimal(s.call("GET", f"plans/{plans[uid_recheck]['plan_id']}")["limit_price"]) == Decimal("10.00")
+        assert Decimal(s.call("GET", f"units/{uid_recheck}")["reserved_cash"]) > 0
+        s.call("POST", f"orders/{confirmed['order_id']}/cancel")
         assert Decimal(s.call("GET", f"units/{uid_recheck}")["reserved_cash"]) == 0
 
         s.asks[STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(150)),)

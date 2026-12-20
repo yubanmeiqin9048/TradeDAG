@@ -99,7 +99,7 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
         (Pricing("ask", 1), 9, 27, {"pre_submit": True}, None),
         (Pricing("fixed", price=D(10)), 9, 27, {}, None),
         (Pricing("open"), 9, 27, {"pre_submit": True}, None),
-        (Pricing("previous_close", offset_pct=D(1)), 9, 27, {"pre_submit": True}, D("10.10")),
+        (Pricing("previous_close", offset_mode="pct", offset_value=D("0.01")), 9, 27, {"pre_submit": True}, D("10.10")),
         (Pricing("upper_limit"), 9, 15, {"opening_auction": True}, D(15)),
         (Pricing("lower_limit"), 14, 57, {"closing_auction": True}, D(8)),
         (Pricing("lower_limit"), 15, 0, {"closing_auction": True}, None),
@@ -112,7 +112,14 @@ def test_price_and_phase_contract(
 ) -> None:
     clock = Clock()
     clock.at = clock.at.replace(hour=hour, minute=minute, second=45)
-    rule = TradeRule(1, pricing, "auto", **flags)
+    rule = TradeRule(
+        1,
+        pricing,
+        "auto",
+        opening_auction=flags.get("opening_auction", False),
+        closing_auction=flags.get("closing_auction", False),
+        pre_submit=flags.get("pre_submit", False),
+    )
     market = Market(clock)
     security = Security("SH", "600001")
 
@@ -120,7 +127,7 @@ def test_price_and_phase_contract(
         phase_end(clock.now(), rule)
         return price_at(
             security, rule, market.quote(security, clock.now()), market.facts(security, clock.now()), clock.now()
-        )[0]
+        ).price
 
     if expected is None:
         with pytest.raises(Rejected):
@@ -218,14 +225,15 @@ def test_cancel_races_authorized_plan_retry_at_terminal_boundary(tmp_path: Path,
         assert not s.terminal.sent
 
 
-def test_does_not_replace_failed_first_target_or_rebalance(tmp_path: Path):
+def test_failed_first_target_does_not_consume_holding_slot(tmp_path: Path):
     s = Scene(tmp_path / "db")
     s.books.config = replace(s.books.config, max_holdings=2)
-    a = s.intent("600001", "a", 0, TradeRule(0, Pricing("open")))
-    b = s.intent("600002", "b", 1)
-    c = s.intent("600003", "c", 2)
-    (p,) = s.execution.plan_batch(Batch("b", "w", "r", (a, b, c)))
-    assert p.position == b.position and p.shares == 2900
+    a = s.intent("600001", "a", 0, TradeRule(0, Pricing("open")), shares=2900)
+    b = s.intent("600002", "b", 1, shares=2900)
+    c = s.intent("600003", "c", 2, shares=2900)
+    p1, p2 = s.execution.plan_batch(Batch("b", "w", "r", (a, b, c)))
+    assert (p1.position, p1.shares) == (b.position, 2900)
+    assert (p2.position, p2.shares) == (c.position, 2900)
 
 
 @pytest.mark.parametrize(

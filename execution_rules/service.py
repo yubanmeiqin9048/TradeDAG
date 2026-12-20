@@ -12,24 +12,30 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from contracts.boundaries import capture_untrusted
-from contracts.common import BEIJING, Clock, Problem, Rejected
+from contracts.common import BEIJING, Clock, Problem, Rejected, Side
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
+from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import (
     Batch,
     BookedFill,
     FillRecord,
+    Intent,
+    OpenOrderSnapshot,
     Order,
     OrderEvidence,
+    OrderLifecycleNotification,
     OrderSummary,
+    OrderTerminalNotification,
     Plan,
     PlanCancellationConflict,
     PlanningSkip,
+    RunTradeEvidence,
     SimulatedMatch,
     TradingTerminal,
 )
 from contracts.ledger import AccountRefreshNeeded, AccountResources, Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from contracts.workflows import WorkflowGate
+from contracts.workflows import OrderEventFacts, OrderEventKind, OrderEventScope, WorkflowGate
 from diagnostics import logger
 from storage.account_state import resource_revision
 from storage.execution import (
@@ -54,10 +60,10 @@ from .rules import (
     cancellable,
     initial_waiting_reason,
     phase_end,
-    price_at,
     quantity_rule,
     sell_quantity,
     tracks_stable_orders,
+    verify_plan_submission_price,
 )
 
 CANCELLED_REASON = "用户已取消计划"
@@ -121,6 +127,7 @@ class WorkbenchExecution(Planner):
     """
 
     notify_authorized_plans: Callable[[], None] | None = None
+    cancel_reconciler: Callable[[str, OrderEvidence], Order] | None = None
 
     def __init__(
         self,
@@ -143,6 +150,34 @@ class WorkbenchExecution(Planner):
         self._action_lock = Lock()
         self._order_actions: dict[str, datetime | None] = {}
         self._actions_in_flight: set[str] = set()
+        self._order_event_tx_listeners: list[Callable[[WriteTx, tuple[OrderLifecycleNotification, ...]], None]] = []
+        self._order_event_commit_listeners: list[Callable[[], None]] = []
+
+    def add_order_event_listener(
+        self,
+        tx_listener: Callable[[WriteTx, tuple[OrderLifecycleNotification, ...]], None],
+        on_commit: Callable[[], None] | None = None,
+    ) -> None:
+        """
+        注册原单成交与终结生命周期监听：tx_listener 在同一写事务内原子入队，on_commit 在事务提交后唤醒派发。
+        """
+        self._order_event_tx_listeners.append(tx_listener)
+        if on_commit is not None:
+            self._order_event_commit_listeners.append(on_commit)
+
+    def _notify_order_events_in_tx(self, tx: WriteTx, notifications: Sequence[OrderLifecycleNotification]) -> None:
+        if not notifications or not self._order_event_tx_listeners:
+            return
+        payload = tuple(notifications)
+        for listener in self._order_event_tx_listeners:
+            listener(tx, payload)
+
+    def notify_order_events_committed(self) -> None:
+        """
+        在原单证据或模拟撮合写事务提交后通知已注册监听器立即派发排队事件。
+        """
+        for listener in self._order_event_commit_listeners:
+            listener()
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
@@ -162,6 +197,131 @@ class WorkbenchExecution(Planner):
         if self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
             self.notify_authorized_plans()
         return plans
+
+    def preview_batch(self, batch: Batch) -> tuple[tuple[Plan, ...], tuple[DryRunPreviewSkip, ...]]:
+        """
+        以只读模式执行同轮交易规划，返回预览计划与跳过原因；不写入批次、计划、决策或触发任何终端操作。
+        """
+        return self._preview_plan(batch)
+
+    def recent_order_event_facts_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        workflow_id: str,
+        event_kind: OrderEventKind,
+        scope: OrderEventScope,
+        node_ids: tuple[str, ...] = (),
+        unit_ids: tuple[str, ...] = (),
+        side: Side | None = None,
+        limit: int = 50,
+    ) -> tuple[tuple[str, OrderEventFacts], ...]:
+        """
+        从持久化原单与成交记录中只读合成近期匹配的真实委托事件样本，供试运行在尚未产生队列记录时亦可选用真实记录。
+        """
+        node_set = frozenset(node_ids)
+        unit_set = frozenset(unit_ids)
+        batch_wf_cache: dict[str, str] = {}
+        orders = self.store.list_orders(tx)
+        found: list[tuple[str, OrderEventFacts]] = []
+
+        for order in reversed(orders):
+            plan = self.store.find_plan(tx, order.plan_id)
+            if plan is None:
+                continue
+            src_wf = batch_wf_cache.get(plan.batch_id)
+            if src_wf is None:
+                src_wf = self.store.get_batch(tx, plan.batch_id).workflow_id
+                batch_wf_cache[plan.batch_id] = src_wf
+            if scope == "current_workflow" and src_wf != workflow_id:
+                continue
+            plan_nodes = plan.source_node_ids or (plan.main_node_id,)
+            if node_set and not (set(plan_nodes) & node_set):
+                continue
+            if unit_set and plan.position.unit_id not in unit_set:
+                continue
+            if side is not None and plan.side != side:
+                continue
+
+            fill_rows = tuple(reversed(self.store.list_fill_records(tx, order_id=order.order_id)))
+            if event_kind in ("each_fill", "first_fill"):
+                if not fill_rows:
+                    continue
+                cum_shares = 0
+                cum_amount = Decimal(0)
+                for idx, row in enumerate(fill_rows):
+                    fill = row.fill
+                    cum_shares += fill.shares
+                    cum_amount += fill.amount
+                    if event_kind == "first_fill" and idx > 0:
+                        break
+                    fill_price = (fill.amount / Decimal(fill.shares)) if fill.shares > 0 else None
+                    avg_price = (cum_amount / Decimal(cum_shares)) if cum_shares > 0 else None
+                    fill_time = row.filled_at or order.effective_at or plan.generated_at
+                    facts = OrderEventFacts(
+                        event_kind=event_kind,
+                        order_id=order.order_id,
+                        plan_id=plan.plan_id,
+                        source_workflow_id=src_wf,
+                        source_node_id=plan.main_node_id,
+                        source_node_ids=plan_nodes,
+                        unit_id=plan.position.unit_id,
+                        environment=order.environment,
+                        side=plan.side,
+                        security=plan.position.security,
+                        event_time=fill_time,
+                        fill_id=fill.fill_id,
+                        fill_price=fill_price,
+                        fill_shares=fill.shares,
+                        fill_amount=fill.amount,
+                        cumulative_filled_shares=cum_shares,
+                        cumulative_filled_amount=cum_amount,
+                        average_fill_price=avg_price,
+                    )
+                    found.append((f"ord:{order.order_id}:{event_kind}:{fill.fill_id}", facts))
+            else:
+                term = order.termination
+                matched = (
+                    (event_kind == "all_filled" and term == "filled")
+                    or (event_kind == "cancelled_remainder" and term == "remainder_cancelled")
+                    or (event_kind == "rejected_or_unsent" and term in ("rejected", "not_sent"))
+                    or (
+                        event_kind == "any_terminal"
+                        and term in ("filled", "remainder_cancelled", "rejected", "not_sent")
+                    )
+                )
+                if not matched:
+                    continue
+                evidences = self.store.list_evidence(tx, order_id=order.order_id)
+                last_fill_time = fill_rows[-1].filled_at if fill_rows else None
+                event_time = (
+                    last_fill_time
+                    or (evidences[-1].observed_at if evidences else None)
+                    or order.effective_at
+                    or plan.generated_at
+                )
+                avg_price = (order.filled_amount / Decimal(order.filled_shares)) if order.filled_shares > 0 else None
+                facts = OrderEventFacts(
+                    event_kind=event_kind,
+                    order_id=order.order_id,
+                    plan_id=plan.plan_id,
+                    source_workflow_id=src_wf,
+                    source_node_id=plan.main_node_id,
+                    source_node_ids=plan_nodes,
+                    unit_id=plan.position.unit_id,
+                    environment=order.environment,
+                    side=plan.side,
+                    security=plan.position.security,
+                    event_time=event_time,
+                    termination=term,
+                    cumulative_filled_shares=order.filled_shares,
+                    cumulative_filled_amount=order.filled_amount,
+                    average_fill_price=avg_price,
+                )
+                found.append((f"ord:{order.order_id}:{event_kind}", facts))
+
+        found.sort(key=lambda item: item[1].event_time, reverse=True)
+        return tuple(found[:limit])
 
     def expire_due_plans(self, now: datetime) -> None:
         """
@@ -526,7 +686,9 @@ class WorkbenchExecution(Planner):
         :param tx: 行情调度持有的活动写事务句柄。
         :param update: 宿主判断后的市场行情更新事件。
         """
-        consume_market_update(tx, self.store, self.ledger, self.market, update)
+        notifications: list[OrderLifecycleNotification] = []
+        consume_market_update(tx, self.store, self.ledger, self.market, update, notifications=notifications)
+        self._notify_order_events_in_tx(tx, notifications)
 
     def settle_simulated_sessions(self, now: datetime) -> None:
         """
@@ -539,8 +701,14 @@ class WorkbenchExecution(Planner):
         with self.uow.read() as tx:
             stale = any(origin.trading_date < today for origin in self.store.list_open_simulated_origins(tx))
         if stale:
+            notifications: list[OrderLifecycleNotification] = []
             with self.uow.write() as tx:
-                recover_simulated_orders(tx, self.store, self.ledger, now, on_startup=False)
+                recover_simulated_orders(
+                    tx, self.store, self.ledger, now, on_startup=False, notifications=notifications
+                )
+                self._notify_order_events_in_tx(tx, notifications)
+            if notifications:
+                self.notify_order_events_committed()
 
     def pending_plans_in_tx(
         self,
@@ -745,9 +913,7 @@ class WorkbenchExecution(Planner):
         self.account_submission_check(tx, p)
         phase_end(now, p.rule)
         sec = p.position.security
-        price, _ = price_at(sec, p.rule, *data, now)
-        if price != p.limit_price:
-            raise Rejected(Problem("blocked", "定价依据已变更，不能修改原计划限价"))
+        verify_plan_submission_price(sec, p, *data, now)
         self._require_execution_quantity_rule(p, account)
 
     @staticmethod
@@ -914,9 +1080,7 @@ class WorkbenchExecution(Planner):
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment="simulated")
                 phase_end(now, p.rule)
                 sec = p.position.security
-                price, _ = price_at(sec, p.rule, *data, now)
-                if price != p.limit_price:
-                    raise Rejected(Problem("blocked", "定价依据已变更，不能修改原计划限价"))
+                verify_plan_submission_price(sec, p, *data, now)
                 if p.side == "buy":
                     minimum, step, maximum = quantity_rule(sec)
                     if not minimum <= p.shares <= maximum or p.shares % step:
@@ -1129,6 +1293,7 @@ class WorkbenchExecution(Planner):
             if recovered is None:
                 raise Rejected(Problem("commit_unknown", "原单查询证据提交未确认")) from exc
             return recovered, False
+        self.notify_order_events_committed()
         return observation.order, observation.conflict
 
     def observe_collection_in_tx(
@@ -1160,6 +1325,7 @@ class WorkbenchExecution(Planner):
             return CollectionObservation(order, False, resource_revision(tx), None)
         try:
             with tx.savepoint("terminal_observation"):
+                notifications: list[OrderLifecycleNotification] = []
                 observed = apply_evidence(
                     tx,
                     self.store,
@@ -1169,10 +1335,12 @@ class WorkbenchExecution(Planner):
                     self.clock.now(),
                     None,
                     refresh_observation=True,
+                    notifications=notifications,
                 )
                 demand = self._record_resource_rejection(tx, observed, evidence)
                 if query_key is not None:
                     self.store.complete_query_command(tx, order_id, query_key, evidence.evidence_id)
+                self._notify_order_events_in_tx(tx, notifications)
                 return CollectionObservation(observed, False, resource_revision(tx), demand)
         except Rejected as exc:
             if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
@@ -1250,8 +1418,12 @@ class WorkbenchExecution(Planner):
         current = self.store.get_order(tx, order_id)
         if current.environment == "simulated":
             raise Rejected(Problem("blocked", "模拟委托不支持实盘终端核对或补录证据"))
-        result = apply_evidence(tx, self.store, self.ledger, order_id, evidence, self.clock.now(), key)
+        notifications: list[OrderLifecycleNotification] = []
+        result = apply_evidence(
+            tx, self.store, self.ledger, order_id, evidence, self.clock.now(), key, notifications=notifications
+        )
         demand = self._record_resource_rejection(tx, result, evidence) if key is None else None
+        self._notify_order_events_in_tx(tx, notifications)
         return result, demand
 
     def recover_committed_evidence_in_tx(
@@ -1295,6 +1467,7 @@ class WorkbenchExecution(Planner):
             if recovered is None:
                 raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
             result = recovered
+        self.notify_order_events_committed()
         return result
 
     def _record_resource_rejection(
@@ -1430,7 +1603,25 @@ class WorkbenchExecution(Planner):
                     waiting_reason=None,
                 )
                 self.store.save_order(tx, cancelled)
-                return cancelled
+                batch = self.store.get_batch(tx, plan.batch_id)
+                intent_ids = set(plan.intent_ids)
+                node_ids = tuple(
+                    dict.fromkeys((plan.main_node_id, *(i.node_id for i in batch.intents if i.intent_id in intent_ids)))
+                )
+                self._notify_order_events_in_tx(
+                    tx,
+                    (
+                        OrderTerminalNotification(
+                            order=cancelled,
+                            plan=plan,
+                            workflow_id=batch.workflow_id,
+                            node_ids=node_ids,
+                            event_time=cancel_now,
+                        ),
+                    ),
+                )
+            self.notify_order_events_committed()
+            return cancelled
         should_send = False
         with self.uow.write() as tx:
             order = self.store.get_order(tx, order_id)
@@ -1473,11 +1664,86 @@ class WorkbenchExecution(Planner):
         finally:
             self._finish_order_action(order_id)
 
+    def run_trade_evidence_in_tx(self, tx: ReadTx, run_id: str) -> RunTradeEvidence:
+        """
+        在调用方只读事务快照内汇总指定工作流轮次的计划、跳过裁决、原单、成交及受长期保护证券集合。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 工作流轮次标识。
+        :return: 本轮在执行域的完整交易证据汇总。
+        """
+        plans: list[Plan] = []
+        skips: list[tuple[Intent, PlanningSkip]] = []
+        orders: list[tuple[Plan, Order]] = []
+        fills: list[tuple[Plan, BookedFill]] = []
+        protected: set[tuple[str, str]] = set()
+        for batch in self.store.list_batches(tx, run_id=run_id):
+            intents_by_id = {intent.intent_id: intent for intent in batch.intents}
+            for plan in self.store.list_plans(tx, batch_id=batch.batch_id):
+                plans.append(plan)
+                sec = plan.position.security
+                order = self.store.find_order_by_plan(tx, plan.plan_id)
+                if plan.status != "preview" or order is not None:
+                    protected.add((sec.market, sec.code))
+                if order is not None:
+                    orders.append((plan, order))
+                    fills.extend((plan, fill) for fill in self.store.list_fills(tx, order_id=order.order_id))
+            for skip in self.store.list_batch_skips(tx, batch.batch_id, exclude_reason=PLANNED_REASON):
+                intent = intents_by_id.get(skip.intent_id)
+                if intent is not None:
+                    skips.append((intent, skip))
+        return RunTradeEvidence(
+            plans=tuple(plans),
+            skips=tuple(skips),
+            orders=tuple(orders),
+            fills=tuple(fills),
+            protected_securities=frozenset(protected),
+        )
+
+    def open_orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_ids: tuple[str, ...] = (),
+        workflow_id: str | None = None,
+        side: Side | None = None,
+        active_cycles: Mapping[str, str | None] | None = None,
+    ) -> tuple[OpenOrderSnapshot, ...]:
+        """
+        在调用方只读事务快照内查询未终结在途委托的结构化明细，供工作流交易事实与在途撤单共用。
+        """
+        return self.store.list_open_orders(
+            tx,
+            unit_ids=unit_ids,
+            workflow_id=workflow_id,
+            side=side,
+            active_cycles=active_cycles,
+        )
+
+    def trade_fills_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_id: str,
+        environment: TradingEnvironment | None = None,
+        cycle_id: str | None = None,
+    ) -> tuple[FillRecord, ...]:
+        """
+        在调用方只读事务快照内按入账倒序返回指定单元及当前周期的已入账成交事实，供交易事实指标统一统计。
+        """
+        return self.list_fill_records_in_tx(
+            tx,
+            fee_by_fill={},
+            environment=environment,
+            unit_id=unit_id,
+            cycle_id=cycle_id,
+        )
+
     def cancel_order(self, order_id: str, key: str) -> Order:
         """
         仅申请撤单；先记请求，再在事务外调用终端。撤单结果未知不重发、不释放余量。
         """
-        return self.execute_cancel_order(order_id, key)
+        return self.execute_cancel_order(order_id, key, reconcile=self.cancel_reconciler)
 
     def prepare_simulated_retries(self) -> tuple[Plan, ...]:
         """

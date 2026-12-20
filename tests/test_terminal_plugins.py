@@ -70,7 +70,7 @@ def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
 def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setup) -> None:
     scene, control = terminal_setup
     with _services(scene, control) as (_, ledger, account, _, _):
-        unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))
+        unit = ledger.create_unit(UnitConfig("原单元", 2))
         allocate(account, unit.unit_id, 2005)
         with scene.db.read() as tx:
             before = ledger.get_unit(tx, unit.unit_id)
@@ -92,7 +92,7 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
 def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin(terminal_setup, monkeypatch) -> None:
     scene, control = terminal_setup
     with _services(scene, control) as (terminal, ledger, account, execution, collection):
-        unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))
+        unit = ledger.create_unit(UnitConfig("原单元", 2))
         ledger.set_fee_rule(RULE)
         allocate(account, unit.unit_id, 6000)
         intent = scene.intent("600001", "buy", 0)

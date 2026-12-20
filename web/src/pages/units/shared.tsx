@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 
 import type { ApiError } from "@/api/client";
-import { api, type UnitConfig } from "@/api/resources";
+import { api } from "@/api/resources";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui/table";
 import { Label } from "@/components/ui/label";
@@ -45,16 +45,13 @@ export type AllocationPreset = {
   initialLots?: LotDraft[];
 };
 
-export const ALLOCATION_META: Record<UnitConfig["allocation"], { label: string; desc: string }> = {
-  equal_batch: {
-    label: "同批等额",
-    desc: "本批买入标的均分当前可用现金，适合集中建仓",
-  },
-  remaining_holding_quota: {
-    label: "按剩余名额",
-    desc: "按剩余持股名额均分单只预算，避免单批用尽全部现金",
-  },
-};
+export function formatSinglePositionPct(ratio: string | number | null | undefined): string {
+  if (ratio == null || ratio === "") return "单股仓位不限";
+  const num = Number(ratio);
+  if (!Number.isFinite(num) || num <= 0) return "单股仓位不限";
+  const pct = Number((num * 100).toFixed(2));
+  return `单股上限 ${pct}%`;
+}
 
 const RECONCILIATION_LABELS = {
   identity: "账户身份",

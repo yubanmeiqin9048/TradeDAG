@@ -49,7 +49,7 @@ SEC_C = Security("SZ", "000002")
 
 
 def _port_descriptor(port_id: str, label: str) -> PortDescriptor:
-    return PortDescriptor(port_id, "out", "data", label, ("candidate",), min_edges=0, max_edges=None)
+    return PortDescriptor(port_id, "out", "data", label, ("stocks",), min_edges=0, max_edges=None)
 
 
 def _make_quote(security: Security, price: int, at) -> Quote:

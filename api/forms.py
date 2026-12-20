@@ -8,10 +8,11 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
-from contracts.common import Subject
+from contracts.common import PositionKey, Problem, Security, Subject
 from contracts.data import Stamp
+from contracts.dry_run import DryRunSourceKind
 from contracts.execution import Order, Plan
-from contracts.formulas import Definition, FormulaUse
+from contracts.formulas import Definition, ExpressionValue, FieldNamespace, FormulaUse, ValueSpec, ValueUnit
 from contracts.ledger import TradingEnvironment, Unit
 from contracts.workbench import (
     Form,
@@ -23,16 +24,99 @@ from contracts.workbench import (
     OverviewSecurityPerformance,
     OverviewUnitPerformance,
 )
-from contracts.workflows import Graph, GraphWarning, PortDescriptor, Run, Workflow
+from contracts.workflows import (
+    Graph,
+    GraphWarning,
+    OrderEventFacts,
+    PortDescriptor,
+    Run,
+    WatchlistEventFacts,
+    Workflow,
+)
+
+
+class RetentionSettingsInput(Form):
+    """
+    更新工作台运行明细保留策略的请求正文。
+    """
+
+    detail_retention_days: StrictInt | None = Field(
+        default=30,
+        ge=1,
+        description="普通逐股中间明细保留天数（正整数）；为空表示永久保留",
+    )
 
 
 class SaveGraph(Form):
     """
-    预期修订与整份草稿；保存时在同一事务校验修订身份。
+    预期修订与整份草稿；保存时在同一事务校验修订身份，成功仅清理对应版本的草稿。
     """
 
     expected_revision_id: str = Field(description="客户端编辑时依据的修订身份")
     graph: Graph = Field(description="准备校验或保存的完整工作流草稿")
+    draft_version: StrictInt | None = Field(
+        default=None,
+        ge=1,
+        description="本次正式保存对应的草稿序号；仅清理不晚于该序号的草稿",
+    )
+
+
+class SaveDraft(Form):
+    """
+    自动暂存中的未完成画布草稿与单调序号。
+    """
+
+    base_revision_id: str = Field(description="草稿编辑所依据的底稿修订身份")
+    draft_version: StrictInt = Field(ge=1, description="客户端单调递增的暂存序号，迟到序号不会覆盖更新内容")
+    graph: Graph = Field(description="待暂存的工作流草稿，允许未完成或未接全连线")
+
+
+class DryRunEventSampleInput(Form):
+    """
+    试运行事件入口所使用的事件样本输入，支持选用真实事件记录或手填样本并显式标识。
+    """
+
+    manual: StrictBool = Field(default=False, description="是否为手填样本；真实记录为 False，手动样本为 True")
+    sample_id: str | None = Field(default=None, description="选用的真实事件样本标识；手填样本可为空")
+    event_time: datetime | None = Field(
+        default=None, description="原始事件发生时刻；缺省时真实样本取记录时刻、手填样本取当前时刻"
+    )
+    watchlist_event: WatchlistEventFacts | None = Field(default=None, description="股票池变化事件样本载荷")
+    order_event: OrderEventFacts | None = Field(default=None, description="委托成交或终结事件样本载荷")
+
+
+class DryRunRequest(Form):
+    """
+    工作流试运行请求：支持整图、单入口或局部运行到指定节点，支持草稿或正式修订来源。
+    """
+
+    graph: Graph = Field(description="待试运行的工作流图（草稿或正式修订）")
+    source_kind: DryRunSourceKind = Field(default="draft", description="试运行来源：draft 草稿，revision 正式修订")
+    session_id: StrictStr = Field(min_length=1, description="编辑会话隔离的临时调试会话标识")
+    entry_id: str | None = Field(
+        default=None,
+        description="目标入口标识；传 'all' 分别独立预览全部入口；省略时若唯一入口覆盖目标节点则自动选用",
+    )
+    target_node_id: str | None = Field(
+        default=None,
+        description="局部试运行目标节点标识；仅校验目标及其全部上游依赖（含汇合必需输入）",
+    )
+    event_sample: DryRunEventSampleInput | None = Field(
+        default=None,
+        description="单入口事件试运行样本；省略时默认取最近一条匹配真实记录",
+    )
+    event_samples: dict[str, DryRunEventSampleInput] = Field(
+        default_factory=dict,
+        description="全部入口预览时按入口标识提供的事件样本映射",
+    )
+
+
+class DryRunResetRequest(Form):
+    """
+    重置指定试运行调试会话临时状态的请求。
+    """
+
+    session_id: StrictStr = Field(min_length=1, description="待重置的临时调试会话标识")
 
 
 class Name(Form):
@@ -62,13 +146,20 @@ class Trigger(Form):
 
 class NodeType(Form):
     """
-    节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
+    节点目录；声明节点类型、所属四类菜单、创建预设及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
     """
 
     kind: str = Field(description="节点类型，对应 Node.config.kind")
     name: str = Field(description="节点类型中文名")
+    category: Literal["trigger", "fetch", "process", "action"] = Field(
+        description="画布菜单分类：trigger 触发、fetch 获取、process 处理、action 执行"
+    )
     input_types: tuple[str, ...] = Field(description="允许的集合类型")
     ports: tuple[PortDescriptor, ...] = Field(description="节点默认声明的输入与输出端口契约")
+    preset: str | None = Field(
+        default=None,
+        description="同一节点类型的创建预设标识；例如交易节点（trade）提供 buy、sell、rebalance 三个创建入口",
+    )
 
 
 class Validation(Form):
@@ -104,6 +195,107 @@ class TrialValue(Form):
     matched: bool | None = Field(default=None, description="仅筛选公式是否通过；命名输出试算不适用")
 
 
+class AvailableFieldsRequest(Form):
+    """
+    查询草稿图指定节点和端口处可用业务字段的请求。
+    """
+
+    graph: Graph = Field(description="当前编辑器中的工作流草稿图，允许未搭建完整")
+    node_id: str = Field(min_length=1, description="目标节点身份")
+    port_id: str | None = Field(default=None, description="可选输入端口身份")
+    query: str = Field(default="", description="按中文名称、字段标识或来源模糊搜索关键词")
+    field_index: int | None = Field(
+        default=None,
+        ge=0,
+        description="编辑计算节点第 field_index 项时，仅包含此前已定义的同节点计算字段",
+    )
+
+
+class AvailableField(Form):
+    """
+    面向用户展示与插入的单个可用字段描述；仅在异源同名冲突时标明来源节点。
+    """
+
+    namespace: FieldNamespace = Field(description="字段命名空间")
+    field: str = Field(description="字段标识或命名计算字段名")
+    label: str = Field(description="字段业务名称（无冲突时不带来源前缀）")
+    display_label: str = Field(description="展示名称；存在异源同名冲突时附加来源节点名称")
+    category: Literal[
+        "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+    ] = Field(description="业务分组")
+    unit: ValueUnit = Field(description="展示与输入单位提示")
+    expression_token: str = Field(description="可直接插入内联表达式的标识文本")
+    source_node_id: str | None = Field(default=None, description="来源计算节点身份")
+    source_label: str | None = Field(default=None, description="仅异源同名冲突时提供的来源名称")
+    disambiguate_source: bool = Field(default=False, description="是否存在异源同名冲突")
+    supports_security_override: bool = Field(default=False, description="是否支持指定参考证券或指数")
+    description: str = Field(default="", description="字段业务口径说明")
+
+
+class AvailableFieldsResponse(Form):
+    """
+    指定节点处经搜索过滤后的可用业务字段列表。
+    """
+
+    node_id: str = Field(description="目标节点身份")
+    fields: tuple[AvailableField, ...] = Field(description="可用字段列表")
+
+
+class BatchTrialRequest(Form):
+    """
+    单股、单份持仓或工作流当前输入集合的公式/表达式批量试算请求；不写数据库、不建轮次或计划。
+    """
+
+    mode: Literal["security", "holding", "collection"] = Field(
+        description="试算范围：security 单股、holding 单份持仓、collection 当前集合"
+    )
+    security: Security | None = Field(default=None, description="单股试算目标证券或参考指数")
+    position: PositionKey | None = Field(default=None, description="单份持仓试算目标（交易单元 + 证券）")
+    securities: tuple[Security, ...] = Field(default=(), description="集合试算显式指定的证券列表")
+    positions: tuple[PositionKey, ...] = Field(default=(), description="集合试算显式指定的持仓列表")
+    workflow_id: str | None = Field(default=None, description="可选草稿所属工作流身份")
+    graph: Graph | None = Field(default=None, description="可选工作流草稿图，用于按只读方式提取节点当前输入集合")
+    node_id: str | None = Field(default=None, description="草稿中待试算的目标节点身份")
+    field_index: int | None = Field(default=None, ge=0, description="若目标为计算节点，仅先求值此前字段供试算引用")
+    definition: Definition | None = Field(default=None, description="待试算的公式定义（可为未保存草稿）")
+    use: FormulaUse | None = Field(default=None, description="公式引用（输出、参数绑定、K 线口径与参考证券）")
+    expression: ExpressionValue | None = Field(default=None, description="待试算的内联通达信表达式")
+    value_spec: ValueSpec | None = Field(default=None, description="待试算的统一 ValueSpec")
+
+
+class BatchTrialItem(Form):
+    """
+    单只证券或单份持仓的试算输入、输出、匹配结果与定位错误。
+    """
+
+    subject: Subject = Field(description="试算证券或持仓身份")
+    security_name: str | None = Field(default=None, description="证券名称（若可读）")
+    status: Literal["ok", "matched", "not_matched", "not_computable"] = Field(
+        description="试算状态：ok 数值有效、matched 条件满足、not_matched 明确不满足、not_computable 不可计算"
+    )
+    inputs: dict[str, float | None] = Field(default_factory=dict, description="本次参与计算的输入字段与参数实测值快照")
+    outputs: dict[str, float] = Field(default_factory=dict, description="命名输出或单表达式计算结果")
+    matched: bool | None = Field(default=None, description="信号或条件公式的布尔判定；数值输出为空")
+    problem: Problem | None = Field(
+        default=None,
+        description="单对象不可计算原因及行列/字段定位（明确区分 warmup_short、history_short、missing_input 等）",
+    )
+
+
+class BatchTrialResponse(Form):
+    """
+    单股、单份持仓或集合批量试算汇总结果与行情采集依据。
+    """
+
+    evaluated_at: datetime = Field(description="本次试算实际取数时刻")
+    reference_security: Security | None = Field(default=None, description="指定了参考证券或指数时返回其身份")
+    total: int = Field(description="参与试算的对象总数")
+    succeeded: int = Field(description="得到明确结果的对象数")
+    not_computable: int = Field(description="单对象不可计算数量")
+    items: tuple[BatchTrialItem, ...] = Field(description="逐对象试算输入、输出与错误明细")
+    stamps: tuple[Stamp, ...] = Field(default=(), description="本次试算使用的行情采集依据")
+
+
 class CopyUnit(Name):
     """
     创建时明确交易环境，只有虚拟单元可指定初始资金。
@@ -115,11 +307,16 @@ class CopyUnit(Name):
 
 class CreateUnit(CopyUnit):
     """
-    新建单元时指定持股和分配规则。
+    新建单元时指定最大持股数与可选单股最大仓位上限。
     """
 
     max_holdings: int = Field(ge=1, description="最大持股数")
-    allocation: Literal["equal_batch", "remaining_holding_quota"] = Field(description="资金分配规则")
+    max_single_position_pct: Decimal | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限",
+    )
 
 
 class CurrentCycle(Form):

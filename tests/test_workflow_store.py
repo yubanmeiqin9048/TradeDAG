@@ -61,7 +61,7 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             "wf-1", "测试图", "rev-1", paused=True, live_authorized=False, simulated_authorized=False, archived=False
         )
         rev = Revision("wf-1", "rev-1", graph)
-        entry_cfg = TriggerNode("trigger", "早盘入口", DailySchedule("daily", "09:35:00"))
+        entry_cfg = TriggerNode("trigger", "早盘入口", DailySchedule("daily", ("09:35:00",)))
 
         with uow.write() as tx:
             store.insert_workflow(tx, wf)
@@ -375,7 +375,7 @@ def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_f
     w = svc.create("原子回滚图")
     wid = w.workflow_id
     e1 = Node("e1", 0, 0, True, TriggerNode("trigger", "入口甲", ManualSchedule("manual")))
-    e2 = Node("e2", 0, 0, True, TriggerNode("trigger", "入口乙", DailySchedule("daily", "10:00:00")))
+    e2 = Node("e2", 0, 0, True, TriggerNode("trigger", "入口乙", DailySchedule("daily", ("10:00:00",))))
     src = Node("src", 10, 0, True, SourceNode("source", "niulai", "a"))
     first = svc.save(
         wid,
@@ -467,7 +467,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     try:
         w = svc.create("同秒双入口")
         wid = w.workflow_id
-        schedule = DailySchedule("daily", due.strftime("%H:%M:%S"))
+        schedule = DailySchedule("daily", (due.strftime("%H:%M:%S"),))
         bad_entry = Node("bad_entry", 0, 0, True, TriggerNode("trigger", "失败入口", schedule))
         good_entry = Node("good_entry", 0, 0, True, TriggerNode("trigger", "正常入口", schedule))
         src_bad = Node("src_bad", 10, 0, True, SourceNode("source", "niulai", "a"))
@@ -549,7 +549,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             0,
             0,
             True,
-            TriggerNode("trigger", "单独失败", DailySchedule("daily", due2.strftime("%H:%M:%S"))),
+            TriggerNode("trigger", "单独失败", DailySchedule("daily", (due2.strftime("%H:%M:%S"),))),
         )
         w2 = svc.create("单独失败图")
         svc.save(
@@ -645,7 +645,7 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         wid = w["workflow_id"]
         path = f"workflows/{wid}"
         due = start + timedelta(seconds=10)
-        schedule = {"mode": "daily", "at": due.strftime("%H:%M:%S")}
+        schedule = {"mode": "daily", "times": [due.strftime("%H:%M:%S")]}
         graph = {
             "nodes": [
                 node("manual", {"kind": "trigger", "name": "手动下单"}),
@@ -794,3 +794,71 @@ def test_workflow_summary_reports_partial_and_full_entry_authorization_counts(wo
 
     copied = svc.copy(wid, "复制计数图")
     assert (copied.entry_count, copied.live_authorized_entries, copied.simulated_authorized_entries) == (2, 0, 0)
+
+
+def test_condition_history_store_crud_interrupt_and_schema_registration() -> None:
+    from datetime import date
+
+    from contracts.workflows import ConditionHistoryRecord
+
+    assert "wf_condition_history" in WORKFLOWS_SCHEMA.tables
+    uow = MemoryUnitOfWork()
+    store = WorkflowStore()
+    day = date(2026, 6, 1)
+    t1 = datetime(2026, 6, 1, 10, 0, 0, tzinfo=BEIJING)
+    t2 = datetime(2026, 6, 1, 10, 1, 0, tzinfo=BEIJING)
+    sec_a = Security("SZ", "000001", "平安银行")
+    sec_b = Security("SH", "600519", "贵州茅台")
+
+    with uow.write() as tx:
+        store.insert_workflow(tx, Workflow("wf-1", "条件历史图", "rev-1", True, False, False, False))
+        rec_a = ConditionHistoryRecord(
+            "wf-1",
+            "r1",
+            "p1",
+            "fp-1",
+            "",
+            sec_a,
+            day,
+            streak_count=2,
+            streak_started_at=t1,
+            last_observed_at=t2,
+            last_status="matched",
+            passed_in_streak=True,
+            seen_not_matched=True,
+        )
+        rec_b = ConditionHistoryRecord(
+            "wf-1",
+            "r1",
+            "p1",
+            "fp-1",
+            "u1",
+            sec_b,
+            day,
+            streak_count=1,
+            streak_started_at=t2,
+            last_observed_at=t2,
+            last_status="matched",
+            passed_in_streak=False,
+            seen_not_matched=False,
+        )
+        store.upsert_condition_history(tx, (rec_a, rec_b))
+
+    with uow.read() as tx:
+        loaded = store.list_condition_history(tx, "wf-1", "r1", "p1", "fp-1", day)
+        assert loaded == {("", sec_a): rec_a, ("u1", sec_b): rec_b}
+        assert store.list_condition_history(tx, "wf-1", "r1", "p1", "fp-other", day) == {}
+        assert store.list_condition_history(tx, "wf-1", "r1", "p1", "fp-1", date(2026, 6, 2)) == {}
+
+    with uow.write() as tx:
+        store.interrupt_condition_streaks(tx, workflow_id="wf-1")
+
+    with uow.read() as tx:
+        interrupted = store.list_condition_history(tx, "wf-1", "r1", "p1", "fp-1", day)
+        assert interrupted[("", sec_a)].streak_count == 0
+        assert interrupted[("", sec_a)].streak_started_at is None
+        assert interrupted[("", sec_a)].passed_in_streak is True
+        assert interrupted[("", sec_a)].seen_not_matched is True
+        assert interrupted[("", sec_a)].last_status == "interrupted"
+        assert interrupted[("u1", sec_b)].streak_count == 0
+        assert interrupted[("u1", sec_b)].passed_in_streak is False

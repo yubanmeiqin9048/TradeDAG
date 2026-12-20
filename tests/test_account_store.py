@@ -312,7 +312,7 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         account.save_reconciliation(tx, _reconciliation(snap))
         assert account.basis_matches(tx, "snap-base") is True
 
-    uid = ledger.create_unit(UnitConfig("甲", 2, "equal_batch")).unit_id
+    uid = ledger.create_unit(UnitConfig("甲", 2)).unit_id
     with db.write() as tx:
         assets = account.unassigned_in_tx(tx)
         preview = ledger.preview_allocation_in_tx(
@@ -524,7 +524,7 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     terminal.submission_permit = execution.permit_send
     terminal.on_dispatch = execution.mark_dispatched
 
-    unit = ledger.create_unit(UnitConfig("满仓边界", 2, "equal_batch"))
+    unit = ledger.create_unit(UnitConfig("满仓边界", 2))
     ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
     snap = collection.reconcile().snapshot
     assert snap is not None

@@ -21,7 +21,7 @@ def node(node_id, config):
             "plan_seconds": 60,
             **config,
         }
-    return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True}
+    return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True, "name": ""}
 
 
 def edge(a, b, kind, source_port=None, target_port=None, edge_id=None):
@@ -118,7 +118,6 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
         controls = s.call("GET", path + "/entries")["items"]
         assert {e["entry_id"] for e in controls} == {"slow", "fast"}
         assert all(e["paused"] and not e["live_authorized"] and not e["simulated_authorized"] for e in controls)
-        s.call("POST", path + "/resume")
         s.call("PUT", path + "/authorization", {"environment": "live", "authorized": True})
 
         def trigger(entry, key, revision):
@@ -127,8 +126,8 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
             )
 
         assert trigger("slow", "paused", rev).json()["code"] == "paused"
-        for entry in ("slow", "fast"):
-            s.call("POST", path + f"/entries/{entry}/resume")
+        s.call("POST", path + "/resume")
+        assert s.call("GET", path)["run_state"] == "running"
         assert s.call("GET", path + "/runs")["total"] == 0
         with ThreadPoolExecutor(max_workers=2) as workers:
             responses = list(workers.map(lambda k: trigger("slow", k, rev), ["one", "two"]))
@@ -605,7 +604,7 @@ def test_daily_entry_runs_at_its_beijing_second(tmp_path: Path):
         unit = s.setup_unit("观察", 6000)
         w = s.call("POST", "workflows", {"name": "每日检查"})
         path = f"workflows/{w['workflow_id']}"
-        schedule = {"mode": "daily", "at": "10:00:30"}
+        schedule = {"mode": "daily", "times": ["10:00:30"]}
         graph = {
             "nodes": [
                 node("entry", {"kind": "trigger", "name": "定时检查", "schedule": schedule}),
@@ -647,7 +646,9 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         }
         graph = {
             "nodes": [
-                node("buy", {"kind": "trigger", "name": "等待来源", "schedule": {"mode": "daily", "at": "10:00:05"}}),
+                node(
+                    "buy", {"kind": "trigger", "name": "等待来源", "schedule": {"mode": "daily", "times": ["10:00:05"]}}
+                ),
                 node("sell", {"kind": "trigger", "name": "检查持仓", "schedule": schedule}),
                 node("source", source("auction_long")),
                 node("positions", {"kind": "positions", "unit_ids": [unit]}),
@@ -712,17 +713,22 @@ def test_schedule_validation_and_calendar_coverage(tmp_path: Path):
         s.call("POST", path + "/resume")
         s.call("POST", path + "/entries/entry/resume")
         s.advance(start.replace(hour=11, minute=30))
-        assert s.call("GET", path + "/entries")["items"][0]["next_scheduled_at"] == start.replace(hour=13).isoformat()
+        (noon_run,) = s.call("GET", path + "/runs")["items"]
+        s.wait_run(noon_run["run_id"], advance_clock=False)
+        assert (
+            s.call("GET", path + "/entries")["items"][0]["next_scheduled_at"]
+            == start.replace(hour=11, minute=30, second=30).isoformat()
+        )
         saturday = start.replace(hour=11, minute=29, second=30) + timedelta(days=1)
         s.advance(saturday)
         (entry,) = s.call("GET", path + "/entries")["items"]
         assert entry["next_scheduled_at"] == (saturday + timedelta(days=2)).isoformat()
-        assert entry["latest_skip"] is None and s.call("GET", path + "/runs")["total"] == 0
+        assert entry["latest_skip"] is None and s.call("GET", path + "/runs")["total"] == 1
         s.advance(start.replace(year=2099, hour=11, minute=29, second=30))
         (entry,) = s.call("GET", path + "/entries")["items"]
         assert "交易日历" in entry["schedule_problem"] and entry["next_scheduled_at"] is None
         assert entry["latest_skip"]["reason"] == "calendar_unknown"
-        assert s.call("GET", path + "/runs")["total"] == 0
+        assert s.call("GET", path + "/runs")["total"] == 1
 
 
 def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(tmp_path: Path) -> None:
@@ -730,11 +736,14 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
     scene.auction_codes = ["000002", "600000"]
     scene.window.holdings = (position_fact("000001", "SZ", "200", "200"),)
     with scene.open() as s:
-        node_types = {item["kind"]: item for item in s.call("GET", "node-types")}
-        assert [p["port_id"] for p in node_types["trigger"]["ports"]] == ["start"]
+        raw_node_types = s.call("GET", "node-types")
+        node_types = {item["kind"]: item for item in raw_node_types}
+        trigger_by_preset = {item["preset"]: item for item in raw_node_types if item["kind"] == "trigger"}
+        assert [p["port_id"] for p in trigger_by_preset["manual"]["ports"]] == ["start"]
+        assert [p["port_id"] for p in trigger_by_preset["watchlist_event"]["ports"]] == ["out", "start"]
+        assert [p["port_id"] for p in trigger_by_preset["order_event"]["ports"]] == ["out", "start"]
         assert [p["port_id"] for p in node_types["source"]["ports"]] == ["start", "out"]
-        assert [p["port_id"] for p in node_types["buy"]["ports"]] == ["in"]
-        assert [p["port_id"] for p in node_types["sell"]["ports"]] == ["in"]
+        assert [p["port_id"] for p in node_types["trade"]["ports"]] == ["in"]
 
         unit = s.setup_unit(
             "端口测试单元",
@@ -835,7 +844,7 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         s.wait_run(sell_run["run_id"])
         sell_results = {r["node_id"]: r for r in s.call("GET", f"runs/{sell_run['run_id']}/results")["items"]}
         sell_members = s.call("GET", f"results/{sell_results['sell']['result_id']}/members")["items"]
-        assert [m["subject"]["security"]["code"] for m in sell_members] == ["000001"]
+        assert [m["subject"]["code"] for m in sell_members] == ["000001"]
 
 
 def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -865,7 +874,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
         unit = s.call(
             "POST",
             "units",
-            {"environment": "live", "name": "重判单元", "max_holdings": 10, "allocation": "equal_batch"},
+            {"environment": "live", "name": "重判单元", "max_holdings": 10},
         )["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
@@ -1124,6 +1133,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                                     "custom_name": False,
                                 }
                             ],
+                            "show_other": True,
                             "show_incomputable": False,
                         },
                     ),
@@ -1146,7 +1156,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                 node("entry", {"kind": "trigger", "name": "盘中"}),
                 node("pos", {"kind": "positions", "unit_ids": [unit]}),
                 node("r_ma60", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
-                node("r_held", route_cfg(held_use, "ge", 5, show_incomputable=False)),
+                node("r_held", {**route_cfg(held_use, "ge", 5, show_incomputable=False), "show_other": True}),
                 node("sell_match", trade()),
                 node("sell_other", trade()),
             ],
@@ -1176,8 +1186,8 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
 
         match_members = s.call("GET", f"results/{results['sell_match']['result_id']}/members")["items"]
         other_members = s.call("GET", f"results/{results['sell_other']['result_id']}/members")["items"]
-        assert [m["subject"]["security"]["code"] for m in match_members] == codes[:6]
-        assert [m["subject"]["security"]["code"] for m in other_members] == codes[6:]
+        assert [m["subject"]["code"] for m in match_members] == codes[:6]
+        assert [m["subject"]["code"] for m in other_members] == codes[6:]
 
         plans = s.call("GET", "plans")["items"]
         planned_codes = sorted(p["position"]["security"]["code"] for p in plans)
@@ -1224,9 +1234,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
                 "stamp_tax_rate": "0.001",
             },
         )
-        unit = s.call(
-            "POST", "units", {"environment": "live", "name": "汇合单元", "max_holdings": 3, "allocation": "equal_batch"}
-        )["unit_id"]
+        unit = s.call("POST", "units", {"environment": "live", "name": "汇合单元", "max_holdings": 3})["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
             "POST",
@@ -1465,24 +1473,24 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
         buy_000002_nodes = {
             intent["node_id"]
             for intent in batch["intents"]
-            if intent["side"] == "buy" and intent["position"]["security"]["code"] == "000002"
+            if intent["action"] == "buy" and intent["position"]["security"]["code"] == "000002"
         }
         assert buy_000002_nodes == {"buy_mixed", "buy_dup"}
         plans = s.call("GET", "plans")["items"]
         assert sorted((p["side"], p["position"]["security"]["code"]) for p in plans) == [
             ("buy", "000002"),
-            ("sell", "000001"),
+            ("buy", "600000"),
         ]
         skips = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
         skip_reasons = {
             (
                 intents_by_id[sk["intent_id"]]["position"]["security"]["code"],
-                intents_by_id[sk["intent_id"]]["side"],
+                intents_by_id[sk["intent_id"]]["action"],
             ): sk["reason"]
             for sk in skips
         }
-        assert skip_reasons["000001", "buy"] == "本批含同证券卖出意图"
-        assert skip_reasons["600000", "buy"] == "交易单元已持有该证券"
+        assert "冲突" in skip_reasons["000001", "buy"]
+        assert "冲突" in skip_reasons["000001", "sell"]
 
 
 def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_journey(
@@ -1516,7 +1524,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         unit = s.call(
             "POST",
             "units",
-            {"environment": "live", "name": "名次测试单元", "max_holdings": 1, "allocation": "equal_batch"},
+            {"environment": "live", "name": "名次测试单元", "max_holdings": 1},
         )["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
@@ -1559,12 +1567,12 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
 
         rank_le_2 = {
             "kind": "compare",
-            "left": {"kind": "scalar", "value": "rank"},
+            "left": {"kind": "field", "namespace": "sort", "field": "rank"},
             "comparison": {"operator": "le", "threshold": {"kind": "constant", "value": 2}, "upper": None},
         }
         score_ge_12 = {
             "kind": "compare",
-            "left": {"kind": "scalar", "value": "score"},
+            "left": {"kind": "field", "namespace": "sort", "field": "score"},
             "comparison": {"operator": "ge", "threshold": {"kind": "constant", "value": 12}, "upper": None},
         }
         odd_ranks_group = {
@@ -1657,6 +1665,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         {
                             "kind": "route",
                             "match_mode": "exclusive",
+                            "show_other": True,
                             "rules": [
                                 {"port_id": "r_odd", "name": "奇档", "condition": odd_ranks_group, "custom_name": True}
                             ],
@@ -1711,6 +1720,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                     {
                         "kind": "route",
                         "match_mode": "exclusive",
+                        "show_other": True,
                         "rules": [
                             {"port_id": "odd", "name": "一三五档", "condition": odd_ranks_group, "custom_name": True}
                         ],

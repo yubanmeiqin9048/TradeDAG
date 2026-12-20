@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from contracts.common import EntryImpact, Problem, Rejected, Security
 from contracts.formulas import (
+    ConstantValue,
     Definition,
     Dependencies,
     FormulaInputs,
@@ -64,10 +65,11 @@ class FormulaService:
     def _history_key(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> tuple | None:
         history = inputs.history
         use = snapshot.use
+        target_sec = use.security or inputs.subject
         if (
             history is None
-            or not isinstance(inputs.subject, Security)
-            or history.security != inputs.subject
+            or not isinstance(target_sec, Security)
+            or history.security != target_sec
             or use.inputs.include_in_progress
             or history.spec != use.inputs
             or inputs.current is not None
@@ -75,17 +77,27 @@ class FormulaService:
             or inputs.facts is not None
             or inputs.limit_events is not None
             or inputs.dragon_boards
+            or inputs.variables
+            or inputs.parameter_values
             or not history.bars
             or not all(bar.complete for bar in history.bars)
         ):
             return None
+        static_params: list[tuple[str, float]] = []
+        for name, value in sorted(use.parameters.items()):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                static_params.append((name, float(value)))
+            elif isinstance(value, ConstantValue):
+                static_params.append((name, float(value.value)))
+            else:
+                return None
         return (
             snapshot.definition,
             use.formula_id,
             use.outputs,
-            tuple(sorted(use.parameters.items())),
+            tuple(static_params),
             use.inputs,
-            inputs.subject,
+            target_sec,
             history.stamp,
         )
 
@@ -156,11 +168,28 @@ class FormulaService:
         self.store.save_snapshot(tx, snap)
         return snap
 
+    def preview_snapshot(self, tx: ReadTx, run_id: str, use: FormulaUse) -> FormulaSnapshot:
+        """
+        在只读事务内构造试运行专用内存公式快照，不落盘且不影响正式快照表。
+        """
+        definition = self._require_definition(tx, use.formula_id)
+        return FormulaSnapshot(uuid4().hex, run_id, definition, use)
+
     def dependencies(self, definition: Definition, use: FormulaUse) -> Dependencies:
         """
         返回所选输出的字段闭包与历史根数；递推返回实际 W。
         """
         return dependencies(select(definition, use))
+
+    def get_snapshot_in_tx(self, tx: ReadTx, snapshot_id: str) -> FormulaSnapshot | None:
+        """
+        在调用方只读事务内按快照标识读取历史轮次公式快照，不按当前定义重建。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param snapshot_id: 轮次公式快照标识。
+        :return: 找到时返回历史轮次固定的公式快照，缺失时返回 None。
+        """
+        return self.store.get_snapshot(tx, snapshot_id)
 
     def get_snapshot(self, snapshot_id: str) -> FormulaSnapshot:
         """

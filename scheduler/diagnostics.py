@@ -10,20 +10,26 @@ from math import inf, isfinite
 from types import MappingProxyType
 from typing import Literal
 
-from contracts.formulas import FormulaUse
+from pydantic_core import to_jsonable_python
+
+from contracts.formulas import (
+    ConstantValue,
+    ExpressionValue,
+    FieldRefValue,
+    FormulaOutputValue,
+    FormulaUse,
+    SetStatValue,
+    ValueSpec,
+)
 from contracts.workflows import (
     CompareCondition,
     Comparison,
     ConditionNode,
-    ConstantOperand,
     FormulaCondition,
-    FormulaOperand,
     Graph,
     GraphWarning,
-    NumericOperand,
     RouteNode,
     RouteRule,
-    ScalarOperand,
 )
 
 _FLIP_OPERATOR: dict[str, str] = {
@@ -165,47 +171,86 @@ def _intervals_from_constant_comparison(
     return None
 
 
-def _canonical_formula_operand_key(use: FormulaUse, output: str) -> str:
-    params = sorted((k, _norm_float(v)) for k, v in use.parameters.items())
+def _norm_param_value(v: float | ValueSpec) -> object:
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return _norm_float(float(v))
+    if isinstance(v, ConstantValue):
+        return _norm_float(v.value)
+    return to_jsonable_python(v)
+
+
+def _canonical_formula_operand_key(use: FormulaUse, output: str | None) -> str:
+    params = sorted((k, _norm_param_value(v)) for k, v in use.parameters.items())
     inputs = [
         use.inputs.period,
         use.inputs.adjustment,
         bool(use.inputs.include_in_progress),
         int(use.inputs.window),
     ]
-    return json.dumps(["formula", use.formula_id, output, params, inputs], ensure_ascii=False, separators=(",", ":"))
+    sec = [use.security.market, use.security.code] if use.security is not None else None
+    return json.dumps(
+        ["formula", use.formula_id, output, params, inputs, sec], ensure_ascii=False, separators=(",", ":")
+    )
 
 
-def _canonical_operand_key(op: NumericOperand) -> str | None:
-    if isinstance(op, ConstantOperand):
+def _canonical_operand_key(op: ValueSpec) -> str | None:
+    if isinstance(op, ConstantValue):
         if not isfinite(op.value):
             return None
         return json.dumps(["const", _norm_float(op.value)], ensure_ascii=False, separators=(",", ":"))
-    if isinstance(op, ScalarOperand):
-        return json.dumps(["scalar", op.value], ensure_ascii=False, separators=(",", ":"))
-    if not op.use.formula_id.strip() or not op.output.strip():
+    if isinstance(op, FieldRefValue):
+        return json.dumps(
+            ["field", to_jsonable_python(op)],
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    if isinstance(op, ExpressionValue):
+        if not op.text.strip():
+            return None
+        return json.dumps(
+            ["expr", to_jsonable_python(op)],
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    if isinstance(op, SetStatValue):
+        return json.dumps(
+            ["set_stat", to_jsonable_python(op)],
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    if not op.use.formula_id.strip():
         return None
-    return _canonical_formula_operand_key(op.use, op.output)
+    if op.output is not None and not op.output.strip():
+        return None
+    return _canonical_formula_operand_key(
+        replace(op.use, security=op.security or op.use.security),
+        op.output,
+    )
 
 
-def _is_signal_operand(op: NumericOperand, signal_outputs: Mapping[str, AbstractSet[str]]) -> bool:
-    return isinstance(op, FormulaOperand) and op.output in signal_outputs.get(op.use.formula_id, ())
+def _is_signal_operand(op: ValueSpec, signal_outputs: Mapping[str, AbstractSet[str]]) -> bool:
+    if not isinstance(op, FormulaOutputValue):
+        return False
+    return op.output is None or op.output in signal_outputs.get(op.use.formula_id, ())
 
 
 def _normalize_single_comparison(
-    left: NumericOperand,
+    left: ValueSpec,
     comparison: Comparison,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_SIGNAL_OUTPUTS,
 ) -> _NormNode | None:
     if (
-        not isinstance(left, ConstantOperand)
-        and isinstance(comparison.threshold, ConstantOperand)
-        and (comparison.operator != "between" or isinstance(comparison.upper, ConstantOperand))
+        not isinstance(left, ConstantValue)
+        and isinstance(comparison.threshold, ConstantValue)
+        and (comparison.operator != "between" or isinstance(comparison.upper, ConstantValue))
     ):
         op_key = _canonical_operand_key(left)
         if op_key is None:
             return None
-        upper_val = comparison.upper.value if isinstance(comparison.upper, ConstantOperand) else None
+        upper_val = comparison.upper.value if isinstance(comparison.upper, ConstantValue) else None
         intervals = _intervals_from_constant_comparison(comparison.operator, comparison.threshold.value, upper_val)
         if intervals is None:
             return None
@@ -213,9 +258,9 @@ def _normalize_single_comparison(
             intervals = _intersect_intervals(intervals, _SIGNAL_DOMAIN)
         return _IntervalAtom(op_key, intervals)
     if (
-        isinstance(left, ConstantOperand)
+        isinstance(left, ConstantValue)
         and comparison.operator != "between"
-        and not isinstance(comparison.threshold, ConstantOperand)
+        and not isinstance(comparison.threshold, ConstantValue)
     ):
         op_key = _canonical_operand_key(comparison.threshold)
         if op_key is None:
@@ -306,14 +351,17 @@ def _normalize_condition_node(
         if not node.use.formula_id.strip():
             return None
         if not node.use.outputs:
-            params = sorted((k, _norm_float(v)) for k, v in node.use.parameters.items())
+            params = sorted((k, _norm_param_value(v)) for k, v in node.use.parameters.items())
             inputs = [
                 node.use.inputs.period,
                 node.use.inputs.adjustment,
                 bool(node.use.inputs.include_in_progress),
                 int(node.use.inputs.window),
             ]
-            key = json.dumps(["filter", node.use.formula_id, params, inputs], ensure_ascii=False, separators=(",", ":"))
+            sec = [node.use.security.market, node.use.security.code] if node.use.security is not None else None
+            key = json.dumps(
+                ["filter", node.use.formula_id, params, inputs, sec], ensure_ascii=False, separators=(",", ":")
+            )
             return _OpaqueAtom(key)
         parts: list[_NormNode] = []
         for out_name in node.use.outputs:
@@ -321,7 +369,7 @@ def _normalize_condition_node(
             if comparison is None:
                 return None
             single_use = replace(node.use, outputs=(out_name,))
-            part = _normalize_single_comparison(FormulaOperand(single_use, out_name), comparison, signal_outputs)
+            part = _normalize_single_comparison(FormulaOutputValue(single_use, out_name), comparison, signal_outputs)
             if part is None:
                 return None
             parts.append(part)

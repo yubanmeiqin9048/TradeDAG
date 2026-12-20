@@ -73,12 +73,15 @@ def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side, security:
 @dataclass(frozen=True)
 class UnitConfig:
     """
-    持股名额按不同证券计，分配仅针对本批新目标。
+    持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
     """
 
     name: str
     max_holdings: int
-    allocation: Literal["equal_batch", "remaining_holding_quota"]
+    max_single_position_pct: Annotated[
+        Decimal | None,
+        Field(description="可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限"),
+    ] = None
 
 
 @dataclass(frozen=True)
@@ -413,6 +416,9 @@ class Ledger(Protocol):
 
     def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]: ...
     def positions(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Position, ...]: ...
+    def day_start_positions(
+        self, tx: ReadTx, unit_ids: tuple[str, ...], *, as_of: date | None = None
+    ) -> dict[PositionKey, int]: ...
     def reservations(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]: ...
     def context(
         self, tx: ReadTx, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True

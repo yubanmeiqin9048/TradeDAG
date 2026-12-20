@@ -37,6 +37,8 @@ import {
   api,
   type Batch,
   type Definition,
+  type EntryEvent,
+  type EntryEventStatus,
   type EntryOverview,
   type FormulaSnapshot,
   type GraphNode,
@@ -49,8 +51,11 @@ import {
   type PlanningSkip,
   type Revision,
   type Run,
+  type RunStockTrace,
+  type StockTraceMatch,
   type Subject,
   type TradingEnvironment,
+  type UnitTradeTrace,
   type Workflow,
 } from "@/api/resources";
 import { SecurityLabel, securityText } from "@/components/security-label";
@@ -100,9 +105,12 @@ import { usePoll } from "@/hooks/use-poll";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import {
+  FIELD_LABEL_BY_KEY,
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
+  SET_STAT_LABELS,
   extractRunBranches,
+  isScalarFieldRef,
   isSignalOutput as isSignalDefOutput,
   nodePorts,
   reachableNodes,
@@ -121,13 +129,16 @@ import {
   summarizeWorkflowEntries,
   type WorkflowTriggerSummary,
 } from "@/lib/entry-summary";
-import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, type SummaryCatalog } from "@/lib/node-summary";
+import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, watchlistLabel, type SummaryCatalog } from "@/lib/node-summary";
 import { routeSummary } from "@/lib/route-rules";
 import {
+  CANCEL_OUTCOME_LABEL,
   calcPortRatioPercent,
   ENVIRONMENT_LABEL,
   formatPortRatio,
+  formatValueWithUnit,
   isNodeFailureStatus,
+  ORDER_SCOPE_LABEL,
   pipelineStepLabel,
   pricingText,
   RESULT_STATUS,
@@ -136,6 +147,7 @@ import {
   resultCountText,
   sessionsText,
   SIDE,
+  TRADE_ACTION_LABEL,
   type Tone,
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -622,6 +634,7 @@ function WorkflowStudio({
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
   const strategies = usePoll((s) => api.strategies(s), [], { enabled: runViewPollsEnabled });
   const units = usePoll((s) => api.units({ limit: 200 }, s), [], { enabled: runViewPollsEnabled, topics: ["account"] });
+  const watchlists = usePoll((s) => api.watchlists(s), [], { enabled: runViewPollsEnabled, topics: ["watchlists"] });
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { enabled: runViewPollsEnabled, topics: ["runs"] });
   const action = useAction(api.workflowAction);
   const authorization = useAction(
@@ -689,10 +702,15 @@ function WorkflowStudio({
     };
   }, [inspectorTab, confirmState, form]);
   const kindName = (kind: string) =>
-    nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
+    kind === "trigger"
+      ? "触发入口"
+      : kind === "trade"
+        ? "交易"
+        : (nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind);
   const catalog: NodeCatalog = {
     strategies: strategies.data ?? [],
     units: units.data?.items ?? [],
+    watchlists: watchlists.data ?? [],
   };
   const runList = runs.data?.items ?? [];
   const listedRun = runList.find((r) => r.run_id === runId);
@@ -703,6 +721,11 @@ function WorkflowStudio({
   );
   const fetchedRun = selectedRun.data;
   const latest = runList[0];
+  const [followLatestRun, setFollowLatestRun] = useState(false);
+  useEffect(() => {
+    if (!followLatestRun || !latest || latest.run_id === runId) return;
+    go(id, latest.run_id);
+  }, [followLatestRun, latest?.run_id, runId, id, go]);
   const currentRun = resolveDeepLinkedRun(runId, listedRun, fetchedRun, id);
   const entryList = entries.data?.items ?? [];
   const skipInspectorEntry = skipInspectorEntryId
@@ -963,14 +986,29 @@ function WorkflowStudio({
         <MoreMenu
           items={[
             ...(!wf.archived
-              ? [
-                  {
-                    label: wf.paused ? "恢复调度" : "暂停调度",
-                    icon: wf.paused ? <Play /> : <Pause />,
-                    disabled: action.pending,
-                    onSelect: () => runAction(wf.paused ? "resume" : "pause"),
-                  },
-                ]
+              ? wf.run_state === "partial"
+                ? [
+                    {
+                      label: "全部恢复",
+                      icon: <Play />,
+                      disabled: action.pending,
+                      onSelect: () => runAction("resume"),
+                    },
+                    {
+                      label: "全部暂停",
+                      icon: <Pause />,
+                      disabled: action.pending,
+                      onSelect: () => runAction("pause"),
+                    },
+                  ]
+                : [
+                    {
+                      label: wf.paused ? "恢复调度" : "暂停调度",
+                      icon: wf.paused ? <Play /> : <Pause />,
+                      disabled: action.pending,
+                      onSelect: () => runAction(wf.paused ? "resume" : "pause"),
+                    },
+                  ]
               : []),
             { label: "改名…", icon: <PenLine />, onSelect: () => setForm("rename") },
             { label: "复制为新工作流…", icon: <Copy />, onSelect: () => setForm("copy") },
@@ -1003,7 +1041,7 @@ function WorkflowStudio({
             </Button>
           }
         >
-          已暂停：不按计划触发，也不能立即运行。恢复调度后即可运行。
+          全部入口已暂停：不按计划触发，也不能立即运行。恢复全部入口或单独恢复任一入口即可运行。
         </Banner>
       )}
       {wf.archived && (
@@ -1138,6 +1176,7 @@ function WorkflowStudio({
       orphanFilter={orphanFilter}
       onEntryFilterChange={setEntryFilter}
       onSelectRun={(targetRunId) => {
+        setFollowLatestRun(false);
         go(id, targetRunId);
       }}
     />
@@ -1170,7 +1209,18 @@ function WorkflowStudio({
                 kindName={kindName}
                 catalog={catalog}
                 currentRevisionId={wf.revision_id}
-                onClearRun={() => go(id)}
+                followLatest={followLatestRun}
+                latestRunId={latest?.run_id}
+                onToggleFollowLatest={(next) => {
+                  setFollowLatestRun(next);
+                  if (next && latest && latest.run_id !== currentRun.run_id) {
+                    go(id, latest.run_id);
+                  }
+                }}
+                onClearRun={() => {
+                  setFollowLatestRun(false);
+                  go(id);
+                }}
               />
             ) : runId ? (
               <div className="relative grid flex-1 place-items-center p-6">
@@ -1246,6 +1296,81 @@ function PanelHeader({
       </div>
       {aside && <div className="ml-auto flex flex-none items-center gap-1 text-2xs text-faint">{aside}</div>}
     </header>
+  );
+}
+
+const EVENT_STATUS_META: Record<EntryEventStatus, { label: string; tone: Tone }> = {
+  queued: { label: "排队中", tone: "live" },
+  dispatched: { label: "已派发", tone: "ok" },
+  deduped: { label: "已去重", tone: "mute" },
+  expired: { label: "已过期", tone: "warn" },
+  loop_blocked: { label: "防循环阻断", tone: "fail" },
+};
+
+function EntryEventHistory({
+  id,
+  entry,
+  onNavigateRun,
+}: {
+  id: string;
+  entry: EntryOverview;
+  onNavigateRun?: (runId: string) => void;
+}) {
+  const go = useWorkflowNavigation();
+  const events = usePoll(
+    (s) => api.entryEvents(id, entry.entry_id, { offset: 0, limit: 20 }, s),
+    [id, entry.entry_id, entry.queued_event_count, entry.loop_blocked_event_count, entry.latest_event?.event_id],
+    { topics: ["runs"] },
+  );
+  const openRun = (targetRunId: string) => {
+    if (onNavigateRun) onNavigateRun(targetRunId);
+    else go(id, targetRunId);
+  };
+  return (
+    <div className="rounded-md border bg-inset/70 text-2xs" data-testid="entry-event-history">
+      {events.loading && !events.data ? (
+        <div className="space-y-1.5 p-2.5">
+          <Skeleton className="h-5 w-full" />
+        </div>
+      ) : (
+        <PollStatus poll={events} compact empty="暂无事件记录" count={events.data?.items.length} />
+      )}
+      <ul className="divide-y divide-border-soft">
+        {events.data?.items.map((item: EntryEvent) => {
+          const meta = EVENT_STATUS_META[item.status];
+          return (
+            <li key={item.event_id} className="flex flex-col gap-1 px-2.5 py-1.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <Badge tone={meta.tone}>{meta.label}</Badge>
+                <span className="font-mono text-body tabular-nums">{beijingDateTime(item.event_time)}</span>
+                {item.securities.length > 0 && (
+                  <span className="font-mono text-muted-foreground">
+                    {item.securities.map((s) => s.code).join("、")}
+                  </span>
+                )}
+                {item.dedup_count > 0 && (
+                  <span className="text-faint">去重忽略 {item.dedup_count} 次</span>
+                )}
+                {item.run_id && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto h-6"
+                    onClick={() => openRun(item.run_id!)}
+                  >
+                    查看轮次 {shortId(item.run_id)}
+                  </Button>
+                )}
+              </div>
+              {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
+              {item.status === "loop_blocked" && item.chain_path.length > 0 && (
+                <p className="font-mono text-[10px] text-faint">路径：{item.chain_path.join(" → ")}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -1731,7 +1856,8 @@ function EntryRow({
   });
   const busyRunId = trigger.error?.problem.current_run_id;
 
-  const canRun = !trigger.pending && (!!original || (!wf.archived && !wf.paused && !entry.paused));
+  const isEventEntry = entry.schedule.mode === "watchlist_event" || entry.schedule.mode === "order_event";
+  const canRun = !isEventEntry && !trigger.pending && (!!original || (!wf.archived && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
 
   return (
@@ -1775,7 +1901,7 @@ function EntryRow({
           <Tip content={scheduleLabel}>
             <div className="truncate">{scheduleLabel}</div>
           </Tip>
-          {entry.schedule.mode !== "manual" && (
+          {!isEventEntry && entry.schedule.mode !== "manual" && (
             <div className="flex items-center gap-1 font-mono text-faint tabular-nums">
               <Clock aria-hidden className="size-3 flex-none" />
               <span className={cn("truncate", entry.next_scheduled_at && "font-medium text-body")}>
@@ -1784,6 +1910,27 @@ function EntryRow({
                   ? beijingDateTime(entry.next_scheduled_at)
                   : entry.schedule_problem ?? "暂无"}
               </span>
+            </div>
+          )}
+          {isEventEntry && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
+              {(entry.queued_event_count ?? 0) > 0 && (
+                <Badge tone="live">排队 {entry.queued_event_count}</Badge>
+              )}
+              {(entry.loop_blocked_event_count ?? 0) > 0 && (
+                <Badge tone="fail">防循环阻断 {entry.loop_blocked_event_count}</Badge>
+              )}
+              <CollapsibleTrigger className="group inline-flex min-w-0 cursor-pointer items-center gap-0.5 text-body hover:underline">
+                <span className="truncate">
+                  {entry.latest_event
+                    ? `最近事件 · ${EVENT_STATUS_META[entry.latest_event.status].label}`
+                    : "查看事件队列与历史"}
+                </span>
+                <ChevronRight
+                  aria-hidden
+                  className="size-3 flex-none transition-transform group-data-panel-open:rotate-90"
+                />
+              </CollapsibleTrigger>
             </div>
           )}
           {(entry.current_run_id || entry.latest_skip) && (
@@ -1870,12 +2017,16 @@ function EntryRow({
         </div>
 
         <CollapsibleContent className="mt-2">
-          <SkipHistory
-            id={id}
-            entry={entry}
-            onOpenDrawer={onOpenSkipDrawer}
-            onNavigateRun={onNavigateRun}
-          />
+          {isEventEntry ? (
+            <EntryEventHistory id={id} entry={entry} onNavigateRun={onNavigateRun} />
+          ) : (
+            <SkipHistory
+              id={id}
+              entry={entry}
+              onOpenDrawer={onOpenSkipDrawer}
+              onNavigateRun={onNavigateRun}
+            />
+          )}
         </CollapsibleContent>
       </Collapsible>
       {original && !trigger.pending && <p className="mt-1.5 pl-3 text-2xs text-faint">原修订 {original.revision}</p>}
@@ -2040,6 +2191,13 @@ function CurrentGraph({
         </span>
         <span className="h-3 w-px flex-none bg-border" aria-hidden />
         <span className="flex-none text-2xs text-muted-foreground">{graph.nodes.length} 个节点 · {graph.edges.length} 条连线</span>
+        {wf.has_draft && (
+          <Tip content="立即运行采用已保存正式修订；点击编辑图可恢复或放弃未保存草稿">
+            <Badge tone="warn" dot>
+              有未保存草稿
+            </Badge>
+          </Tip>
+        )}
         {latestRun ? (
           latestRun.revision_id !== wf.revision_id ? (
             <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
@@ -2116,31 +2274,60 @@ const OP_SIGN: Record<Comparison["operator"], string> = {
   between: "∈",
 };
 
-function formulaLabel(use: FormulaUse, snaps?: FormulaSnapshot[]): string {
+type OutputValueSpec = Extract<
+  Extract<GraphNode["config"], { kind: "compute" }>["fields"][number],
+  { kind: "field" }
+>["value"];
+type AnyFormulaUse = FormulaUse | FormulaSnapshot["use"];
+type AnyValueSpec = NumericOperand | OutputValueSpec;
+type AnyComparison = Comparison | Extract<RouteLeafCondition, { kind: "compare" }>["comparison"];
+
+function formulaLabel(use: AnyFormulaUse, snaps?: FormulaSnapshot[]): string {
   const def = snaps?.find(sn => sn.use.formula_id === use.formula_id)?.definition;
   if (!def) return shortId(use.formula_id, "F-");
   const name = def.name.split(" · ").pop() || def.name;
-  const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
+  const args = def.parameters.map((p) => {
+    const val = use.parameters[p.name] ?? p.default;
+    return typeof val === "number" ? String(val) : operandLabel(val as AnyValueSpec, snaps);
+  });
   const output = use.outputs.join("、");
   const out = def.outputs.length > 1 && output ? `.${output}` : "";
-  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
+  const sec = use.security ? `@${use.security.market}.${use.security.code}` : "";
+  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}${sec}`;
 }
 
-function operandLabel(op: NumericOperand, snaps?: FormulaSnapshot[]): string {
-  if (op.kind === "constant") return String(op.value);
-  if (op.kind === "scalar") return op.value === "score" ? "排序得分" : "排序名次";
+function operandLabel(op: AnyValueSpec, snaps?: FormulaSnapshot[]): string {
+  if (op.kind === "constant") return formatValueWithUnit(op.value, op.unit);
+  if (op.kind === "field") {
+    const base =
+      op.namespace === "computed"
+        ? op.field || "计算字段"
+        : FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ?? op.field;
+    const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
+    return `${sec}${base}`;
+  }
+  if (op.kind === "expression") {
+    const sec = op.security ? `@${op.security.market}.${op.security.code}` : "";
+    return `${op.text}${sec}`;
+  }
+  if (op.kind === "set_stat") {
+    const statName = SET_STAT_LABELS[op.stat] ?? op.stat;
+    if (op.stat === "count") return statName;
+    if (op.stat === "match_count" || op.stat === "match_ratio") return `${statName}(条件)`;
+    return op.target ? `${statName}(${operandLabel(op.target, snaps)})` : statName;
+  }
   return formulaLabel(op.use, snaps);
 }
 
-function isSignalSnapOperand(op: NumericOperand, snaps?: FormulaSnapshot[]): boolean {
+function isSignalSnapOperand(op: AnyValueSpec, snaps?: FormulaSnapshot[]): boolean {
   if (op.kind !== "formula" || !op.use.formula_id || !op.output) return false;
   const def = snaps?.find((sn) => sn.use.formula_id === op.use.formula_id)?.definition;
   return isSignalDefOutput(def, op.output);
 }
 
-function comparisonLabel(c: Comparison, snaps?: FormulaSnapshot[], isSignal = false): string {
+function comparisonLabel(c: AnyComparison, snaps?: FormulaSnapshot[], isSignal = false): string {
   if (isSignal) {
-    const expected = signalComparisonValue(c);
+    const expected = signalComparisonValue(c as Comparison);
     if (expected !== null) return `= ${expected ? "是" : "否"}`;
   }
   const rhs = c.operator === "between"
@@ -2591,14 +2778,32 @@ function MemberTracePanel({
                         })}
                       </div>
                     )}
-                    {!routeCfg && (hop.rank != null || hop.score != null || hop.shares != null || hop.source_strategy_hits != null) && (
-                      <div className="flex flex-wrap gap-3 pl-7 font-mono text-2xs text-muted-foreground tabular-nums">
-                        {hop.rank != null && <span>名次 #{hop.rank}</span>}
-                        {hop.score != null && <span>评分 {num(hop.score)}</span>}
-                        {hop.source_strategy_hits != null && <span>命中 {hop.source_strategy_hits} 个策略</span>}
-                        {hop.shares != null && <span>股数 {shares(hop.shares)}</span>}
-                      </div>
-                    )}
+                    {!routeCfg &&
+                      (hop.rank != null ||
+                        hop.score != null ||
+                        hop.shares != null ||
+                        hop.strategy_hit_count != null ||
+                        (hop.source_ids?.length ?? 0) > 0 ||
+                        (hop.holdings?.length ?? 0) > 0) && (
+                        <div className="flex flex-wrap gap-3 pl-7 font-mono text-2xs text-muted-foreground tabular-nums">
+                          {hop.rank != null && <span>名次 #{hop.rank}</span>}
+                          {hop.score != null && <span>评分 {num(hop.score)}</span>}
+                          {hop.strategy_hit_count != null && <span>命中 {hop.strategy_hit_count} 个策略</span>}
+                          {(hop.source_ids?.length ?? 0) > 0 && (
+                            <span>来源 {(hop.source_ids ?? []).map((sid) => strategyLabel(sid, catalog)).join("、")}</span>
+                          )}
+                          {(hop.holdings?.length ?? 0) > 0 ? (
+                            (hop.holdings ?? []).map((h) => (
+                              <span key={h.unit_id}>
+                                {unitLabelWithType(h.unit_id, catalog)} 持仓 {shares(h.shares)} / 可卖{" "}
+                                {shares(h.sellable_shares)} / 成本 {h.cost_price}
+                              </span>
+                            ))
+                          ) : (
+                            hop.shares != null && <span>股数 {shares(hop.shares)}</span>
+                          )}
+                        </div>
+                      )}
                   </div>
                 );
               })}
@@ -2610,17 +2815,23 @@ function MemberTracePanel({
   );
 }
 
-function sameUse(a: FormulaUse, b: FormulaUse): boolean {
+function sameUse(a: AnyFormulaUse, b: AnyFormulaUse): boolean {
   if (a.formula_id !== b.formula_id) return false;
   if (a.outputs.length !== b.outputs.length || a.outputs.some((o, i) => o !== b.outputs[i])) {
     return false;
   }
   const ak = Object.keys(a.parameters);
   const bk = Object.keys(b.parameters);
-  if (ak.length !== bk.length || ak.some((k) => a.parameters[k] !== b.parameters[k])) {
+  if (
+    ak.length !== bk.length ||
+    ak.some((k) => JSON.stringify(a.parameters[k]) !== JSON.stringify(b.parameters[k]))
+  ) {
     return false;
   }
+  const aSec = a.security ? `${a.security.market}.${a.security.code}` : null;
+  const bSec = b.security ? `${b.security.market}.${b.security.code}` : null;
   return (
+    aSec === bSec &&
     a.inputs.period === b.inputs.period &&
     a.inputs.adjustment === b.inputs.adjustment &&
     a.inputs.include_in_progress === b.inputs.include_in_progress &&
@@ -2652,13 +2863,39 @@ function nodeConfigDetails(
         heading: "选股来源",
         items: [`策略：${strategyLabel({ plugin_id: c.plugin_id, strategy_id: c.strategy_id }, catalog)}`],
       };
+    case "watchlist":
+      return {
+        heading: "股票池",
+        items: [`目标：${c.watchlist_id.trim() ? watchlistLabel(c.watchlist_id, catalog) : "未选股票池"}`],
+      };
     case "positions":
       return {
         heading: "持仓范围",
         items: c.unit_ids.map((id) => unitLabelWithType(id, catalog)),
       };
-    case "strategy_hits":
-      return { heading: "来源策略命中数", items: [`至少命中 ${c.minimum_hits} 个策略`] };
+    case "open_orders":
+      return {
+        heading: "在途委托范围",
+        items: [
+          `单元：${(c.unit_ids ?? []).length ? (c.unit_ids ?? []).map((id) => unitLabelWithType(id, catalog)).join("、") : "未选单元"}`,
+          `方向：${c.side ? SIDE[c.side] : "全部"}`,
+          `归属：${ORDER_SCOPE_LABEL[c.scope ?? "current_workflow"]}`,
+        ],
+      };
+    case "securities":
+      return {
+        heading: "指定股票",
+        items: c.securities.map((sec) => (sec.name ? `${sec.market}.${sec.code} ${sec.name}` : `${sec.market}.${sec.code}`)),
+      };
+    case "compute":
+      return {
+        heading: "顺序计算项",
+        items: c.fields.map((item, idx) =>
+          item.kind === "field"
+            ? `${idx + 1}. ${item.name} = ${operandLabel(item.value, snaps)}`
+            : `${idx + 1}. ${formulaLabel(item.use, snaps)}`,
+        ),
+      };
     case "route": {
       const prefix = scopedToSwimlane ? [] : [routeSummary(c)];
       if (activePortId === ROUTE_OTHER_PORT_ID) {
@@ -2703,8 +2940,8 @@ function nodeConfigDetails(
         const subtrahends = edges
           .filter((e) => e.kind === "data" && e.target_node_id === node.node_id && e.target_port_id === "subtrahend")
           .map((e) => formatUpstream(e.source_node_id));
-        if (minuends.length) items.push(`被减数：${minuends.join("、")}`);
-        if (subtrahends.length) items.push(`减数：${subtrahends.join("、")}`);
+        if (minuends.length) items.push(`保留名单：${minuends.join("、")}`);
+        if (subtrahends.length) items.push(`排除名单：${subtrahends.join("、")}`);
       }
       return { heading: "集合规则", items };
     }
@@ -2714,33 +2951,68 @@ function nodeConfigDetails(
         items: c.terms.map((t, idx) => {
           const dir = t.direction === "descending" ? "↓降序" : "↑升序";
           const weight = c.method === "weighted" ? ` · 权重 ${t.weight}` : t.weight === 0 ? " · 权重 0（未启用）" : "";
-          return `${idx + 1}. ${formulaLabel(t.use, snaps)} ${dir}${weight}`;
+          const label = t.value
+            ? operandLabel(t.value, snaps)
+            : t.use
+              ? formulaLabel(t.use, snaps)
+              : "未配置";
+          return `${idx + 1}. ${label} ${dir}${weight}`;
         }),
       };
     case "take":
       return { heading: "截取规则", items: [`保留前 ${c.count} 只`] };
-    case "buy":
+    case "watchlist_write":
       return {
-        heading: "买入规则",
+        heading: "写入股票池",
         items: [
-          `单元：${c.unit_ids.length ? c.unit_ids.map((id) => unitLabelWithType(id, catalog)).join("、") : "未选单元"}`,
+          `目标：${c.watchlist_id.trim() ? watchlistLabel(c.watchlist_id, catalog) : "未选股票池"}`,
+          `方式：${c.operation === "add" ? (c.update_existing ? "添加（更新已有快照）" : "添加（保留已有快照）") : c.operation === "replace" ? "覆盖" : "移除"}`,
+        ],
+      };
+    case "trade": {
+      const actionLabel = TRADE_ACTION_LABEL[c.action];
+      const unitDesc =
+        c.unit_scope === "inherit"
+          ? "沿用输入归属"
+          : c.unit_ids.length
+            ? c.unit_ids.map((id) => unitLabelWithType(id, catalog)).join("、")
+            : "未选单元";
+      const sizingDesc =
+        c.action === "buy"
+          ? `固定买入 ${c.sizing.shares ?? 0} 股`
+          : c.action === "sell"
+            ? c.sizing.mode === "all"
+              ? "全部卖出"
+              : `固定卖出 ${c.sizing.shares ?? 0} 股`
+            : `目标持仓 ${c.sizing.shares ?? 0} 股`;
+      return {
+        heading: `${actionLabel}规则`,
+        items: [
+          `单元：${unitDesc}`,
+          `数量：${sizingDesc}`,
           `时段：${sessionsText(c.rule)}`,
           `定价：${pricingText(c.rule.pricing)}`,
           c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
           `优先级 ${c.rule.priority}`,
         ],
       };
-    case "sell":
+    }
+    case "cancel": {
+      const unitDesc =
+        (c.unit_scope ?? "inherit") === "inherit"
+          ? "沿用输入归属"
+          : (c.unit_ids ?? []).length
+            ? (c.unit_ids ?? []).map((id) => unitLabelWithType(id, catalog)).join("、")
+            : "未选单元";
       return {
-        heading: "卖出规则",
+        heading: "撤单规则",
         items: [
-          "沿用原持仓单元",
-          `时段：${sessionsText(c.rule)}`,
-          `定价：${pricingText(c.rule.pricing)}`,
-          c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
-          `优先级 ${c.rule.priority}`,
+          `单元：${unitDesc}`,
+          `方向：${c.side ? SIDE[c.side] : "全部"}`,
+          `归属：${ORDER_SCOPE_LABEL[c.scope ?? "current_workflow"]}`,
         ],
       };
+    }
   }
 }
 
@@ -2900,6 +3172,12 @@ interface RunViewProps {
   catalog: NodeCatalog;
   /** 工作流当前修订；与轮次原修订不同时在上下文条标出，并提供回到当前修订的入口。 */
   currentRevisionId?: string;
+  /** 是否自动跟随最新正式轮次；关闭时固定在当前查看轮次。 */
+  followLatest?: boolean;
+  /** 当前工作流最新轮次标识，供切换跟随模式时定位。 */
+  latestRunId?: string;
+  /** 切换跟随最新轮次或固定本轮。 */
+  onToggleFollowLatest?: (next: boolean) => void;
   /** 退出轮次视图、回到未选轮次的当前修订画布。 */
   onClearRun?: () => void;
 }
@@ -2995,7 +3273,17 @@ function overlayLabelForResult(
   return result.status === "succeeded" && count ? undefined : defaultLabel;
 }
 
-export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, onClearRun }: RunViewProps & { graph: Revision["graph"] }) {
+export function RunDetail({
+  run,
+  graph,
+  kindName,
+  catalog,
+  currentRevisionId,
+  followLatest = false,
+  latestRunId,
+  onToggleFollowLatest,
+  onClearRun,
+}: RunViewProps & { graph: Revision["graph"] }) {
   const go = useWorkflowNavigation();
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
   const nodes = graph.nodes;
@@ -3005,7 +3293,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     { topics: ["runs"] },
   );
   const entry = nodes.find(n=>n.node_id===run.entry_id)?.config;
-  const hasTrades = nodes.some((n) => run.node_ids.includes(n.node_id) && (n.config.kind === "buy" || n.config.kind === "sell"));
+  const hasTrades = nodes.some((n) => run.node_ids.includes(n.node_id) && n.config.kind === "trade");
   const execution = usePoll(async (signal) => {
     if (!hasTrades) return undefined;
     const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
@@ -3062,6 +3350,17 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   }, [runSnapshots]);
   const [tracedSubject, setTracedSubject] = useState<Subject>();
   const tracedKey = tracedSubject ? subjectKey(tracedSubject) : "";
+  const [stockSearchInput, setStockSearchInput] = useState("");
+  const [stockSearchQuery, setStockSearchQuery] = useState("");
+  const stockTracePoll = usePoll(
+    async (s) => {
+      if (!stockSearchQuery) return null;
+      return api.traceRunStock(run.run_id, stockSearchQuery, s);
+    },
+    [run.run_id, stockSearchQuery],
+  );
+  const activeStockTrace: RunStockTrace | undefined =
+    stockSearchQuery && stockTracePoll.data?.run_id === run.run_id ? stockTracePoll.data : undefined;
   const memberTracePoll = usePoll(
     async (s) => {
       if (!tracedSubject) return null;
@@ -3071,6 +3370,19 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   );
   const activeTrace = tracedSubject && memberTracePoll.data?.run_id === run.run_id ? memberTracePoll.data : undefined;
   const pathHighlight = useMemo<PathHighlight | undefined>(() => {
+    if (activeStockTrace && activeStockTrace.matches.length > 0) {
+      const nodeIds = new Set<string>();
+      const portKeys = new Set<string>();
+      const edgeIds = new Set<string>();
+      for (const match of activeStockTrace.matches) {
+        for (const nid of match.visited_node_ids) nodeIds.add(nid);
+        for (const eid of match.traversed_edge_ids) edgeIds.add(eid);
+        for (const hop of match.hops) {
+          if (hop.port_id) portKeys.add(`${hop.node_id}:${hop.port_id}`);
+        }
+      }
+      return { nodeIds, portKeys, edgeIds };
+    }
     if (!activeTrace) return undefined;
     return {
       nodeIds: new Set(activeTrace.node_ids),
@@ -3081,7 +3393,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       ),
       edgeIds: new Set(activeTrace.edge_ids),
     };
-  }, [activeTrace]);
+  }, [activeStockTrace, activeTrace]);
   const branches = useMemo(
     () => extractRunBranches(run.node_ids, nodes, graph.edges),
     [run.node_ids, nodes, graph.edges],
@@ -3104,9 +3416,12 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       const [label, tone] = RESULT_STATUS[r.status];
       const known = r.status === "succeeded" || r.status === "partial";
       const nodeFailed = isNodeFailureStatus(r.status);
-      const trade = n.config.kind === "buy" || n.config.kind === "sell";
+      const trade = n.config.kind === "trade";
       const independent = n.config.kind === "route" && n.config.match_mode === "independent";
-      const count = known ? resultCountText(n.config.kind, r, independent ? "不可计算" : undefined) : undefined;
+      const tradeAction = n.config.kind === "trade" ? n.config.action : undefined;
+      const count = known
+        ? resultCountText(n.config.kind, r, independent ? "不可计算" : undefined, tradeAction)
+        : undefined;
       const tradeResultCompleted = trade && r.status === "succeeded";
       const showLabel = overlayLabelForResult(r, tradeResultCompleted, count, label);
       const incompPort = r.ports.find((p) => p.port_id === ROUTE_INCOMPUTABLE_PORT_ID);
@@ -3124,7 +3439,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             total: p.total,
             skippedTotal: p.skipped_total,
             status: p.status,
-            ratioPercent: calcPortRatioPercent(p.total, r.input_total, portKnown),
+            ratioPercent:
+              p.hit_ratio != null
+                ? Math.round(p.hit_ratio * 1000) / 10
+                : calcPortRatioPercent(p.total, r.input_total, portKnown),
             connected,
             abnormal: p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0,
           };
@@ -3145,7 +3463,9 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   const nodeOf = (nodeId: string) => nodes.find((x) => x.node_id === nodeId);
   const kindOf = (nodeId: string) => {
     const n = nodeOf(nodeId);
-    return n ? kindName(n.config.kind) : "节点";
+    if (!n) return "节点";
+    if (n.config.kind === "trade") return TRADE_ACTION_LABEL[n.config.action];
+    return kindName(n.config.kind);
   };
   const [label, tone] = RUN_STATUS[run.status];
   const [drawerState, setDrawerState] = useState<RunDrawerState>({ mode: "closed" });
@@ -3164,13 +3484,17 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
   };
   const branchLabel = (branch: RunBranch, idx: number) => {
     const leaf = nodeOf(branch.leafNodeId);
-    const kind = leaf?.config.kind;
     const outlet = branchRouteOutlet(branch);
-    if (kind === "buy" || kind === "sell") {
-      const sameKindCount = branches.filter((b) => nodeOf(b.leafNodeId)?.config.kind === kind).length;
-      const base = kind === "buy" ? "买入链路" : "卖出链路";
-      if (sameKindCount <= 1) return base;
-      return outlet ? `${kind === "buy" ? "买入" : "卖出"} · ${outlet.label}` : `${base} ${idx + 1}`;
+    if (leaf?.config.kind === "trade") {
+      const action = leaf.config.action;
+      const sameActionCount = branches.filter((b) => {
+        const cfg = nodeOf(b.leafNodeId)?.config;
+        return cfg?.kind === "trade" && cfg.action === action;
+      }).length;
+      const label = TRADE_ACTION_LABEL[action];
+      const base = `${label}链路`;
+      if (sameActionCount <= 1) return base;
+      return outlet ? `${label} · ${outlet.label}` : `${base} ${idx + 1}`;
     }
     if (outlet) {
       return `${outlet.label} → ${kindOf(branch.leafNodeId)}`;
@@ -3290,8 +3614,9 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
     const known = r.status === "succeeded" || r.status === "partial";
     const node = nodeOf(r.node_id);
     const kind = node?.config.kind;
+    const tradeAction = node?.config.kind === "trade" ? node.config.action : undefined;
     const independent = node?.config.kind === "route" && node.config.match_mode === "independent";
-    const trade = kind === "buy" || kind === "sell";
+    const trade = kind === "trade";
     let outcome = r.problem?.message;
     let outcomeTone: "mute" | "ok" | "warn" | "info" | "fail" = r.problem ? "fail" : "mute";
     if (trade && known) {
@@ -3319,6 +3644,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
       badgeTone,
       known,
       node,
+      tradeAction,
       kind,
       independent,
       trade,
@@ -3363,7 +3689,61 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
           <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
             {runStatusLabel}
           </Badge>
+          {run.details_pruned && (
+            <Badge tone="mute" title="非交易受保护的普通逐股中间明细已按保留天数清理，摘要与交易依据仍保留">
+              已清理
+            </Badge>
+          )}
+          {onToggleFollowLatest && (
+            <Button
+              size="sm"
+              variant={followLatest ? "secondary" : "ghost"}
+              className="h-6 px-2 text-2xs"
+              aria-pressed={followLatest}
+              onClick={() => onToggleFollowLatest(!followLatest)}
+            >
+              {followLatest ? "跟随最新轮次" : latestRunId && latestRunId !== run.run_id ? "已固定本轮 · 切至最新" : "已固定本轮"}
+            </Button>
+          )}
         </h2>
+        <form
+          className="flex items-center gap-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const q = stockSearchInput.trim();
+            setTracedSubject(undefined);
+            setStockSearchQuery(q);
+          }}
+        >
+          <div className="relative flex items-center">
+            <Search aria-hidden className="pointer-events-none absolute left-2 size-3 text-faint" />
+            <Input
+              aria-label="按代码或简称追踪股票"
+              placeholder="代码或简称追踪…"
+              value={stockSearchInput}
+              onChange={(e) => setStockSearchInput(e.target.value)}
+              className="h-6.5 w-36 pl-6.5 pr-2 text-2xs sm:w-44"
+            />
+          </div>
+          <Button type="submit" size="sm" variant="secondary" className="h-6.5 px-2 text-2xs">
+            追踪
+          </Button>
+          {stockSearchQuery && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6.5 px-1.5 text-2xs"
+              aria-label="清除股票追踪"
+              onClick={() => {
+                setStockSearchInput("");
+                setStockSearchQuery("");
+              }}
+            >
+              <X className="size-3" />
+            </Button>
+          )}
+        </form>
         {stale ? (
           <span className="ml-auto flex flex-none items-center gap-2 text-2xs whitespace-nowrap @6xl:order-3 @6xl:pl-2">
             <Tip content={`本轮执行时的修订 ${run.revision_id}；编辑图使用当前修订 ${currentRevisionId}`}>
@@ -3422,7 +3802,151 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
             else setDrawerState({ mode: "closed" });
           }}
         />
-        {tracedSubject && (
+        {stockSearchQuery && (
+          <div
+            data-testid="stock-trace-panel"
+            className="pointer-events-auto absolute top-3 left-3 z-20 flex max-h-[calc(100%-24px)] w-[min(420px,calc(100%-24px))] flex-col overflow-hidden rounded-lg border border-border bg-card/95 text-2xs shadow-popover backdrop-blur-xs"
+          >
+            <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-2">
+              <Search aria-hidden className="size-3 text-muted-foreground" />
+              <span className="font-semibold text-foreground">按股追溯：{stockSearchQuery}</span>
+              {stockTracePoll.error ? (
+                <Badge tone="warn">读取失败</Badge>
+              ) : activeStockTrace?.detail_state === "pruned" ? (
+                <Badge tone="mute">已清理</Badge>
+              ) : activeStockTrace?.detail_state === "empty" ? (
+                <Badge tone="mute">当轮为空</Badge>
+              ) : activeStockTrace ? (
+                <Badge tone="live">{activeStockTrace.matches.length} 只命中</Badge>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="ml-auto h-5 px-1.5 text-2xs"
+                onClick={() => {
+                  setStockSearchInput("");
+                  setStockSearchQuery("");
+                }}
+              >
+                <X className="size-3" />
+                关闭
+              </Button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+              {stockTracePoll.loading && !activeStockTrace && !stockTracePoll.error && (
+                <p className="text-muted-foreground">正在按冻结原修订读取轨迹…</p>
+              )}
+              {stockTracePoll.error && (
+                <Banner tone="fail" variant="inline" role="alert">
+                  读取失败：{stockTracePoll.error.problem.message}
+                </Banner>
+              )}
+              {activeStockTrace?.detail_state === "pruned" && (
+                <Banner tone="mute" variant="inline">
+                  已清理：该轮次超过保留期限的非交易逐股中间明细已清理；各节点出口计数、集合统计分母及受保护交易依据仍完整保留。
+                </Banner>
+              )}
+              {activeStockTrace?.detail_state === "empty" && (
+                <Banner tone="mute" variant="inline">
+                  当轮为空：本轮次未命中与「{activeStockTrace.query}」匹配的证券记录。
+                </Banner>
+              )}
+              {activeStockTrace?.matches.map((match: StockTraceMatch) => (
+                <div
+                  key={`${match.security.market}.${match.security.code}`}
+                  className="space-y-2 rounded-md border border-border-soft bg-inset/35 p-2.5"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono font-semibold text-foreground">
+                      <SecurityLabel security={match.security} />
+                    </span>
+                    <span className="font-mono text-faint tabular-nums">
+                      经过 {match.visited_node_ids.length} 节点 · {match.hops.length} 条记录
+                    </span>
+                    {match.protected && <Badge tone="ok">受保护交易依据</Badge>}
+                  </div>
+                  {match.hops.length > 0 && (
+                    <ul className="space-y-1">
+                      {match.hops.map((hop, idx) => (
+                        <li
+                          key={`${hop.result_id}-${hop.port_id ?? "end"}-${idx}`}
+                          className="rounded border border-border-soft/70 bg-card px-2 py-1"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-foreground">
+                              {hop.node_name || kindName(hop.node_kind)}
+                            </span>
+                            {hop.port_id && (
+                              <Badge tone="mute">{outputPortLabel(nodes.find((n) => n.node_id === hop.node_id), hop.port_id)}</Badge>
+                            )}
+                            {hop.rank != null && <span className="font-mono text-muted-foreground">第 {hop.rank} 名</span>}
+                            {hop.score != null && <span className="font-mono text-muted-foreground">分 {hop.score}</span>}
+                            {hop.watchlist_snapshot && (
+                              <span className="font-mono text-muted-foreground">
+                                入池价 {hop.watchlist_snapshot.entry_price ?? "不可算"}
+                                {hop.watchlist_snapshot.entry_rank != null ? ` · 入池第 ${hop.watchlist_snapshot.entry_rank} 名` : ""}
+                              </span>
+                            )}
+                          </div>
+                          {hop.order_event && (
+                            <p className="mt-0.5 font-mono text-muted-foreground">
+                              委托事件：累计成交 {hop.order_event.cumulative_filled_shares} 股
+                            </p>
+                          )}
+                          {hop.problem && <p className="mt-0.5 text-warn-text">{hop.problem.message}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {match.units.length > 0 && (
+                    <div className="space-y-1.5 border-t border-border-soft pt-1.5">
+                      {match.units.map((unit: UnitTradeTrace) => (
+                        <div key={unit.unit_id} className="space-y-1 rounded border border-border-soft bg-card px-2 py-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium text-foreground">{unitLabel(unit.unit_id, catalog)}</span>
+                            <EnvironmentPill environment={unit.environment} />
+                            <span className="font-mono text-faint">
+                              计划 {unit.plans.length} · 原单 {unit.orders.length} · 成交 {unit.fills.length}
+                            </span>
+                          </div>
+                          {unit.plans.map((plan) => (
+                            <p key={plan.plan_id} className="font-mono text-body">
+                              {plan.action} · {plan.side === "buy" ? "买" : "卖"} {plan.shares} 股 @ {plan.limit_price}
+                              （{plan.current_shares} → {plan.target_shares}）· {PLAN_OUTCOME[plan.status]}
+                            </p>
+                          ))}
+                          {unit.skips.map((skip) => (
+                            <p key={skip.intent_id} className="text-muted-foreground">
+                              跳过（{skip.node_name}）：{skip.reason}
+                            </p>
+                          ))}
+                          {unit.orders.map((ord) => (
+                            <p key={ord.order_id} className="font-mono text-muted-foreground">
+                              原单 {shortId(ord.order_id)} · 已成 {ord.filled_shares} 股 · {ord.termination}
+                            </p>
+                          ))}
+                          {unit.fills.map((fill) => (
+                            <p key={fill.fill_id} className="font-mono text-muted-foreground">
+                              成交 {fill.shares} 股 · 金额 {fill.amount}
+                            </p>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {activeStockTrace && activeStockTrace.formula_snapshots.length > 0 && (
+                <div className="border-t border-border-soft pt-2 text-2xs text-muted-foreground">
+                  <span className="font-medium text-foreground">冻结公式快照：</span>
+                  {activeStockTrace.formula_snapshots.map((snap) => snap.definition.name).join("、")}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {!stockSearchQuery && tracedSubject && (
           <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-border-soft bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
             <StatusDot tone="live" />
             <span className="font-medium text-foreground">
@@ -3534,9 +4058,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           {step.portResult && step.portKnown
                             ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
                             : meta.known && meta.kind
-                              ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined)}`
+                              ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined, meta.tradeAction)}`
                               : ""}
                           {" · "}截止 {beijingTime(r.deadline)}
+                          {r.deadline_reason ? `（${r.deadline_reason}）` : ""}
                         </div>
                         {meta.outcome && <div className="text-body">{meta.outcome}</div>}
                         <div className="text-2xs text-faint">点击在右侧抽屉查看详情</div>
@@ -3562,7 +4087,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                           <span className="max-w-[136px] truncate">{step.portLabel}</span>
                         </>
                       ) : (
-                        <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id))}</span>
+                        <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id), meta.tradeAction)}</span>
                       )}
                       <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
                         {step.countText}
@@ -3712,19 +4237,25 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                               <Badge tone={meta.badgeTone} dot={meta.badgeTone === "live" || meta.badgeTone === "ok"}>
                                 {meta.badgeLabel}
                               </Badge>
-                              {customDeadline && (
+                              {(customDeadline || r.deadline_reason) && (
                                 <span className="text-2xs whitespace-nowrap text-faint">
                                   截止 {beijingTime(r.deadline)}
+                                  {r.deadline_reason ? `（${r.deadline_reason}）` : ""}
                                 </span>
                               )}
                               {meta.known ? (
                                 <>
                                   <span className="text-2xs font-semibold text-foreground">
                                     {meta.kind
-                                      ? resultCountText(meta.kind, {
-                                          total: r.total,
-                                          skipped_total: 0,
-                                        })
+                                      ? resultCountText(
+                                          meta.kind,
+                                          {
+                                            total: r.total,
+                                            skipped_total: 0,
+                                          },
+                                          undefined,
+                                          meta.tradeAction,
+                                        )
                                       : r.total}
                                   </span>
                                   {!!r.skipped_total && (
@@ -3928,7 +4459,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                                     <span className="max-w-[136px] truncate">{step.portLabel}</span>
                                   </>
                                 ) : (
-                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
+                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id), itemMeta.tradeAction)}</span>
                                 )}
                                 <span className="font-mono text-2xs font-semibold tabular-nums">
                                   {step.countText}
@@ -4003,6 +4534,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                     <SheetDescription className="mt-0.5 truncate">
                       {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
                       步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
+                      {drawerResult.deadline_reason ? `（${drawerResult.deadline_reason}）` : ""}
                       {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
                     </SheetDescription>
                   </div>
@@ -4071,6 +4603,34 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                   </div>
                 </div>
 
+                {(drawerResult.set_stats?.length ?? 0) > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="集合统计汇总">
+                    {drawerResult.set_stats.map((st, idx) => (
+                      <div
+                        key={`${st.label || st.stat}-${idx}`}
+                        className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/30 px-2 py-1 text-2xs"
+                      >
+                        <span className="font-medium text-foreground">
+                          {st.label || SET_STAT_LABELS[st.stat] || st.stat}
+                        </span>
+                        <span className="font-mono tabular-nums text-body">
+                          {st.value != null
+                            ? st.stat === "match_ratio"
+                              ? `${(st.value * 100).toFixed(1)}%`
+                              : st.value.toFixed(4).replace(/\.?0+$/, "")
+                            : st.stat === "share_of_sum" && !st.problem
+                              ? "按股占比"
+                              : "不可计算"}
+                        </span>
+                        <span className="text-faint tabular-nums">
+                          有效 {st.valid_count} / 缺失 {st.missing_count}
+                          {st.denominator != null ? ` · 分母 ${st.denominator}` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {(drawerMeta.outcome || drawerMeta.skips.length > 0) && (
                   <div className="mt-2.5 flex flex-col gap-1.5">
                     {drawerMeta.outcome && (
@@ -4110,11 +4670,20 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                               {unitLabel(plan.position.unit_id, catalog)}
                             </span>
                             <span className="text-body">
-                              {SIDE[plan.side]} <SecurityLabel security={plan.position.security} />
+                              {TRADE_ACTION_LABEL[plan.action ?? plan.side]}→{SIDE[plan.side]}{" "}
+                              <SecurityLabel security={plan.position.security} />
                             </span>
                             <span className="font-mono text-muted-foreground">
-                              {decimal(plan.limit_price)} 元 × {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
+                              {shares(plan.current_shares ?? 0)}→{shares(plan.target_shares ?? plan.shares)} 股（差额{" "}
+                              {(plan.delta_shares ?? 0) >= 0 ? "+" : ""}
+                              {shares(plan.delta_shares ?? plan.shares)}） · {decimal(plan.limit_price)} 元 ×{" "}
+                              {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
                             </span>
+                            {(plan.source_node_ids?.length ?? 0) > 1 && (
+                              <span className="text-2xs text-muted-foreground">
+                                合并来源：{plan.source_node_ids.join("、")}
+                              </span>
+                            )}
                             <Badge
                               tone={
                                 plan.status === "submitted"
@@ -4226,14 +4795,18 @@ function memberTabLabel(
   const noun: Record<GraphNode["config"]["kind"], string> = {
     trigger: "入口",
     source: "候选",
+    watchlist: "入池成员",
     positions: "持仓",
-    strategy_hits: "策略命中数",
+    open_orders: "在途委托",
+    securities: "指定股票",
+    compute: "计算结果",
     route: "已分流",
     set: "结果",
     sort: "已排序",
     take: "保留",
-    buy: "买入意图",
-    sell: "卖出意图",
+    watchlist_write: "写入股票池",
+    trade: "交易意图",
+    cancel: "撤单",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
 }
@@ -4347,8 +4920,7 @@ function Members({
   const nodeKind = node?.config.kind;
   const isRoute = nodeKind === "route";
   const isSort = nodeKind === "sort";
-  const isSet = nodeKind === "set";
-  const isTrade = nodeKind === "buy" || nodeKind === "sell";
+  const isTrade = nodeKind === "trade";
   const routeConfig = node?.config.kind === "route" ? node.config : undefined;
   const activeRouteRule =
     routeConfig?.rules.find((r) => r.port_id === resolvedPortId) ??
@@ -4406,9 +4978,10 @@ function Members({
     if (!sortConfig) return undefined;
     const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
-    const term = sortConfig.terms.find(
-      (t) => t.use.outputs.includes(output) && sameUse(t.use, sn.use),
-    );
+    const term = sortConfig.terms.find((t) => {
+      const use = t.use ?? (t.value?.kind === "formula" ? t.value.use : null);
+      return Boolean(use && use.outputs.includes(output) && sameUse(use, sn.use));
+    });
     if (!term) return undefined;
     const dir = term.direction === "descending" ? "↓" : "↑";
     return sortConfig.method === "weighted" ? `${dir} 权${term.weight}` : dir;
@@ -4418,11 +4991,34 @@ function Members({
     const rules = activeLeafConditions
       .filter(
         (c): c is Extract<RouteLeafCondition, { kind: "compare" }> =>
-          c.kind === "compare" && c.left.kind === "scalar" && c.left.value === field,
+          c.kind === "compare" && isScalarFieldRef(c.left as NumericOperand) === field,
       )
       .map((c) => comparisonLabel(c.comparison, resolvedSnaps));
     return rules.length ? rules.join(" · ") : undefined;
   };
+  const computedCols = useMemo(() => {
+    const seen = new Map<string, { source_node_id: string; source_node_name: string; name: string }>();
+    for (const m of list) {
+      for (const cf of m.computed_fields ?? []) {
+        const key = `${cf.source_node_id}\0${cf.name}`;
+        if (!seen.has(key)) {
+          seen.set(key, {
+            source_node_id: cf.source_node_id,
+            source_node_name: cf.source_node_name,
+            name: cf.name,
+          });
+        }
+      }
+    }
+    const items = [...seen.values()];
+    const nameCounts = new Map<string, number>();
+    for (const item of items) nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
+    return items.map((item) => ({
+      ...item,
+      key: `${item.source_node_id}\0${item.name}`,
+      label: (nameCounts.get(item.name) ?? 0) > 1 ? `${item.name}（${item.source_node_name}）` : item.name,
+    }));
+  }, [list]);
   const rankHint = scalarHint("rank");
   const scoreHint = scalarHint("score");
 
@@ -4430,10 +5026,12 @@ function Members({
     conditions: isRoute && list.some((m) => m.evaluations.length > 0),
     rank: list.some((m) => m.rank !== null),
     score: sortConfig?.method !== "lexicographic" && list.some((m) => m.score !== null),
-    shares: list.some((m) => m.shares !== null),
-    sources:
-      (isSet || nodeKind === "source") &&
-      list.some((m) => m.source_ids.length > (nodeKind === "source" ? 1 : 0)),
+    hitCount: list.some((m) => m.strategy_hit_count != null),
+    holdings: list.some((m) => (m.holdings?.length ?? 0) > 0),
+    openOrders: list.some((m) => (m.open_orders?.length ?? 0) > 0),
+    cancelActions: list.some((m) => (m.cancel_actions?.length ?? 0) > 0),
+    shares: list.some((m) => m.shares !== null && (m.holdings?.length ?? 0) === 0),
+    sources: list.some((m) => (m.source_ids?.length ?? 0) > 0),
     sequence: isTrade || nodeKind === "take",
   };
 
@@ -4651,6 +5249,31 @@ function Members({
           )}
         </div>
       )}
+      {!traceExpanded && result.watchlist_diff && (
+        <div
+          data-testid="watchlist-diff-summary"
+          className="flex flex-none flex-wrap items-center gap-2 border-b border-border-soft bg-inset/40 px-3 py-1.5 text-2xs sm:px-5"
+        >
+          <span className="font-medium text-foreground">
+            股票池变更（{result.watchlist_diff.watchlist_name}）
+          </span>
+          <Badge tone="ok">加入 {result.watchlist_diff.joined.length}</Badge>
+          <Badge tone="mute">移出 {result.watchlist_diff.removed.length}</Badge>
+          <Badge tone="mute">更新 {result.watchlist_diff.updated.length}</Badge>
+          <Badge tone="mute">保留 {result.watchlist_diff.unchanged.length}</Badge>
+          {result.watchlist_diff.skipped.length > 0 && (
+            <Badge tone="warn">跳过未知 {result.watchlist_diff.skipped.length}</Badge>
+          )}
+        </div>
+      )}
+      {!traceExpanded && result.problem && node?.config.kind === "watchlist_write" && (
+        <div data-testid="watchlist-write-failure" className="border-b border-border-soft px-3 py-2 sm:px-5">
+          <Banner tone="warn" variant="inline">
+            <span className="font-medium">股票池写入未生效：</span>
+            {result.problem.message}
+          </Banner>
+        </div>
+      )}
       {!traceExpanded && (
       <div className={MEMBER_TABLE_SCROLL_CLASS}>
         {!!list.length && (
@@ -4660,6 +5283,7 @@ function Members({
                 {memberColumns.sequence && <th className="w-14 !text-left">顺位</th>}
                 <th className="!text-left">证券</th>
                 {memberColumns.sources && <th className="!text-left">来源策略</th>}
+                {memberColumns.hitCount && <th>策略命中数</th>}
                 {memberColumns.conditions && (
                   <th className="!text-center">
                     条件（{activeRouteRule?.condition.combine === "any" ? "任一" : "全部"}）
@@ -4714,6 +5338,16 @@ function Members({
                     </th>
                   );
                 })}
+                {computedCols.map((col) => (
+                  <th key={col.key} className="max-w-44 truncate">
+                    <Tip content={col.label}>
+                      <span>{col.label}</span>
+                    </Tip>
+                  </th>
+                ))}
+                {memberColumns.holdings && <th className="!text-left">各单元持仓</th>}
+                {memberColumns.openOrders && <th className="!text-left">在途委托明细</th>}
+                {memberColumns.cancelActions && <th className="!text-left">撤单处理</th>}
                 {memberColumns.shares && <th>股数</th>}
                 {hasProblem && <th className="!text-left">原因</th>}
               </tr>
@@ -4758,6 +5392,11 @@ function Members({
                       {m.source_ids.length
                         ? m.source_ids.map((sid) => strategyLabel(sid, catalog)).join("、")
                         : "—"}
+                    </td>
+                  )}
+                  {memberColumns.hitCount && (
+                    <td className="font-mono font-medium text-foreground">
+                      {m.strategy_hit_count == null ? "—" : m.strategy_hit_count}
                     </td>
                   )}
                   {memberColumns.conditions && (
@@ -4882,6 +5521,70 @@ function Members({
                       </td>
                     );
                   })}
+                  {computedCols.map((col) => {
+                    const cf = (m.computed_fields ?? []).find(
+                      (item) => item.source_node_id === col.source_node_id && item.name === col.name,
+                    );
+                    const formatted =
+                      cf?.value == null ? "—" : formatValueWithUnit(cf.value, cf.unit);
+                    return (
+                      <td key={col.key} className="font-mono text-foreground">
+                        <span>{formatted}</span>
+                      </td>
+                    );
+                  })}
+                  {memberColumns.holdings && (
+                    <td className="!text-left text-2xs text-muted-foreground">
+                      {(m.holdings?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 font-mono tabular-nums">
+                          {(m.holdings ?? []).map((h) => (
+                            <span key={h.unit_id} className="rounded bg-inset px-1.5 py-0.5">
+                              {unitLabelWithType(h.unit_id, catalog)} · {shares(h.shares)}股(可卖{shares(h.sellable_shares)}) · 成本{h.cost_price}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
+                  {memberColumns.openOrders && (
+                    <td className="!text-left text-2xs text-muted-foreground">
+                      {(m.open_orders?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 font-mono tabular-nums">
+                          {(m.open_orders ?? []).map((o) => (
+                            <span key={o.order_id} className="rounded bg-inset px-1.5 py-0.5">
+                              {unitLabelWithType(o.unit_id, catalog)} · {SIDE[o.side]} {o.order_price}元 · 成{shares(o.filled_shares)}/报{shares(o.order_shares)}/余{shares(o.remaining_shares)} · 等待{Math.round(o.wait_seconds)}s · {shortId(o.order_id, "O-")}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
+                  {memberColumns.cancelActions && (
+                    <td className="!text-left text-2xs text-muted-foreground">
+                      {(m.cancel_actions?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 font-mono tabular-nums">
+                          {(m.cancel_actions ?? []).map((act) => {
+                            const [label, tone] = CANCEL_OUTCOME_LABEL[act.outcome];
+                            return (
+                              <span key={act.order_id} className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5">
+                                <Badge tone={tone}>{label}</Badge>
+                                <span>
+                                  {unitLabelWithType(act.unit_id, catalog)} · {SIDE[act.side]} 余{shares(act.remaining_shares)}股 · {shortId(act.order_id, "O-")}
+                                </span>
+                                {act.reason && <span className="text-faint">({act.reason})</span>}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
                   {memberColumns.shares && (
                     <td className="font-mono font-medium text-foreground">
                       {m.shares === null ? "—" : shares(m.shares)}

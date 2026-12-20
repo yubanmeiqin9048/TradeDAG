@@ -18,8 +18,14 @@
 
 - 证券对象统一包含 `market`、六位字符串 `code` 和可空的 `name`，例如 `{"market":"SZ","code":"002164","name":"宁波东力"}`。名称由数据来源提供，不参与证券身份、持仓归属、交易核对或去重。计划和成交读取 `position.security`，账户持仓和总览成交读取 `security`，工作流成员与追溯读取 `subject` 或 `subject.security`。历史记录使用保存时的证券，读取时不查外部行情。归属申请只需提供市场和代码，预览以账户记录为准。
 - 写请求携带同源 `Origin`。只有需要按命令收据去重的原单命令和手动触发必须携带非空 `Idempotency-Key`：`POST /orders/{order_id}/query`、`POST /orders/{order_id}/cancel`、`POST /orders/{order_id}/evidence` 和 `POST /workflows/{workflow_id}/entries/{entry_id}/runs`。因响应丢失重试这些命令时，沿用原键和原内容。确认与取消固定计划（`POST /plans/{plan_id}/confirm`、`POST /plans/{plan_id}/cancel`）按 `plan_id` 天然幂等，其余写请求同样不读取该头、直接写入：结果未知时先重新读取核对，再决定是否重发；新建类请求重发可能产生重复资源，按资源 id 的 `PUT`（公式、参数预设）和按预览 id 的确认分配天然幂等。取舍见 [ADR-0011](adr/0011-idempotency-only-for-trading-commands.md)。收到修订冲突后先重新读取资源，再决定新的修改。
-- 编辑整图时，所有节点通过 `GET /api/workbench/node-types` 声明输入/输出端口契约（无独立 `filter` 节点类型，条件分流为 `kind: "route"`）；每条 `Edge` 显式携带 `source_port_id` 与 `target_port_id`，差集 `SetNode` 通过 `minuend`（被减数）与 `subtrahend`（减数）端口区分角色，条件分流 `RouteNode` 的各普通规则拥有稳定 `port_id`，另带固定 `other` 与 `incomputable` 出口。校验草稿调用 `POST /workflows/{workflow_id}/validate`，通过时返回 `Validation(valid=True, warnings=...)`，其中 `warnings` 返回重复规则、简单区间矛盾与确定遮蔽等非阻断诊断，不阻止 `save_revision`。用 `preview_revision_impact` 将草稿与预期修订比较，编辑公式时用 `preview_formula_impact` 查询当前引用它的入口。保存回执的 `affected_entries` 给出提交时的工作流、入口和变更类型；保存整图结果未知时重新读取工作流，已保存的修订会使原预期修订的重发返回修订冲突。公式试算只返回本次计算结果和输入采集信息，不返回过期状态。
-- `PUT /workflows/{workflow_id}/authorization` 按请求体 `{ "environment": "live" | "simulated", "authorized": true | false }` 批量设置当前全部触发入口对应交易环境的提交许可，`PUT /workflows/{workflow_id}/entries/{entry_id}/authorization` 只设置指定入口的指定环境。`Workflow.live_authorized` 与 `Workflow.simulated_authorized` 分别汇总是否有入口且全部允许对应环境提交，不参与判断；新轮只取发起入口的两类许可。单个环境关闭提交许可时，该环境仍会生成 `status: "preview"` 的预览计划（不进入待确认队列，不可确认或自动提交），撤销许可仅使对应环境的未发送计划失效，不影响另一环境；重新允许不恢复旧轮或旧计划。
+- 编辑整图时，所有节点通过 `GET /api/workbench/node-types` 按触发、获取、处理、执行四类声明端口契约，数据端口统一传递股票集合（`stocks`）。13 类核心节点包括 `trigger`（支持 `manual` / 多时刻 `daily` / `interval` / `watchlist_event` / `order_event`）、`source`、`watchlist`、`positions`、`open_orders`、`securities`、`route`、`compute`、`sort`（支持内联 `top_n`）、`take`、`set`（差集以 `minuend` / `subtrahend` 区分角色）、`watchlist_write`、`trade`（`buy` / `sell` / `rebalance` 原位切换）与 `cancel`。
+- 草稿自动暂存与恢复由 `GET/PUT/DELETE /workflows/{workflow_id}/draft` 提供，携带单调递增 `draft_version` 防止迟到写入覆盖或复活已放弃草稿。校验草稿调用 `POST /workflows/{workflow_id}/validate`，保存修订时可传 `draft_version` 仅清理对应版本草稿；`POST /workflows/{workflow_id}/fields` 返回目标节点当前可用的可搜索字段，`POST /formulas/trial-batch` 支持按集合批量试算。
+- 试运行由 `POST /workflows/{workflow_id}/dry-run`、`POST /workflows/{workflow_id}/dry-run/reset` 与 `GET /workflows/{workflow_id}/entries/{entry_id}/event-samples` 提供：支持整图、单入口、全部入口独立预览及运行到选定节点，连续调试状态隔离在编辑器会话内，不改变正式股票池、条件历史、来源进度、计划或账本。
+- 具名股票池由 `/watchlists` 及其 `/members` 接口提供，支持 `permanent` 与北京时间 `trading_day` 两种有效期；事件入口排队、去重、过期与防循环记录由 `GET /workflows/{workflow_id}/entries/{entry_id}/events` 查询。
+- 历史轮次追溯与保留策略：
+  - `GET /runs/{run_id}/trace?query=...` 按证券代码或简称在冻结原修订与公式快照上检索跨分支路径、各节点计数、集合统计分母及分单元计划/跳过/原单/成交，返回 `detail_state`（`available` / `pruned` / `empty`）；应保留的原修订或公式快照缺失或损坏时返回 HTTP `503`（`code: "read_failed"`）。
+  - `GET/PUT /settings/retention` 读取或更新工作台统一的 `detail_retention_days`（默认 `30`，传 `null` 表示永久保留）；清理仅针对超过期限且不受保护的普通逐股中间明细，永久保护轮次摘要、出口统计、统计分母、原修订、公式快照及全部实盘/模拟交易依据（含已发未成交原单）与活动轮次。
+- `POST /workflows/{workflow_id}/pause` 与 `/resume` 批量设置当前全部触发入口的暂停状态，不存在独立的工作流第二层暂停位；`Workflow.run_state`（`"running" | "partial" | "paused"`）、`running_entries` 与 `paused` 均按入口汇总。`PUT /workflows/{workflow_id}/authorization` 按请求体 `{ "environment": "live" | "simulated", "authorized": true | false }` 批量设置当前全部触发入口对应交易环境的提交许可，`PUT /workflows/{workflow_id}/entries/{entry_id}/authorization` 只设置指定入口的指定环境。`Workflow.live_authorized` 与 `Workflow.simulated_authorized` 分别汇总是否有入口且全部允许对应环境提交，不参与判断；新轮只取发起入口的两类许可。新建与复制入口默认暂停且两项许可关闭；已有入口的实盘与模拟许可持久保存，跨日、暂停恢复、重启、修改工作流/公式/单元或交易参数均沿用，直到主动关闭。单个环境关闭提交许可时，该环境仍执行上游并生成 `status: "preview"` 的预览计划（不进入待确认队列，不可确认或自动提交），撤销许可仅使对应环境的未发送计划失效，不影响另一环境；重新允许不恢复旧轮或旧计划。`DailySchedule` 使用 `times: string[]` 支持同一交易日多个北京时间时刻（重复时刻按精确到秒仅触发一次），调度时刻独立于交易时段且自动窗口结束不截断已接纳轮次；`NodeResult.deadline_reason` 与 `Plan.deadline_reason` 标明生效截止来源。
 - 买入节点 `BuyNode` 使用 `unit_ids: string[]`（非空、去重、非空白）选择任意组合的实盘与虚拟交易单元，同一候选序列会为每个目标单元分别生成意图并在同一 `Batch` 内规划；`PositionsNode` 混选实盘与虚拟单元时保留逐单元持仓身份。`Intent`、`Plan`、`PlanResources` 与 `Order` 均显式携带 `environment: "live" | "simulated"`。实盘单元共享真实账户约束，虚拟单元按单元独立校验现金、持仓、已有计划与未决原单冲突，不同虚拟单元之间及虚拟与实盘之间允许反向交易。模拟计划的确认、自动提交、查询与撤单均在本地完成，不调用真实终端插件。模拟委托提交成功即生效（`effective_at`），遵守北京时间交易日历与节点时段设置（09:15–09:20 可报可撤、09:20–09:25 可报禁撤、09:25 处理开盘集合竞价、09:25–09:30 允许的预提交等待开市、09:30–11:30 与 13:00–14:57 连续竞价、11:30–13:00 午休停撮留单、14:57–15:00 收盘集合竞价禁撤、15:00 先处理收盘集合竞价再终结当日剩余模拟委托并释放冻结资源；禁撤时段立即拒绝且不排队）。连续竞价仅消费生效后的新有效五档对手盘，集合竞价按 `(security, trading_day, session)` 唯一识别且同场至多撮合一次（买入限价不低于、卖出限价不高于可靠最终成交价时按最终价成交，各虚拟单元独立享有全额场次量且同单元合计不超量，缺失可靠价量或迟到时跳过不补算）；按原单累计成交金额补扣费用差额（最低佣金每单仅计一次，零成交零费用）；通过 `GET /orders/{order_id}/matches` 查询生效与行情时间、各档成交价量、竞价依据、中断/跳过原因、费用差额与剩余数量，不伪造实盘 `OrderEvidence`。重启恢复时，同日保留账本、模拟委托、预占及水线并仅接受恢复后的新有效行情（停机跨过竞价直接记跳过且不补算），跨交易日先终结前日模拟余单并释放预占；实盘原单与账户核对基准始终独立按真实终端终结证据处理。
 - 总览交易数据分析看板与实盘/模拟记录筛选及全范围统计：
   - `GET /overview` 返回 `WorkbenchOverview` 只读交易分析快照（支持可选参数 `environment: "live" | "simulated"` 与 `range: "7d" | "30d" | "90d" | "all"`，默认 `all`），在单次短只读事务读取账本、执行与工作流快照后配合非阻断批量现价估值返回，绝不触发外部终端访问：
@@ -48,18 +54,28 @@
 
 ## 实时变化通知
 
-同源客户端可在 `GET /api/workbench/events` 打开一条 SSE 连接。`change` 事件的 `data` 是 JSON 数组，例如 `["orders", "plans"]`。`plans` 表示固定计划变化（含后台到期），`orders` 表示原单、成交或核对证据变化，`runs` 表示轮次、节点结果、调度记录或交易批次变化。通知只在事务提交后发送，可合并，不包含交易内容，不保证重放。客户端收到通知后按主题调用现有查询。首次连接或重连时重新读取所有已订阅查询，连接不可用时回退到轮询。通知不会触发终端查询，成交发现仍依赖后台核对。
+同源客户端可在 `GET /api/workbench/events` 打开一条 SSE 连接。`change` 事件的 `data` 是 JSON 数组，例如 `["orders", "plans"]`，覆盖 `plans`、`orders`、`runs`、`watchlists` 等主题。`plans` 表示固定计划变化（含后台到期与替换），`orders` 表示原单、成交或核对证据变化，`runs` 表示轮次、节点结果、调度记录或交易批次变化，`watchlists` 表示股票池成员变化。通知只在事务提交后发送，可合并，不包含交易内容，不保证重放。客户端收到通知后按主题调用现有查询。首次连接或重连时重新读取所有已订阅查询，连接不可用时回退到轮询。通知不会触发终端查询，成交发现仍依赖后台核对。
 
 ## 公式约定
 
-- **口径与窗口边界**：`DYNAINFO(14)` 的 `0.05` 表示 5%，持仓收益率的 `5` 表示 5%，混用前须统一口径。即时快照与历史指标组合时，先用 `CONST` 固定历史窗口末值。累计指标以本次配置的历史窗口为界，扩大窗口后应重新试算，不能将其当作上市以来的累计值。
-- **仅筛选公式**：仅筛选公式（如内置的「板块排除」「排除 ST 与退市」）不声明命名输出，文本以未命名条件表达式结尾，前面可用 `:=` 定义中间变量。结果为 `1` 时通过、`0` 时不通过，不可计算不等于未通过。在条件分流节点以 `FormulaCondition` 引用时设 `use.outputs: []`、`comparisons: {}`、`combine: "all"`，不配置数值比较，也不能用于排序或数值操作数比较。试算返回 `matched` 表示通过与否，`outputs` 仍为空。
+- **口径与窗口边界**：百分比统一按比例口径计算（`0.2` 表示 `20%`，`0.05` 表示 `5%`），金额单位统一为元。即时快照与历史指标混算时，自动按所选周期、复权与进行中 K 线口径取对应历史末值；末值无效时不回填旧值，即时快照不扩成历史序列。支持指定参考证券或指数，支持显式配置单股字段缺失替代值（不掩盖公共数据源故障）。
+- **仅筛选公式**：仅筛选公式不声明命名输出，文本以未命名条件表达式结尾，前面可用 `:=` 定义中间变量。结果为 `1` 时通过、`0` 时不通过，不可计算不等于未通过。试算返回 `matched` 表示通过与否，`outputs` 仍为空。
 
 ## 决策依据
 
 - [终端接入与交易业务分开维护](adr/0001-extract-terminal-access.md)
 - [外部人工成交归属](adr/0003-external-manual-trade-attribution.md)
 - [原单、账本与工作流的事务边界](adr/0004-atomic-trading-state.md)
+- [轻量化交易意图与统一目标仓位](adr/0022-lightweight-trading-intent.md)
+- [统一股票集合与具名股票池](adr/0023-stock-collections-and-watchlists.md)
+- [股票池写入语义](adr/0024-watchlist-writes.md)
+- [条件历史与确认放行](adr/0025-condition-history.md)
+- [交易数量、定价与资金分配](adr/0026-trade-sizing-and-pricing.md)
+- [交易计划裁决与生命周期](adr/0027-trade-plan-arbitration.md)
+- [工作流事件驱动与在途委托来源](adr/0028-workflow-events.md)
+- [表达式、公式库与集合统计](adr/0029-expressions-and-formulas.md)
+- [画布交互、草稿与试运行](adr/0030-workflow-canvas.md)
+- [运行追溯与明细保留策略](adr/0031-workflow-run-history.md)
 - [不可计算成员与公式输入](adr/0005-incomplete-formula-inputs.md)
 - [共享来源发布与独立轮次消费](adr/0006-shared-source-publications.md)
 - [触发入口、轮次和交易批次](adr/0008-trigger-scoped-workflow-runs.md)

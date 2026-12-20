@@ -65,6 +65,27 @@ def market_for(code: str) -> Literal["SH", "SZ"] | None:
     return None
 
 
+def is_index_security(security: Security) -> bool:
+    """
+    识别行情公式与字段允许引用的沪深指数及板块指数（仅作比较基准，不参与交易与选股）。
+    """
+    code = security.code
+    if not (isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit()):
+        return False
+    if security.market == "SH":
+        return code.startswith(("000", "880"))
+    if security.market == "SZ":
+        return code.startswith("399")
+    return False
+
+
+def is_market_reference(security: Security) -> bool:
+    """
+    判断证券是否为行情读取支持的普通 A 股或参考指数。
+    """
+    return market_for(security.code) == security.market or is_index_security(security)
+
+
 @dataclass(frozen=True)
 class Security:
     """
@@ -143,6 +164,7 @@ class Problem:
     current_run_id: Annotated[str | None, Field(description="入口繁忙时指向正在运行的轮次")] = None
     revision_id: Annotated[str | None, Field(description="读取失败或不存在的工作流修订身份")] = None
     port_id: Annotated[str | None, Field(description="发生问题的端口身份")] = None
+    current_draft_version: Annotated[int | None, Field(description="草稿暂存序号冲突时指向服务端最新草稿序号")] = None
 
 
 class Rejected(Exception):

@@ -38,10 +38,14 @@ def _buy_node(
     opening_auction: bool = False,
     closing_auction: bool = False,
     pre_submit: bool = False,
+    shares: int = 10000,
 ) -> dict[str, Any]:
     return {
-        "kind": "buy",
+        "kind": "trade",
+        "action": "buy",
+        "unit_scope": "fixed",
         "unit_ids": unit_ids,
+        "sizing": {"mode": "fixed_shares", "shares": shares},
         "rule": {
             "priority": priority,
             "pricing": {"mode": "fixed", "price": price},
@@ -63,7 +67,11 @@ def _sell_node(
     pre_submit: bool = False,
 ) -> dict[str, Any]:
     return {
-        "kind": "sell",
+        "kind": "trade",
+        "action": "sell",
+        "unit_scope": "inherit",
+        "unit_ids": [],
+        "sizing": {"mode": "all", "shares": None},
         "rule": {
             "priority": priority,
             "pricing": {"mode": "fixed", "price": price},

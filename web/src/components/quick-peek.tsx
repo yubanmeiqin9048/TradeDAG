@@ -245,7 +245,15 @@ function PlanPeekContent({
                 <PeekKv label="委托股数" value={`${shares(plan.shares)} 股`} mono />
                 <PeekKv label="定价规则" value={pricingText(plan.rule.pricing)} />
                 <PeekKv label="预估费用" value={`${yuan(plan.estimated_fee)} 元`} mono />
-                <PeekKv label="截止时间" value={beijingDateTime(plan.deadline)} mono />
+                <PeekKv
+                  label="截止时间"
+                  value={
+                    plan.deadline_reason
+                      ? `${beijingDateTime(plan.deadline)}（${plan.deadline_reason}）`
+                      : beijingDateTime(plan.deadline)
+                  }
+                  mono
+                />
                 <PeekKv
                   label="所属单元"
                   value={

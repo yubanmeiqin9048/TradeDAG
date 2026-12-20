@@ -95,7 +95,7 @@ def test_planning_and_reading_use_local_positions_cash_and_market(tmp_path: Path
         rid = scene.run(*graph)
         result = next(item for item in scene.call("GET", f"runs/{rid}/results")["items"] if item["node_id"] == "sort")
         (member,) = scene.call("GET", f"results/{result['result_id']}/members")["items"]
-        assert member["subject"]["unit_id"] == unit and member["score"] == 8
+        assert [h["unit_id"] for h in member["holdings"]] == [unit] and member["score"] == 8
         plans = {plan["side"]: plan for plan in scene.call("GET", "plans")["items"]}
         assert {side: (plan["shares"], plan["limit_price"]) for side, plan in plans.items()} == {
             "buy": (200, "10"),
@@ -176,9 +176,7 @@ def test_two_confirmations_share_refresh_and_recheck_latest_ownership(tmp_path: 
     scene, reads = _scene(tmp_path / "live", pause=(pause, entered, release))
     with scene.open(), ThreadPoolExecutor(max_workers=3) as pool:
         first = scene.setup_unit("甲", 10000)
-        second = scene.call(
-            "POST", "units", {"environment": "live", "name": "乙", "max_holdings": 2, "allocation": "equal_batch"}
-        )["unit_id"]
+        second = scene.call("POST", "units", {"environment": "live", "name": "乙", "max_holdings": 2})["unit_id"]
         assets = scene.call("GET", "account/unassigned")
         paths = []
         for unit in (first, second):
@@ -244,7 +242,7 @@ def test_fixed_plan_keeps_original_quantity_and_price_after_external_fill(tmp_pa
     scene.auction_codes = ["000001", "000002"]
     with scene.open():
         unit = scene.setup_unit("甲", 60000)
-        graph = scene.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        graph = scene.graph({"source": source("auction_long"), "buy": trade(unit, shares=2900)}, [("source", "buy")])
         scene.run(*graph)
         path = next(
             f"plans/{plan['plan_id']}"

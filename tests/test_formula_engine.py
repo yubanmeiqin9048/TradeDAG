@@ -333,9 +333,7 @@ def test_dynainfo_parameter_fixes_dependency_for_each_use():
         ("SUM(DYNAINFO(6),0)", "invalid"),
         ("BARSCOUNT(DYNAINFO(6))", "invalid"),
         ("LONGCROSS(C,DYNAINFO(6),2)", "invalid"),
-        ("BETWEEN(C,DYNAINFO(6),DYNAINFO(5))", "invalid"),
         ("MA(DYNAINFO(7),2)", "invalid"),
-        ("DYNAINFO(7)+C", "invalid"),
     ],
 )
 def test_dynainfo_rejects_unsupported_codes_and_historical_use(value, code):
@@ -369,7 +367,7 @@ def test_dynainfo_combines_with_explicit_history_last_value():
 
 
 def test_const_fixes_last_value_and_preserves_missing_input():
-    snap, inputs = expression("结果:REF(CONST(C),1)+DYNAINFO(7);")
+    snap, inputs = expression("结果:REF(DYNAINFO(7),1);")
     with pytest.raises(Rejected):
         select(snap.definition, snap.use)
     snap, inputs = expression("结果:CONST(MA(C,3))+DYNAINFO(7);")

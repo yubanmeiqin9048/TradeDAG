@@ -9,6 +9,8 @@ from contextlib import closing
 from functools import lru_cache
 from sqlite3 import Connection
 
+from contracts.runtime import ReadTx, WriteTx
+
 from .account import ACCOUNT_SCHEMA
 from .account_state import install_resource_revision_table, install_resource_triggers
 from .change_tracking import TOPICS, install_change_table, install_change_triggers, trigger_names_for
@@ -18,18 +20,47 @@ from .market import MARKET_SCHEMA
 from .portfolio import PORTFOLIO_SCHEMA
 from .schema import SchemaComponent
 from .sources import SOURCES_SCHEMA
+from .tx import _read_conn, _write_conn
+from .watchlists import WATCHLISTS_SCHEMA
 from .workflows import WORKFLOWS_SCHEMA
+
+
+def get_workbench_setting(tx: ReadTx, key: str) -> str | None:
+    """
+    在调用方活动只读或可写短事务内，按配置键读取 `wb_settings` 中持久化的 JSON 文本值。
+
+    :param tx: 调用方提供的活动只读或可写短事务句柄。
+    :param key: 工作台设置键名。
+    :return: 找到时返回原始 JSON 文本，不存在时返回 None。
+    """
+    row = _read_conn(tx).execute("SELECT value FROM wb_settings WHERE key=?", (key,)).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def set_workbench_setting(tx: WriteTx, key: str, value: str) -> None:
+    """
+    在调用方活动可写短事务内，写入或更新 `wb_settings` 中持久化的 JSON 文本值。
+
+    :param tx: 调用方提供的活动可写短事务句柄。
+    :param key: 工作台设置键名。
+    :param value: 序列化后的 JSON 文本值。
+    """
+    _write_conn(tx).execute(
+        "INSERT INTO wb_settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
 
 
 def _install_core_tables(conn: Connection) -> None:
     conn.execute("CREATE TABLE workbench_identity (store_id TEXT PRIMARY KEY NOT NULL)")
+    conn.execute("CREATE TABLE wb_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
     install_resource_revision_table(conn)
     install_change_table(conn)
 
 
 CORE_SCHEMA = SchemaComponent(
     name="core",
-    tables=("workbench_identity", "wb_account_revision", "wb_change_revision"),
+    tables=("workbench_identity", "wb_settings", "wb_account_revision", "wb_change_revision"),
     indexes=(),
     install=_install_core_tables,
 )
@@ -40,6 +71,7 @@ SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     SOURCES_SCHEMA,
     MARKET_SCHEMA,
     WORKFLOWS_SCHEMA,
+    WATCHLISTS_SCHEMA,
     ACCOUNT_SCHEMA,
     PORTFOLIO_SCHEMA,
     EXECUTION_SCHEMA,

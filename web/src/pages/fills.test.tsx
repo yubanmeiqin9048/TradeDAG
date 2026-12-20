@@ -12,7 +12,7 @@ const NOW = "2026-11-20T02:05:00+00:00";
 
 const LIVE_UNIT: Unit = {
   unit_id: "u-live",
-  config: { name: "实盘主仓", max_holdings: 5, allocation: "equal_batch" },
+  config: { name: "实盘主仓", max_holdings: 5, max_single_position_pct: null },
   archived: false,
   cash: "50000.00",
   reserved_cash: "0.00",
@@ -24,7 +24,7 @@ const LIVE_UNIT: Unit = {
 
 const SIM_UNIT: Unit = {
   unit_id: "u-sim",
-  config: { name: "模拟策略A", max_holdings: 5, allocation: "equal_batch" },
+  config: { name: "模拟策略A", max_holdings: 5, max_single_position_pct: null },
   archived: false,
   cash: "100000.00",
   reserved_cash: "0.00",
@@ -46,6 +46,9 @@ const WF: Workflow = {
   entry_count: 1,
   live_authorized_entries: 1,
   simulated_authorized_entries: 1,
+  running_entries: 1,
+  run_state: "running",
+  has_draft: false,
 };
 
 const LIVE_FILL: FillRecord = {

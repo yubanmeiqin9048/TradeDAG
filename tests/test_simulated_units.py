@@ -14,7 +14,7 @@ from contracts.execution import Fill
 from tests.test_ledger import plan
 from tests.test_trading_journeys import Scene, source, trade
 
-CONFIG = {"name": "试验", "max_holdings": 3, "allocation": "remaining_holding_quota"}
+CONFIG = {"name": "试验", "max_holdings": 3, "max_single_position_pct": None}
 SIM = {**CONFIG, "environment": "simulated"}
 
 

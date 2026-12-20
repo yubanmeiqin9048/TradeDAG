@@ -383,6 +383,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/formulas/trial-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trial Batch */
+        post: operations["trial_formula_batch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/formulas/{formula_id}": {
         parameters: {
             query?: never;
@@ -482,6 +499,82 @@ export interface paths {
         post?: never;
         /** Delete */
         delete: operations["delete_preset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/watchlists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Watchlists
+         * @description 列出全部具名股票池及其当前生效成员数量。
+         */
+        get: operations["list_watchlists"];
+        put?: never;
+        /**
+         * Create Watchlist
+         * @description 创建新的具名股票池。
+         */
+        post: operations["create_watchlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/watchlists/{watchlist_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Watchlist
+         * @description 查询单个具名股票池的元数据与当前有效成员快照。
+         */
+        get: operations["get_watchlist"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Watchlist
+         * @description 删除指定具名股票池；被活动工作流引用时拒绝删除。
+         */
+        delete: operations["delete_watchlist"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Watchlist
+         * @description 重命名指定具名股票池。
+         */
+        patch: operations["update_watchlist"];
+        trace?: never;
+    };
+    "/api/workbench/watchlists/{watchlist_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Watchlist Members
+         * @description 手工向股票池添加成员并返回更新后视图与结构化差异。
+         */
+        post: operations["add_watchlist_members"];
+        /**
+         * Remove Watchlist Members
+         * @description 手工从股票池移除成员并返回更新后视图与结构化差异。
+         */
+        delete: operations["remove_watchlist_members"];
         options?: never;
         head?: never;
         patch?: never;
@@ -659,6 +752,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List Available Fields */
+        post: operations["list_available_fields"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workflow Draft */
+        get: operations["get_workflow_draft"];
+        /** Save Workflow Draft */
+        put: operations["save_workflow_draft"];
+        post?: never;
+        /** Discard Workflow Draft */
+        delete: operations["discard_workflow_draft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/workflows/{workflow_id}/revisions": {
         parameters: {
             query?: never;
@@ -736,6 +865,74 @@ export interface paths {
         };
         /** List Entry Skips */
         get: operations["list_entry_skips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/dry-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dry Run Workflow */
+        post: operations["dry_run_workflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/dry-run/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Dry Run Session */
+        post: operations["reset_dry_run_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/event-samples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Event Samples */
+        get: operations["list_event_samples"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Entry Events */
+        get: operations["list_entry_events"];
         put?: never;
         post?: never;
         delete?: never;
@@ -872,6 +1069,41 @@ export interface paths {
         };
         /** Node Results */
         get: operations["node_results"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Retention Settings */
+        get: operations["get_retention_settings"];
+        /** Set Retention Settings */
+        put: operations["set_retention_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/runs/{run_id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trace Run Stock */
+        get: operations["trace_run_stock"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1885,6 +2117,23 @@ export interface components {
             order_freezes: components["schemas"]["AccountFreeze"][];
         };
         /**
+         * AddWatchlistMembersRequest
+         * @description 手工向股票池添加成员的请求体。
+         */
+        AddWatchlistMembersRequest: {
+            /**
+             * Securities
+             * @description 待加入的普通 A 股列表
+             */
+            securities: components["schemas"]["Security-Input"][];
+            /**
+             * Update Existing
+             * @description 成员已存在时是否刷新其入池快照
+             * @default false
+             */
+            update_existing: boolean;
+        };
+        /**
          * AdjustCash
          * @description 模拟资金增减指令。
          */
@@ -2048,10 +2297,119 @@ export interface components {
             price: string | null;
             /** Shares */
             shares: number | null;
-            problem?: components["schemas"]["Problem"] | null;
+            problem?: components["schemas"]["Problem-Output"] | null;
         };
         /** @enum {string} */
         AuctionSession: "open" | "close";
+        /**
+         * AvailableField
+         * @description 面向用户展示与插入的单个可用字段描述；仅在异源同名冲突时标明来源节点。
+         */
+        AvailableField: {
+            /** @description 字段命名空间 */
+            namespace: components["schemas"]["FieldNamespace"];
+            /**
+             * Field
+             * @description 字段标识或命名计算字段名
+             */
+            field: string;
+            /**
+             * Label
+             * @description 字段业务名称（无冲突时不带来源前缀）
+             */
+            label: string;
+            /**
+             * Display Label
+             * @description 展示名称；存在异源同名冲突时附加来源节点名称
+             */
+            display_label: string;
+            /**
+             * Category
+             * @description 业务分组
+             * @enum {string}
+             */
+            category: "market" | "source" | "watchlist" | "unit" | "position" | "trade" | "open_order" | "sort" | "event" | "computed";
+            /** @description 展示与输入单位提示 */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * Expression Token
+             * @description 可直接插入内联表达式的标识文本
+             */
+            expression_token: string;
+            /**
+             * Source Node Id
+             * @description 来源计算节点身份
+             */
+            source_node_id?: string | null;
+            /**
+             * Source Label
+             * @description 仅异源同名冲突时提供的来源名称
+             */
+            source_label?: string | null;
+            /**
+             * Disambiguate Source
+             * @description 是否存在异源同名冲突
+             * @default false
+             */
+            disambiguate_source: boolean;
+            /**
+             * Supports Security Override
+             * @description 是否支持指定参考证券或指数
+             * @default false
+             */
+            supports_security_override: boolean;
+            /**
+             * Description
+             * @description 字段业务口径说明
+             * @default
+             */
+            description: string;
+        };
+        /**
+         * AvailableFieldsRequest
+         * @description 查询草稿图指定节点和端口处可用业务字段的请求。
+         */
+        AvailableFieldsRequest: {
+            /** @description 当前编辑器中的工作流草稿图，允许未搭建完整 */
+            graph: components["schemas"]["Graph-Input"];
+            /**
+             * Node Id
+             * @description 目标节点身份
+             */
+            node_id: string;
+            /**
+             * Port Id
+             * @description 可选输入端口身份
+             */
+            port_id?: string | null;
+            /**
+             * Query
+             * @description 按中文名称、字段标识或来源模糊搜索关键词
+             * @default
+             */
+            query: string;
+            /**
+             * Field Index
+             * @description 编辑计算节点第 field_index 项时，仅包含此前已定义的同节点计算字段
+             */
+            field_index?: number | null;
+        };
+        /**
+         * AvailableFieldsResponse
+         * @description 指定节点处经搜索过滤后的可用业务字段列表。
+         */
+        AvailableFieldsResponse: {
+            /**
+             * Node Id
+             * @description 目标节点身份
+             */
+            node_id: string;
+            /**
+             * Fields
+             * @description 可用字段列表
+             */
+            fields: components["schemas"]["AvailableField"][];
+        };
         /**
          * Backup
          * @description 新格式备份引用，不直接向管理 API 提供任意源文件的文本。
@@ -2095,7 +2453,7 @@ export interface components {
              */
             format: "trading.workbench.backup/1" | null;
             /** @description 本条清单读取错误；为空也不表示已校验内容 */
-            problem: components["schemas"]["Problem"] | null;
+            problem: components["schemas"]["Problem-Output"] | null;
         };
         /**
          * Batch
@@ -2116,6 +2474,139 @@ export interface components {
              * @default 60
              */
             plan_seconds: number;
+        };
+        /**
+         * BatchTrialItem
+         * @description 单只证券或单份持仓的试算输入、输出、匹配结果与定位错误。
+         */
+        BatchTrialItem: {
+            /** @description 试算证券或持仓身份 */
+            subject: components["schemas"]["Subject-Output"];
+            /**
+             * Security Name
+             * @description 证券名称（若可读）
+             */
+            security_name?: string | null;
+            /**
+             * Status
+             * @description 试算状态：ok 数值有效、matched 条件满足、not_matched 明确不满足、not_computable 不可计算
+             * @enum {string}
+             */
+            status: "ok" | "matched" | "not_matched" | "not_computable";
+            /**
+             * Inputs
+             * @description 本次参与计算的输入字段与参数实测值快照
+             */
+            inputs?: {
+                [key: string]: number | null;
+            };
+            /**
+             * Outputs
+             * @description 命名输出或单表达式计算结果
+             */
+            outputs?: {
+                [key: string]: number;
+            };
+            /**
+             * Matched
+             * @description 信号或条件公式的布尔判定；数值输出为空
+             */
+            matched?: boolean | null;
+            /** @description 单对象不可计算原因及行列/字段定位（明确区分 warmup_short、history_short、missing_input 等） */
+            problem?: components["schemas"]["Problem-Output"] | null;
+        };
+        /**
+         * BatchTrialRequest
+         * @description 单股、单份持仓或工作流当前输入集合的公式/表达式批量试算请求；不写数据库、不建轮次或计划。
+         */
+        BatchTrialRequest: {
+            /**
+             * Mode
+             * @description 试算范围：security 单股、holding 单份持仓、collection 当前集合
+             * @enum {string}
+             */
+            mode: "security" | "holding" | "collection";
+            /** @description 单股试算目标证券或参考指数 */
+            security?: components["schemas"]["Security-Input"] | null;
+            /** @description 单份持仓试算目标（交易单元 + 证券） */
+            position?: components["schemas"]["PositionKey-Input"] | null;
+            /**
+             * Securities
+             * @description 集合试算显式指定的证券列表
+             * @default []
+             */
+            securities: components["schemas"]["Security-Input"][];
+            /**
+             * Positions
+             * @description 集合试算显式指定的持仓列表
+             * @default []
+             */
+            positions: components["schemas"]["PositionKey-Input"][];
+            /**
+             * Workflow Id
+             * @description 可选草稿所属工作流身份
+             */
+            workflow_id?: string | null;
+            /** @description 可选工作流草稿图，用于按只读方式提取节点当前输入集合 */
+            graph?: components["schemas"]["Graph-Input"] | null;
+            /**
+             * Node Id
+             * @description 草稿中待试算的目标节点身份
+             */
+            node_id?: string | null;
+            /**
+             * Field Index
+             * @description 若目标为计算节点，仅先求值此前字段供试算引用
+             */
+            field_index?: number | null;
+            /** @description 待试算的公式定义（可为未保存草稿） */
+            definition?: components["schemas"]["Definition"] | null;
+            /** @description 公式引用（输出、参数绑定、K 线口径与参考证券） */
+            use?: components["schemas"]["FormulaUse-Input"] | null;
+            /** @description 待试算的内联通达信表达式 */
+            expression?: components["schemas"]["ExpressionValue-Input"] | null;
+            /** @description 待试算的统一 ValueSpec */
+            value_spec?: components["schemas"]["ValueSpec-Input"] | null;
+        };
+        /**
+         * BatchTrialResponse
+         * @description 单股、单份持仓或集合批量试算汇总结果与行情采集依据。
+         */
+        BatchTrialResponse: {
+            /**
+             * Evaluated At
+             * Format: date-time
+             * @description 本次试算实际取数时刻
+             */
+            evaluated_at: string;
+            /** @description 指定了参考证券或指数时返回其身份 */
+            reference_security?: components["schemas"]["Security-Output"] | null;
+            /**
+             * Total
+             * @description 参与试算的对象总数
+             */
+            total: number;
+            /**
+             * Succeeded
+             * @description 得到明确结果的对象数
+             */
+            succeeded: number;
+            /**
+             * Not Computable
+             * @description 单对象不可计算数量
+             */
+            not_computable: number;
+            /**
+             * Items
+             * @description 逐对象试算输入、输出与错误明细
+             */
+            items: components["schemas"]["BatchTrialItem"][];
+            /**
+             * Stamps
+             * @description 本次试算使用的行情采集依据
+             * @default []
+             */
+            stamps: components["schemas"]["Stamp"][];
         };
         BeijingTime: string;
         /**
@@ -2158,41 +2649,48 @@ export interface components {
              * @description 券商凭证上的成交编号原文
              */
             broker_fill_id: string;
+            /**
+             * Occurred At
+             * @description 终端记录的实际成交发生时刻；旧证据或模拟成交可为空
+             */
+            occurred_at?: string | null;
         };
+        /** @enum {string} */
+        BuySizingMode: "fixed_shares" | "fixed_amount" | "available_cash_pct" | "total_assets_pct" | "equal_batch" | "remaining_quota";
+        /** @enum {string} */
+        CancelActionOutcome: "preview" | "requested" | "confirmed" | "already_requested" | "rejected" | "unknown";
         /**
-         * BuyNode
-         * @description 终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
+         * CancelNode
+         * @description 按输入股票、交易单元、方向与工作流范围筛选在途委托并发起撤单；目标环境交易许可关闭时仅预览而不请求终端撤单。
          */
-        "BuyNode-Input": {
+        CancelNode: {
             /**
              * Kind
+             * @description 撤单意图节点类型标记
              * @constant
              */
-            kind: "buy";
+            kind: "cancel";
+            /**
+             * @description 交易单元范围：inherit（沿用输入归属，默认）或 fixed（指定单元）
+             * @default inherit
+             */
+            unit_scope: components["schemas"]["CancelUnitScope"];
             /**
              * Unit Ids
-             * @description 待独立规划买入的交易单元标识列表，支持实盘与虚拟混选
+             * @description unit_scope 为 fixed 时待撤单的交易单元标识列表
+             * @default []
              */
             unit_ids: string[];
-            rule: components["schemas"]["TradeRule-Input"];
-        };
-        /**
-         * BuyNode
-         * @description 终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
-         */
-        "BuyNode-Output": {
+            /** @description 可选买卖方向筛选；为空表示双向全部 */
+            side?: components["schemas"]["Side"] | null;
             /**
-             * Kind
-             * @constant
+             * @description 撤单归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）
+             * @default current_workflow
              */
-            kind: "buy";
-            /**
-             * Unit Ids
-             * @description 待独立规划买入的交易单元标识列表，支持实盘与虚拟混选
-             */
-            unit_ids: string[];
-            rule: components["schemas"]["TradeRule-Output"];
+            scope: components["schemas"]["OrderScope"];
         };
+        /** @enum {string} */
+        CancelUnitScope: "inherit" | "fixed";
         /**
          * CapabilitySummaryView
          * @description 宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
@@ -2318,15 +2816,16 @@ export interface components {
         };
         /**
          * CompareCondition
-         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
          */
         "CompareCondition-Input": {
             /** @description 左侧数值操作数 */
-            left: components["schemas"]["NumericOperand-Input"];
+            left: components["schemas"]["ValueSpec-Input"];
             /** @description 比较运算符与右侧（及闭区间上限）数值操作数 */
             comparison: components["schemas"]["Comparison-Input"];
             /**
              * Kind
+             * @description 比较条件类型标记
              * @default compare
              * @constant
              */
@@ -2334,15 +2833,16 @@ export interface components {
         };
         /**
          * CompareCondition
-         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
          */
         "CompareCondition-Output": {
             /** @description 左侧数值操作数 */
-            left: components["schemas"]["NumericOperand-Output"];
+            left: components["schemas"]["ValueSpec-Output"];
             /** @description 比较运算符与右侧（及闭区间上限）数值操作数 */
             comparison: components["schemas"]["Comparison-Output"];
             /**
              * Kind
+             * @description 比较条件类型标记
              * @default compare
              * @constant
              */
@@ -2359,10 +2859,10 @@ export interface components {
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /** @description 右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分） */
-            threshold: components["schemas"]["NumericOperand-Input"];
+            /** @description 右操作数（阈值或闭区间下限，可为常量、字段、表达式、公式输出或集合统计） */
+            threshold: components["schemas"]["ValueSpec-Input"];
             /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
-            upper?: components["schemas"]["NumericOperand-Input"] | null;
+            upper?: components["schemas"]["ValueSpec-Input"] | null;
         };
         /**
          * Comparison
@@ -2375,10 +2875,10 @@ export interface components {
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /** @description 右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分） */
-            threshold: components["schemas"]["NumericOperand-Output"];
+            /** @description 右操作数（阈值或闭区间下限，可为常量、字段、表达式、公式输出或集合统计） */
+            threshold: components["schemas"]["ValueSpec-Output"];
             /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
-            upper?: components["schemas"]["NumericOperand-Output"] | null;
+            upper?: components["schemas"]["ValueSpec-Output"] | null;
         };
         /**
          * ComparisonMeasurement
@@ -2400,6 +2900,182 @@ export interface components {
              * @description 闭区间上限实测值；非 between 或未求值时为空
              */
             upper_value?: number | null;
+            /** @description 左侧为集合统计时的有效数、缺失数与分母快照 */
+            left_stat?: components["schemas"]["SetStatSummary"] | null;
+            /** @description 右侧为集合统计时的有效数、缺失数与分母快照 */
+            right_stat?: components["schemas"]["SetStatSummary"] | null;
+        };
+        "ComputeFieldSpec-Input": components["schemas"]["ComputedField-Input"] | components["schemas"]["ComputedFormulaOutputs-Input"];
+        "ComputeFieldSpec-Output": components["schemas"]["ComputedField-Output"] | components["schemas"]["ComputedFormulaOutputs-Output"];
+        /**
+         * ComputeNode
+         * @description 顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。
+         */
+        "ComputeNode-Input": {
+            /**
+             * Kind
+             * @description 计算节点类型标记
+             * @constant
+             */
+            kind: "compute";
+            /**
+             * Fields
+             * @description 按顺序求值的命名字段与多输出公式列表，至少一项
+             */
+            fields: components["schemas"]["ComputeFieldSpec-Input"][];
+        };
+        /**
+         * ComputeNode
+         * @description 顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。
+         */
+        "ComputeNode-Output": {
+            /**
+             * Kind
+             * @description 计算节点类型标记
+             * @constant
+             */
+            kind: "compute";
+            /**
+             * Fields
+             * @description 按顺序求值的命名字段与多输出公式列表，至少一项
+             */
+            fields: components["schemas"]["ComputeFieldSpec-Output"][];
+        };
+        /**
+         * ComputedField
+         * @description 计算节点中按顺序定义的单个命名计算字段；可引用上游字段或本节点先前已定义的字段。
+         */
+        "ComputedField-Input": {
+            /**
+             * Name
+             * @description 本节点内唯一的命名字段名称
+             */
+            name: string;
+            /** @description 字段计算来源：常量、字段引用、内联表达式或公式输出 */
+            value: components["schemas"]["ValueSpec-Input"];
+            /**
+             * @description 展示单位提示，不改变底层数值口径
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * @description 单字段计算项类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "field";
+        };
+        /**
+         * ComputedField
+         * @description 计算节点中按顺序定义的单个命名计算字段；可引用上游字段或本节点先前已定义的字段。
+         */
+        "ComputedField-Output": {
+            /**
+             * Name
+             * @description 本节点内唯一的命名字段名称
+             */
+            name: string;
+            /** @description 字段计算来源：常量、字段引用、内联表达式或公式输出 */
+            value: components["schemas"]["ValueSpec-Output"];
+            /**
+             * @description 展示单位提示，不改变底层数值口径
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * @description 单字段计算项类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "field";
+        };
+        /**
+         * ComputedFormulaOutputs
+         * @description 在计算节点中一次绑定公式并导出其多个命名输出；共享同一组参数、行情口径与计算时点。
+         */
+        "ComputedFormulaOutputs-Input": {
+            /** @description 公式引用（含选定的多个输出、参数绑定、行情口径与可选基准证券） */
+            use: components["schemas"]["FormulaUse-Input"];
+            /**
+             * Aliases
+             * @description 可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名
+             */
+            aliases?: {
+                [key: string]: string;
+            };
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description 多输出公式计算项类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "formula_outputs";
+        };
+        /**
+         * ComputedFormulaOutputs
+         * @description 在计算节点中一次绑定公式并导出其多个命名输出；共享同一组参数、行情口径与计算时点。
+         */
+        "ComputedFormulaOutputs-Output": {
+            /** @description 公式引用（含选定的多个输出、参数绑定、行情口径与可选基准证券） */
+            use: components["schemas"]["FormulaUse-Output"];
+            /**
+             * Aliases
+             * @description 可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名
+             */
+            aliases?: {
+                [key: string]: string;
+            };
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description 多输出公式计算项类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "formula_outputs";
+        };
+        /**
+         * ComputedValue
+         * @description 上游计算节点固定下来的单个命名计算结果；同源按 (source_node_id, name) 去重，异源同名可区分。
+         */
+        ComputedValue: {
+            /**
+             * Source Node Id
+             * @description 产生该字段的计算节点身份
+             */
+            source_node_id: string;
+            /**
+             * Source Node Name
+             * @description 计算时的节点展示名
+             */
+            source_node_name: string;
+            /**
+             * Name
+             * @description 命名字段名称
+             */
+            name: string;
+            /**
+             * Value
+             * @description 固定下来的有限数值；单股不可计算时为空
+             */
+            value?: number | null;
+            /**
+             * @description 展示单位提示
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * Computed At
+             * @description 固定该结果的实际计算时刻
+             */
+            computed_at?: string | null;
+            /** @description 单股字段不可计算原因；成功时为空 */
+            problem?: components["schemas"]["Problem-Output"] | null;
+            /** @description 集合统计字段的有效样本数、缺失数与分母快照 */
+            stat_summary?: components["schemas"]["SetStatSummary"] | null;
         };
         /**
          * ConditionEvaluation
@@ -2433,7 +3109,7 @@ export interface components {
                 [key: string]: components["schemas"]["ConditionStatus"];
             };
             /** @description 本项不可计算的原始原因；仅状态为 not_computable 时记录 */
-            problem?: components["schemas"]["Problem"] | null;
+            problem?: components["schemas"]["Problem-Output"] | null;
             /** @description 数值比较条件的两侧实测值快照；未求值或非 compare 节点为空 */
             measurement?: components["schemas"]["ComparisonMeasurement"] | null;
             /**
@@ -2448,7 +3124,7 @@ export interface components {
              * @description 按输出名保留各不可计算原因，即使其他输出已决定组合结果
              */
             output_problems?: {
-                [key: string]: components["schemas"]["Problem"];
+                [key: string]: components["schemas"]["Problem-Output"];
             };
         };
         /**
@@ -2471,6 +3147,7 @@ export interface components {
             items: components["schemas"]["ConditionNode-Input"][];
             /**
              * Kind
+             * @description 条件组类型标记
              * @default group
              * @constant
              */
@@ -2496,6 +3173,7 @@ export interface components {
             items: components["schemas"]["ConditionNode-Output"][];
             /**
              * Kind
+             * @description 条件组类型标记
              * @default group
              * @constant
              */
@@ -2505,18 +3183,48 @@ export interface components {
         "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["CompareCondition-Output"] | components["schemas"]["ConditionGroup-Output"];
         /** @enum {string} */
         ConditionStatus: "matched" | "not_matched" | "not_computable" | "not_evaluated";
+        /** @enum {string} */
+        ConfirmationMode: "immediate" | "consecutive_count" | "duration_seconds";
         /**
-         * ConstantOperand
-         * @description 固定数值常量操作数。
+         * ConfirmationRule
+         * @description 单条条件分流规则的确认要求：立即确认、连续满足指定次数或持续满足指定秒数。
          */
-        ConstantOperand: {
+        ConfirmationRule: {
+            /**
+             * @description 确认方式：立即、连续满足次数或持续满足秒数
+             * @default immediate
+             */
+            mode: components["schemas"]["ConfirmationMode"];
+            /**
+             * Count
+             * @description 连续满足次数；仅 mode 为 consecutive_count 时生效，须 ≥ 1
+             * @default 1
+             */
+            count: number;
+            /**
+             * Seconds
+             * @description 持续满足秒数；仅 mode 为 duration_seconds 时生效，须 > 0
+             * @default 0
+             */
+            seconds: number;
+        };
+        /**
+         * ConstantValue
+         * @description 固定数值常量；百分比字段与比率阈值以比例存储（如 0.2 表示 20%）。
+         */
+        ConstantValue: {
             /**
              * Value
-             * @description 有限常量数值
+             * @description 有限常量数值；百分比以比例口径存储
              */
             value: number;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * @description 界面展示与输入换算单位提示
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * @description 常量值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "constant";
@@ -2541,7 +3249,7 @@ export interface components {
         };
         /**
          * CreateUnit
-         * @description 新建单元时指定持股和分配规则。
+         * @description 新建单元时指定最大持股数与可选单股最大仓位上限。
          */
         CreateUnit: {
             /**
@@ -2562,11 +3270,23 @@ export interface components {
              */
             max_holdings: number;
             /**
-             * Allocation
-             * @description 资金分配规则
-             * @enum {string}
+             * Max Single Position Pct
+             * @description 可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限
              */
-            allocation: "equal_batch" | "remaining_holding_quota";
+            max_single_position_pct?: number | string | null;
+        };
+        /**
+         * CreateWatchlistRequest
+         * @description 创建具名股票池的请求体。
+         */
+        CreateWatchlistRequest: {
+            /**
+             * Name
+             * @description 股票池名称
+             */
+            name: string;
+            /** @description 有效周期：permanent 长期有效，trading_day 当日有效 */
+            lifetime: components["schemas"]["WatchlistLifetime"];
         };
         /**
          * CurrentCycle
@@ -2581,7 +3301,7 @@ export interface components {
         };
         /**
          * DailySchedule
-         * @description 每个交易日在指定的北京时间整秒启动。
+         * @description 每个交易日在指定的北京时间整秒启动；可配置多个时刻，重复时刻按精确到秒去重，仅触发一次。
          */
         DailySchedule: {
             /**
@@ -2589,8 +3309,11 @@ export interface components {
              * @enum {string}
              */
             mode: "daily";
-            /** @description 北京时间，格式为 HH:MM:SS */
-            at: components["schemas"]["BeijingTime"];
+            /**
+             * Times
+             * @description 北京时间列表，每项格式为 HH:MM:SS，重复时刻按精确到秒仅触发一次
+             */
+            times: components["schemas"]["BeijingTime"][];
         };
         /**
          * Definition
@@ -2618,6 +3341,414 @@ export interface components {
         };
         /** @enum {string} */
         DifferenceCode: "cash_unavailable" | "cash_deficit" | "holding_shortfall";
+        /**
+         * DryRunEntryReport
+         * @description 单个入口一次试运行的完整预览报告；与正式画布结果视图共用 NodeResult 结构，不写入正式运行历史。
+         */
+        DryRunEntryReport: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /** @description 试运行来源：draft 草稿或 revision 正式修订 */
+            source_kind: components["schemas"]["DryRunSourceKind"];
+            /**
+             * Session Id
+             * @description 所属编辑试运行会话标识
+             */
+            session_id: string;
+            /**
+             * Entry Id
+             * @description 本次试运行的入口标识
+             */
+            entry_id: string;
+            /**
+             * Entry Name
+             * @description 本次试运行的入口展示名称
+             */
+            entry_name: string;
+            /**
+             * Target Node Id
+             * @description 局部试运行目标节点；整条入口试运行时为空
+             */
+            target_node_id: string | null;
+            /**
+             * Covered Node Ids
+             * @description 本次试运行实际参与计算的节点标识集合
+             */
+            covered_node_ids: string[];
+            /** @description 本次试运行结果状态 */
+            status: components["schemas"]["DryRunStatus"];
+            /**
+             * Fetched At
+             * Format: date-time
+             * @description 本次试运行读取当前行情、持仓与交易事实的取数时刻
+             */
+            fetched_at: string;
+            /**
+             * Event Time
+             * @description 事件入口所使用的原事件发生时刻；非事件入口为空
+             */
+            event_time?: string | null;
+            /**
+             * Event Sample Manual
+             * @description 事件样本是否为用户手填样本
+             * @default false
+             */
+            event_sample_manual: boolean;
+            /**
+             * Event Sample Id
+             * @description 选用的事件样本标识
+             */
+            event_sample_id?: string | null;
+            /**
+             * Event Sample Label
+             * @description 选用的事件样本摘要说明
+             */
+            event_sample_label?: string | null;
+            /** @description 试运行失败或部分阻断时的主原因 */
+            problem?: components["schemas"]["Problem-Output"] | null;
+            /**
+             * Node Results
+             * @description 各参与节点的出口统计结果，供画布结果视图直接渲染
+             * @default []
+             */
+            node_results: components["schemas"]["NodeResult"][];
+            /**
+             * Port Members
+             * @description 按节点标识索引的各输出端口交付与跳过成员明细
+             */
+            port_members?: {
+                [key: string]: components["schemas"]["DryRunPortMembers"][];
+            };
+            /**
+             * Watchlist Diffs
+             * @description 本次试运行涉及的临时股票池变更差异（不影响正式股票池）
+             * @default []
+             */
+            watchlist_diffs: components["schemas"]["WatchlistDiff"][];
+            /**
+             * Preview Plans
+             * @description 本次试运行生成的预览交易计划（status 恒为 preview，不落盘、不预占）
+             * @default []
+             */
+            preview_plans: components["schemas"]["Plan"][];
+            /**
+             * Preview Skips
+             * @description 本次试运行交易规划中被跳过意图的原因明细
+             * @default []
+             */
+            preview_skips: components["schemas"]["DryRunPreviewSkip"][];
+            /**
+             * Preview Cancels
+             * @description 本次试运行撤单节点匹配到的预览撤单明细（不发送真实撤单）
+             * @default []
+             */
+            preview_cancels: components["schemas"]["DryRunPreviewCancel"][];
+            /**
+             * Ephemeral State Updated
+             * @description 本次试运行是否写回连续调试临时状态；全部入口预览时恒为 False
+             * @default false
+             */
+            ephemeral_state_updated: boolean;
+        };
+        /**
+         * DryRunEventSample
+         * @description 供事件入口试运行使用的单个事件样本；可来自历史真实记录或用户手填并显式标识。
+         */
+        DryRunEventSample: {
+            /**
+             * Sample Id
+             * @description 样本稳定标识；真实记录对应原事件或成交标识，手填样本为 manual
+             */
+            sample_id: string;
+            /** @description 事件类型：watchlist_event 或 order_event */
+            event_type: components["schemas"]["EntryEventKind"];
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 原始事件发生时刻
+             */
+            event_time: string;
+            /**
+             * Manual
+             * @description 是否为手填样本；真实记录为 False，手动样本为 True
+             * @default false
+             */
+            manual: boolean;
+            /**
+             * Label
+             * @description 供界面下拉列表展示的简洁摘要
+             * @default
+             */
+            label: string;
+            /** @description 股票池变化事件样本事实；委托事件为空 */
+            watchlist_event?: components["schemas"]["WatchlistEventFacts-Output"] | null;
+            /** @description 委托成交或终结事件样本事实；股票池事件为空 */
+            order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+        };
+        /**
+         * DryRunEventSampleInput
+         * @description 试运行事件入口所使用的事件样本输入，支持选用真实事件记录或手填样本并显式标识。
+         */
+        DryRunEventSampleInput: {
+            /**
+             * Manual
+             * @description 是否为手填样本；真实记录为 False，手动样本为 True
+             * @default false
+             */
+            manual: boolean;
+            /**
+             * Sample Id
+             * @description 选用的真实事件样本标识；手填样本可为空
+             */
+            sample_id?: string | null;
+            /**
+             * Event Time
+             * @description 原始事件发生时刻；缺省时真实样本取记录时刻、手填样本取当前时刻
+             */
+            event_time?: string | null;
+            /** @description 股票池变化事件样本载荷 */
+            watchlist_event?: components["schemas"]["WatchlistEventFacts-Input"] | null;
+            /** @description 委托成交或终结事件样本载荷 */
+            order_event?: components["schemas"]["OrderEventFacts-Input"] | null;
+        };
+        /**
+         * DryRunPortMembers
+         * @description 试运行单个节点单个输出端口上的交付成员与不可计算跳过成员明细。
+         */
+        DryRunPortMembers: {
+            /**
+             * Port Id
+             * @description 输出端口稳定身份；终结执行节点为空字符串
+             */
+            port_id: string;
+            /**
+             * Members
+             * @description 本端口交付的有效成员
+             * @default []
+             */
+            members: components["schemas"]["Member"][];
+            /**
+             * Skipped
+             * @description 本端口随带保留的不可计算或被拦截成员
+             * @default []
+             */
+            skipped: components["schemas"]["Member"][];
+        };
+        /**
+         * DryRunPreviewCancel
+         * @description 试运行撤单节点匹配到的待撤在途委托预览；绝不向终端发送真实撤单请求。
+         */
+        DryRunPreviewCancel: {
+            /**
+             * Node Id
+             * @description 来源撤单节点标识
+             */
+            node_id: string;
+            /** @description 撤单作用范围：current_workflow 或 unit_managed */
+            scope: components["schemas"]["OrderScope"];
+            /**
+             * Order Id
+             * @description 匹配到的正式在途原单标识
+             */
+            order_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托标的证券 */
+            security: components["schemas"]["Security-Output"];
+            /** @description 委托买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Limit Price
+             * @description 委托限价（元/股）
+             */
+            limit_price: string;
+            /**
+             * Shares
+             * @description 申报股数
+             */
+            shares: number;
+            /**
+             * Filled Shares
+             * @description 已成交股数
+             */
+            filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 待撤余量股数
+             */
+            remaining_shares: number;
+            /**
+             * Order Status
+             * @description 原单当前状态摘要
+             */
+            order_status: string;
+            /**
+             * Message
+             * @description 试运行预览撤单说明
+             */
+            message: string;
+        };
+        /**
+         * DryRunPreviewSkip
+         * @description 试运行交易规划中被跳过意图的完整说明，不写入正式交易决策表。
+         */
+        DryRunPreviewSkip: {
+            /**
+             * Intent Id
+             * @description 试运行批次内临时意图标识
+             */
+            intent_id: string;
+            /**
+             * Node Id
+             * @description 来源交易节点标识
+             */
+            node_id: string;
+            /** @description 对应交易单元与证券 */
+            position: components["schemas"]["PositionKey-Output"];
+            /** @description 交易节点原始操作 */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * Reason
+             * @description 未生成预览计划的原因
+             */
+            reason: string;
+            /**
+             * Blocking Plan Id
+             * @description 阻挡该意图的正式未发计划标识
+             */
+            blocking_plan_id?: string | null;
+            /**
+             * Blocking Order Id
+             * @description 阻挡该意图的正式在途原单标识
+             */
+            blocking_order_id?: string | null;
+            /**
+             * Conflicting Intent Ids
+             * @description 同批冲突涉及的来源意图标识
+             * @default []
+             */
+            conflicting_intent_ids: string[];
+            /**
+             * Conflicting Node Ids
+             * @description 同批冲突涉及的来源交易节点标识
+             * @default []
+             */
+            conflicting_node_ids: string[];
+        };
+        /**
+         * DryRunRequest
+         * @description 工作流试运行请求：支持整图、单入口或局部运行到指定节点，支持草稿或正式修订来源。
+         */
+        DryRunRequest: {
+            /** @description 待试运行的工作流图（草稿或正式修订） */
+            graph: components["schemas"]["Graph-Input"];
+            /**
+             * @description 试运行来源：draft 草稿，revision 正式修订
+             * @default draft
+             */
+            source_kind: components["schemas"]["DryRunSourceKind"];
+            /**
+             * Session Id
+             * @description 编辑会话隔离的临时调试会话标识
+             */
+            session_id: string;
+            /**
+             * Entry Id
+             * @description 目标入口标识；传 'all' 分别独立预览全部入口；省略时若唯一入口覆盖目标节点则自动选用
+             */
+            entry_id?: string | null;
+            /**
+             * Target Node Id
+             * @description 局部试运行目标节点标识；仅校验目标及其全部上游依赖（含汇合必需输入）
+             */
+            target_node_id?: string | null;
+            /** @description 单入口事件试运行样本；省略时默认取最近一条匹配真实记录 */
+            event_sample?: components["schemas"]["DryRunEventSampleInput"] | null;
+            /**
+             * Event Samples
+             * @description 全部入口预览时按入口标识提供的事件样本映射
+             */
+            event_samples?: {
+                [key: string]: components["schemas"]["DryRunEventSampleInput"];
+            };
+        };
+        /**
+         * DryRunResetRequest
+         * @description 重置指定试运行调试会话临时状态的请求。
+         */
+        DryRunResetRequest: {
+            /**
+             * Session Id
+             * @description 待重置的临时调试会话标识
+             */
+            session_id: string;
+        };
+        /**
+         * DryRunResetResult
+         * @description 重置试运行连续调试会话的结果确认。
+         */
+        DryRunResetResult: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Session Id
+             * @description 已重置的试运行会话标识
+             */
+            session_id: string;
+            /**
+             * Cleared
+             * @description 会话中此前是否存在待清理的临时状态
+             */
+            cleared: boolean;
+        };
+        /**
+         * DryRunResponse
+         * @description 工作流试运行统一响应；单入口返回 1 份报告，全部入口预览按入口分别返回独立报告。
+         */
+        DryRunResponse: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /** @description 试运行来源：draft 草稿或 revision 正式修订 */
+            source_kind: components["schemas"]["DryRunSourceKind"];
+            /**
+             * Session Id
+             * @description 本次试运行使用的调试会话标识
+             */
+            session_id: string;
+            /**
+             * Mode
+             * @description 执行模式：single 单入口连续调试，all 全部入口独立预览
+             * @enum {string}
+             */
+            mode: "single" | "all";
+            /**
+             * Fetched At
+             * Format: date-time
+             * @description 本次试运行取数时刻
+             */
+            fetched_at: string;
+            /**
+             * Reports
+             * @description 按入口组织的试运行结果报告列表
+             */
+            reports: components["schemas"]["DryRunEntryReport"][];
+        };
+        /** @enum {string} */
+        DryRunSourceKind: "draft" | "revision";
+        /** @enum {string} */
+        DryRunStatus: "succeeded" | "partial" | "failed";
         /**
          * Edge
          * @description 有向依赖边，两端均明确本图节点与稳定端口身份。
@@ -2686,6 +3817,94 @@ export interface components {
              */
             simulated_authorized: boolean;
         };
+        /**
+         * EntryEvent
+         * @description 事件入口的排队、派发、去重、过期与防循环记录，供运行视图追溯与异常高频联动排查。
+         */
+        EntryEvent: {
+            /**
+             * Event Id
+             * @description 入口内去重使用的稳定事件身份
+             */
+            event_id: string;
+            /**
+             * Workflow Id
+             * @description 目标工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Entry Id
+             * @description 目标事件入口标识
+             */
+            entry_id: string;
+            /** @description 事件大类：watchlist_event 或 order_event */
+            event_type: components["schemas"]["EntryEventKind"];
+            /** @description 事件处理状态：queued 排队中、dispatched 已派发、deduped 已去重、expired 已过期、loop_blocked 防循环阻断 */
+            status: components["schemas"]["EntryEventStatus"];
+            /**
+             * Chain Id
+             * @description 派生链稳定标识
+             */
+            chain_id: string;
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 原始事件发生时刻
+             */
+            event_time: string;
+            /**
+             * Created At
+             * Format: date-time
+             * @description 事件入队或记录时刻
+             */
+            created_at: string;
+            /**
+             * Chain Path
+             * @description 派生链经过的来源与事件入口路径
+             * @default []
+             */
+            chain_path: string[];
+            /**
+             * Expires At
+             * @description 事件排队过期截止时刻
+             */
+            expires_at?: string | null;
+            /**
+             * Updated At
+             * @description 最近状态变更时刻
+             */
+            updated_at?: string | null;
+            /**
+             * Run Id
+             * @description 派发启动的轮次标识；未派发时为空
+             */
+            run_id?: string | null;
+            /**
+             * Reason
+             * @description 去重、过期、暂停、重启或防循环阻断的原因说明
+             */
+            reason?: string | null;
+            /**
+             * Dedup Count
+             * @description 相同稳定事件身份被去重忽略的重复送达次数
+             * @default 0
+             */
+            dedup_count: number;
+            /**
+             * Securities
+             * @description 本次事件携带的相关证券列表
+             * @default []
+             */
+            securities: components["schemas"]["Security-Output"][];
+            /** @description 股票池事件原始事实 */
+            watchlist_event?: components["schemas"]["WatchlistEventFacts-Output"] | null;
+            /** @description 委托事件原始事实 */
+            order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+        };
+        /** @enum {string} */
+        EntryEventKind: "watchlist_event" | "order_event";
+        /** @enum {string} */
+        EntryEventStatus: "queued" | "dispatched" | "deduped" | "expired" | "loop_blocked";
         /**
          * EntryImpact
          * @description 定位一次图或公式保存影响的入口，同名入口按工作流和节点身份区分。
@@ -2772,8 +3991,96 @@ export interface components {
              * @description 实际记录的跳过总数
              */
             skip_count: number;
+            /**
+             * Queued Event Count
+             * @description 当前排队等待处理的事件数
+             * @default 0
+             */
+            queued_event_count: number;
+            /**
+             * Loop Blocked Event Count
+             * @description 被防循环或异常高频联动阻断的事件数
+             * @default 0
+             */
+            loop_blocked_event_count: number;
+            /** @description 最近一条事件排队、派发、去重、过期或防循环记录 */
+            latest_event?: components["schemas"]["EntryEvent"] | null;
         };
-        EntrySchedule: components["schemas"]["ManualSchedule"] | components["schemas"]["DailySchedule"] | components["schemas"]["IntervalSchedule"];
+        EntrySchedule: components["schemas"]["ManualSchedule"] | components["schemas"]["DailySchedule"] | components["schemas"]["IntervalSchedule"] | components["schemas"]["WatchlistEventSchedule"] | components["schemas"]["OrderEventSchedule"];
+        /**
+         * EventSamplesResponse
+         * @description 指定事件入口近期匹配的真实事件样本列表，按事件发生时刻倒序排列。
+         */
+        EventSamplesResponse: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Entry Id
+             * @description 目标事件入口标识
+             */
+            entry_id: string;
+            /** @description 事件入口类型 */
+            event_type: components["schemas"]["EntryEventKind"];
+            /**
+             * Samples
+             * @description 近期匹配的真实事件样本，默认第一条为最近匹配记录
+             * @default []
+             */
+            samples: components["schemas"]["DryRunEventSample"][];
+        };
+        /**
+         * ExpressionValue
+         * @description 与公式库共用通达信子集的内联表达式；支持百分号字面量、字段、历史末值混算及 COALESCE 缺失回退。
+         */
+        "ExpressionValue-Input": {
+            /**
+             * Text
+             * @description 通达信子集表达式文本
+             */
+            text: string;
+            /** @description 涉及历史 K 线时使用的周期、复权、进行中 K 线及窗口口径 */
+            input_spec?: components["schemas"]["InputSpec"] | null;
+            /** @description 可选的基准证券或指数；为空表示当前股票 */
+            security?: components["schemas"]["Security-Input"] | null;
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description 内联表达式类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "expression";
+        };
+        /**
+         * ExpressionValue
+         * @description 与公式库共用通达信子集的内联表达式；支持百分号字面量、字段、历史末值混算及 COALESCE 缺失回退。
+         */
+        "ExpressionValue-Output": {
+            /**
+             * Text
+             * @description 通达信子集表达式文本
+             */
+            text: string;
+            /** @description 涉及历史 K 线时使用的周期、复权、进行中 K 线及窗口口径 */
+            input_spec?: components["schemas"]["InputSpec"] | null;
+            /** @description 可选的基准证券或指数；为空表示当前股票 */
+            security?: components["schemas"]["Security-Output"] | null;
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description 内联表达式类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "expression";
+        };
         /**
          * ExternalAllocation
          * @description 人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。
@@ -2875,6 +4182,96 @@ export interface components {
              */
             stamp_tax_rate: string;
         };
+        /** @enum {string} */
+        FieldNamespace: "market" | "source" | "watchlist" | "watchlist_field" | "unit" | "position" | "trade" | "open_order" | "event" | "computed" | "sort";
+        /**
+         * FieldRefValue
+         * @description 直接引用行情、持仓、来源、排序或上游命名计算字段；行情字段可指定其他证券或指数。
+         */
+        "FieldRefValue-Input": {
+            /** @description 字段命名空间 */
+            namespace: components["schemas"]["FieldNamespace"];
+            /**
+             * Field
+             * @description 字段标识或命名计算字段名
+             */
+            field: string;
+            /**
+             * Unit Scope
+             * @description 持仓或单元字段作用域：当前归属单元或固定指定单元
+             * @default current
+             * @enum {string}
+             */
+            unit_scope: "current" | "fixed";
+            /**
+             * Unit Id
+             * @description 固定交易单元标识；仅 unit_scope=fixed 时有效
+             */
+            unit_id?: string | null;
+            /**
+             * Source Node Id
+             * @description 异源同名计算字段消歧用的来源计算节点标识；无重名时可省略
+             */
+            source_node_id?: string | null;
+            /** @description 可选的基准证券或指数；为空表示当前股票 */
+            security?: components["schemas"]["Security-Input"] | null;
+            /** @description 历史行情字段使用的 K 线口径 */
+            input_spec?: components["schemas"]["InputSpec"] | null;
+            /**
+             * Fallback
+             * @description 单股该字段缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description 字段引用类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "field";
+        };
+        /**
+         * FieldRefValue
+         * @description 直接引用行情、持仓、来源、排序或上游命名计算字段；行情字段可指定其他证券或指数。
+         */
+        "FieldRefValue-Output": {
+            /** @description 字段命名空间 */
+            namespace: components["schemas"]["FieldNamespace"];
+            /**
+             * Field
+             * @description 字段标识或命名计算字段名
+             */
+            field: string;
+            /**
+             * Unit Scope
+             * @description 持仓或单元字段作用域：当前归属单元或固定指定单元
+             * @default current
+             * @enum {string}
+             */
+            unit_scope: "current" | "fixed";
+            /**
+             * Unit Id
+             * @description 固定交易单元标识；仅 unit_scope=fixed 时有效
+             */
+            unit_id?: string | null;
+            /**
+             * Source Node Id
+             * @description 异源同名计算字段消歧用的来源计算节点标识；无重名时可省略
+             */
+            source_node_id?: string | null;
+            /** @description 可选的基准证券或指数；为空表示当前股票 */
+            security?: components["schemas"]["Security-Output"] | null;
+            /** @description 历史行情字段使用的 K 线口径 */
+            input_spec?: components["schemas"]["InputSpec"] | null;
+            /**
+             * Fallback
+             * @description 单股该字段缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description 字段引用类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "field";
+        };
         /**
          * Fill
          * @description 成交证据的 fill_id 是凭证上的券商成交编号原文，保留前导零。
@@ -2898,6 +4295,11 @@ export interface components {
             shares: number;
             /** Amount */
             amount: number | string;
+            /**
+             * Occurred At
+             * @description 终端记录的实际成交发生时刻；旧证据或模拟成交可为空
+             */
+            occurred_at?: string | null;
         };
         /**
          * Fill
@@ -2922,6 +4324,11 @@ export interface components {
             shares: number;
             /** Amount */
             amount: string;
+            /**
+             * Occurred At
+             * @description 终端记录的实际成交发生时刻；旧证据或模拟成交可为空
+             */
+            occurred_at?: string | null;
         };
         /**
          * FillRecord
@@ -2987,7 +4394,7 @@ export interface components {
             trading_date: string;
             /**
              * Filled At
-             * @description 成交记录时刻（模拟取撮合观测时间，实盘取首次证据观察时间；缺失为空）
+             * @description 成交事实发生时刻；旧实盘证据缺少该时刻时回退到首次观察时间
              */
             filled_at: string | null;
             /**
@@ -3033,6 +4440,7 @@ export interface components {
             combine: "all" | "any";
             /**
              * Kind
+             * @description 公式条件类型标记
              * @default formula
              * @constant
              */
@@ -3060,43 +4468,58 @@ export interface components {
             combine: "all" | "any";
             /**
              * Kind
+             * @description 公式条件类型标记
              * @default formula
              * @constant
              */
             kind: "formula";
         };
         /**
-         * FormulaOperand
-         * @description 单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+         * FormulaOutputValue
+         * @description 引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。
          */
-        "FormulaOperand-Input": {
-            /** @description 包含唯一所选输出、参数与输入的公式引用 */
+        "FormulaOutputValue-Input": {
+            /** @description 包含所选输出、参数绑定与行情口径的公式引用 */
             use: components["schemas"]["FormulaUse-Input"];
             /**
              * Output
-             * @description 所选命名输出名称，必须与 use.outputs 中唯一输出一致
+             * @description 所选命名输出名称；为空时使用末尾未命名信号
              */
-            output: string;
+            output?: string | null;
+            /** @description 可选的基准证券或指数（优先于 use.security）；为空表示当前股票 */
+            security?: components["schemas"]["Security-Input"] | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description 公式输出值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "formula";
         };
         /**
-         * FormulaOperand
-         * @description 单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+         * FormulaOutputValue
+         * @description 引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。
          */
-        "FormulaOperand-Output": {
-            /** @description 包含唯一所选输出、参数与输入的公式引用 */
+        "FormulaOutputValue-Output": {
+            /** @description 包含所选输出、参数绑定与行情口径的公式引用 */
             use: components["schemas"]["FormulaUse-Output"];
             /**
              * Output
-             * @description 所选命名输出名称，必须与 use.outputs 中唯一输出一致
+             * @description 所选命名输出名称；为空时使用末尾未命名信号
              */
-            output: string;
+            output?: string | null;
+            /** @description 可选的基准证券或指数（优先于 use.security）；为空表示当前股票 */
+            security?: components["schemas"]["Security-Output"] | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description 公式输出值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
              */
             kind: "formula";
@@ -3115,7 +4538,7 @@ export interface components {
         };
         /**
          * FormulaUse
-         * @description 一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。
+         * @description 一次公式引用共用实际参数、输入规范和可选基准证券；outputs 为空时使用末尾未命名信号。
          */
         "FormulaUse-Input": {
             /**
@@ -3125,22 +4548,24 @@ export interface components {
             formula_id: string;
             /**
              * Outputs
-             * @description 不重复的选定输出名称；仅筛选公式为空
+             * @description 不重复的选定输出名称；为空时使用末尾未命名信号
              */
             outputs: string[];
             /**
              * Parameters
-             * @description 所有输出共用的显式实际参数
+             * @description 所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec
              */
             parameters: {
-                [key: string]: number;
+                [key: string]: number | components["schemas"]["ValueSpec-Input"];
             };
             /** @description 所有输出共用的行情输入规范 */
-            inputs: components["schemas"]["InputSpec-Input"];
+            inputs: components["schemas"]["InputSpec"];
+            /** @description 可选的基准证券或指数；为空表示针对当前股票 */
+            security?: components["schemas"]["Security-Input"] | null;
         };
         /**
          * FormulaUse
-         * @description 一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。
+         * @description 一次公式引用共用实际参数、输入规范和可选基准证券；outputs 为空时使用末尾未命名信号。
          */
         "FormulaUse-Output": {
             /**
@@ -3150,18 +4575,20 @@ export interface components {
             formula_id: string;
             /**
              * Outputs
-             * @description 不重复的选定输出名称；仅筛选公式为空
+             * @description 不重复的选定输出名称；为空时使用末尾未命名信号
              */
             outputs: string[];
             /**
              * Parameters
-             * @description 所有输出共用的显式实际参数
+             * @description 所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec
              */
             parameters: {
-                [key: string]: number;
+                [key: string]: number | components["schemas"]["ValueSpec-Output"];
             };
             /** @description 所有输出共用的行情输入规范 */
-            inputs: components["schemas"]["InputSpec-Output"];
+            inputs: components["schemas"]["InputSpec"];
+            /** @description 可选的基准证券或指数；为空表示针对当前股票 */
+            security?: components["schemas"]["Security-Output"] | null;
         };
         /**
          * Graph
@@ -3215,27 +4642,7 @@ export interface components {
          * InputSpec
          * @description 实际 K 线选择；window 为根数，递推时含显式固定的 W。
          */
-        "InputSpec-Input": {
-            /**
-             * Period
-             * @enum {string}
-             */
-            period: "day" | "1m" | "5m" | "15m" | "30m" | "60m";
-            /**
-             * Adjustment
-             * @enum {string}
-             */
-            adjustment: "none" | "forward" | "backward";
-            /** Include In Progress */
-            include_in_progress: boolean;
-            /** Window */
-            window: number;
-        };
-        /**
-         * InputSpec
-         * @description 实际 K 线选择；window 为根数，递推时含显式固定的 W。
-         */
-        "InputSpec-Output": {
+        InputSpec: {
             /**
              * Period
              * @enum {string}
@@ -3253,7 +4660,7 @@ export interface components {
         };
         /**
          * Intent
-         * @description 同轮成功路径的有序意图；源节点、原结果与最早期限随意图传递。
+         * @description 同轮成功路径的有序交易意图；保留原操作、数量表达、源节点、原结果与最早期限。
          */
         Intent: {
             /** Intent Id */
@@ -3265,7 +4672,10 @@ export interface components {
             /** Sequence */
             sequence: number;
             position: components["schemas"]["PositionKey-Output"];
-            side: components["schemas"]["Side"];
+            /** @description 交易节点原始操作：buy（买入）、sell（卖出）、rebalance（调仓） */
+            action: components["schemas"]["TradeAction"];
+            /** @description 交易节点原始数量表达 */
+            sizing: components["schemas"]["TradeSizing-Output"];
             rule: components["schemas"]["TradeRule-Output"];
             /**
              * Deadline
@@ -3277,6 +4687,62 @@ export interface components {
              * @default live
              */
             environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Deadline Reason
+             * @description 意图继承截止时间的来源说明
+             */
+            deadline_reason?: string | null;
+            /**
+             * Resolved Base Price
+             * @description 字段或公式定价在工作流节点求值得到的基础价格（元，偏移前）；盘口或行情基础定价为空
+             */
+            resolved_base_price?: string | null;
+            /**
+             * Pricing Input Ids
+             * @description 字段或公式定价求值使用的行情与输入依据身份
+             * @default []
+             */
+            pricing_input_ids: string[];
+            /**
+             * Pricing Realtime
+             * @description 字段或公式定价是否依赖实时行情；False 表示已固定的上游字段或静态口径
+             */
+            pricing_realtime?: boolean | null;
+            /**
+             * Pricing Observed At
+             * @description 字段或公式实时定价依据的采集时点；已固定上游字段为空
+             */
+            pricing_observed_at?: string | null;
+            /**
+             * Pricing Error
+             * @description 字段或公式定价求值失败原因；为空表示无错误
+             */
+            pricing_error?: string | null;
+            /**
+             * Sizing Value
+             * @description 节点阶段求值固定的数量、金额或比例实值；直接规划常量时可为空
+             */
+            sizing_value?: string | null;
+            /**
+             * Min Delta Value
+             * @description 调仓最小调整差额阈值的求值实值
+             */
+            min_delta_value?: string | null;
+            /**
+             * Batch Size
+             * @description 同节点同单元本批有效输入证券数，供本批等权等批级分配使用
+             */
+            batch_size?: number | null;
+            /**
+             * Max Buy Count
+             * @description 买入节点配置的本次最多买入证券数上限；为空表示不限
+             */
+            max_buy_count?: number | null;
+            /**
+             * Sizing Problem
+             * @description 节点阶段求值交易数量或阈值失败时的原因说明
+             */
+            sizing_problem?: string | null;
         };
         /**
          * IntervalSchedule
@@ -3402,11 +4868,11 @@ export interface components {
             /** @description 请求的竞价场次，连续竞价为空 */
             session?: components["schemas"]["AuctionSession"] | null;
             /** @description 无法使用的原因 */
-            problem?: components["schemas"]["Problem"] | null;
+            problem?: components["schemas"]["Problem-Output"] | null;
         };
         /**
          * Member
-         * @description 节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
+         * @description 节点历史成员；按市场和代码确定证券身份，保存来源、各单元持仓、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
          */
         Member: {
             subject: components["schemas"]["Subject-Output"];
@@ -3435,7 +4901,7 @@ export interface components {
             /** Shares */
             shares: number | null;
             /** @description 成员不可计算的原始原因；为空表示有效计算成员 */
-            problem?: components["schemas"]["Problem"] | null;
+            problem?: components["schemas"]["Problem-Output"] | null;
             /**
              * Trade Restricted
              * @description 成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制
@@ -3450,10 +4916,208 @@ export interface components {
             /** @description 互斥匹配的停止原因，独立匹配为空 */
             stop_reason?: components["schemas"]["RouteStopReason"] | null;
             /**
-             * Source Strategy Hits
-             * @description 同一证券命中的完整来源策略快照数
+             * Strategy Hit Count
+             * @description 按参与合并的不同外部策略完整原始快照统计的命中数；缺少必要快照时为空
              */
-            source_strategy_hits?: number | null;
+            strategy_hit_count?: number | null;
+            /**
+             * Holdings
+             * @description 该证券在各交易单元下的持仓快照，按交易单元标识有序且不重复
+             * @default []
+             */
+            holdings: components["schemas"]["MemberHolding"][];
+            /**
+             * Computed Fields
+             * @description 上游计算节点固定下来的命名字段结果，按 (source_node_id, name) 去重保留
+             * @default []
+             */
+            computed_fields: components["schemas"]["ComputedValue"][];
+            /**
+             * Unit Ids
+             * @description 本成员归属或分单元筛选通过的交易单元标识；空元组表示未限定单元
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 来自股票池节点读取时携带的冻结入池快照，供下游比较入池价、名次、评分及命名快照字段 */
+            watchlist_snapshot?: components["schemas"]["WatchlistMember-Output"] | null;
+            /** @description 来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段 */
+            order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+            /**
+             * Open Orders
+             * @description 该证券在各交易单元下的未终结在途委托快照，按原单身份去重
+             * @default []
+             */
+            open_orders: components["schemas"]["MemberOpenOrder"][];
+            /**
+             * Cancel Actions
+             * @description 撤单节点针对该证券产生的预览或撤单执行记录
+             * @default []
+             */
+            cancel_actions: components["schemas"]["MemberCancelAction"][];
+        };
+        /**
+         * MemberCancelAction
+         * @description 撤单节点针对单笔在途原单产生的预览或撤单执行记录；许可关闭时仅预览而不请求终端撤单。
+         */
+        MemberCancelAction: {
+            /**
+             * Order Id
+             * @description 目标本地原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 对应固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Workflow Id
+             * @description 原单所属工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 原单来源交易节点身份
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Order Price
+             * @description 委托限价（元/股）
+             */
+            order_price: string;
+            /**
+             * Order Shares
+             * @description 申报股数
+             */
+            order_shares: number;
+            /**
+             * Filled Shares
+             * @description 已成交股数
+             */
+            filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 发起撤单时的未成交余量股数
+             */
+            remaining_shares: number;
+            /**
+             * Wait Seconds
+             * @description 发起撤单时的等待秒数
+             */
+            wait_seconds: number;
+            /** @description 撤单处理结果：preview/requested/confirmed/already_requested/rejected/unknown */
+            outcome: components["schemas"]["CancelActionOutcome"];
+            /**
+             * Reason
+             * @description 预览、跳过或失败原因说明
+             */
+            reason?: string | null;
+        };
+        /**
+         * MemberHolding
+         * @description 证券在单个交易单元下的持仓快照；跨分支汇合时按交易单元去重保留。
+         */
+        MemberHolding: {
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /**
+             * Shares
+             * @description 当前总持仓股数
+             */
+            shares: number;
+            /**
+             * Sellable Shares
+             * @description 当前可卖股数（已扣除预占）
+             */
+            sellable_shares: number;
+            /**
+             * Cost Price
+             * @description 当前含费持仓成本（元/股）
+             */
+            cost_price: string;
+        };
+        /**
+         * MemberOpenOrder
+         * @description 证券在单个交易单元下的未终结在途委托快照；保留原单身份、来源交易节点、方向、限价、数量明细、状态与等待时间。
+         */
+        MemberOpenOrder: {
+            /**
+             * Order Id
+             * @description 本地原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 对应固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Workflow Id
+             * @description 来源工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 来源交易节点身份
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Order Price
+             * @description 委托限价（元/股）
+             */
+            order_price: string;
+            /**
+             * Order Shares
+             * @description 申报股数
+             */
+            order_shares: number;
+            /**
+             * Filled Shares
+             * @description 已成交股数
+             */
+            filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 未成交余量股数
+             */
+            remaining_shares: number;
+            /**
+             * Status
+             * @description 委托当前状态
+             */
+            status: string;
+            /**
+             * Submitted At
+             * Format: date-time
+             * @description 委托提交或本地生效时刻
+             */
+            submitted_at: string;
+            /**
+             * Wait Seconds
+             * @description 截至本节点采集时刻的等待秒数
+             */
+            wait_seconds: number;
         };
         /**
          * MemberTrace
@@ -3514,6 +5178,12 @@ export interface components {
             /** @description 对应节点结果的执行状态 */
             result_status: components["schemas"]["ResultStatus"];
             /**
+             * Node Name
+             * @description 原修订中的节点展示名称
+             * @default
+             */
+            node_name: string;
+            /**
              * Port Id
              * @description 成员实际离开的输出端口身份；终端节点为空
              */
@@ -3565,14 +5235,54 @@ export interface components {
             score?: number | null;
             /**
              * Shares
-             * @description 持仓成员在该节点携带的股数
+             * @description 成员在该节点携带的汇总持仓股数
              */
             shares?: number | null;
             /**
-             * Source Strategy Hits
-             * @description 同一证券命中的完整来源策略快照数
+             * Strategy Hit Count
+             * @description 按参与合并的不同外部策略完整原始快照统计的命中数
              */
-            source_strategy_hits?: number | null;
+            strategy_hit_count?: number | null;
+            /**
+             * Source Ids
+             * @description 该证券在该节点携带的选股来源策略标识列表
+             * @default []
+             */
+            source_ids: string[];
+            /**
+             * Holdings
+             * @description 该证券在该节点携带的各交易单元持仓快照（含成本、股数与可卖量）
+             * @default []
+             */
+            holdings: components["schemas"]["MemberHolding"][];
+            /**
+             * Computed Fields
+             * @description 成员在该节点携带的命名计算字段结果
+             * @default []
+             */
+            computed_fields: components["schemas"]["ComputedValue"][];
+            /**
+             * Unit Ids
+             * @description 成员在该节点通过的交易单元标识列表
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 成员携带的冻结入池快照 */
+            watchlist_snapshot?: components["schemas"]["WatchlistMember-Output"] | null;
+            /** @description 成员携带的冻结委托事件事实 */
+            order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+            /**
+             * Open Orders
+             * @description 成员携带的在途委托快照
+             * @default []
+             */
+            open_orders: components["schemas"]["MemberOpenOrder"][];
+            /**
+             * Cancel Actions
+             * @description 成员在该节点的撤单预览或执行记录
+             * @default []
+             */
+            cancel_actions: components["schemas"]["MemberCancelAction"][];
             /**
              * Trade Restricted
              * @description 成员在该节点离开时是否仍受交易资格限制
@@ -3580,8 +5290,10 @@ export interface components {
              */
             trade_restricted: boolean;
             /** @description 成员在该节点不可计算或交易拦截的原始原因 */
-            problem?: components["schemas"]["Problem"] | null;
+            problem?: components["schemas"]["Problem-Output"] | null;
         };
+        /** @enum {string} */
+        MinDeltaUnit: "shares" | "amount" | "weight_pct";
         /**
          * MultipleCapabilitySelection
          * @description 多选能力的插件选择提交体；传空列表表示不选用任何插件。
@@ -3606,7 +5318,7 @@ export interface components {
         };
         /**
          * Node
-         * @description 稳定节点标识、画布坐标及配置；坐标不决定优先级。
+         * @description 稳定节点标识、画布坐标、可选自定义显示名称及配置；坐标与显示名称不决定连线语义或优先级。
          */
         "Node-Input": {
             /** Node Id */
@@ -3618,10 +5330,16 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Input"];
+            /**
+             * Name
+             * @description 自定义节点显示名称；为空时按节点类型或配置展示
+             * @default
+             */
+            name: string;
         };
         /**
          * Node
-         * @description 稳定节点标识、画布坐标及配置；坐标不决定优先级。
+         * @description 稳定节点标识、画布坐标、可选自定义显示名称及配置；坐标与显示名称不决定连线语义或优先级。
          */
         "Node-Output": {
             /** Node Id */
@@ -3633,9 +5351,15 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Output"];
+            /**
+             * Name
+             * @description 自定义节点显示名称；为空时按节点类型或配置展示
+             * @default
+             */
+            name: string;
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["StrategyHitsNode"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["StrategyHitsNode"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Input"] | components["schemas"]["CancelNode"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Output"] | components["schemas"]["CancelNode"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -3661,7 +5385,7 @@ export interface components {
             inputs: components["schemas"]["Stamp"][];
             /** Snapshot Ids */
             snapshot_ids: string[];
-            problem: components["schemas"]["Problem"] | null;
+            problem: components["schemas"]["Problem-Output"] | null;
             /**
              * Skipped Total
              * @description 不可计算的成员数，保留原因，不视为条件不满足或交易意图
@@ -3675,17 +5399,30 @@ export interface components {
              */
             input_total: number;
             /** @description 计算后交接批次受阻的原因 */
-            submission_problem?: components["schemas"]["Problem"] | null;
+            submission_problem?: components["schemas"]["Problem-Output"] | null;
             /**
              * Ports
              * @description 本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列
              * @default []
              */
             ports: components["schemas"]["PortResult"][];
+            /**
+             * Deadline Reason
+             * @description 当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）
+             */
+            deadline_reason?: string | null;
+            /** @description 写入股票池节点成功执行后记录的结构化成员变更差异 */
+            watchlist_diff?: components["schemas"]["WatchlistDiff"] | null;
+            /**
+             * Set Stats
+             * @description 本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）
+             * @default []
+             */
+            set_stats: components["schemas"]["SetStatSummary"][];
         };
         /**
          * NodeType
-         * @description 节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
+         * @description 节点目录；声明节点类型、所属四类菜单、创建预设及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
          */
         NodeType: {
             /**
@@ -3699,6 +5436,12 @@ export interface components {
              */
             name: string;
             /**
+             * Category
+             * @description 画布菜单分类：trigger 触发、fetch 获取、process 处理、action 执行
+             * @enum {string}
+             */
+            category: "trigger" | "fetch" | "process" | "action";
+            /**
              * Input Types
              * @description 允许的集合类型
              */
@@ -3708,9 +5451,37 @@ export interface components {
              * @description 节点默认声明的输入与输出端口契约
              */
             ports: components["schemas"]["PortDescriptor"][];
+            /**
+             * Preset
+             * @description 同一节点类型的创建预设标识；例如交易节点（trade）提供 buy、sell、rebalance 三个创建入口
+             */
+            preset?: string | null;
         };
-        "NumericOperand-Input": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Input"] | components["schemas"]["ScalarOperand"];
-        "NumericOperand-Output": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Output"] | components["schemas"]["ScalarOperand"];
+        /**
+         * OpenOrdersNode
+         * @description 读取指定交易单元当前未终结的在途委托；即使股票已离池或尚无成交也能找到原单，并保留原单明细与归属单元。
+         */
+        OpenOrdersNode: {
+            /**
+             * Kind
+             * @description 在途委托来源节点类型标记
+             * @constant
+             */
+            kind: "open_orders";
+            /**
+             * Unit Ids
+             * @description 待读取在途委托的交易单元标识列表
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 可选买卖方向筛选；为空表示双向全部 */
+            side?: components["schemas"]["Side"] | null;
+            /**
+             * @description 委托归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）
+             * @default current_workflow
+             */
+            scope: components["schemas"]["OrderScope"];
+        };
         /**
          * Order
          * @description 本地原单身份在发送前固定；发送认知、受理、终结和撤单分别表达。
@@ -3774,6 +5545,224 @@ export interface components {
              */
             waiting_reason?: string | null;
         };
+        /**
+         * OrderEventFacts
+         * @description 委托成交或终结事件发生时固定下来的原单与成交事实；零成交终结时成交均价为空（不可计算）。
+         */
+        "OrderEventFacts-Input": {
+            /** @description 触发本次事件的委托事件类型 */
+            event_kind: components["schemas"]["OrderEventKind"];
+            /**
+             * Order Id
+             * @description 工作台原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 来源固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Source Workflow Id
+             * @description 发起该委托的工作流标识
+             */
+            source_workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 发起该委托的主交易节点标识
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 委托所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 委托买卖方向 */
+            side: components["schemas"]["Side"];
+            /** @description 委托标的证券 */
+            security: components["schemas"]["Security-Input"];
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 事件发生的原始时刻
+             */
+            event_time: string;
+            /**
+             * Source Node Ids
+             * @description 参与合并该计划的全部交易节点标识
+             * @default []
+             */
+            source_node_ids: string[];
+            /**
+             * Termination
+             * @description 终结事件对应的终结类型；逐笔成交时为空
+             */
+            termination?: string | null;
+            /**
+             * Fill Id
+             * @description 逐笔或首次成交对应的成交稳定身份；终结事件为空
+             */
+            fill_id?: string | null;
+            /**
+             * Fill Price
+             * @description 本笔成交价格（元/股）；终结事件为空
+             */
+            fill_price?: number | string | null;
+            /**
+             * Fill Shares
+             * @description 本笔成交股数；终结事件为空
+             */
+            fill_shares?: number | null;
+            /**
+             * Fill Amount
+             * @description 本笔成交金额（元）；终结事件为空
+             */
+            fill_amount?: number | string | null;
+            /**
+             * Cumulative Filled Shares
+             * @description 原单累计成交股数
+             */
+            cumulative_filled_shares?: number | null;
+            /**
+             * Cumulative Filled Amount
+             * @description 原单累计成交金额（元）
+             */
+            cumulative_filled_amount?: number | string | null;
+            /**
+             * Average Fill Price
+             * @description 原单累计成交均价（元/股）；零成交时为空（不可计算）
+             */
+            average_fill_price?: number | string | null;
+        };
+        /**
+         * OrderEventFacts
+         * @description 委托成交或终结事件发生时固定下来的原单与成交事实；零成交终结时成交均价为空（不可计算）。
+         */
+        "OrderEventFacts-Output": {
+            /** @description 触发本次事件的委托事件类型 */
+            event_kind: components["schemas"]["OrderEventKind"];
+            /**
+             * Order Id
+             * @description 工作台原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 来源固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Source Workflow Id
+             * @description 发起该委托的工作流标识
+             */
+            source_workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 发起该委托的主交易节点标识
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 委托所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 委托买卖方向 */
+            side: components["schemas"]["Side"];
+            /** @description 委托标的证券 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 事件发生的原始时刻
+             */
+            event_time: string;
+            /**
+             * Source Node Ids
+             * @description 参与合并该计划的全部交易节点标识
+             * @default []
+             */
+            source_node_ids: string[];
+            /**
+             * Termination
+             * @description 终结事件对应的终结类型；逐笔成交时为空
+             */
+            termination?: string | null;
+            /**
+             * Fill Id
+             * @description 逐笔或首次成交对应的成交稳定身份；终结事件为空
+             */
+            fill_id?: string | null;
+            /**
+             * Fill Price
+             * @description 本笔成交价格（元/股）；终结事件为空
+             */
+            fill_price?: string | null;
+            /**
+             * Fill Shares
+             * @description 本笔成交股数；终结事件为空
+             */
+            fill_shares?: number | null;
+            /**
+             * Fill Amount
+             * @description 本笔成交金额（元）；终结事件为空
+             */
+            fill_amount?: string | null;
+            /**
+             * Cumulative Filled Shares
+             * @description 原单累计成交股数
+             */
+            cumulative_filled_shares?: number | null;
+            /**
+             * Cumulative Filled Amount
+             * @description 原单累计成交金额（元）
+             */
+            cumulative_filled_amount?: string | null;
+            /**
+             * Average Fill Price
+             * @description 原单累计成交均价（元/股）；零成交时为空（不可计算）
+             */
+            average_fill_price?: string | null;
+        };
+        /** @enum {string} */
+        OrderEventKind: "each_fill" | "first_fill" | "all_filled" | "cancelled_remainder" | "rejected_or_unsent" | "any_terminal";
+        /**
+         * OrderEventSchedule
+         * @description 监听工作台管理原单的逐笔成交、首次成交或终结事件；默认限定本工作流，也可按节点、单元与方向筛选。
+         */
+        OrderEventSchedule: {
+            /**
+             * @description 委托成交或终结事件触发 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            mode: "order_event";
+            /** @description 委托事件类型：each_fill 每笔成交、first_fill 首次成交、all_filled 全部成交、cancelled_remainder 已撤余量、rejected_or_unsent 拒单或确认未发送、any_terminal 任意终结 */
+            event_kind: components["schemas"]["OrderEventKind"];
+            /**
+             * @description 监听范围：current_workflow 本工作流，units 指定交易单元
+             * @default current_workflow
+             */
+            scope: components["schemas"]["OrderEventScope"];
+            /**
+             * Node Ids
+             * @description 可选来源交易节点标识筛选；空表示不限节点
+             * @default []
+             */
+            node_ids: string[];
+            /**
+             * Unit Ids
+             * @description 可选交易单元标识筛选；scope=units 时至少选一个单元
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 可选买卖方向筛选；为空表示买卖均可 */
+            side?: components["schemas"]["Side"] | null;
+        };
+        /** @enum {string} */
+        OrderEventScope: "current_workflow" | "units";
         /**
          * OrderEvidence
          * @description 一次可追查的原单证据。只有已证实的状态/成交可用于释放或记账，不接受费用补证。
@@ -3866,6 +5855,8 @@ export interface components {
              */
             resource_rejected: boolean;
         };
+        /** @enum {string} */
+        OrderScope: "current_workflow" | "unit_managed";
         /**
          * OrderSummary
          * @description 原单按核对状态与发送结果未知项聚合的计数摘要，避免前端为渲染标签角标并发发起多次分页查询。
@@ -3912,6 +5903,7 @@ export interface components {
             name: string;
             /**
              * Kind
+             * @description 输出类型：数值或 0/1 信号
              * @enum {string}
              */
             kind: "number" | "signal";
@@ -4498,6 +6490,21 @@ export interface components {
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
+        Page_EntryEvent_: {
+            /** Items */
+            items: components["schemas"]["EntryEvent"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
         Page_EntryOverview_: {
             /** Items */
             items: components["schemas"]["EntryOverview"][];
@@ -4803,6 +6810,7 @@ export interface components {
             name: string;
             /**
              * Kind
+             * @description 参数类型：整数或实数
              * @enum {string}
              */
             kind: "integer" | "number";
@@ -4813,6 +6821,8 @@ export interface components {
             /** Maximum */
             maximum: number;
         };
+        /** @enum {string} */
+        PassMode: "every_match" | "first_match" | "rising_edge";
         /**
          * PendingCounts
          * @description 待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。
@@ -5016,6 +7026,76 @@ export interface components {
              * @default live
              */
             environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Deadline Reason
+             * @description 固定计划生效截止时间的来源说明
+             */
+            deadline_reason?: string | null;
+            /**
+             * @description 主来源原始交易操作：buy、sell 或 rebalance
+             * @default buy
+             */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * Current Shares
+             * @description 规划时本单元该证券当前持仓股数
+             * @default 0
+             */
+            current_shares: number;
+            /**
+             * Target Shares
+             * @description 规划时换算得到的目标持仓股数
+             * @default 0
+             */
+            target_shares: number;
+            /**
+             * Delta Shares
+             * @description 目标与当前持仓之差（正为买入，负为卖出）
+             * @default 0
+             */
+            delta_shares: number;
+            /**
+             * Source Node Ids
+             * @description 合并归入本计划的全部来源交易节点标识
+             * @default []
+             */
+            source_node_ids: string[];
+            /**
+             * Source Actions
+             * @description 与 intent_ids 一一对应的原始交易操作列表
+             * @default []
+             */
+            source_actions: components["schemas"]["TradeAction"][];
+            /**
+             * @description 限价依据性质：realtime（依赖实时盘口或实时行情）或 frozen（固定价、当日静态参考价或已固定上游字段）
+             * @default realtime
+             */
+            pricing_source_kind: components["schemas"]["PricingSourceKind"];
+            /**
+             * Pricing Observed At
+             * @description 实时定价依据的采集时点；frozen 定价为空
+             */
+            pricing_observed_at?: string | null;
+            /**
+             * Replaced By Plan Id
+             * @description 被同来源新目标替换后的替代计划身份；未被替换时为空
+             */
+            replaced_by_plan_id?: string | null;
+            /**
+             * Replaces Plan Id
+             * @description 本计划所替换的同来源旧计划身份；非替换计划时为空
+             */
+            replaces_plan_id?: string | null;
+            /**
+             * Planned Budget
+             * @description 规划阶段为本笔分配的含费预算（元）；按金额、资金比例或等权缩减时记录
+             */
+            planned_budget?: string | null;
+            /**
+             * Shortage Note
+             * @description 尽量执行时因资金、单股上限、可卖量或等权同比例缩减而调减股数的说明
+             */
+            shortage_note?: string | null;
         };
         /**
          * PlanCancellationConflict
@@ -5074,6 +7154,11 @@ export interface components {
              * @description 发生问题的端口身份
              */
             port_id?: string | null;
+            /**
+             * Current Draft Version
+             * @description 草稿暂存序号冲突时指向服务端最新草稿序号
+             */
+            current_draft_version?: number | null;
             /** @description 已经取得发送资格的原单及当前核对进度 */
             order?: components["schemas"]["Order"] | null;
         };
@@ -5127,7 +7212,7 @@ export interface components {
         };
         /**
          * PlanningSkip
-         * @description 本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。
+         * @description 本批一项命中意图未生成计划的原因。阻挡或冲突来源身份固定到裁决时的计划、原单或同批意图。
          */
         PlanningSkip: {
             /**
@@ -5150,6 +7235,18 @@ export interface components {
              * @description 阻挡本意图的未决原单身份
              */
             blocking_order_id: string | null;
+            /**
+             * Conflicting Intent Ids
+             * @description 同批冲突或更高优先级裁决中涉及的来源意图身份列表
+             * @default []
+             */
+            conflicting_intent_ids: string[];
+            /**
+             * Conflicting Node Ids
+             * @description 同批冲突或更高优先级裁决中涉及的来源交易节点身份列表
+             * @default []
+             */
+            conflicting_node_ids: string[];
         };
         /**
          * PluginCapabilityView
@@ -5356,8 +7453,8 @@ export interface components {
              */
             directory_error?: string | null;
         };
-        /** @enum {string} */
-        PortDataType: "candidate" | "position";
+        /** @constant */
+        PortDataType: "stocks";
         /**
          * PortDescriptor
          * @description 工作流节点输入或输出端口的统一身份契约；固定端口与动态端口共用此声明。
@@ -5447,6 +7544,17 @@ export interface components {
              * @default 0
              */
             skipped_total: number;
+            /**
+             * Input Total
+             * @description 本节点全部输入成员总数（出口命中占比分母）
+             * @default 0
+             */
+            input_total: number;
+            /**
+             * Hit Ratio
+             * @description 本出口命中占比（total / input_total）；全部输入数为 0 或节点未成功发布时为空
+             */
+            hit_ratio?: number | null;
         };
         /**
          * Position
@@ -5483,11 +7591,12 @@ export interface components {
         };
         /**
          * PositionsNode
-         * @description 读取所选单元的持仓，保留原归属。
+         * @description 读取所选单元的持仓，按市场和代码汇聚并保留各单元归属。
          */
         PositionsNode: {
             /**
              * Kind
+             * @description 持仓来源节点类型标记
              * @constant
              */
             kind: "positions";
@@ -5524,51 +7633,142 @@ export interface components {
         };
         /**
          * Pricing
-         * @description 盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
-         *     参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
+         * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
          */
         "Pricing-Input": {
+            /** @description 定价方式 */
+            mode: components["schemas"]["PricingMode"];
             /**
-             * Mode
-             * @enum {string}
+             * Rank
+             * @description 盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档
              */
-            mode: "bid" | "ask" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit";
-            /** Rank */
             rank?: number | null;
-            /** Price */
-            price?: number | string | null;
             /**
-             * Offset Pct
+             * Price
+             * @description 固定限价（元）；仅 mode 为 fixed 时使用
+             */
+            price?: number | string | null;
+            /** @description 动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式 */
+            value?: components["schemas"]["ValueSpec-Input"] | null;
+            /**
+             * @description 价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）
+             * @default none
+             */
+            offset_mode: components["schemas"]["PricingOffsetMode"];
+            /**
+             * Offset Value
+             * @description 价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）
              * @default 0
              */
-            offset_pct: number | string;
+            offset_value: number | string;
         };
         /**
          * Pricing
-         * @description 盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
-         *     参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
+         * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
          */
         "Pricing-Output": {
+            /** @description 定价方式 */
+            mode: components["schemas"]["PricingMode"];
             /**
-             * Mode
-             * @enum {string}
+             * Rank
+             * @description 盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档
              */
-            mode: "bid" | "ask" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit";
-            /** Rank */
             rank?: number | null;
-            /** Price */
-            price?: string | null;
             /**
-             * Offset Pct
+             * Price
+             * @description 固定限价（元）；仅 mode 为 fixed 时使用
+             */
+            price?: string | null;
+            /** @description 动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式 */
+            value?: components["schemas"]["ValueSpec-Output"] | null;
+            /**
+             * @description 价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）
+             * @default none
+             */
+            offset_mode: components["schemas"]["PricingOffsetMode"];
+            /**
+             * Offset Value
+             * @description 价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）
              * @default 0
              */
-            offset_pct: string;
+            offset_value: string;
+        };
+        /** @enum {string} */
+        PricingMode: "counterparty" | "same_side" | "bid" | "ask" | "last" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit" | "field" | "formula";
+        /** @enum {string} */
+        PricingOffsetMode: "none" | "amount" | "pct";
+        /** @enum {string} */
+        PricingSourceKind: "realtime" | "frozen";
+        /**
+         * Problem
+         * @description HTTP 错误正文亦是此对象；可定位引用冲突、图校验及单对象计算错误。原因须脱敏。
+         */
+        "Problem-Input": {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "invalid" | "not_found" | "revision_conflict" | "reference_conflict" | "busy" | "paused" | "unauthorized" | "expired" | "timeout" | "read_failed" | "unsupported" | "missing_input" | "history_short" | "warmup_short" | "division_by_zero" | "overflow" | "insufficient_assets" | "insufficient_evidence" | "commit_unknown" | "format_mismatch" | "blocked";
+            /** Message */
+            message: string;
+            /** Workflow Id */
+            workflow_id?: string | null;
+            /** Expected Revision Id */
+            expected_revision_id?: string | null;
+            /** Current Revision Id */
+            current_revision_id?: string | null;
+            /** Node Id */
+            node_id?: string | null;
+            /** Edge Id */
+            edge_id?: string | null;
+            /** Field */
+            field?: string | null;
+            /** Formula Id */
+            formula_id?: string | null;
+            /** Output */
+            output?: string | null;
+            subject?: components["schemas"]["Subject-Input"] | null;
+            /** Line */
+            line?: number | null;
+            /** Column */
+            column?: number | null;
+            /** Function */
+            function?: string | null;
+            /** Parameter */
+            parameter?: string | null;
+            /**
+             * Entry Id
+             * @description 发生问题的触发入口
+             */
+            entry_id?: string | null;
+            /**
+             * Current Run Id
+             * @description 入口繁忙时指向正在运行的轮次
+             */
+            current_run_id?: string | null;
+            /**
+             * Revision Id
+             * @description 读取失败或不存在的工作流修订身份
+             */
+            revision_id?: string | null;
+            /**
+             * Port Id
+             * @description 发生问题的端口身份
+             */
+            port_id?: string | null;
+            /**
+             * Current Draft Version
+             * @description 草稿暂存序号冲突时指向服务端最新草稿序号
+             */
+            current_draft_version?: number | null;
         };
         /**
          * Problem
          * @description HTTP 错误正文亦是此对象；可定位引用冲突、图校验及单对象计算错误。原因须脱敏。
          */
-        Problem: {
+        "Problem-Output": {
             /**
              * Code
              * @enum {string}
@@ -5621,6 +7821,11 @@ export interface components {
              * @description 发生问题的端口身份
              */
             port_id?: string | null;
+            /**
+             * Current Draft Version
+             * @description 草稿暂存序号冲突时指向服务端最新草稿序号
+             */
+            current_draft_version?: number | null;
         };
         /**
          * ProjectedAccountHolding
@@ -5640,6 +7845,10 @@ export interface components {
              */
             sellable_shares: number | null;
         };
+        /** @enum {string} */
+        RebalanceDirection: "both" | "buy_only" | "sell_only";
+        /** @enum {string} */
+        RebalanceSizingMode: "target_shares" | "target_value" | "target_weight_pct" | "equal_weight_batch";
         /**
          * ReconciliationCheck
          * @description 一项核对的实际结果；因其他证据失败而未取得时明确标记为未核验。
@@ -5696,6 +7905,17 @@ export interface components {
              * @default []
              */
             entries: components["schemas"]["EntryImpact"][];
+        };
+        /**
+         * RemoveWatchlistMembersRequest
+         * @description 手工从股票池移除成员的请求体。
+         */
+        RemoveWatchlistMembersRequest: {
+            /**
+             * Securities
+             * @description 待移出的普通 A 股列表
+             */
+            securities: components["schemas"]["Security-Input"][];
         };
         /**
          * Reservation
@@ -5768,6 +7988,30 @@ export interface components {
         /** @enum {string} */
         ResultStatus: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
         /**
+         * RetentionSettings
+         * @description 工作台统一的运行明细保留策略；仅约束非交易受保护的普通逐股中间明细。
+         */
+        RetentionSettings: {
+            /**
+             * Detail Retention Days
+             * @description 普通逐股中间明细保留天数；为空表示永久保留，默认 30 天
+             * @default 30
+             */
+            detail_retention_days: number | null;
+        };
+        /**
+         * RetentionSettingsInput
+         * @description 更新工作台运行明细保留策略的请求正文。
+         */
+        RetentionSettingsInput: {
+            /**
+             * Detail Retention Days
+             * @description 普通逐股中间明细保留天数（正整数）；为空表示永久保留
+             * @default 30
+             */
+            detail_retention_days: number | null;
+        };
+        /**
          * ReturnCash
          * @description 将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
          */
@@ -5799,6 +8043,7 @@ export interface components {
         "RouteNode-Input": {
             /**
              * Kind
+             * @description 条件分流节点类型标记
              * @constant
              */
             kind: "route";
@@ -5809,14 +8054,15 @@ export interface components {
             rules: components["schemas"]["RouteRule-Input"][];
             /**
              * Match Mode
-             * @description 必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @description 匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @default exclusive
              * @enum {string}
              */
             match_mode: "exclusive" | "independent";
             /**
              * Show Other
              * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
-             * @default true
+             * @default false
              */
             show_other: boolean;
             /**
@@ -5825,6 +8071,12 @@ export interface components {
              * @default false
              */
             show_incomputable: boolean;
+            /**
+             * Unit Ids
+             * @description 可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断
+             * @default []
+             */
+            unit_ids: string[];
         };
         /**
          * RouteNode
@@ -5834,6 +8086,7 @@ export interface components {
         "RouteNode-Output": {
             /**
              * Kind
+             * @description 条件分流节点类型标记
              * @constant
              */
             kind: "route";
@@ -5844,14 +8097,15 @@ export interface components {
             rules: components["schemas"]["RouteRule-Output"][];
             /**
              * Match Mode
-             * @description 必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @description 匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @default exclusive
              * @enum {string}
              */
             match_mode: "exclusive" | "independent";
             /**
              * Show Other
              * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
-             * @default true
+             * @default false
              */
             show_other: boolean;
             /**
@@ -5860,6 +8114,12 @@ export interface components {
              * @default false
              */
             show_incomputable: boolean;
+            /**
+             * Unit Ids
+             * @description 可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断
+             * @default []
+             */
+            unit_ids: string[];
         };
         /**
          * RouteRule
@@ -5884,6 +8144,13 @@ export interface components {
              * @default false
              */
             custom_name: boolean;
+            /** @description 确认要求，默认立即确认 */
+            confirmation?: components["schemas"]["ConfirmationRule"];
+            /**
+             * @description 确认后的放行方式，默认每次满足均放行
+             * @default every_match
+             */
+            pass_mode: components["schemas"]["PassMode"];
         };
         /**
          * RouteRule
@@ -5908,6 +8175,13 @@ export interface components {
              * @default false
              */
             custom_name: boolean;
+            /** @description 确认要求，默认立即确认 */
+            confirmation?: components["schemas"]["ConfirmationRule"];
+            /**
+             * @description 确认后的放行方式，默认每次满足均放行
+             * @default every_match
+             */
+            pass_mode: components["schemas"]["PassMode"];
         };
         /** @enum {string} */
         RouteStopReason: "matched_rule" | "fallback_other" | "incomputable";
@@ -5925,6 +8199,26 @@ export interface components {
             status: components["schemas"]["ConditionStatus"];
             /** @description 本规则根条件组的完整求值树 */
             condition: components["schemas"]["ConditionEvaluation"];
+            /**
+             * Passed
+             * @description 命中后是否通过确认与放行方式；未命中、不可计算或未求值时为空
+             */
+            passed?: boolean | null;
+            /**
+             * Streak Count
+             * @description 本轮更新后的连续满足次数
+             */
+            streak_count?: number | null;
+            /**
+             * Elapsed Seconds
+             * @description 本轮更新后的持续满足秒数
+             */
+            elapsed_seconds?: number | null;
+            /**
+             * Hold Reason
+             * @description 命中但未放行的原因说明
+             */
+            hold_reason?: string | null;
         };
         /**
          * Run
@@ -5986,10 +8280,144 @@ export interface components {
              * @description 自动触发的预定整秒，手动轮次为空
              */
             scheduled_at?: string | null;
+            /**
+             * Event Id
+             * @description 触发本轮的事件稳定身份，非事件轮次为空
+             */
+            event_id?: string | null;
+            /**
+             * Event Time
+             * @description 触发本轮的原始事件发生时刻，非事件轮次为空
+             */
+            event_time?: string | null;
+            /**
+             * Chain Id
+             * @description 本轮所属派生链稳定标识
+             */
+            chain_id?: string | null;
+            /**
+             * Chain Path
+             * @description 本轮所属派生链经过的入口路径
+             * @default []
+             */
+            chain_path: string[];
+            /**
+             * Details Pruned
+             * @description 普通逐股中间明细是否已按保留策略清理；受保护交易依据与节点摘要仍长期保留
+             * @default false
+             */
+            details_pruned: boolean;
+            /**
+             * Details Pruned At
+             * @description 普通逐股中间明细按保留策略完成清理的时刻；未清理时为空
+             */
+            details_pruned_at?: string | null;
+        };
+        /**
+         * RunStockTrace
+         * @description 历史轮次的按股追溯响应：返回原修订冻结节点计数、公式快照、明细保留状态与命中证券的全部路径及交易依据。
+         */
+        RunStockTrace: {
+            /**
+             * Run Id
+             * @description 轮次标识
+             */
+            run_id: string;
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Revision Id
+             * @description 轮次执行时冻结的原工作流修订标识
+             */
+            revision_id: string;
+            /**
+             * Entry Id
+             * @description 发起本轮的入口节点标识
+             */
+            entry_id: string;
+            /**
+             * Entry Name
+             * @description 原修订中该入口节点的展示名称
+             */
+            entry_name: string;
+            /**
+             * Run Status
+             * @description 轮次终态或运行状态
+             * @enum {string}
+             */
+            run_status: "running" | "succeeded" | "partial" | "failed" | "timed_out" | "interrupted";
+            /**
+             * Started At
+             * Format: date-time
+             * @description 轮次开始时刻
+             */
+            started_at: string;
+            /**
+             * Ended At
+             * @description 轮次结束时刻；运行中为空
+             */
+            ended_at: string | null;
+            /**
+             * Query
+             * @description 原始搜索词（证券代码或简称）
+             */
+            query: string;
+            /** @description 明细读取状态：available 已查到记录、pruned 普通明细已按保留期清理、empty 当轮未命中或为空 */
+            detail_state: components["schemas"]["TraceDetailState"];
+            /**
+             * Details Pruned
+             * @description 本轮非受保护的普通逐股中间明细是否已清理
+             * @default false
+             */
+            details_pruned: boolean;
+            /**
+             * Details Pruned At
+             * @description 本轮普通明细完成清理的时刻
+             */
+            details_pruned_at?: string | null;
+            /**
+             * Node Counts
+             * @description 原修订各节点计数、出口统计与集合统计分母
+             * @default []
+             */
+            node_counts: components["schemas"]["TraceNodeSummary"][];
+            /**
+             * Formula Snapshots
+             * @description 本轮引用的冻结公式快照列表
+             * @default []
+             */
+            formula_snapshots: components["schemas"]["FormulaSnapshot"][];
+            /**
+             * Matches
+             * @description 命中搜索词的全部证券轨迹与分单元交易结果
+             * @default []
+             */
+            matches: components["schemas"]["StockTraceMatch"][];
+        };
+        /**
+         * SaveDraft
+         * @description 自动暂存中的未完成画布草稿与单调序号。
+         */
+        SaveDraft: {
+            /**
+             * Base Revision Id
+             * @description 草稿编辑所依据的底稿修订身份
+             */
+            base_revision_id: string;
+            /**
+             * Draft Version
+             * @description 客户端单调递增的暂存序号，迟到序号不会覆盖更新内容
+             */
+            draft_version: number;
+            /** @description 待暂存的工作流草稿，允许未完成或未接全连线 */
+            graph: components["schemas"]["Graph-Input"];
         };
         /**
          * SaveGraph
-         * @description 预期修订与整份草稿；保存时在同一事务校验修订身份。
+         * @description 预期修订与整份草稿；保存时在同一事务校验修订身份，成功仅清理对应版本的草稿。
          */
         SaveGraph: {
             /**
@@ -5999,6 +8427,11 @@ export interface components {
             expected_revision_id: string;
             /** @description 准备校验或保存的完整工作流草稿 */
             graph: components["schemas"]["Graph-Input"];
+            /**
+             * Draft Version
+             * @description 本次正式保存对应的草稿序号；仅清理不晚于该序号的草稿
+             */
+            draft_version?: number | null;
         };
         /**
          * SavedFormula
@@ -6028,23 +8461,6 @@ export interface components {
              * @description 按入口列出本次保存的影响
              */
             affected_entries: components["schemas"]["EntryImpact"][];
-        };
-        /**
-         * ScalarOperand
-         * @description 本路径上游排序生成的原得分或原名次操作数。
-         */
-        ScalarOperand: {
-            /**
-             * Value
-             * @description 本路径可用的排序得分或名次
-             * @enum {string}
-             */
-            value: "score" | "rank";
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "scalar";
         };
         /**
          * ScheduleSkip
@@ -6091,6 +8507,40 @@ export interface components {
             end: components["schemas"]["BeijingTime"];
         };
         /**
+         * SecuritiesNode
+         * @description 手动指定的普通 A 股集合，按市场和代码确定身份。
+         */
+        "SecuritiesNode-Input": {
+            /**
+             * Kind
+             * @description 指定证券节点类型标记
+             * @constant
+             */
+            kind: "securities";
+            /**
+             * Securities
+             * @description 手动指定的普通 A 股列表
+             */
+            securities: components["schemas"]["Security-Input"][];
+        };
+        /**
+         * SecuritiesNode
+         * @description 手动指定的普通 A 股集合，按市场和代码确定身份。
+         */
+        "SecuritiesNode-Output": {
+            /**
+             * Kind
+             * @description 指定证券节点类型标记
+             * @constant
+             */
+            kind: "securities";
+            /**
+             * Securities
+             * @description 手动指定的普通 A 股列表
+             */
+            securities: components["schemas"]["Security-Output"][];
+        };
+        /**
          * Security
          * @description 候选按市场和六位代码区分，不使用名称或来源作为身份。
          */
@@ -6126,30 +8576,8 @@ export interface components {
              */
             name?: string | null;
         };
-        /**
-         * SellNode
-         * @description 终止持仓路径，意图沿用原单元。
-         */
-        "SellNode-Input": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "sell";
-            rule: components["schemas"]["TradeRule-Input"];
-        };
-        /**
-         * SellNode
-         * @description 终止持仓路径，意图沿用原单元。
-         */
-        "SellNode-Output": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "sell";
-            rule: components["schemas"]["TradeRule-Output"];
-        };
+        /** @enum {string} */
+        SellSizingMode: "all" | "fixed_shares" | "fixed_amount" | "position_pct" | "sellable_pct";
         /**
          * ServiceStatus
          * @description 分别显示各项能力和内置服务的最新证据。插件启动状态和外部读取状态分开显示。
@@ -6190,6 +8618,7 @@ export interface components {
         SetNode: {
             /**
              * Kind
+             * @description 集合运算节点类型标记
              * @constant
              */
             kind: "set";
@@ -6200,6 +8629,100 @@ export interface components {
              */
             operation: "union" | "intersection" | "difference";
         };
+        /** @enum {string} */
+        SetStatKind: "count" | "match_count" | "match_ratio" | "sum" | "avg" | "max" | "min" | "share_of_sum";
+        /**
+         * SetStatSummary
+         * @description 集合统计在轮次求值时的有效样本数、缺失数、分母与汇总值快照，供节点结果与计算字段追溯。
+         */
+        SetStatSummary: {
+            /** @description 集合统计类型 */
+            stat: components["schemas"]["SetStatKind"];
+            /**
+             * Valid Count
+             * @description 参与统计的有效样本数；条件占比以此为分母
+             */
+            valid_count: number;
+            /**
+             * Missing Count
+             * @description 因输入缺失或不可计算未纳入统计的样本数
+             */
+            missing_count: number;
+            /**
+             * Input Total
+             * @description 当前节点输入集合总样本数
+             */
+            input_total: number;
+            /**
+             * Label
+             * @description 字段名或统计展示名称
+             * @default
+             */
+            label: string;
+            /**
+             * Matched Count
+             * @description 条件计数或条件占比中满足条件的样本数
+             */
+            matched_count?: number | null;
+            /**
+             * Denominator
+             * @description 占比或均值统计使用的实际分母
+             */
+            denominator?: number | null;
+            /**
+             * Value
+             * @description 整批标量统计值；个体占比或不可计算时为空
+             */
+            value?: number | null;
+            /** @description 统计不可计算时的原因；成功时为空 */
+            problem?: components["schemas"]["Problem-Output"] | null;
+        };
+        /**
+         * SetStatValue
+         * @description 面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。
+         */
+        "SetStatValue-Input": {
+            /** @description 集合统计类型：成员数、条件计数/占比、合计、均值、极值或个体占总和比例 */
+            stat: components["schemas"]["SetStatKind"];
+            /** @description 合计、均值、极值或个体占比的目标值来源 */
+            target?: components["schemas"]["ValueSpec-Input"] | null;
+            /** @description 条件计数与条件占比使用的条件组 */
+            condition?: components["schemas"]["ConditionGroup-Input"] | null;
+            /**
+             * Fallback
+             * @description 统计结果不可计算时的显式替代值；不得掩盖公共读取故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description 集合统计值类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "set_stat";
+        };
+        /**
+         * SetStatValue
+         * @description 面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。
+         */
+        "SetStatValue-Output": {
+            /** @description 集合统计类型：成员数、条件计数/占比、合计、均值、极值或个体占总和比例 */
+            stat: components["schemas"]["SetStatKind"];
+            /** @description 合计、均值、极值或个体占比的目标值来源 */
+            target?: components["schemas"]["ValueSpec-Output"] | null;
+            /** @description 条件计数与条件占比使用的条件组 */
+            condition?: components["schemas"]["ConditionGroup-Output"] | null;
+            /**
+             * Fallback
+             * @description 统计结果不可计算时的显式替代值；不得掩盖公共读取故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description 集合统计值类型标记 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "set_stat";
+        };
+        /** @enum {string} */
+        ShortagePolicy: "best_effort" | "skip";
         /** @enum {string} */
         Side: "buy" | "sell";
         /**
@@ -6459,11 +8982,12 @@ export interface components {
         };
         /**
          * SortNode
-         * @description 单项、逐条件或当前完整集合归一化加权。
+         * @description 单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。
          */
         "SortNode-Input": {
             /**
              * Kind
+             * @description 排序节点类型标记
              * @constant
              */
             kind: "sort";
@@ -6474,14 +8998,20 @@ export interface components {
             method: "single" | "lexicographic" | "weighted";
             /** Terms */
             terms: components["schemas"]["SortTerm-Input"][];
+            /**
+             * Top N
+             * @description 可选内联截取前 N 只；为空表示保留全部有序成员，等效于排序后立即接截取节点
+             */
+            top_n?: number | null;
         };
         /**
          * SortNode
-         * @description 单项、逐条件或当前完整集合归一化加权。
+         * @description 单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。
          */
         "SortNode-Output": {
             /**
              * Kind
+             * @description 排序节点类型标记
              * @constant
              */
             kind: "sort";
@@ -6492,34 +9022,51 @@ export interface components {
             method: "single" | "lexicographic" | "weighted";
             /** Terms */
             terms: components["schemas"]["SortTerm-Output"][];
+            /**
+             * Top N
+             * @description 可选内联截取前 N 只；为空表示保留全部有序成员，等效于排序后立即接截取节点
+             */
+            top_n?: number | null;
         };
         /**
          * SortTerm
-         * @description 排序因子、方向和非负权重；权重为零不触发计算。
+         * @description 排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。
          */
         "SortTerm-Input": {
-            use: components["schemas"]["FormulaUse-Input"];
+            use?: components["schemas"]["FormulaUse-Input"] | null;
             /**
              * Direction
+             * @default descending
              * @enum {string}
              */
             direction: "ascending" | "descending";
-            /** Weight */
+            /**
+             * Weight
+             * @default 1
+             */
             weight: number;
+            /** @description 排序依据（字段、内联表达式、计算结果或公式输出） */
+            value?: components["schemas"]["ValueSpec-Input"] | null;
         };
         /**
          * SortTerm
-         * @description 排序因子、方向和非负权重；权重为零不触发计算。
+         * @description 排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。
          */
         "SortTerm-Output": {
-            use: components["schemas"]["FormulaUse-Output"];
+            use?: components["schemas"]["FormulaUse-Output"] | null;
             /**
              * Direction
+             * @default descending
              * @enum {string}
              */
             direction: "ascending" | "descending";
-            /** Weight */
+            /**
+             * Weight
+             * @default 1
+             */
             weight: number;
+            /** @description 排序依据（字段、内联表达式、计算结果或公式输出） */
+            value?: components["schemas"]["ValueSpec-Output"] | null;
         };
         /**
          * SourceNode
@@ -6528,6 +9075,7 @@ export interface components {
         SourceNode: {
             /**
              * Kind
+             * @description 选股来源节点类型标记
              * @constant
              */
             kind: "source";
@@ -6573,6 +9121,50 @@ export interface components {
             sequence?: number | null;
             /** Identity Problem */
             identity_problem?: string | null;
+        };
+        /**
+         * StockTraceMatch
+         * @description 按代码或名称命中的单只证券在本轮的完整跨分支轨迹与各交易单元交易结果。
+         */
+        StockTraceMatch: {
+            /** @description 命中的证券身份与冻结简称 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Visited Node Ids
+             * @description 该证券实际经过的全部节点标识（覆盖多分支）
+             * @default []
+             */
+            visited_node_ids: string[];
+            /**
+             * Traversed Edge Ids
+             * @description 该证券实际经过的全部数据连线标识
+             * @default []
+             */
+            traversed_edge_ids: string[];
+            /**
+             * Hops
+             * @description 按节点顺序排列的逐节点判断、排名、快照与处理依据
+             * @default []
+             */
+            hops: components["schemas"]["MemberTraceHop"][];
+            /**
+             * Units
+             * @description 按交易单元分组的计划、跳过裁决、原单与成交记录
+             * @default []
+             */
+            units: components["schemas"]["UnitTradeTrace"][];
+            /**
+             * Protected
+             * @description 该证券在本轮是否具备受长期保护的交易或撤单依据
+             * @default false
+             */
+            protected: boolean;
+            /**
+             * Has Member Details
+             * @description 该证券在本轮是否仍保留逐节点成员明细
+             * @default false
+             */
+            has_member_details: boolean;
         };
         /**
          * Strategy
@@ -6627,23 +9219,6 @@ export interface components {
              */
             strategies: components["schemas"]["Strategy"][];
         };
-        /**
-         * StrategyHitsNode
-         * @description 按完整来源策略快照计数，并交付达到最少命中数的证券。
-         */
-        StrategyHitsNode: {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "strategy_hits";
-            /**
-             * Minimum Hits
-             * @description 最少命中的不同策略数
-             * @default 1
-             */
-            minimum_hits: number;
-        };
         "Subject-Input": components["schemas"]["Security-Input"] | components["schemas"]["PositionKey-Input"];
         "Subject-Output": components["schemas"]["Security-Output"] | components["schemas"]["PositionKey-Output"];
         /**
@@ -6653,6 +9228,7 @@ export interface components {
         TakeNode: {
             /**
              * Kind
+             * @description 截取节点类型标记
              * @constant
              */
             kind: "take";
@@ -6706,13 +9282,265 @@ export interface components {
              */
             restart_required: boolean;
         };
+        /** @enum {string} */
+        TraceDetailState: "available" | "pruned" | "empty";
+        /**
+         * TraceNodeSummary
+         * @description 历史轮次中单个节点的冻结汇总：保留原修订节点名称、类型、各出口计数、命中占比、输入时点与集合统计分母。
+         */
+        TraceNodeSummary: {
+            /**
+             * Node Id
+             * @description 节点稳定标识
+             */
+            node_id: string;
+            /**
+             * Node Name
+             * @description 轮次冻结原修订中的节点展示名称
+             */
+            node_name: string;
+            /**
+             * Node Kind
+             * @description 轮次冻结原修订中的节点类型
+             */
+            node_kind: string;
+            /**
+             * Result Id
+             * @description 对应节点结果标识
+             */
+            result_id: string;
+            /** @description 节点最终执行状态 */
+            status: components["schemas"]["ResultStatus"];
+            /**
+             * Input Total
+             * @description 进入本节点的全部输入成员总数
+             */
+            input_total: number;
+            /**
+             * Total
+             * @description 节点交付的有效成员总数
+             */
+            total: number;
+            /**
+             * Skipped Total
+             * @description 节点不可计算或跳过成员总数
+             */
+            skipped_total: number;
+            /**
+             * Ports
+             * @description 全部输出端口（含未连接出口）的交付计数与命中占比
+             * @default []
+             */
+            ports: components["schemas"]["PortResult"][];
+            /**
+             * Set Stats
+             * @description 本节点求值固定的集合统计值、有效数、缺失数与分母
+             * @default []
+             */
+            set_stats: components["schemas"]["SetStatSummary"][];
+            /**
+             * Inputs
+             * @description 节点使用的原始来源或行情输入依据时间戳
+             * @default []
+             */
+            inputs: components["schemas"]["Stamp"][];
+            /**
+             * Snapshot Ids
+             * @description 节点引用的冻结公式快照标识列表
+             * @default []
+             */
+            snapshot_ids: string[];
+            /** @description 节点自身执行失败或阻塞原因 */
+            problem?: components["schemas"]["Problem-Output"] | null;
+            /** @description 节点计算完成后交接交易批次受阻原因 */
+            submission_problem?: components["schemas"]["Problem-Output"] | null;
+        };
+        /**
+         * TracePlanningSkip
+         * @description 指定证券在某一交易单元下未形成计划的规划裁决记录；保留冲突来源或阻挡原单身份。
+         */
+        TracePlanningSkip: {
+            /**
+             * Intent Id
+             * @description 被跳过的交易意图标识
+             */
+            intent_id: string;
+            /**
+             * Node Id
+             * @description 产生该意图的交易节点标识
+             */
+            node_id: string;
+            /**
+             * Node Name
+             * @description 原修订中该交易节点的展示名称
+             */
+            node_name: string;
+            /** @description 交易节点原始操作 */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * Reason
+             * @description 未生成计划的业务裁决原因
+             */
+            reason: string;
+            /**
+             * Blocking Plan Id
+             * @description 阻挡本意图的已有未发送计划标识
+             */
+            blocking_plan_id?: string | null;
+            /**
+             * Blocking Order Id
+             * @description 阻挡本意图的已有未决原单标识
+             */
+            blocking_order_id?: string | null;
+            /**
+             * Conflicting Intent Ids
+             * @description 同批冲突裁决涉及的来源意图标识
+             * @default []
+             */
+            conflicting_intent_ids: string[];
+            /**
+             * Conflicting Node Ids
+             * @description 同批冲突裁决涉及的来源节点标识
+             * @default []
+             */
+            conflicting_node_ids: string[];
+        };
+        /** @enum {string} */
+        TradeAction: "buy" | "sell" | "rebalance";
+        /**
+         * TradeNode
+         * @description 统一交易节点；支持买入、卖出与调仓三种操作，可原地切换并保留连线。
+         *     unit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。
+         */
+        "TradeNode-Input": {
+            /**
+             * Kind
+             * @description 交易意图节点类型标记
+             * @constant
+             */
+            kind: "trade";
+            /** @description 交易操作：buy（买入）、sell（卖出）、rebalance（调仓） */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * @description 交易单元范围：fixed（指定单元）或 inherit（沿用输入归属）
+             * @default fixed
+             */
+            unit_scope: components["schemas"]["TradeUnitScope"];
+            /**
+             * Unit Ids
+             * @description unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选
+             * @default []
+             */
+            unit_ids: string[];
+            /**
+             * @description 交易数量设置
+             * @default {
+             *       "mode": "fixed_shares",
+             *       "shares": 100,
+             *       "direction": "both",
+             *       "min_delta_unit": "amount"
+             *     }
+             */
+            sizing: components["schemas"]["TradeSizing-Input"];
+            /**
+             * @description 交易委托规则：含优先级、报价方式、确认方式及集合竞价与预提交开关
+             * @default {
+             *       "priority": 0,
+             *       "pricing": {
+             *         "mode": "previous_close",
+             *         "offset_mode": "none",
+             *         "offset_value": "0"
+             *       },
+             *       "confirmation": "manual",
+             *       "shortage_policy": "best_effort",
+             *       "opening_auction": false,
+             *       "closing_auction": false,
+             *       "pre_submit": false
+             *     }
+             */
+            rule: components["schemas"]["TradeRule-Input"];
+            /**
+             * Max Buy Count
+             * @description 本次最多买入证券数（仅买入生效）；为空表示不限，规划阶段按原输入顺序递补
+             */
+            max_buy_count?: number | null;
+        };
+        /**
+         * TradeNode
+         * @description 统一交易节点；支持买入、卖出与调仓三种操作，可原地切换并保留连线。
+         *     unit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。
+         */
+        "TradeNode-Output": {
+            /**
+             * Kind
+             * @description 交易意图节点类型标记
+             * @constant
+             */
+            kind: "trade";
+            /** @description 交易操作：buy（买入）、sell（卖出）、rebalance（调仓） */
+            action: components["schemas"]["TradeAction"];
+            /**
+             * @description 交易单元范围：fixed（指定单元）或 inherit（沿用输入归属）
+             * @default fixed
+             */
+            unit_scope: components["schemas"]["TradeUnitScope"];
+            /**
+             * Unit Ids
+             * @description unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选
+             * @default []
+             */
+            unit_ids: string[];
+            /**
+             * @description 交易数量设置
+             * @default {
+             *       "mode": "fixed_shares",
+             *       "shares": 100,
+             *       "direction": "both",
+             *       "min_delta_unit": "amount"
+             *     }
+             */
+            sizing: components["schemas"]["TradeSizing-Output"];
+            /**
+             * @description 交易委托规则：含优先级、报价方式、确认方式及集合竞价与预提交开关
+             * @default {
+             *       "priority": 0,
+             *       "pricing": {
+             *         "mode": "previous_close",
+             *         "offset_mode": "none",
+             *         "offset_value": "0"
+             *       },
+             *       "confirmation": "manual",
+             *       "shortage_policy": "best_effort",
+             *       "opening_auction": false,
+             *       "closing_auction": false,
+             *       "pre_submit": false
+             *     }
+             */
+            rule: components["schemas"]["TradeRule-Output"];
+            /**
+             * Max Buy Count
+             * @description 本次最多买入证券数（仅买入生效）；为空表示不限，规划阶段按原输入顺序递补
+             */
+            max_buy_count?: number | null;
+        };
         /**
          * TradeRule
-         * @description 主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。
+         * @description 交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。
          */
         "TradeRule-Input": {
-            /** Priority */
+            /**
+             * Priority
+             * @description 仲裁优先级，数字越小优先级越高，默认 0（同级）
+             * @default 0
+             */
             priority: number;
+            /**
+             * @default {
+             *       "mode": "previous_close",
+             *       "offset_mode": "none",
+             *       "offset_value": "0"
+             *     }
+             */
             pricing: components["schemas"]["Pricing-Input"];
             /**
              * Confirmation
@@ -6721,6 +9549,11 @@ export interface components {
              */
             confirmation: "manual" | "auto";
             /**
+             * @description 资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）
+             * @default best_effort
+             */
+            shortage_policy: components["schemas"]["ShortagePolicy"];
+            /**
              * Opening Auction
              * @default false
              */
@@ -6738,11 +9571,22 @@ export interface components {
         };
         /**
          * TradeRule
-         * @description 主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。
+         * @description 交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。
          */
         "TradeRule-Output": {
-            /** Priority */
+            /**
+             * Priority
+             * @description 仲裁优先级，数字越小优先级越高，默认 0（同级）
+             * @default 0
+             */
             priority: number;
+            /**
+             * @default {
+             *       "mode": "previous_close",
+             *       "offset_mode": "none",
+             *       "offset_value": "0"
+             *     }
+             */
             pricing: components["schemas"]["Pricing-Output"];
             /**
              * Confirmation
@@ -6750,6 +9594,11 @@ export interface components {
              * @enum {string}
              */
             confirmation: "manual" | "auto";
+            /**
+             * @description 资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）
+             * @default best_effort
+             */
+            shortage_policy: components["schemas"]["ShortagePolicy"];
             /**
              * Opening Auction
              * @default false
@@ -6766,6 +9615,65 @@ export interface components {
              */
             pre_submit: boolean;
         };
+        /**
+         * TradeSizing
+         * @description 交易节点的数量与资金分配表达；支持固定值、可用字段、内联表达式与公式输出。
+         *     百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。
+         */
+        "TradeSizing-Input": {
+            /** @description 数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
+            mode: components["schemas"]["TradeSizingMode"];
+            /**
+             * Shares
+             * @description 兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value
+             */
+            shares?: number | null;
+            /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空 */
+            value?: components["schemas"]["ValueSpec-Input"] | null;
+            /**
+             * @description 调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）
+             * @default both
+             */
+            direction: components["schemas"]["RebalanceDirection"];
+            /** @description 调仓最小调整差额阈值；为空表示关闭，达到阈值（含等号）后按完整差额规划 */
+            min_delta?: components["schemas"]["ValueSpec-Input"] | null;
+            /**
+             * @description 调仓最小调整差额单位：shares（股）、amount（元）、weight_pct（仓位比例，如 0.01 表示 1%）
+             * @default amount
+             */
+            min_delta_unit: components["schemas"]["MinDeltaUnit"];
+        };
+        /**
+         * TradeSizing
+         * @description 交易节点的数量与资金分配表达；支持固定值、可用字段、内联表达式与公式输出。
+         *     百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。
+         */
+        "TradeSizing-Output": {
+            /** @description 数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
+            mode: components["schemas"]["TradeSizingMode"];
+            /**
+             * Shares
+             * @description 兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value
+             */
+            shares?: number | null;
+            /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空 */
+            value?: components["schemas"]["ValueSpec-Output"] | null;
+            /**
+             * @description 调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）
+             * @default both
+             */
+            direction: components["schemas"]["RebalanceDirection"];
+            /** @description 调仓最小调整差额阈值；为空表示关闭，达到阈值（含等号）后按完整差额规划 */
+            min_delta?: components["schemas"]["ValueSpec-Output"] | null;
+            /**
+             * @description 调仓最小调整差额单位：shares（股）、amount（元）、weight_pct（仓位比例，如 0.01 表示 1%）
+             * @default amount
+             */
+            min_delta_unit: components["schemas"]["MinDeltaUnit"];
+        };
+        TradeSizingMode: components["schemas"]["BuySizingMode"] | components["schemas"]["SellSizingMode"] | components["schemas"]["RebalanceSizingMode"];
+        /** @enum {string} */
+        TradeUnitScope: "inherit" | "fixed";
         /** @enum {string} */
         TradingEnvironment: "live" | "simulated";
         /**
@@ -6823,6 +9731,7 @@ export interface components {
         TriggerNode: {
             /**
              * Kind
+             * @description 入口节点类型标记
              * @constant
              */
             kind: "trigger";
@@ -6891,7 +9800,7 @@ export interface components {
         Unit: {
             /** Unit Id */
             unit_id: string;
-            config: components["schemas"]["UnitConfig"];
+            config: components["schemas"]["UnitConfig-Output"];
             /** Archived */
             archived: boolean;
             /** Cash */
@@ -6944,18 +9853,81 @@ export interface components {
         };
         /**
          * UnitConfig
-         * @description 持股名额按不同证券计，分配仅针对本批新目标。
+         * @description 持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
          */
-        UnitConfig: {
+        "UnitConfig-Input": {
             /** Name */
             name: string;
             /** Max Holdings */
             max_holdings: number;
             /**
-             * Allocation
-             * @enum {string}
+             * Max Single Position Pct
+             * @description 可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限
              */
-            allocation: "equal_batch" | "remaining_holding_quota";
+            max_single_position_pct?: number | string | null;
+        };
+        /**
+         * UnitConfig
+         * @description 持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
+         */
+        "UnitConfig-Output": {
+            /** Name */
+            name: string;
+            /** Max Holdings */
+            max_holdings: number;
+            /**
+             * Max Single Position Pct
+             * @description 可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限
+             */
+            max_single_position_pct?: string | null;
+        };
+        /**
+         * UnitTradeTrace
+         * @description 单只证券在单个交易单元下与本轮关联的完整交易证据链：计划、跳过裁决、原单及成交。
+         */
+        UnitTradeTrace: {
+            /**
+             * Unit Id
+             * @description 交易单元标识
+             */
+            unit_id: string;
+            /** @description 交易单元所属环境：live 实盘或 simulated 模拟 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Plans
+             * @description 本轮该单元针对该证券生成的固定或预览计划
+             * @default []
+             */
+            plans: components["schemas"]["Plan"][];
+            /**
+             * Skips
+             * @description 本轮该单元针对该证券未生成计划的跳过原因
+             * @default []
+             */
+            skips: components["schemas"]["TracePlanningSkip"][];
+            /**
+             * Orders
+             * @description 由上述计划提交产生的本地原单（含已发未成交原单）
+             * @default []
+             */
+            orders: components["schemas"]["Order"][];
+            /**
+             * Fills
+             * @description 上述原单对应的已入账成交明细
+             * @default []
+             */
+            fills: components["schemas"]["BookedFill"][];
+        };
+        /**
+         * UpdateWatchlistRequest
+         * @description 重命名具名股票池的请求体。
+         */
+        UpdateWatchlistRequest: {
+            /**
+             * Name
+             * @description 新的股票池名称
+             */
+            name: string;
         };
         /**
          * Validation
@@ -6975,6 +9947,540 @@ export interface components {
              */
             warnings: components["schemas"]["GraphWarning"][];
         };
+        "ValueSpec-Input": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Input"] | components["schemas"]["ExpressionValue-Input"] | components["schemas"]["FormulaOutputValue-Input"] | components["schemas"]["SetStatValue-Input"];
+        "ValueSpec-Output": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Output"] | components["schemas"]["ExpressionValue-Output"] | components["schemas"]["FormulaOutputValue-Output"] | components["schemas"]["SetStatValue-Output"];
+        /** @enum {string} */
+        ValueUnit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds";
+        /**
+         * Watchlist
+         * @description 具名股票池元数据与当前生效成员数摘要；当日有效池按北京时间自然日隔离。
+         */
+        Watchlist: {
+            /**
+             * Watchlist Id
+             * @description 股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Name
+             * @description 股票池唯一显示名称
+             */
+            name: string;
+            /** @description 有效周期：permanent 长期有效，trading_day 当日有效 */
+            lifetime: components["schemas"]["WatchlistLifetime"];
+            /**
+             * Created At
+             * Format: date-time
+             * @description 创建时刻
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description 最近更新时刻
+             */
+            updated_at: string;
+            /**
+             * Member Count
+             * @description 当前有效成员数
+             * @default 0
+             */
+            member_count: number;
+            /**
+             * Trading Date
+             * @description 当日有效池对应的当前北京时间自然日；长期有效池为空
+             */
+            trading_date?: string | null;
+        };
+        /**
+         * WatchlistDetail
+         * @description 具名股票池完整视图，包含当前有效成员及其冻结入池快照。
+         */
+        WatchlistDetail: {
+            /**
+             * Watchlist Id
+             * @description 股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Name
+             * @description 股票池唯一显示名称
+             */
+            name: string;
+            /** @description 有效周期：permanent 长期有效，trading_day 当日有效 */
+            lifetime: components["schemas"]["WatchlistLifetime"];
+            /**
+             * Created At
+             * Format: date-time
+             * @description 创建时刻
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description 最近更新时刻
+             */
+            updated_at: string;
+            /**
+             * Member Count
+             * @description 当前有效成员数
+             * @default 0
+             */
+            member_count: number;
+            /**
+             * Trading Date
+             * @description 当日有效池对应的当前北京时间自然日；长期有效池为空
+             */
+            trading_date?: string | null;
+            /**
+             * Members
+             * @description 当前有效成员列表，按市场与代码排序
+             * @default []
+             */
+            members: components["schemas"]["WatchlistMember-Output"][];
+        };
+        /**
+         * WatchlistDiff
+         * @description 一次手工维护或工作流写入股票池产生的结构化成员变更差异，供追溯与股票池事件触发复用。
+         */
+        WatchlistDiff: {
+            /**
+             * Watchlist Id
+             * @description 目标股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Watchlist Name
+             * @description 目标股票池名称
+             */
+            watchlist_name: string;
+            /** @description 目标股票池有效周期 */
+            lifetime: components["schemas"]["WatchlistLifetime"];
+            /**
+             * Trading Date
+             * @description 写入生效的北京时间自然日；长期池为空
+             */
+            trading_date: string | null;
+            /** @description 执行的写入方式：add、replace 或 remove */
+            operation: components["schemas"]["WatchlistWriteOperation"];
+            /**
+             * Occurred At
+             * Format: date-time
+             * @description 本次写入生效时刻
+             */
+            occurred_at: string;
+            /**
+             * Joined
+             * @description 本次真实新加入的成员快照
+             * @default []
+             */
+            joined: components["schemas"]["WatchlistMember-Output"][];
+            /**
+             * Removed
+             * @description 本次真实移出的原成员快照
+             * @default []
+             */
+            removed: components["schemas"]["WatchlistMember-Output"][];
+            /**
+             * Updated
+             * @description 原已在池内且本次刷新了快照的成员
+             * @default []
+             */
+            updated: components["schemas"]["WatchlistMember-Output"][];
+            /**
+             * Unchanged
+             * @description 原已在池内且保留旧快照的成员
+             * @default []
+             */
+            unchanged: components["schemas"]["WatchlistMember-Output"][];
+            /**
+             * Skipped
+             * @description 归属未知而被跳过的成员及原因
+             * @default []
+             */
+            skipped: components["schemas"]["WatchlistSkippedMember"][];
+        };
+        /** @enum {string} */
+        WatchlistEventChange: "joined" | "removed";
+        /**
+         * WatchlistEventFacts
+         * @description 股票池成员真实加入或移出事件在写入时固定下来的批次事实，后续排队派发时保持不变。
+         */
+        "WatchlistEventFacts-Input": {
+            /**
+             * Watchlist Id
+             * @description 股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Watchlist Name
+             * @description 股票池名称
+             */
+            watchlist_name: string;
+            /** @description 变化方向：joined 真实加入，removed 真实移出 */
+            change: components["schemas"]["WatchlistEventChange"];
+            /** @description 产生该变化的写入方式：add、replace 或 remove */
+            operation: components["schemas"]["WatchlistWriteOperation"];
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 本次写入生效的原始时刻
+             */
+            event_time: string;
+            /**
+             * Members
+             * @description 本批真实加入或移出的冻结成员快照
+             * @default []
+             */
+            members: components["schemas"]["WatchlistMember-Input"][];
+            /**
+             * Source Workflow Id
+             * @description 发起写入的工作流标识；手工维护时为空
+             */
+            source_workflow_id?: string | null;
+            /**
+             * Source Entry Id
+             * @description 发起写入的入口标识；手工维护时为空
+             */
+            source_entry_id?: string | null;
+            /**
+             * Source Node Id
+             * @description 发起写入的节点标识；手工维护时为空
+             */
+            source_node_id?: string | null;
+            /**
+             * Source Run Id
+             * @description 发起写入的轮次标识；手工维护时为空
+             */
+            source_run_id?: string | null;
+        };
+        /**
+         * WatchlistEventFacts
+         * @description 股票池成员真实加入或移出事件在写入时固定下来的批次事实，后续排队派发时保持不变。
+         */
+        "WatchlistEventFacts-Output": {
+            /**
+             * Watchlist Id
+             * @description 股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Watchlist Name
+             * @description 股票池名称
+             */
+            watchlist_name: string;
+            /** @description 变化方向：joined 真实加入，removed 真实移出 */
+            change: components["schemas"]["WatchlistEventChange"];
+            /** @description 产生该变化的写入方式：add、replace 或 remove */
+            operation: components["schemas"]["WatchlistWriteOperation"];
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 本次写入生效的原始时刻
+             */
+            event_time: string;
+            /**
+             * Members
+             * @description 本批真实加入或移出的冻结成员快照
+             * @default []
+             */
+            members: components["schemas"]["WatchlistMember-Output"][];
+            /**
+             * Source Workflow Id
+             * @description 发起写入的工作流标识；手工维护时为空
+             */
+            source_workflow_id?: string | null;
+            /**
+             * Source Entry Id
+             * @description 发起写入的入口标识；手工维护时为空
+             */
+            source_entry_id?: string | null;
+            /**
+             * Source Node Id
+             * @description 发起写入的节点标识；手工维护时为空
+             */
+            source_node_id?: string | null;
+            /**
+             * Source Run Id
+             * @description 发起写入的轮次标识；手工维护时为空
+             */
+            source_run_id?: string | null;
+        };
+        /**
+         * WatchlistEventSchedule
+         * @description 监听具名股票池的真实成员加入或移出事件，按单次操作同向合并触发独立轮次；仅刷新快照不触发。
+         */
+        WatchlistEventSchedule: {
+            /**
+             * @description 股票池成员变化事件触发 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            mode: "watchlist_event";
+            /**
+             * Watchlist Id
+             * @description 监听的具名股票池稳定标识
+             */
+            watchlist_id: string;
+            /** @description 监听的变化方向：joined 真实加入，removed 真实移出 */
+            change: components["schemas"]["WatchlistEventChange"];
+        };
+        /** @enum {string} */
+        WatchlistLifetime: "permanent" | "trading_day";
+        /**
+         * WatchlistMember
+         * @description 股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。
+         */
+        "WatchlistMember-Input": {
+            /** @description 按市场与代码确定的普通 A 股身份 */
+            security: components["schemas"]["Security-Input"];
+            /**
+             * Entered At
+             * Format: date-time
+             * @description 本轮入池（或快照刷新）时刻
+             */
+            entered_at: string;
+            /**
+             * Entry Price
+             * @description 入池时采集的最新成交价（元）；缺报价时为空
+             */
+            entry_price?: number | string | null;
+            /** @description 入池价格不可计算的原因；报价有效时为空 */
+            entry_price_problem?: components["schemas"]["Problem-Input"] | null;
+            /**
+             * Entry Quote At
+             * @description 入池价格对应的行情时点；缺报价时为空
+             */
+            entry_quote_at?: string | null;
+            /**
+             * Source Ids
+             * @description 入池时携带的选股来源标识列表
+             * @default []
+             */
+            source_ids: string[];
+            /**
+             * Entry Rank
+             * @description 入池时记录的上游排序名次
+             */
+            entry_rank?: number | null;
+            /**
+             * Entry Score
+             * @description 入池时记录的上游排序得分
+             */
+            entry_score?: number | null;
+            /**
+             * Snapshot Fields
+             * @description 入池时固定的显式命名计算字段列表
+             * @default []
+             */
+            snapshot_fields: components["schemas"]["WatchlistSnapshotField-Input"][];
+            /**
+             * Updated At
+             * @description 最近一次写入或刷新快照的时刻
+             */
+            updated_at?: string | null;
+        };
+        /**
+         * WatchlistMember
+         * @description 股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。
+         */
+        "WatchlistMember-Output": {
+            /** @description 按市场与代码确定的普通 A 股身份 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Entered At
+             * Format: date-time
+             * @description 本轮入池（或快照刷新）时刻
+             */
+            entered_at: string;
+            /**
+             * Entry Price
+             * @description 入池时采集的最新成交价（元）；缺报价时为空
+             */
+            entry_price?: string | null;
+            /** @description 入池价格不可计算的原因；报价有效时为空 */
+            entry_price_problem?: components["schemas"]["Problem-Output"] | null;
+            /**
+             * Entry Quote At
+             * @description 入池价格对应的行情时点；缺报价时为空
+             */
+            entry_quote_at?: string | null;
+            /**
+             * Source Ids
+             * @description 入池时携带的选股来源标识列表
+             * @default []
+             */
+            source_ids: string[];
+            /**
+             * Entry Rank
+             * @description 入池时记录的上游排序名次
+             */
+            entry_rank?: number | null;
+            /**
+             * Entry Score
+             * @description 入池时记录的上游排序得分
+             */
+            entry_score?: number | null;
+            /**
+             * Snapshot Fields
+             * @description 入池时固定的显式命名计算字段列表
+             * @default []
+             */
+            snapshot_fields: components["schemas"]["WatchlistSnapshotField-Output"][];
+            /**
+             * Updated At
+             * @description 最近一次写入或刷新快照的时刻
+             */
+            updated_at?: string | null;
+        };
+        /**
+         * WatchlistMutationResult
+         * @description 手工增删股票池成员后的最新池视图与结构化变更差异。
+         */
+        WatchlistMutationResult: {
+            /** @description 变更后的股票池完整视图 */
+            watchlist: components["schemas"]["WatchlistDetail"];
+            /** @description 本次变更产生的结构化差异 */
+            diff: components["schemas"]["WatchlistDiff"];
+        };
+        /**
+         * WatchlistNode
+         * @description 读取具名股票池的当前有效成员及其冻结入池快照；当日池按北京时间自然日隔离。
+         */
+        WatchlistNode: {
+            /**
+             * Kind
+             * @description 股票池读取节点类型标记
+             * @constant
+             */
+            kind: "watchlist";
+            /**
+             * Watchlist Id
+             * @description 目标股票池稳定标识
+             */
+            watchlist_id: string;
+        };
+        /**
+         * WatchlistSkippedMember
+         * @description 添加或移除操作中因归属未知而被跳过的成员及其原因。
+         */
+        WatchlistSkippedMember: {
+            /** @description 被跳过的证券身份 */
+            security: components["schemas"]["Security-Output"];
+            /** @description 未能确认归属的原因 */
+            problem: components["schemas"]["Problem-Output"];
+        };
+        /**
+         * WatchlistSnapshotField
+         * @description 入池时从上游命名计算节点固定下来的单个显式字段快照。
+         */
+        "WatchlistSnapshotField-Input": {
+            /**
+             * Name
+             * @description 快照字段名称
+             */
+            name: string;
+            /**
+             * Value
+             * @description 入池时固定的有限数值；缺失或不可计算时为空
+             */
+            value?: number | null;
+            /**
+             * @description 数值展示单位
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * Computed At
+             * @description 该计算字段的固定计算时刻
+             */
+            computed_at?: string | null;
+            /** @description 入池时该字段不可计算的原因；有效时为空 */
+            problem?: components["schemas"]["Problem-Input"] | null;
+            /**
+             * Source Node Id
+             * @description 上游计算节点标识；手工维护时为空
+             */
+            source_node_id?: string | null;
+            /**
+             * Source Node Name
+             * @description 上游计算节点展示名称
+             */
+            source_node_name?: string | null;
+        };
+        /**
+         * WatchlistSnapshotField
+         * @description 入池时从上游命名计算节点固定下来的单个显式字段快照。
+         */
+        "WatchlistSnapshotField-Output": {
+            /**
+             * Name
+             * @description 快照字段名称
+             */
+            name: string;
+            /**
+             * Value
+             * @description 入池时固定的有限数值；缺失或不可计算时为空
+             */
+            value?: number | null;
+            /**
+             * @description 数值展示单位
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * Computed At
+             * @description 该计算字段的固定计算时刻
+             */
+            computed_at?: string | null;
+            /** @description 入池时该字段不可计算的原因；有效时为空 */
+            problem?: components["schemas"]["Problem-Output"] | null;
+            /**
+             * Source Node Id
+             * @description 上游计算节点标识；手工维护时为空
+             */
+            source_node_id?: string | null;
+            /**
+             * Source Node Name
+             * @description 上游计算节点展示名称
+             */
+            source_node_name?: string | null;
+        };
+        /**
+         * WatchlistWriteNode
+         * @description 将上游股票集合写入具名股票池；添加与移除仅处理归属明确成员，覆盖遇未知归属或上游失败时保留原池。
+         */
+        WatchlistWriteNode: {
+            /**
+             * Kind
+             * @description 股票池写入节点类型标记
+             * @constant
+             */
+            kind: "watchlist_write";
+            /**
+             * Watchlist Id
+             * @description 目标股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * @description 写入方式：add 添加、replace 覆盖、remove 移除
+             * @default add
+             */
+            operation: components["schemas"]["WatchlistWriteOperation"];
+            /**
+             * Update Existing
+             * @description 仅 add 生效：成员已存在时是否刷新其入池快照
+             * @default false
+             */
+            update_existing: boolean;
+            /**
+             * Capture Fields
+             * @description 可选的显式捕获计算字段名列表；为空时自动保存上游全部命名计算字段
+             * @default []
+             */
+            capture_fields: string[];
+        };
+        /** @enum {string} */
+        WatchlistWriteOperation: "add" | "replace" | "remove";
         /**
          * WorkbenchOverview
          * @description 总览交易数据分析看板聚合快照：核心绩效 KPI、收益曲线与每日盈亏、每笔平仓收益、历史买入收益与单元/标的归因。
@@ -7027,7 +10533,7 @@ export interface components {
         };
         /**
          * Workflow
-         * @description 当前保存身份及控制状态；整图实盘与模拟提交授权及入口计数均为入口状态汇总。
+         * @description 当前保存身份及控制状态；整图运行状态、实盘与模拟提交授权及入口计数均为入口状态汇总。
          */
         Workflow: {
             /** Workflow Id */
@@ -7036,7 +10542,10 @@ export interface components {
             name: string;
             /** Revision Id */
             revision_id: string;
-            /** Paused */
+            /**
+             * Paused
+             * @description 是否无运行中入口（全部入口暂停、无入口或已归档）；仅用于汇总
+             */
             paused: boolean;
             /**
              * Live Authorized
@@ -7068,7 +10577,73 @@ export interface components {
              * @default 0
              */
             simulated_authorized_entries: number;
+            /**
+             * Running Entries
+             * @description 未暂停的触发入口数；仅用于汇总
+             * @default 0
+             */
+            running_entries: number;
+            /**
+             * @description 按入口汇总的运行状态：全部运行为 running，部分运行为 partial，全部暂停或无入口为 paused
+             * @default paused
+             */
+            run_state: components["schemas"]["WorkflowRunState"];
+            /**
+             * Has Draft
+             * @description 是否存在尚未正式保存或放弃的工作流草稿；仅用于汇总
+             * @default false
+             */
+            has_draft: boolean;
         };
+        /**
+         * WorkflowDraft
+         * @description 工作流未保存草稿；允许包含未完成节点与未接全连线，不参与正式调度与公式引用校验。
+         */
+        WorkflowDraft: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Base Revision Id
+             * @description 草稿对应的底稿修订标识
+             */
+            base_revision_id: string;
+            /**
+             * Draft Version
+             * @description 服务端已接受的单调草稿暂存序号
+             */
+            draft_version: number;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description 最近一次暂存时间
+             */
+            updated_at: string;
+            /** @description 暂存中的完整画布草稿 */
+            graph: components["schemas"]["Graph-Output"];
+        };
+        /**
+         * WorkflowDraftState
+         * @description 工作流草稿查询与放弃响应；无活动草稿时返回最新单调序号，供新编辑继续递增并防迟到暂存复活旧草稿。
+         */
+        WorkflowDraftState: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Draft Version
+             * @description 服务端当前最高草稿序号（含放弃与保存清理推进）
+             */
+            draft_version: number;
+            /** @description 当前未保存草稿；无草稿时为空 */
+            draft?: components["schemas"]["WorkflowDraft"] | null;
+        };
+        /** @enum {string} */
+        WorkflowRunState: "running" | "partial" | "paused";
     };
     responses: never;
     parameters: never;
@@ -7102,7 +10677,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7111,7 +10686,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7120,7 +10695,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7129,7 +10704,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7138,7 +10713,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7147,7 +10722,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7156,7 +10731,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7191,7 +10766,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7200,7 +10775,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7209,7 +10784,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7218,7 +10793,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7227,7 +10802,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7236,7 +10811,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7245,7 +10820,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7276,7 +10851,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7285,7 +10860,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7294,7 +10869,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7303,7 +10878,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7312,7 +10887,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7321,7 +10896,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7330,7 +10905,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7365,7 +10940,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7374,7 +10949,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7383,7 +10958,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7392,7 +10967,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7401,7 +10976,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7410,7 +10985,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7419,7 +10994,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7451,7 +11026,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7460,7 +11035,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7469,7 +11044,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7478,7 +11053,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7487,7 +11062,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7496,7 +11071,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7505,7 +11080,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7534,7 +11109,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7543,7 +11118,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7552,7 +11127,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7561,7 +11136,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7570,7 +11145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7579,7 +11154,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7588,7 +11163,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7617,7 +11192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7626,7 +11201,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7635,7 +11210,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7644,7 +11219,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7653,7 +11228,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7662,7 +11237,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7671,7 +11246,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7700,7 +11275,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7709,7 +11284,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7718,7 +11293,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7727,7 +11302,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7736,7 +11311,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7745,7 +11320,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7754,7 +11329,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7783,7 +11358,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7792,7 +11367,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7801,7 +11376,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7810,7 +11385,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7819,7 +11394,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7828,7 +11403,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7837,7 +11412,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7869,7 +11444,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7878,7 +11453,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7887,7 +11462,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7896,7 +11471,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7905,7 +11480,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7914,7 +11489,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -7923,7 +11498,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -7952,7 +11527,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -7961,7 +11536,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -7970,7 +11545,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -7979,7 +11554,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -7988,7 +11563,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -7997,7 +11572,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8006,7 +11581,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8037,7 +11612,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8046,7 +11621,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8055,7 +11630,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8064,7 +11639,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8073,7 +11648,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8082,7 +11657,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8091,7 +11666,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8126,7 +11701,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8135,7 +11710,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8144,7 +11719,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8153,7 +11728,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8162,7 +11737,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8171,7 +11746,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8180,7 +11755,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8212,7 +11787,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8221,7 +11796,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8230,7 +11805,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8239,7 +11814,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8248,7 +11823,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8257,7 +11832,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8266,7 +11841,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8297,7 +11872,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8306,7 +11881,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8315,7 +11890,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8324,7 +11899,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8333,7 +11908,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8342,7 +11917,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8351,7 +11926,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8380,7 +11955,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8389,7 +11964,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8398,7 +11973,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8407,7 +11982,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8416,7 +11991,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8425,7 +12000,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8434,7 +12009,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8466,7 +12041,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8475,7 +12050,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8484,7 +12059,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8493,7 +12068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8502,7 +12077,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8511,7 +12086,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8520,7 +12095,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8551,7 +12126,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8560,7 +12135,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8569,7 +12144,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8578,7 +12153,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8587,7 +12162,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8596,7 +12171,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8605,7 +12180,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8637,7 +12212,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8646,7 +12221,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8655,7 +12230,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8664,7 +12239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8673,7 +12248,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8682,7 +12257,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8691,7 +12266,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8724,7 +12299,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8733,7 +12308,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8742,7 +12317,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8751,7 +12326,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8760,7 +12335,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8769,7 +12344,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8778,7 +12353,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8811,7 +12386,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8820,7 +12395,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8829,7 +12404,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8838,7 +12413,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8847,7 +12422,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8856,7 +12431,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8865,7 +12440,94 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    trial_formula_batch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchTrialRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchTrialResponse"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8896,7 +12558,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8905,7 +12567,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -8914,7 +12576,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -8923,7 +12585,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -8932,7 +12594,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -8941,7 +12603,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -8950,7 +12612,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -8985,7 +12647,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -8994,7 +12656,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9003,7 +12665,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9012,7 +12674,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9021,7 +12683,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9030,7 +12692,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9039,7 +12701,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9070,7 +12732,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9079,7 +12741,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9088,7 +12750,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9097,7 +12759,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9106,7 +12768,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9115,7 +12777,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9124,7 +12786,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9158,7 +12820,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9167,7 +12829,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9176,7 +12838,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9185,7 +12847,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9194,7 +12856,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9203,7 +12865,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9212,7 +12874,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9243,7 +12905,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9252,7 +12914,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9261,7 +12923,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9270,7 +12932,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9279,7 +12941,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9288,7 +12950,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9297,7 +12959,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9331,7 +12993,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9340,7 +13002,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9349,7 +13011,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9358,7 +13020,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9367,7 +13029,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9376,7 +13038,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9385,7 +13047,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9421,7 +13083,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9430,7 +13092,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9439,7 +13101,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9448,7 +13110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9457,7 +13119,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9466,7 +13128,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9475,7 +13137,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9507,7 +13169,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9516,7 +13178,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9525,7 +13187,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9534,7 +13196,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9543,7 +13205,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9552,7 +13214,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9561,7 +13223,612 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    list_watchlists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Watchlist"][];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    create_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWatchlistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Watchlist"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    get_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistDetail"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    delete_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    update_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWatchlistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Watchlist"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    add_watchlist_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddWatchlistMembersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistMutationResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    remove_watchlist_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveWatchlistMembersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistMutationResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9590,7 +13857,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9599,7 +13866,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9608,7 +13875,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9617,7 +13884,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9626,7 +13893,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9635,7 +13902,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9644,7 +13911,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9676,7 +13943,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9685,7 +13952,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9694,7 +13961,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9703,7 +13970,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9712,7 +13979,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9721,7 +13988,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9730,7 +13997,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9763,7 +14030,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9772,7 +14039,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9781,7 +14048,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9790,7 +14057,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9799,7 +14066,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9808,7 +14075,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9817,7 +14084,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9848,7 +14115,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9857,7 +14124,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9866,7 +14133,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9875,7 +14142,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9884,7 +14151,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9893,7 +14160,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9902,7 +14169,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -9937,7 +14204,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -9946,7 +14213,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -9955,7 +14222,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -9964,7 +14231,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -9973,7 +14240,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -9982,7 +14249,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -9991,7 +14258,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10026,7 +14293,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10035,7 +14302,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10044,7 +14311,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10053,7 +14320,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10062,7 +14329,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10071,7 +14338,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10080,7 +14347,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10111,7 +14378,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10120,7 +14387,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10129,7 +14396,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10138,7 +14405,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10147,7 +14414,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10156,7 +14423,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10165,7 +14432,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10196,7 +14463,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10205,7 +14472,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10214,7 +14481,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10223,7 +14490,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10232,7 +14499,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10241,7 +14508,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10250,7 +14517,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10281,7 +14548,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10290,7 +14557,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10299,7 +14566,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10308,7 +14575,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10317,7 +14584,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10326,7 +14593,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10335,7 +14602,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10366,7 +14633,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10375,7 +14642,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10384,7 +14651,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10393,7 +14660,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10402,7 +14669,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10411,7 +14678,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10420,7 +14687,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10455,7 +14722,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10464,7 +14731,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10473,7 +14740,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10482,7 +14749,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10491,7 +14758,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10500,7 +14767,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10509,7 +14776,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10544,7 +14811,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10553,7 +14820,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10562,7 +14829,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10571,7 +14838,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10580,7 +14847,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10589,7 +14856,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10598,7 +14865,357 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    list_available_fields: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailableFieldsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailableFieldsResponse"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    get_workflow_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDraftState"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    save_workflow_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDraft"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    discard_workflow_draft: {
+        parameters: {
+            query?: {
+                draft_version?: number | null;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDraftState"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10633,7 +15250,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10642,7 +15259,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10651,7 +15268,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10660,7 +15277,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10669,7 +15286,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10678,7 +15295,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10687,7 +15304,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10722,7 +15339,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10731,7 +15348,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10740,7 +15357,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10749,7 +15366,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10758,7 +15375,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10767,7 +15384,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10776,7 +15393,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10808,7 +15425,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10817,7 +15434,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10826,7 +15443,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10835,7 +15452,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10844,7 +15461,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10853,7 +15470,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10862,7 +15479,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10896,7 +15513,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10905,7 +15522,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -10914,7 +15531,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -10923,7 +15540,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -10932,7 +15549,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -10941,7 +15558,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -10950,7 +15567,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -10985,7 +15602,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -10994,7 +15611,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11003,7 +15620,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11012,7 +15629,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11021,7 +15638,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11030,7 +15647,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11039,7 +15656,371 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    dry_run_workflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DryRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DryRunResponse"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    reset_dry_run_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DryRunResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DryRunResetResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    list_event_samples: {
+        parameters: {
+            query?: {
+                event_type?: components["schemas"]["EntryEventKind"] | null;
+                watchlist_id?: string | null;
+                change?: components["schemas"]["WatchlistEventChange"] | null;
+                event_kind?: components["schemas"]["OrderEventKind"] | null;
+                scope?: components["schemas"]["OrderEventScope"] | null;
+                side?: components["schemas"]["Side"] | null;
+                unit_ids?: string[] | null;
+                node_ids?: string[] | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventSamplesResponse"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    list_entry_events: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["EntryEventStatus"] | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_EntryEvent_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11071,7 +16052,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11080,7 +16061,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11089,7 +16070,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11098,7 +16079,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11107,7 +16088,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11116,7 +16097,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11125,7 +16106,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11157,7 +16138,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11166,7 +16147,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11175,7 +16156,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11184,7 +16165,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11193,7 +16174,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11202,7 +16183,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11211,7 +16192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11247,7 +16228,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11256,7 +16237,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11265,7 +16246,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11274,7 +16255,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11283,7 +16264,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11292,7 +16273,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11301,7 +16282,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11339,7 +16320,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11348,7 +16329,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11357,7 +16338,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11366,7 +16347,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11375,7 +16356,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11384,7 +16365,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11393,7 +16374,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11427,7 +16408,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11436,7 +16417,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11445,7 +16426,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11454,7 +16435,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11463,7 +16444,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11472,7 +16453,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11481,7 +16462,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11514,7 +16495,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11523,7 +16504,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11532,7 +16513,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11541,7 +16522,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11550,7 +16531,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11559,7 +16540,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11568,7 +16549,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11599,7 +16580,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11608,7 +16589,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11617,7 +16598,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11626,7 +16607,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11635,7 +16616,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11644,7 +16625,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11653,7 +16634,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11687,7 +16668,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11696,7 +16677,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11705,7 +16686,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11714,7 +16695,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11723,7 +16704,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11732,7 +16713,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11741,7 +16722,265 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    get_retention_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    set_retention_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    trace_run_stock: {
+        parameters: {
+            query: {
+                /** @description 按证券代码或证券简称检索 */
+                query: string;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunStockTrace"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11776,7 +17015,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11785,7 +17024,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11794,7 +17033,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11803,7 +17042,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11812,7 +17051,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11821,7 +17060,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11830,7 +17069,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11863,7 +17102,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11872,7 +17111,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11881,7 +17120,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11890,7 +17129,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11899,7 +17138,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11908,7 +17147,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -11917,7 +17156,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -11953,7 +17192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -11962,7 +17201,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -11971,7 +17210,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -11980,7 +17219,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -11989,7 +17228,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -11998,7 +17237,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12007,7 +17246,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12043,7 +17282,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12052,7 +17291,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12061,7 +17300,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12070,7 +17309,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12079,7 +17318,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12088,7 +17327,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12097,7 +17336,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12132,7 +17371,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12141,7 +17380,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12150,7 +17389,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12159,7 +17398,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12168,7 +17407,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12177,7 +17416,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12186,7 +17425,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12221,7 +17460,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12230,7 +17469,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12239,7 +17478,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12248,7 +17487,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12257,7 +17496,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12266,7 +17505,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12275,7 +17514,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12308,7 +17547,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12317,7 +17556,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12326,7 +17565,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12335,7 +17574,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12344,7 +17583,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12353,7 +17592,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12362,7 +17601,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12395,7 +17634,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12404,7 +17643,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12413,7 +17652,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12422,7 +17661,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12431,7 +17670,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12440,7 +17679,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12449,7 +17688,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12484,7 +17723,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12493,7 +17732,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12502,7 +17741,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12511,7 +17750,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12520,7 +17759,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12529,7 +17768,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12538,7 +17777,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12569,7 +17808,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12578,7 +17817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12587,7 +17826,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12596,7 +17835,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12605,7 +17844,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12614,7 +17853,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12623,7 +17862,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12639,7 +17878,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UnitConfig"];
+                "application/json": components["schemas"]["UnitConfig-Input"];
             };
         };
         responses: {
@@ -12658,7 +17897,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12667,7 +17906,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12676,7 +17915,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12685,7 +17924,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12694,7 +17933,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12703,7 +17942,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12712,7 +17951,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12747,7 +17986,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12756,7 +17995,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12765,7 +18004,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12774,7 +18013,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12783,7 +18022,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12792,7 +18031,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12801,7 +18040,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12836,7 +18075,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12845,7 +18084,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12854,7 +18093,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12863,7 +18102,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12872,7 +18111,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12881,7 +18120,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12890,7 +18129,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -12925,7 +18164,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -12934,7 +18173,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -12943,7 +18182,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -12952,7 +18191,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -12961,7 +18200,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -12970,7 +18209,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -12979,7 +18218,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13013,7 +18252,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13022,7 +18261,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13031,7 +18270,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13040,7 +18279,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13049,7 +18288,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13058,7 +18297,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13067,7 +18306,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13102,7 +18341,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13111,7 +18350,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13120,7 +18359,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13129,7 +18368,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13138,7 +18377,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13147,7 +18386,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13156,7 +18395,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13187,7 +18426,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13196,7 +18435,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13205,7 +18444,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13214,7 +18453,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13223,7 +18462,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13232,7 +18471,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13241,7 +18480,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13276,7 +18515,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13285,7 +18524,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13294,7 +18533,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13303,7 +18542,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13312,7 +18551,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13321,7 +18560,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13330,7 +18569,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13364,7 +18603,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13373,7 +18612,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13382,7 +18621,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13391,7 +18630,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13400,7 +18639,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13409,7 +18648,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13418,7 +18657,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13454,7 +18693,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13463,7 +18702,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13472,7 +18711,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13481,7 +18720,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13490,7 +18729,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13499,7 +18738,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13508,7 +18747,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13543,7 +18782,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13552,7 +18791,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13561,7 +18800,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13570,7 +18809,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13579,7 +18818,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13588,7 +18827,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13597,7 +18836,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13629,7 +18868,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13638,7 +18877,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13647,7 +18886,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13656,7 +18895,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13665,7 +18904,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13674,7 +18913,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13683,7 +18922,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13712,7 +18951,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13721,7 +18960,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13730,7 +18969,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13739,7 +18978,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13748,7 +18987,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13757,7 +18996,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13766,7 +19005,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13799,7 +19038,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13808,7 +19047,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13817,7 +19056,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13826,7 +19065,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13835,7 +19074,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13844,7 +19083,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13853,7 +19092,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13882,7 +19121,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13891,7 +19130,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13900,7 +19139,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13909,7 +19148,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -13918,7 +19157,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -13927,7 +19166,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -13936,7 +19175,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -13965,7 +19204,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -13974,7 +19213,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -13983,7 +19222,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -13992,7 +19231,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14001,7 +19240,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14010,7 +19249,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14019,7 +19258,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14048,7 +19287,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14057,7 +19296,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14066,7 +19305,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14075,7 +19314,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14084,7 +19323,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14093,7 +19332,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14102,7 +19341,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14131,7 +19370,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14140,7 +19379,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14149,7 +19388,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14158,7 +19397,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14167,7 +19406,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14176,7 +19415,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14185,7 +19424,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14214,7 +19453,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14223,7 +19462,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14232,7 +19471,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14241,7 +19480,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14250,7 +19489,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14259,7 +19498,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14268,7 +19507,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14301,7 +19540,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14310,7 +19549,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14319,7 +19558,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14328,7 +19567,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14337,7 +19576,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14346,7 +19585,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14355,7 +19594,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14386,7 +19625,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14395,7 +19634,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14404,7 +19643,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14413,7 +19652,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14422,7 +19661,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14431,7 +19670,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14440,7 +19679,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14473,7 +19712,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14482,7 +19721,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14491,7 +19730,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14500,7 +19739,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14509,7 +19748,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14518,7 +19757,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14527,7 +19766,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14558,7 +19797,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14567,7 +19806,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14576,7 +19815,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14585,7 +19824,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14594,7 +19833,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14603,7 +19842,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14612,7 +19851,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14646,7 +19885,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14655,7 +19894,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14664,7 +19903,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14673,7 +19912,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14682,7 +19921,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14691,7 +19930,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14700,7 +19939,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14738,7 +19977,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14747,7 +19986,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14756,7 +19995,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14765,7 +20004,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14774,7 +20013,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14783,7 +20022,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14792,7 +20031,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14823,7 +20062,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14832,7 +20071,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14841,7 +20080,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14850,7 +20089,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14859,7 +20098,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14868,7 +20107,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14877,7 +20116,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14908,7 +20147,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -14917,7 +20156,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -14926,7 +20165,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -14935,7 +20174,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -14944,7 +20183,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -14953,7 +20192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -14962,7 +20201,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -14993,7 +20232,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15002,7 +20241,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15011,7 +20250,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15020,7 +20259,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15029,7 +20268,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15038,7 +20277,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15047,7 +20286,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15078,7 +20317,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15087,7 +20326,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15096,7 +20335,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15105,7 +20344,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description Conflict */
@@ -15123,7 +20362,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15132,7 +20371,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15170,7 +20409,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15179,7 +20418,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15188,7 +20427,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15197,7 +20436,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15206,7 +20445,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15215,7 +20454,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15224,7 +20463,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15257,7 +20496,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15266,7 +20505,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15275,7 +20514,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15284,7 +20523,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15293,7 +20532,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15302,7 +20541,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15311,7 +20550,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15342,7 +20581,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15351,7 +20590,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15360,7 +20599,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15369,7 +20608,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15378,7 +20617,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15387,7 +20626,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15396,7 +20635,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15429,7 +20668,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15438,7 +20677,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15447,7 +20686,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15456,7 +20695,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15465,7 +20704,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15474,7 +20713,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15483,7 +20722,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15516,7 +20755,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15525,7 +20764,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15534,7 +20773,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15543,7 +20782,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15552,7 +20791,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15561,7 +20800,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15570,7 +20809,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15606,7 +20845,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15615,7 +20854,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15624,7 +20863,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15633,7 +20872,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15642,7 +20881,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15651,7 +20890,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15660,7 +20899,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15694,7 +20933,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15703,7 +20942,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15712,7 +20951,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15721,7 +20960,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15730,7 +20969,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15739,7 +20978,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15748,7 +20987,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15782,7 +21021,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15791,7 +21030,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15800,7 +21039,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15809,7 +21048,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15818,7 +21057,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15827,7 +21066,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15836,7 +21075,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15870,7 +21109,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15879,7 +21118,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15888,7 +21127,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15897,7 +21136,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15906,7 +21145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -15915,7 +21154,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -15924,7 +21163,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -15961,7 +21200,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -15970,7 +21209,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -15979,7 +21218,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -15988,7 +21227,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -15997,7 +21236,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -16006,7 +21245,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -16015,7 +21254,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };
@@ -16044,7 +21283,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 仅允许本机同源请求 */
@@ -16053,7 +21292,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 身份不存在 */
@@ -16062,7 +21301,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 请求方法不支持 */
@@ -16071,7 +21310,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 状态或修订冲突 */
@@ -16080,7 +21319,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 输入或证据不合法 */
@@ -16089,7 +21328,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
             /** @description 读取失败或提交结果未知 */
@@ -16098,7 +21337,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Problem-Output"];
                 };
             };
         };

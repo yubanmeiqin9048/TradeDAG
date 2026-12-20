@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Maximize,
   Network,
+  Play,
   Plus,
   Redo2,
   Save,
@@ -20,13 +21,24 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { ApiError } from "@/api/client";
 import {
   api,
+  type DryRunEventSample,
+  type DryRunResponse,
   type EntryImpact,
+  type NodeCategory,
   type NodeType,
   type Revision,
   type Workflow,
 } from "@/api/resources";
+import {
+  DryRunResultDrawer,
+  DryRunToolbar,
+  buildDryRunOverlay,
+  buildEventSampleInput,
+  type ManualSampleDraft,
+} from "./dry-run-panel";
 import { EntryImpactPopover, summarizeEntryImpact } from "@/components/entry-impact";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +54,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
@@ -56,12 +69,16 @@ import {
   blankGraph,
   canConnectPorts,
   cloneSubgraph,
+  compatibleInputPorts,
   connectionKind,
   defaultConfig,
+  entryHasTradePath,
   defaultInputPort,
   defaultOutputPort,
   downstreamNodes,
   findPort,
+  insertNodeOnEdge,
+  insertableKindsForEdge,
   isStart,
   isTerminal,
   newId,
@@ -77,8 +94,12 @@ import {
   type Graph,
   type NodeConfig,
   type NodeKind,
+  type TriggerPreset,
+  type PortDescriptor,
+  type TradeAction,
 } from "@/lib/graph";
-import { nodeSummary } from "@/lib/node-summary";
+import { TRADE_ACTION_LABEL } from "@/lib/labels";
+import { nodeDisplayTitle, nodeSummary } from "@/lib/node-summary";
 import {
   ROUTE_MODES,
   addRouteRule,
@@ -106,9 +127,35 @@ import {
 import { NodeForm, type Catalog } from "./node-form";
 
 const MAX_HISTORY = 50;
+const DRAFT_AUTOSAVE_MS = 300;
+
+const MENU_CATEGORIES: ReadonlyArray<{ key: NodeCategory; label: string }> = [
+  { key: "trigger", label: "触发" },
+  { key: "fetch", label: "获取" },
+  { key: "process", label: "处理" },
+  { key: "action", label: "执行" },
+];
+
+function categoryOf(t: NodeType): NodeCategory {
+  if (t.category) return t.category;
+  const k = t.kind as NodeKind;
+  if (k === "trigger") return "trigger";
+  if (isStart(k)) return "fetch";
+  if (isTerminal(k)) return "action";
+  return "process";
+}
+
+function normalizeGraphNodes(g: Graph): Graph {
+  return {
+    ...blankGraph(),
+    ...g,
+    nodes: (g.nodes ?? []).map((n) => ({ ...n, name: n.name ?? "" })),
+    edges: g.edges ?? [],
+  };
+}
 
 function toDraft(r: Revision): Graph {
-  return { ...blankGraph(), ...(structuredClone(r.graph) as unknown as Graph) };
+  return normalizeGraphNodes(structuredClone(r.graph) as unknown as Graph);
 }
 
 /** 仅含节点逻辑配置与连线的结构指纹；拖动改坐标不会改变它，避免触发入口影响重查与重复校验。 */
@@ -221,8 +268,17 @@ export function GraphEditor({
     () => ({ fingerprint: structure, graph: graphRef.current }),
     [structure],
   );
+  const formalGraphRef = useRef<Graph>(base);
   const [baseline, setBaseline] = useState(() => JSON.stringify(base));
   const [baseStructure, setBaseStructure] = useState(() => structureOf(base));
+
+  const draftVersionRef = useRef(0);
+  const draftLoadedRef = useRef(false);
+  const localEditedRef = useRef(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hasServerDraft, setHasServerDraft] = useState(false);
+  const [draftState, setDraftState] = useState<"idle" | "saving" | "saved">("idle");
+  const [discardingDraft, setDiscardingDraft] = useState(false);
 
   const preview = useCallback(
     () =>
@@ -236,20 +292,41 @@ export function GraphEditor({
   const canvasRef = useRef<CanvasHandle>(null);
   const clipboardRef = useRef<{ nodes: DraftNode[]; edges: Edge[]; pasteCount: number } | null>(null);
   const [sel, setSel] = useState<Selection>();
-  const [pendingRoute, setPendingRoute] = useState<{
-    pos: { x: number; y: number };
-    opts?: { connectFrom?: string; sourcePortId?: string; avoidOverlap?: boolean };
-  } | null>(null);
-  const [menu, setMenu] = useState<CanvasContextMenuEvent | {
-    kind: "quick";
-    clientX: number;
-    clientY: number;
-    worldPos?: { x: number; y: number };
-    sourceId?: string;
+  type InsertNodeOpts = {
+    connectFrom?: string;
     sourcePortId?: string;
-  } | "add" | null>(null);
+    avoidOverlap?: boolean;
+    insertEdgeId?: string;
+  };
+  const [pendingPortChoice, setPendingPortChoice] = useState<{
+    targetLabel: string;
+    ports: PortDescriptor[];
+    onPick: (portId: string) => void;
+  } | null>(null);
+  const [pendingSecondRuleNodeId, setPendingSecondRuleNodeId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<
+    | CanvasContextMenuEvent
+    | {
+        kind: "quick";
+        clientX: number;
+        clientY: number;
+        worldPos?: { x: number; y: number };
+        sourceId?: string;
+        sourcePortId?: string;
+      }
+    | {
+        kind: "insert-edge";
+        edgeId: string;
+        clientX: number;
+        clientY: number;
+      }
+    | "add"
+    | null
+  >(null);
   const quickAdd = menu && menu !== "add" && menu.kind === "quick" ? menu : null;
-  const contextMenu = menu && menu !== "add" && menu.kind !== "quick" ? menu : null;
+  const insertEdgeMenu = menu && menu !== "add" && menu.kind === "insert-edge" ? menu : null;
+  const contextMenu =
+    menu && menu !== "add" && menu.kind !== "quick" && menu.kind !== "insert-edge" ? menu : null;
   const [checked, setChecked] = useState<string>();
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const [pendingRuleDelete, setPendingRuleDelete] = useState<{
@@ -260,8 +337,59 @@ export function GraphEditor({
   const strategies = usePoll((s) => api.strategies(s), []);
   const units = usePoll((s) => api.units({ limit: 100 }, s), [], { topics: ["account"] });
   const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), [], { topics: ["formulas"] });
+  const watchlists = usePoll((s) => api.watchlists(s), [], { topics: ["watchlists"] });
+
+  const drySessionIdRef = useRef<string>(
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `dry-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const drySessionActiveRef = useRef(false);
+  const triggerIds = useMemo(
+    () => graph.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id),
+    [graph.nodes],
+  );
+  const [dryEntryId, setDryEntryId] = useState<string>(() => triggerIds[0] ?? "all");
+  const [dryRealSamples, setDryRealSamples] = useState<DryRunEventSample[]>([]);
+  const [drySampleId, setDrySampleId] = useState<string>("");
+  const [dryManualDraft, setDryManualDraft] = useState<ManualSampleDraft>({
+    market: "SH",
+    code: "600519",
+    eventTime: "",
+    side: "buy",
+    fillPrice: "10.00",
+    fillShares: "100",
+    unitId: "",
+  });
+  const [dryRunResult, setDryRunResult] = useState<DryRunResponse | null>(null);
+  const [dryReportIdx, setDryReportIdx] = useState(0);
+  const [dryFocusedNodeId, setDryFocusedNodeId] = useState<string | null>(null);
+  const dryRunAction = useAction(api.dryRunWorkflow);
+  const dryResetAction = useAction(api.resetDryRunSession);
+
+  useEffect(() => {
+    if (dryEntryId === "all") return;
+    if (!triggerIds.includes(dryEntryId)) {
+      setDryEntryId(triggerIds[0] ?? "all");
+    }
+  }, [dryEntryId, triggerIds]);
+
+  useEffect(() => {
+    const sid = drySessionIdRef.current;
+    const wid = wf.workflow_id;
+    return () => {
+      if (drySessionActiveRef.current) {
+        void api.resetDryRunSession(wid, sid).catch(() => undefined);
+      }
+    };
+  }, [wf.workflow_id]);
+
+  const activeDryReport = dryRunResult ? (dryRunResult.reports[dryReportIdx] ?? dryRunResult.reports[0]) : undefined;
 
   const overlay = useMemo(() => {
+    if (activeDryReport) {
+      return buildDryRunOverlay(graph, activeDryReport);
+    }
     const g = structuralSnapshot.graph;
     const entries = g.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id);
     const reachable = reachableNodes(g, entries);
@@ -270,7 +398,7 @@ export function GraphEditor({
       if (!reachable.has(node.node_id)) statuses.set(node.node_id, { label: "未参与运行", tone: "mute", quiet: true });
     }
     return statuses;
-  }, [structuralSnapshot]);
+  }, [activeDryReport, graph, structuralSnapshot]);
 
   const check = useAction(api.validateGraph);
   const save = useAction(api.saveRevision);
@@ -280,8 +408,14 @@ export function GraphEditor({
     strategies: strategies.data ?? [],
     units: units.data?.items ?? [],
     formulas: formulaDefinitions ?? [],
+    watchlists: watchlists.data ?? [],
   };
-  const kindName = (kind: string) => nodeTypes.find((t) => t.kind === kind)?.name ?? kind;
+  const kindName = (kind: string) =>
+    kind === "trigger"
+      ? "触发入口"
+      : kind === "trade"
+        ? "交易"
+        : (nodeTypes.find((t) => t.kind === kind)?.name ?? kind);
   const issues = useMemo(
     () => validate(structuralSnapshot.graph, formulaDefinitions),
     [structuralSnapshot, formulaDefinitions],
@@ -301,12 +435,112 @@ export function GraphEditor({
   );
   const json = JSON.stringify(graph);
   const dirty = json !== baseline;
-  const releaseGuard = useUnsavedGuard(dirty, `工作流「${wf.name}」节点图`);
+  const hasUnsavedChanges = dirty || hasServerDraft;
+  const releaseGuard = useUnsavedGuard(hasUnsavedChanges, `工作流「${wf.name}」节点图`);
   const structuralDirty = structure !== baseStructure;
   const conflict = problem?.code === "revision_conflict";
-  const canSave = !save.pending && dirty && issues.length === 0 && !conflict;
+  const canSave = !save.pending && hasUnsavedChanges && issues.length === 0 && !conflict;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    draftLoadedRef.current = false;
+    localEditedRef.current = false;
+    void api
+      .workflowDraft(wf.workflow_id, controller.signal)
+      .then((state) => {
+        if (controller.signal.aborted || !state) return;
+        draftLoadedRef.current = true;
+        draftVersionRef.current = Math.max(draftVersionRef.current, state.draft_version ?? 0);
+        if (state.draft && !localEditedRef.current) {
+          const restored = normalizeGraphNodes(state.draft.graph);
+          setGraph(restored);
+          setHasServerDraft(true);
+          setDraftState("saved");
+        }
+      })
+      .catch(() => {
+        draftLoadedRef.current = true;
+      });
+    return () => {
+      controller.abort();
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+    };
+  }, [wf.workflow_id]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    if (!localEditedRef.current) return;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    const snapshotGraph = graph;
+    const baseRev = revId;
+    autosaveTimerRef.current = setTimeout(() => {
+      autosaveTimerRef.current = null;
+      const nextVersion = ++draftVersionRef.current;
+      setDraftState("saving");
+      void api
+        .saveWorkflowDraft(wf.workflow_id, {
+          base_revision_id: baseRev,
+          draft_version: nextVersion,
+          graph: snapshotGraph,
+        })
+        .then((saved) => {
+          if (saved && saved.draft_version >= draftVersionRef.current) {
+            draftVersionRef.current = saved.draft_version;
+          }
+          setHasServerDraft(true);
+          setDraftState("saved");
+        })
+        .catch((err: unknown) => {
+          if (err instanceof ApiError && err.status === 409 && err.problem.current_draft_version) {
+            draftVersionRef.current = Math.max(draftVersionRef.current, err.problem.current_draft_version);
+          }
+          setDraftState("idle");
+        });
+    }, DRAFT_AUTOSAVE_MS);
+    return () => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+    };
+  }, [dirty, json, revId, wf.workflow_id, graph]);
+
+  const discardDraft = async () => {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    setDiscardingDraft(true);
+    const nextVersion = ++draftVersionRef.current;
+    try {
+      const res = await api.discardWorkflowDraft(wf.workflow_id, nextVersion);
+      if (res) {
+        draftVersionRef.current = Math.max(draftVersionRef.current, res.draft_version ?? nextVersion);
+      }
+    } catch {
+      // ignore network failure when resetting local unsaved state
+    } finally {
+      setDiscardingDraft(false);
+    }
+    const formal = structuredClone(formalGraphRef.current);
+    localEditedRef.current = false;
+    setGraph(formal);
+    setHasServerDraft(false);
+    setDraftState("idle");
+    setPast([]);
+    setFuture([]);
+    setChecked(undefined);
+    check.reset();
+    save.reset();
+    setSel(undefined);
+    toast.info("已放弃草稿", "画布已恢复为最近保存的正式修订");
+  };
 
   const pushHistory = (prevGraph: Graph) => {
+    localEditedRef.current = true;
     setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prevGraph]);
     setFuture([]);
   };
@@ -322,6 +556,7 @@ export function GraphEditor({
 
   const undo = () => {
     if (past.length === 0) return;
+    localEditedRef.current = true;
     const previous = past[past.length - 1]!;
     setPast((p) => p.slice(0, -1));
     setFuture((f) => [graphRef.current, ...f.slice(0, MAX_HISTORY - 1)]);
@@ -333,6 +568,7 @@ export function GraphEditor({
 
   const redo = () => {
     if (future.length === 0) return;
+    localEditedRef.current = true;
     const next = future[0]!;
     setFuture((f) => f.slice(1));
     setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), graphRef.current]);
@@ -359,10 +595,33 @@ export function GraphEditor({
   const createNodeAt = (
     kind: NodeKind,
     pos: { x: number; y: number },
-    opts?: NonNullable<typeof pendingRoute>["opts"],
+    opts?: InsertNodeOpts,
+    preset?: string | null,
   ) => {
-    if (kind === "route") {
-      setPendingRoute({ pos, opts });
+    if (kind === "trigger") {
+      const triggerMode: TriggerPreset =
+        preset === "daily" ||
+        preset === "interval" ||
+        preset === "watchlist_event" ||
+        preset === "order_event" ||
+        preset === "manual"
+          ? preset
+          : "manual";
+      insertNode(defaultConfig("trigger", triggerMode), pos, opts);
+      return;
+    }
+    if (kind === "trade") {
+      const action: TradeAction =
+        preset === "sell" || preset === "rebalance" || preset === "buy" ? preset : "buy";
+      let config = defaultConfig("trade", action);
+      if (action === "sell" && opts?.connectFrom && config.kind === "trade") {
+        const src = graphRef.current.nodes.find((n) => n.node_id === opts.connectFrom);
+        const srcHasHoldings = src?.config.kind === "positions";
+        if (!srcHasHoldings) {
+          config = { ...config, unit_scope: "fixed", unit_ids: [] };
+        }
+      }
+      insertNode(config, pos, opts);
       return;
     }
     insertNode(defaultConfig(kind), pos, opts);
@@ -371,58 +630,113 @@ export function GraphEditor({
   const insertNode = (
     config: NodeConfig,
     pos: { x: number; y: number },
-    opts?: NonNullable<typeof pendingRoute>["opts"],
+    opts?: InsertNodeOpts,
   ) => {
     const current = graphRef.current;
+    if (opts?.insertEdgeId) {
+      const targetEdge = current.edges.find((e) => e.edge_id === opts.insertEdgeId);
+      if (!targetEdge) return;
+      const srcNode = current.nodes.find((n) => n.node_id === targetEdge.source_node_id);
+      const srcPort = srcNode ? findPort(srcNode.config, targetEdge.source_port_id) : undefined;
+      const probe: DraftNode = { node_id: "__insert__", x: pos.x, y: pos.y, enabled: true, name: "", config };
+      const available = srcPort ? compatibleInputPorts({ edges: [] }, probe, srcPort) : [];
+      const commitInsert = (inputPortId?: string) => {
+        const res = insertNodeOnEdge(graphRef.current, opts.insertEdgeId!, config, { inputPortId });
+        if (!res) {
+          toast.error("无法在线上插入节点", "目标连线不兼容该节点类型");
+          return;
+        }
+        update(res.graph);
+        setSel({ node: res.nodeId });
+      };
+      if (available.length > 1) {
+        setPendingPortChoice({
+          targetLabel: kindName(config.kind),
+          ports: available,
+          onPick: (portId) => commitInsert(portId),
+        });
+        return;
+      }
+      commitInsert(available[0]?.port_id);
+      return;
+    }
+
     const coord = opts?.avoidOverlap === false ? pos : placeNewNode(current.nodes, pos);
     const node: DraftNode = {
       node_id: newId("n"),
       x: coord.x,
       y: coord.y,
       enabled: true,
+      name: "",
       config,
     };
-    const next = { ...current, nodes: [...current.nodes, node], edges: [...current.edges] };
+    const commitAdd = (chosenTargetPortId?: string) => {
+      const baseGraph = graphRef.current;
+      const next = { ...baseGraph, nodes: [...baseGraph.nodes, node], edges: [...baseGraph.edges] };
+      if (opts?.connectFrom) {
+        const source = baseGraph.nodes.find((n) => n.node_id === opts.connectFrom);
+        const sourcePort = source
+          ? (opts.sourcePortId ? findPort(source.config, opts.sourcePortId) : defaultOutputPort(source.config))
+          : undefined;
+        const targetPort = chosenTargetPortId
+          ? findPort(node.config, chosenTargetPortId)
+          : sourcePort
+            ? defaultInputPort(baseGraph, node, sourcePort)
+            : undefined;
+        if (source && sourcePort && targetPort) {
+          const verdict = canConnectPorts(
+            next, source.node_id, sourcePort.port_id, node.node_id, targetPort.port_id, catalog.formulas,
+          );
+          if (!verdict.ok) {
+            toast.error("无法建立连线", verdict.reason);
+            return;
+          }
+          next.edges.push({
+            kind: verdict.kind,
+            edge_id: newId("e"),
+            source_node_id: opts.connectFrom,
+            source_port_id: sourcePort.port_id,
+            target_node_id: node.node_id,
+            target_port_id: targetPort.port_id,
+          });
+        }
+      }
+      update(next);
+      setSel({ node: node.node_id });
+    };
+
     if (opts?.connectFrom) {
       const source = current.nodes.find((n) => n.node_id === opts.connectFrom);
       const sourcePort = source
         ? (opts.sourcePortId ? findPort(source.config, opts.sourcePortId) : defaultOutputPort(source.config))
         : undefined;
-      const targetPort = sourcePort ? defaultInputPort(current, node, sourcePort) : undefined;
-      if (source && sourcePort && targetPort) {
-        const verdict = canConnectPorts(
-          next, source.node_id, sourcePort.port_id, node.node_id, targetPort.port_id, catalog.formulas,
-        );
-        if (!verdict.ok) {
-          toast.error("无法建立连线", verdict.reason);
-          return;
-        }
-        next.edges.push({
-          kind: verdict.kind,
-          edge_id: newId("e"),
-          source_node_id: opts.connectFrom,
-          source_port_id: sourcePort.port_id,
-          target_node_id: node.node_id,
-          target_port_id: targetPort.port_id,
+      const available = sourcePort ? compatibleInputPorts(current, node, sourcePort) : [];
+      if (available.length > 1) {
+        setPendingPortChoice({
+          targetLabel: kindName(config.kind),
+          ports: available,
+          onPick: (portId) => commitAdd(portId),
         });
+        return;
       }
+      commitAdd(available[0]?.port_id);
+      return;
     }
-    update(next);
-    setSel({ node: node.node_id });
+    commitAdd();
   };
 
   /** 面板点击添加：若当前单选节点与新类型兼容，放在其右侧并自动连线；否则落在当前视口中心并避让重叠。 */
-  const addNode = (kind: NodeKind) => {
+  const addNode = (kind: NodeKind, preset?: string | null) => {
     const current = graphRef.current;
     const activeId = sel && "node" in sel ? sel.node : undefined;
     const activeNode = activeId ? current.nodes.find((n) => n.node_id === activeId) : undefined;
     if (activeNode && connectionKind(activeNode.config.kind, kind)) {
       const pos = placeBranchChild(current, activeNode.node_id);
-      createNodeAt(kind, pos, { connectFrom: activeNode.node_id, avoidOverlap: false });
+      createNodeAt(kind, pos, { connectFrom: activeNode.node_id, avoidOverlap: false }, preset);
       return;
     }
     const center = canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
-    createNodeAt(kind, center);
+    createNodeAt(kind, center, undefined, preset);
   };
 
   const copyEntry = (node: DraftNode) => {
@@ -481,28 +795,12 @@ export function GraphEditor({
       dy: anchor.y - boxCenterY,
     });
 
-    const synthetic: Graph = {
-      nodes: [...current.nodes, ...clip.nodes.map((n) => ({ ...n, node_id: `__clip_${n.node_id}` }))],
-      edges: [
-        ...current.edges,
-        ...clip.edges.map((e) => ({
-          ...e,
-          edge_id: `__clip_${e.edge_id}`,
-          source_node_id: `__clip_${e.source_node_id}`,
-          target_node_id: `__clip_${e.target_node_id}`,
-        })),
-      ],
-    };
-    const clipIds = clip.nodes.map((n) => `__clip_${n.node_id}`);
-    const { graph: withClones, newIds } = cloneSubgraph(synthetic, clipIds, { dx, dy });
-    const addedNodes = withClones.nodes.filter((n) => newIds.includes(n.node_id));
-    const addedEdges = withClones.edges.filter(
-      (e) => newIds.includes(e.source_node_id) && newIds.includes(e.target_node_id),
-    );
+    const clipIds = clip.nodes.map((node) => node.node_id);
+    const { graph: withClones, newIds } = cloneSubgraph(clip, clipIds, { dx, dy });
     update({
       ...current,
-      nodes: [...current.nodes, ...addedNodes],
-      edges: [...current.edges, ...addedEdges],
+      nodes: [...current.nodes, ...withClones.nodes.slice(clip.nodes.length)],
+      edges: [...current.edges, ...withClones.edges.slice(clip.edges.length)],
     });
     setSel(normalizeNodeSelection(newIds));
   };
@@ -564,31 +862,56 @@ export function GraphEditor({
     targetPortId: string,
   ) => {
     const current = graphRef.current;
-    const verdict = canConnectPorts(
-      current,
-      sourceNodeId,
-      sourcePortId,
-      targetNodeId,
-      targetPortId,
-      catalog.formulas,
-    );
-    if (!verdict.ok) {
-      toast.error("无法建立连线", verdict.reason);
-      return;
-    }
-    const edge: Edge = {
-      kind: verdict.kind,
-      edge_id: newId("e"),
-      source_node_id: sourceNodeId,
-      source_port_id: sourcePortId,
-      target_node_id: targetNodeId,
-      target_port_id: targetPortId,
+    const finalizeConnect = (resolvedTargetPortId: string) => {
+      const cur = graphRef.current;
+      const verdict = canConnectPorts(
+        cur,
+        sourceNodeId,
+        sourcePortId,
+        targetNodeId,
+        resolvedTargetPortId,
+        catalog.formulas,
+      );
+      if (!verdict.ok) {
+        toast.error("无法建立连线", verdict.reason);
+        return;
+      }
+      const edge: Edge = {
+        kind: verdict.kind,
+        edge_id: newId("e"),
+        source_node_id: sourceNodeId,
+        source_port_id: sourcePortId,
+        target_node_id: targetNodeId,
+        target_port_id: resolvedTargetPortId,
+      };
+      update({ ...cur, edges: [...cur.edges, edge] });
+      setSel({ edge: edge.edge_id });
     };
-    update({ ...current, edges: [...current.edges, edge] });
-    setSel({ edge: edge.edge_id });
+
+    if (!targetPortId) {
+      const srcNode = current.nodes.find((n) => n.node_id === sourceNodeId);
+      const tgtNode = current.nodes.find((n) => n.node_id === targetNodeId);
+      const srcPort = srcNode ? findPort(srcNode.config, sourcePortId) : undefined;
+      if (tgtNode && srcPort) {
+        const available = compatibleInputPorts(current, tgtNode, srcPort);
+        if (available.length > 1) {
+          setPendingPortChoice({
+            targetLabel: nodeDisplayTitle(tgtNode, kindName),
+            ports: available,
+            onPick: (portId) => finalizeConnect(portId),
+          });
+          return;
+        }
+        if (available.length === 1) {
+          finalizeConnect(available[0]!.port_id);
+          return;
+        }
+      }
+    }
+    finalizeConnect(targetPortId);
   };
 
-  const putNode = (id: string, patch: { config?: NodeConfig; enabled?: boolean }) => {
+  const putNode = (id: string, patch: { config?: NodeConfig; enabled?: boolean; name?: string }) => {
     const prev = graph.nodes.find((n) => n.node_id === id);
     if (
       patch.config?.kind === "route" &&
@@ -640,8 +963,23 @@ export function GraphEditor({
   const handleAddRouteRule = (nodeId: string) => {
     const target = graph.nodes.find((n) => n.node_id === nodeId);
     if (!target || target.config.kind !== "route") return;
+    if (target.config.rules.length === 1) {
+      setPendingSecondRuleNodeId(nodeId);
+      return;
+    }
     const { config: nextConfig, portId } = addRouteRule(target.config, catalog.formulas);
     putNode(nodeId, { config: nextConfig });
+    setSel({ node: nodeId, portId });
+  };
+
+  const confirmCanvasSecondRuleMode = (match_mode: "exclusive" | "independent") => {
+    if (!pendingSecondRuleNodeId) return;
+    const nodeId = pendingSecondRuleNodeId;
+    setPendingSecondRuleNodeId(null);
+    const target = graphRef.current.nodes.find((n) => n.node_id === nodeId);
+    if (!target || target.config.kind !== "route") return;
+    const { config: nextConfig, portId } = addRouteRule({ ...target.config, match_mode }, catalog.formulas);
+    putNode(nodeId, { config: { ...nextConfig, match_mode } });
     setSel({ node: nodeId, portId });
   };
 
@@ -700,6 +1038,56 @@ export function GraphEditor({
     setSel(undefined);
   };
 
+  const runDryRun = async (targetNodeId?: string) => {
+    const sourceKind = hasUnsavedChanges ? "draft" : "revision";
+    const entryForReq = targetNodeId
+      ? dryEntryId === "all"
+        ? undefined
+        : dryEntryId
+      : dryEntryId || undefined;
+    const chosenEntryNode =
+      entryForReq && entryForReq !== "all"
+        ? graph.nodes.find((n) => n.node_id === entryForReq)
+        : undefined;
+    const samplePayload = buildEventSampleInput(
+      chosenEntryNode,
+      drySampleId,
+      dryRealSamples,
+      dryManualDraft,
+      catalog.watchlists ?? [],
+      catalog.units,
+    );
+    const res = await dryRunAction.run(wf.workflow_id, {
+      graph,
+      source_kind: sourceKind,
+      session_id: drySessionIdRef.current,
+      entry_id: entryForReq ?? null,
+      target_node_id: targetNodeId ?? null,
+      event_sample: samplePayload ?? null,
+      event_samples: {},
+    });
+    if (!res) {
+      if (dryRunAction.error?.problem.message) {
+        toast.error("试运行未通过", dryRunAction.error.problem.message);
+      }
+      return;
+    }
+    if (res.mode === "single") {
+      drySessionActiveRef.current = true;
+    }
+    setDryRunResult(res);
+    setDryReportIdx(0);
+    setDryFocusedNodeId(targetNodeId ?? null);
+  };
+
+  const resetDryRun = async () => {
+    await dryResetAction.run(wf.workflow_id, drySessionIdRef.current);
+    drySessionActiveRef.current = false;
+    setDryRunResult(null);
+    setDryFocusedNodeId(null);
+    toast.success("已重置试运行状态", "临时股票池、来源进度与条件历史均已清空");
+  };
+
   const runCheck = async () => {
     const res = await check.run(wf.workflow_id, graph);
     if (res) {
@@ -714,11 +1102,21 @@ export function GraphEditor({
 
   const runSave = async () => {
     if (!canSave) return;
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    const draftVersion = draftVersionRef.current > 0 ? draftVersionRef.current : undefined;
     const saved = await save.run(wf.workflow_id, {
       expected_revision_id: revId,
       graph,
+      ...(draftVersion !== undefined ? { draft_version: draftVersion } : {}),
     });
     if (!saved) return;
+    formalGraphRef.current = structuredClone(graph);
+    localEditedRef.current = false;
+    setHasServerDraft(false);
+    setDraftState("idle");
     setRevId(saved.revision_id);
     setSavedImpact(saved.affected_entries);
     setBaseline(json);
@@ -735,7 +1133,7 @@ export function GraphEditor({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (pendingRoute || menu || e.defaultPrevented) return;
+      if (menu || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       const inField = Boolean(
         t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable),
@@ -814,7 +1212,7 @@ export function GraphEditor({
   });
 
   const requestLeave: LeaveGuard = (proceed) => {
-    if (!dirty) {
+    if (!hasUnsavedChanges) {
       proceed();
       return;
     }
@@ -835,24 +1233,40 @@ export function GraphEditor({
   const quickAddSource = quickAdd?.sourceId
     ? graph.nodes.find((n) => n.node_id === quickAdd.sourceId)
     : undefined;
-  const quickAddTypes = quickAddSource
-    ? nodeTypes.filter((t) => Boolean(connectionKind(quickAddSource.config.kind, t.kind as NodeKind)))
-    : nodeTypes;
+  const quickAddPort = quickAddSource && (quickAdd?.sourcePortId
+    ? findPort(quickAddSource.config, quickAdd.sourcePortId)
+    : defaultOutputPort(quickAddSource.config));
+  const quickAddTypes = nodeTypes.filter((type) => {
+    if (!quickAddSource) return true;
+    if (!quickAddPort) return false;
+    const probe = { node_id: "__quick_add__", config: defaultConfig(type.kind as NodeKind) };
+    return compatibleInputPorts({ edges: [] }, probe, quickAddPort).length > 0;
+  });
+  const insertEdgeTarget = insertEdgeMenu
+    ? graph.edges.find((e) => e.edge_id === insertEdgeMenu.edgeId)
+    : undefined;
+  const insertEdgeTypes = useMemo(() => {
+    if (!insertEdgeTarget) return [];
+    const allowed = new Set(
+      insertableKindsForEdge(
+        graph,
+        insertEdgeTarget,
+        nodeTypes.map((t) => t.kind as NodeKind),
+        catalog.formulas,
+      ),
+    );
+    return nodeTypes.filter((t) => allowed.has(t.kind as NodeKind));
+  }, [graph, insertEdgeTarget, nodeTypes, catalog.formulas]);
   const label = (id: string) => {
     const n = graph.nodes.find((x) => x.node_id === id);
-    return n ? `${kindName(n.config.kind)} · ${summary(id)}` : id;
+    return n ? `${nodeDisplayTitle(n, kindName)} · ${summary(id)}` : id;
   };
 
-  const groups = (
-    [
-      ["入口", (k: NodeKind) => k === "trigger"],
-      ["起点", (k: NodeKind) => isStart(k)],
-      ["处理", (k: NodeKind) => k !== "trigger" && !isStart(k) && !isTerminal(k)],
-      ["下单", (k: NodeKind) => isTerminal(k)],
-    ] as const
-  )
-    .map(([group, match]) => ({ group, types: nodeTypes.filter((t) => match(t.kind as NodeKind)) }))
-    .filter((g) => g.types.length);
+  const groups = MENU_CATEGORIES.map(({ key, label: group }) => ({
+    key,
+    group,
+    types: nodeTypes.filter((t) => categoryOf(t) === key),
+  })).filter((g) => g.types.length);
   const nodeIssues = node ? issues.filter((i) => i.node_id === node.node_id) : [];
 
   return (
@@ -870,10 +1284,26 @@ export function GraphEditor({
               底稿 {shortId(revId, "r-")} · {graph.nodes.length} 节点 · {graph.edges.length} 连线
             </span>
           </Tip>
-          {dirty && (
-            <Badge tone="warn" dot>
-              未保存
-            </Badge>
+          {hasUnsavedChanges && (
+            <>
+              <Badge tone="warn" dot>
+                未保存
+              </Badge>
+              {draftState === "saving" ? (
+                <span className="text-2xs text-faint">暂存中…</span>
+              ) : hasServerDraft ? (
+                <span className="text-2xs text-faint">草稿已暂存</span>
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={discardingDraft}
+                onClick={() => void discardDraft()}
+                className="h-7 px-2 text-2xs text-muted-foreground hover:text-fail-fg"
+              >
+                放弃草稿
+              </Button>
+            </>
           )}
         </div>
 
@@ -989,6 +1419,32 @@ export function GraphEditor({
         </div>
       </header>
 
+      <DryRunToolbar
+        workflowId={wf.workflow_id}
+        graph={graph}
+        hasUnsavedChanges={hasUnsavedChanges}
+        selectedEntryId={dryEntryId}
+        onSelectEntryId={(next) => {
+          setDryEntryId(next);
+          setDryRealSamples([]);
+          setDrySampleId("");
+        }}
+        selectedSampleId={drySampleId}
+        onSelectSampleId={setDrySampleId}
+        realSamples={dryRealSamples}
+        onSamplesLoaded={(samples) => {
+          setDryRealSamples(samples);
+          setDrySampleId(samples[0]?.sample_id ?? "manual");
+        }}
+        manualDraft={dryManualDraft}
+        onChangeManualDraft={setDryManualDraft}
+        units={catalog.units}
+        pending={dryRunAction.pending}
+        resetting={dryResetAction.pending}
+        onRun={() => void runDryRun()}
+        onReset={() => void resetDryRun()}
+      />
+
       <div className="flex min-h-[440px] flex-1 overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <Canvas
@@ -1006,10 +1462,21 @@ export function GraphEditor({
             onSelect={(next) => {
               setSel(next);
               setMenu(null);
+              if (next && "node" in next) {
+                setDryFocusedNodeId(next.node);
+              }
             }}
             onMoveNodes={moveNodes}
             onConnect={connect}
             onDeleteEdge={handleDeleteEdge}
+            onInsertOnEdge={(edgeId, screenPos) => {
+              setMenu({
+                kind: "insert-edge",
+                edgeId,
+                clientX: screenPos.x,
+                clientY: screenPos.y,
+              });
+            }}
             onDropLink={(sourceId, worldPos, screenPos, sourcePortId) => {
               setMenu({
                 kind: "quick",
@@ -1037,9 +1504,9 @@ export function GraphEditor({
                 clientY: screenPos.y,
               });
             }}
-            onDropNodeKind={(kind, worldPos) => {
+            onDropNodeKind={(kind, worldPos, preset) => {
               setMenu(null);
-              createNodeAt(kind, worldPos, { avoidOverlap: false });
+              createNodeAt(kind, worldPos, { avoidOverlap: false }, preset);
             }}
             onContextMenu={setMenu}
           />
@@ -1053,6 +1520,15 @@ export function GraphEditor({
                 已选 {selectedIds.length} 个节点
               </span>
               <span className="h-3.5 w-px bg-border-soft" aria-hidden />
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-2xs"
+                onClick={() => copyNodesToClipboard(selectedIds)}
+              >
+                <Copy className="size-3" />
+                复制
+              </Button>
               <Button
                 size="sm"
                 variant="ghost"
@@ -1105,17 +1581,17 @@ export function GraphEditor({
                   <DropdownMenuLabel>{group}</DropdownMenuLabel>
                   {types.map((t) => (
                     <DropdownMenuItem
-                      key={t.kind}
+                      key={t.preset ? `${t.kind}:${t.preset}` : t.kind}
                       draggable
                       onDragStart={(e) => {
-                        e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
+                        e.dataTransfer.setData(NODE_DRAG_MIME, t.preset ? `${t.kind}:${t.preset}` : t.kind);
                         e.dataTransfer.effectAllowed = "copy";
                       }}
                       onDragEnd={() => setMenu(null)}
-                      onClick={() => addNode(t.kind as NodeKind)}
+                      onClick={() => addNode(t.kind as NodeKind, t.preset)}
                       className="h-8 rounded-lg px-2"
                     >
-                      <KindIcon kind={t.kind} className="size-5" />
+                      <KindIcon kind={t.kind} action={t.preset} className="size-5" />
                       <span className="min-w-0 flex-1 truncate">{t.name}</span>
                     </DropdownMenuItem>
                   ))}
@@ -1131,11 +1607,21 @@ export function GraphEditor({
             className="flex w-[384px] flex-none flex-col overflow-hidden border-l border-border-soft bg-background"
           >
             <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset px-4 py-3">
-              <KindIcon kind={node.config.kind} className="size-8 rounded-lg" />
+              <KindIcon
+                kind={node.config.kind}
+                action={node.config.kind === "trade" ? node.config.action : undefined}
+                className="size-8 rounded-lg"
+              />
               <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-semibold whitespace-nowrap">{kindName(node.config.kind)}</h3>
+                <h3 className="truncate text-sm font-semibold whitespace-nowrap">
+                  {node.name?.trim() ||
+                    (node.config.kind === "trade" ? TRADE_ACTION_LABEL[node.config.action] : kindName(node.config.kind))}
+                </h3>
                 <Tip content={`节点标识：${node.node_id}`}>
                   <p className="mt-0.5 truncate font-mono text-2xs text-faint">
+                    {node.name?.trim()
+                      ? `${node.config.kind === "trade" ? TRADE_ACTION_LABEL[node.config.action] : kindName(node.config.kind)} · `
+                      : ""}
                     {shortId(node.node_id.replace(/^n_/, ""), "n-")}
                     {node.config.kind !== "trigger" && ` · ${node.enabled ? "已启用" : "已停用"}`}
                   </p>
@@ -1153,6 +1639,17 @@ export function GraphEditor({
                   </span>
                 </Tip>
               )}
+              <Tip content="仅校验此节点及全部上游依赖并试运行">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 px-2 text-2xs"
+                  onClick={() => void runDryRun(node.node_id)}
+                >
+                  <Play />
+                  运行到此节点
+                </Button>
+              </Tip>
               <Tip content="删除节点（Delete / Backspace）">
                 <Button
                   size="sm"
@@ -1205,6 +1702,20 @@ export function GraphEditor({
                   </Button>
                 </div>
               )}
+              {node.config.kind !== "trigger" && (
+                <div className="flex flex-col gap-1.5 rounded-xl border border-border-soft bg-inset/45 p-3">
+                  <label htmlFor={`node-name-${node.node_id}`} className="text-2xs font-medium text-muted-foreground">
+                    节点名称
+                  </label>
+                  <Input
+                    id={`node-name-${node.node_id}`}
+                    aria-label="节点名称"
+                    placeholder={kindName(node.config.kind)}
+                    value={node.name ?? ""}
+                    onChange={(e) => putNode(node.node_id, { name: e.target.value })}
+                  />
+                </div>
+              )}
               <NodeForm
                 key={node.node_id}
                 config={node.config}
@@ -1231,6 +1742,12 @@ export function GraphEditor({
                       .map((e) => e.source_port_id),
                   )
                 }
+                hasTradePath={node.config.kind === "trigger" ? entryHasTradePath(graph, node.node_id) : true}
+                editorContext={{
+                  workflowId: wf.workflow_id,
+                  nodeId: node.node_id,
+                  graph,
+                }}
                 onChange={(config) => putNode(node.node_id, { config })}
                 routeContext={
                   node.config.kind === "route"
@@ -1337,6 +1854,22 @@ export function GraphEditor({
         </section>
       )}
 
+      {dryRunResult && (
+        <DryRunResultDrawer
+          graph={graph}
+          response={dryRunResult}
+          activeReportIndex={dryReportIdx}
+          onSelectReportIndex={setDryReportIdx}
+          focusedNodeId={dryFocusedNodeId}
+          onFocusNodeId={(nid) => {
+            setDryFocusedNodeId(nid);
+            setSel({ node: nid });
+            canvasRef.current?.focusNode(nid);
+          }}
+          onClose={() => setDryRunResult(null)}
+        />
+      )}
+
       {quickAdd && (
         <CanvasMenu
           x={quickAdd.clientX}
@@ -1351,24 +1884,29 @@ export function GraphEditor({
           <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
             {quickAddTypes.map((t) => (
               <DropdownMenuItem
-                key={t.kind}
+                key={t.preset ? `${t.kind}:${t.preset}` : t.kind}
                 className="h-8 shrink-0 rounded-lg px-2"
                 onClick={() => {
                   const kind = t.kind as NodeKind;
                   if (quickAdd.sourceId) {
                     const pos = quickAdd.worldPos ?? placeBranchChild(graphRef.current, quickAdd.sourceId);
-                    createNodeAt(kind, pos, {
-                      connectFrom: quickAdd.sourceId,
-                      sourcePortId: quickAdd.sourcePortId,
-                      avoidOverlap: false,
-                    });
+                    createNodeAt(
+                      kind,
+                      pos,
+                      {
+                        connectFrom: quickAdd.sourceId,
+                        sourcePortId: quickAdd.sourcePortId,
+                        avoidOverlap: false,
+                      },
+                      t.preset,
+                    );
                   } else {
                     const pos = quickAdd.worldPos ?? canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
-                    createNodeAt(kind, pos, { avoidOverlap: false });
+                    createNodeAt(kind, pos, { avoidOverlap: false }, t.preset);
                   }
                 }}
               >
-                <KindIcon kind={t.kind} className="size-5" />
+                <KindIcon kind={t.kind} action={t.preset} className="size-5" />
                 <span className="truncate">{t.name}</span>
               </DropdownMenuItem>
             ))}
@@ -1414,6 +1952,17 @@ export function GraphEditor({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="h-7 px-2"
+                onClick={() => {
+                  setMenu(null);
+                  void runDryRun(contextMenu.nodeId);
+                }}
+              >
+                <Play className="size-3.5 text-muted-foreground" />
+                <span>运行到此节点</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="h-7 px-2"
                 onClick={() => selectDownstreamBranch(contextMenu.nodeId)}
               >
                 <Network className="size-3.5 text-muted-foreground" />
@@ -1442,15 +1991,40 @@ export function GraphEditor({
               </DropdownMenuItem>
             </>
           ) : contextMenu.kind === "edge" ? (
-            <DropdownMenuItem
-              danger
-              className="h-7 px-2"
-              onClick={() => handleDeleteEdge(contextMenu.edgeId)}
-            >
-              <Trash2 className="size-3.5" />
-              <span className="flex-1">删除连线</span>
-              <span className="font-mono text-[10px] opacity-70">Del</span>
-            </DropdownMenuItem>
+            <>
+              {(() => {
+                const edgeObj = graph.edges.find((e) => e.edge_id === contextMenu.edgeId);
+                if (!edgeObj || edgeObj.kind !== "data") return null;
+                return (
+                  <>
+                    <DropdownMenuItem
+                      className="h-7 px-2"
+                      onClick={() => {
+                        setMenu({
+                          kind: "insert-edge",
+                          edgeId: contextMenu.edgeId,
+                          clientX: contextMenu.clientX,
+                          clientY: contextMenu.clientY,
+                        });
+                      }}
+                    >
+                      <Plus className="size-3.5 text-muted-foreground" />
+                      <span>在此连线插入节点…</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                );
+              })()}
+              <DropdownMenuItem
+                danger
+                className="h-7 px-2"
+                onClick={() => handleDeleteEdge(contextMenu.edgeId)}
+              >
+                <Trash2 className="size-3.5" />
+                <span className="flex-1">删除连线</span>
+                <span className="font-mono text-[10px] opacity-70">Del</span>
+              </DropdownMenuItem>
+            </>
           ) : (
             <>
               <DropdownMenuItem
@@ -1498,11 +2072,78 @@ export function GraphEditor({
         </CanvasMenu>
       )}
 
-      <Dialog open={!!pendingRoute} onOpenChange={(open) => !open && setPendingRoute(null)}>
+      {insertEdgeMenu && insertEdgeTarget && (
+        <CanvasMenu
+          x={insertEdgeMenu.clientX}
+          y={insertEdgeMenu.clientY}
+          label="在线上插入节点"
+          onClose={() => setMenu((current) => (current === insertEdgeMenu ? null : current))}
+          className="flex max-h-80 w-48 flex-col overflow-hidden rounded-xl"
+        >
+          <div className="border-b border-border-soft px-3 py-1.5 text-2xs font-medium text-muted-foreground">
+            在此连线插入节点
+          </div>
+          <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
+            {insertEdgeTypes.map((t) => (
+              <DropdownMenuItem
+                key={t.kind}
+                className="h-8 shrink-0 rounded-lg px-2"
+                onClick={() => {
+                  const kind = t.kind as NodeKind;
+                  const src = graphRef.current.nodes.find((n) => n.node_id === insertEdgeTarget.source_node_id);
+                  const tgt = graphRef.current.nodes.find((n) => n.node_id === insertEdgeTarget.target_node_id);
+                  const mid =
+                    src && tgt
+                      ? { x: (src.x + tgt.x) / 2, y: (src.y + tgt.y) / 2 }
+                      : { x: 248, y: 80 };
+                  createNodeAt(kind, mid, { insertEdgeId: insertEdgeTarget.edge_id, avoidOverlap: false });
+                }}
+              >
+                <KindIcon kind={t.kind} className="size-5" />
+                <span className="truncate">{t.name}</span>
+              </DropdownMenuItem>
+            ))}
+            {insertEdgeTypes.length === 0 && (
+              <p className="px-2 py-2 text-2xs text-faint">该连线暂无可插入的中间节点</p>
+            )}
+          </div>
+        </CanvasMenu>
+      )}
+
+      <Dialog open={!!pendingPortChoice} onOpenChange={(open) => !open && setPendingPortChoice(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>选择输入角色</DialogTitle>
+            <DialogDescription>
+              「{pendingPortChoice?.targetLabel}」存在多个可用输入角色，请选择本次连线的目标端口。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            {pendingPortChoice?.ports.map((port) => (
+              <button
+                key={port.port_id}
+                type="button"
+                aria-label={port.label}
+                className="grid cursor-pointer gap-0.5 rounded-lg border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  const pick = pendingPortChoice.onPick;
+                  setPendingPortChoice(null);
+                  pick(port.port_id);
+                }}
+              >
+                <span className="text-sm font-medium">{port.label}</span>
+                <span className="font-mono text-2xs text-faint">端口 {port.port_id}</span>
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!pendingSecondRuleNodeId} onOpenChange={(open) => !open && setPendingSecondRuleNodeId(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>选择匹配模式</DialogTitle>
-            <DialogDescription>选择后添加条件分流节点，之后可在检查器中切换模式。</DialogDescription>
+            <DialogDescription>添加第二路普通规则前请选择匹配方式，之后可随时切换且保留规则与连线。</DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
             {ROUTE_MODES.map(({ value, label, description }) => (
@@ -1510,16 +2151,14 @@ export function GraphEditor({
                 key={value}
                 type="button"
                 aria-label={label}
-                aria-describedby={`mode-${value}`}
+                aria-describedby={`canvas-route-mode-${value}`}
                 className="grid cursor-pointer gap-1 rounded-lg border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => {
-                  if (!pendingRoute) return;
-                  insertNode(defaultConfig("route", value), pendingRoute.pos, pendingRoute.opts);
-                  setPendingRoute(null);
-                }}
+                onClick={() => confirmCanvasSecondRuleMode(value)}
               >
                 <span className="text-sm font-medium">{label}</span>
-                <span id={`mode-${value}`} className="text-xs leading-relaxed text-muted-foreground">{description}</span>
+                <span id={`canvas-route-mode-${value}`} className="text-xs leading-relaxed text-muted-foreground">
+                  {description}
+                </span>
               </button>
             ))}
           </div>
@@ -1592,12 +2231,24 @@ export function GraphEditor({
         onOpenChange={(open) => !open && setPendingLeave(null)}
         tone="warn"
         title="放弃未保存的修改？"
-        description="当前节点图有尚未保存的改动，离开后草稿不会被保留。"
+        description={
+          hasServerDraft
+            ? "草稿已自动暂存，直接刷新或重开编辑器可恢复；确认放弃将清除未保存草稿并返回运行页。"
+            : "当前节点图有尚未保存的改动，离开后草稿不会被保留。"
+        }
         confirmLabel="放弃修改"
         cancelLabel="继续编辑"
         onConfirm={() => {
           const proceed = pendingLeave;
           setPendingLeave(null);
+          if (autosaveTimerRef.current) {
+            clearTimeout(autosaveTimerRef.current);
+            autosaveTimerRef.current = null;
+          }
+          if (hasServerDraft || dirty) {
+            const nextVersion = ++draftVersionRef.current;
+            void api.discardWorkflowDraft(wf.workflow_id, nextVersion).catch(() => {});
+          }
           releaseGuard();
           proceed?.();
         }}

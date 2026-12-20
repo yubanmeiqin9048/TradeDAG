@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from sqlite3 import Connection, IntegrityError
@@ -14,11 +14,12 @@ from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import TypeAdapter
 
-from contracts.common import Problem, Rejected, Security
+from contracts.common import Problem, Rejected, Security, Side
 from contracts.data import BookLevel
 from contracts.execution import (
     Batch,
     BookedFill,
+    OpenOrderSnapshot,
     Order,
     OrderEvidence,
     OrderSummary,
@@ -58,13 +59,15 @@ def _bound_account_id(conn: Connection) -> str | None:
 @dataclass(frozen=True)
 class PlanningDecision:
     """
-    同轮规划对单条交易意图的裁决记录；被阻挡时固定裁决所见的计划或原单身份。
+    同轮规划对单条交易意图的裁决记录；被阻挡或冲突时固定裁决所见的计划、原单或来源意图身份。
     """
 
     intent_id: str
     reason: str
     blocking_plan_id: str | None = None
     blocking_order_id: str | None = None
+    conflicting_intent_ids: tuple[str, ...] = ()
+    conflicting_node_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -199,14 +202,18 @@ EXECUTION_SCHEMA = SchemaComponent(
 
 
 def _decision_basis(decision: PlanningDecision) -> str:
-    if decision.blocking_plan_id is None and decision.blocking_order_id is None:
+    payload: dict[str, object] = {}
+    if decision.blocking_plan_id is not None:
+        payload["blocking_plan_id"] = decision.blocking_plan_id
+    if decision.blocking_order_id is not None:
+        payload["blocking_order_id"] = decision.blocking_order_id
+    if decision.conflicting_intent_ids:
+        payload["conflicting_intent_ids"] = list(decision.conflicting_intent_ids)
+    if decision.conflicting_node_ids:
+        payload["conflicting_node_ids"] = list(decision.conflicting_node_ids)
+    if not payload:
         return "{}"
-    return json.dumps(
-        {
-            "blocking_plan_id": decision.blocking_plan_id,
-            "blocking_order_id": decision.blocking_order_id,
-        }
-    )
+    return json.dumps(payload, ensure_ascii=False)
 
 
 class ExecutionStore:
@@ -293,12 +300,23 @@ class ExecutionStore:
         :return: 跳过意图元组。
         """
         rows = _read_conn(tx).execute(
-            "SELECT intent_id, reason, json_extract(basis,'$.blocking_plan_id'), "
-            "json_extract(basis,'$.blocking_order_id') "
-            "FROM ex_decision WHERE batch_id=? AND reason<>? ORDER BY rowid",
+            "SELECT intent_id, reason, basis FROM ex_decision WHERE batch_id=? AND reason<>? ORDER BY rowid",
             (batch_id, exclude_reason),
         )
-        return tuple(PlanningSkip(*row) for row in rows)
+        result: list[PlanningSkip] = []
+        for intent_id, reason, raw_basis in rows:
+            basis = json.loads(raw_basis) if raw_basis else {}
+            result.append(
+                PlanningSkip(
+                    intent_id=intent_id,
+                    reason=reason,
+                    blocking_plan_id=basis.get("blocking_plan_id"),
+                    blocking_order_id=basis.get("blocking_order_id"),
+                    conflicting_intent_ids=tuple(basis.get("conflicting_intent_ids") or ()),
+                    conflicting_node_ids=tuple(basis.get("conflicting_node_ids") or ()),
+                )
+            )
+        return tuple(result)
 
     def save_plan(self, tx: WriteTx, plan: Plan) -> None:
         """
@@ -511,6 +529,114 @@ class ExecutionStore:
             f"SELECT o.body FROM ex_order o{join} WHERE {where} ORDER BY o.rowid{limit_sql}", args
         )
         return tuple(_ORDER.validate_json(row[0]) for row in rows)
+
+    def list_open_orders(
+        self,
+        tx: ReadTx,
+        *,
+        unit_ids: tuple[str, ...] = (),
+        workflow_id: str | None = None,
+        side: Side | None = None,
+        active_cycles: Mapping[str, str | None] | None = None,
+    ) -> tuple[OpenOrderSnapshot, ...]:
+        """
+        联查未终结原单及其固定计划、来源工作流与提交时刻，按单元、工作流范围、方向和当前活动模拟周期过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param unit_ids: 可选交易单元过滤；为空表示全部单元。
+        :param workflow_id: 可选来源工作流过滤；为空表示不限工作流。
+        :param side: 可选买卖方向过滤；为空表示双向全部。
+        :param active_cycles: 可选各单元当前活动模拟周期映射；提供时仅保留实盘及匹配当前活动周期的模拟委托。
+        :return: 按原单插入顺序排列的 OpenOrderSnapshot 元组。
+        """
+        conn = _read_conn(tx)
+        raw_rows = conn.execute(
+            "SELECT o.body, p.body, b.body "
+            "FROM ex_order o "
+            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+            "JOIN ex_batch b ON b.id=json_extract(p.body,'$.batch_id') "
+            "WHERE json_extract(o.body,'$.reconciliation')<>'reconciled' "
+            "ORDER BY o.rowid"
+        ).fetchall()
+        if not raw_rows:
+            return ()
+        scoped_units = set(unit_ids) if unit_ids else None
+        matched: list[tuple[Order, Plan, Batch]] = []
+        for ob, pb, bb in raw_rows:
+            order = _ORDER.validate_json(ob)
+            plan = _PLAN.validate_json(pb)
+            batch = _BATCH.validate_json(bb)
+            uid = plan.position.unit_id
+            if scoped_units is not None and uid not in scoped_units:
+                continue
+            if workflow_id is not None and batch.workflow_id != workflow_id:
+                continue
+            if side is not None and plan.side != side:
+                continue
+            if (
+                active_cycles is not None
+                and order.environment == "simulated"
+                and uid in active_cycles
+                and plan.cycle_id != active_cycles[uid]
+            ):
+                continue
+            matched.append((order, plan, batch))
+        if not matched:
+            return ()
+        live_ids = tuple(dict.fromkeys(o.order_id for o, _, _ in matched if o.environment == "live"))
+        live_submitted: dict[str, datetime] = {}
+        if live_ids:
+            placeholders = ",".join("?" for _ in live_ids)
+            for (raw_ev,) in conn.execute(
+                f"SELECT body FROM ex_evidence WHERE json_extract(body,'$.order_id') IN ({placeholders}) ORDER BY rowid",
+                live_ids,
+            ):
+                ev = _EVIDENCE.validate_json(raw_ev)
+                live_submitted.setdefault(ev.order_id, ev.observed_at)
+        snapshots: list[OpenOrderSnapshot] = []
+        for order, plan, batch in matched:
+            if order.environment == "simulated":
+                submitted_at = order.effective_at or plan.generated_at
+            else:
+                submitted_at = live_submitted.get(order.order_id, plan.generated_at)
+            remaining = max(0, plan.shares - order.filled_shares)
+            if order.cancel_state == "requested":
+                status = "cancel_requested"
+            elif order.cancel_state == "unknown":
+                status = "cancel_unknown"
+            elif (
+                order.send_state == "possibly_sent"
+                or order.termination == "unknown"
+                or order.reconciliation == "needs_evidence"
+            ):
+                status = "unknown"
+            elif order.filled_shares > 0:
+                status = "partial_filled"
+            else:
+                status = "open"
+            snapshots.append(
+                OpenOrderSnapshot(
+                    order_id=order.order_id,
+                    plan_id=plan.plan_id,
+                    workflow_id=batch.workflow_id,
+                    source_node_id=plan.main_node_id,
+                    unit_id=plan.position.unit_id,
+                    environment=order.environment,
+                    cycle_id=plan.cycle_id,
+                    security=plan.position.security,
+                    side=plan.side,
+                    order_price=plan.limit_price,
+                    order_shares=plan.shares,
+                    filled_shares=order.filled_shares,
+                    remaining_shares=remaining,
+                    submitted_at=submitted_at,
+                    status=status,
+                    reconciliation=order.reconciliation,
+                    termination=order.termination,
+                    cancel_state=order.cancel_state,
+                )
+            )
+        return tuple(snapshots)
 
     def list_unreconciled_orders(
         self, tx: ReadTx, *, environment: TradingEnvironment | None = None
@@ -863,14 +989,18 @@ class ExecutionStore:
             ):
                 ev = _EVIDENCE.validate_json(raw_ev)
                 for item in ev.fills:
-                    live_times.setdefault((ev.order_id, item.trading_date.isoformat(), item.fill_id), ev.observed_at)
+                    live_times.setdefault(
+                        (ev.order_id, item.trading_date.isoformat(), item.fill_id), item.occurred_at or ev.observed_at
+                    )
 
         results: list[FillRecordRow] = []
         for fill, order, plan, batch in decoded:
             if order.environment == "simulated":
                 filled_at = sim_times.get(fill.fill_id)
             else:
-                filled_at = live_times.get((order.order_id, fill.trading_date.isoformat(), fill.broker_fill_id))
+                filled_at = fill.occurred_at or live_times.get(
+                    (order.order_id, fill.trading_date.isoformat(), fill.broker_fill_id)
+                )
             results.append(FillRecordRow(fill=fill, order=order, plan=plan, batch=batch, filled_at=filled_at))
         return tuple(results)
 

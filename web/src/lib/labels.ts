@@ -10,6 +10,7 @@ import type {
   RouteStopReason,
   Run,
   ServiceStatus,
+  TradeAction,
   TradingEnvironment,
 } from "@/api/resources";
 import type { NodeKind, TradeRule } from "@/lib/graph";
@@ -17,6 +18,11 @@ import type { NodeKind, TradeRule } from "@/lib/graph";
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
 
 export const SIDE: Record<Plan["side"], string> = { buy: "买入", sell: "卖出" };
+export const TRADE_ACTION_LABEL: Record<TradeAction, string> = {
+  buy: "买入",
+  sell: "卖出",
+  rebalance: "调仓",
+};
 export const ENVIRONMENT_LABEL: Record<TradingEnvironment, string> = { live: "实盘", simulated: "模拟" };
 export const ENVIRONMENT_TRADE_LABEL: Record<TradingEnvironment, string> = {
   live: "实盘交易",
@@ -78,50 +84,208 @@ export const ACCEPTANCE: Record<Order["acceptance"], string> = {
   rejected: "已拒绝",
 };
 
+export const PRICING_SOURCE_KIND: Record<"realtime" | "frozen", string> = {
+  realtime: "实时盘口/行情",
+  frozen: "已固定依据",
+};
+
 const PRICING_MODE: Record<Pricing["mode"], string> = {
+  counterparty: "对手盘口",
+  same_side: "同侧盘口",
   bid: "买价",
   ask: "卖价",
+  last: "最新价",
   fixed: "固定价",
   previous_close: "有效昨收",
   open: "当日开盘",
   upper_limit: "涨停价",
   lower_limit: "跌停价",
+  field: "引用字段",
+  formula: "公式定价",
 };
 
-/** 定价规则的一句话描述，例如“买 1 价 · 偏移 +2%”。偏移为 0 时不显示。 */
+export function pricingOffsetLabel(p: {
+  offset_mode?: Pricing["offset_mode"];
+  offset_value?: string | number | null;
+}): string | null {
+  const mode = p.offset_mode ?? "none";
+  if (mode === "none") return null;
+  const raw = String(p.offset_value ?? "0").trim();
+  const num = Number(raw);
+  if (!raw || !Number.isFinite(num) || num === 0) return null;
+  if (mode === "amount") {
+    return `${num > 0 ? "+" : ""}${raw} 元`;
+  }
+  const pct = Number((num * 100).toPrecision(10));
+  return `${pct > 0 ? "+" : ""}${pct}%`;
+}
+
+/** 定价规则的一句话描述，例如“对手 1 档 · 偏移 +2%”。未启用偏移时不显示。 */
 export function pricingText(p: Pricing): string {
   let base = PRICING_MODE[p.mode];
-  if ((p.mode === "bid" || p.mode === "ask") && p.rank) base = `${base.slice(0, 1)} ${p.rank} 价`;
-  if (p.mode === "fixed" && p.price) base = `固定价 ${p.price}`;
-  const offset = p.offset_pct.trim();
-  if (!offset || /^-?0+(\.0+)?$/.test(offset)) return base;
-  return `${base} · 偏移 ${offset.startsWith("-") ? offset : `+${offset}`}%`;
+  if (p.mode === "counterparty") base = `对手 ${p.rank ?? 1} 档`;
+  else if (p.mode === "same_side") base = `同侧 ${p.rank ?? 1} 档`;
+  else if ((p.mode === "bid" || p.mode === "ask") && p.rank) base = `${base.slice(0, 1)} ${p.rank} 价`;
+  else if (p.mode === "fixed" && p.price) base = `固定价 ${p.price}`;
+  else if (p.mode === "field") {
+    base = p.value?.kind === "field" ? `字段 ${p.value.field}` : "引用字段";
+  } else if (p.mode === "formula") {
+    if (p.value?.kind === "formula") {
+      base = `公式 ${p.value.output ?? p.value.use.formula_id}`;
+    } else if (p.value?.kind === "expression") {
+      base = `表达式 ${p.value.text || "未填"}`;
+    } else {
+      base = "公式定价";
+    }
+  }
+  const offset = pricingOffsetLabel(p);
+  return offset ? `${base} · 偏移 ${offset}` : base;
 }
 
 /** 各节点类型 total 计数的名词，用于结果面板替代裸数字。 */
 const RESULT_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
+  watchlist: "入池成员",
   positions: "持仓",
-  strategy_hits: "策略命中数",
+  open_orders: "在途委托",
+  securities: "指定股票",
+  compute: "计算结果",
   route: "已分流",
   set: "结果",
   sort: "已排序",
   take: "保留",
-  buy: "买入意图",
-  sell: "卖出意图",
+  watchlist_write: "写入股票池",
+  trade: "交易意图",
+  cancel: "撤单",
 };
+
+export const ORDER_SCOPE_LABEL: Record<"current_workflow" | "unit_managed", string> = {
+  current_workflow: "仅本工作流",
+  unit_managed: "单元内受管委托",
+};
+
+export const CANCEL_OUTCOME_LABEL: Record<
+  "preview" | "requested" | "confirmed" | "already_requested" | "rejected" | "unknown",
+  [string, Tone]
+> = {
+  preview: ["仅预览", "mute"],
+  requested: ["已申请撤单", "live"],
+  confirmed: ["已确认撤单", "ok"],
+  already_requested: ["撤单待确认", "warn"],
+  rejected: ["撤单被拒", "fail"],
+  unknown: ["结果未知", "warn"],
+};
+
+export const WATCHLIST_LIFETIME_LABEL: Record<"permanent" | "trading_day", string> = {
+  permanent: "长期有效",
+  trading_day: "当日有效",
+};
+
+export const WATCHLIST_OPERATION_LABEL: Record<"add" | "replace" | "remove", string> = {
+  add: "添加",
+  replace: "覆盖",
+  remove: "移除",
+};
+
+export const VALUE_UNIT_LABEL: Record<"number" | "percent" | "yuan" | "shares" | "days" | "seconds", string> = {
+  number: "数值",
+  percent: "百分比（%）",
+  yuan: "金额（元）",
+  shares: "股数（股）",
+  days: "天数（日）",
+  seconds: "秒数（秒）",
+};
+
+export const VALUE_UNIT_SUFFIX: Record<"number" | "percent" | "yuan" | "shares" | "days" | "seconds", string> = {
+  number: "",
+  percent: "%",
+  yuan: "元",
+  shares: "股",
+  days: "日",
+  seconds: "秒",
+};
+
+/** 将底层数值（百分比按比例存储，0.2 表示 20%）转为界面输入框展示数值。 */
+export function toUnitDisplayValue(
+  value: number,
+  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
+): number {
+  if (!Number.isFinite(value)) return value;
+  if (unit === "percent") return Number((value * 100).toPrecision(12));
+  return value;
+}
+
+/** 将界面输入框展示数值（百分比按百分数输入，20 表示 0.2）转为底层存储数值。 */
+export function fromUnitDisplayValue(
+  display: number,
+  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
+): number {
+  if (!Number.isFinite(display)) return display;
+  if (unit === "percent") return Number((display / 100).toPrecision(12));
+  return display;
+}
+
+/** 按单位口径格式化数值，百分比以 % 展示（0.2 -> 20%）。 */
+export function formatValueWithUnit(
+  value: number,
+  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
+): string {
+  if (!Number.isFinite(value)) return "—";
+  if (unit === "percent") {
+    const pct = Number((value * 100).toFixed(2));
+    return `${pct}%`;
+  }
+  const rounded = Number.isInteger(value) ? String(value) : String(Number(value.toFixed(4)));
+  const suffix = VALUE_UNIT_SUFFIX[unit];
+  return suffix ? `${rounded} ${suffix}` : rounded;
+}
+
+export const TRIAL_STATUS_LABEL: Record<
+  "ok" | "matched" | "not_matched" | "not_computable",
+  [string, Tone]
+> = {
+  ok: ["数值有效", "ok"],
+  matched: ["满足", "ok"],
+  not_matched: ["明确不满足", "mute"],
+  not_computable: ["不可计算", "warn"],
+};
+
+export const PROBLEM_CODE_LABEL: Record<string, string> = {
+  warmup_short: "预热不足",
+  history_short: "历史不足",
+  missing_input: "输入缺失",
+  read_failed: "行情读取失败",
+  invalid_formula: "公式或表达式错误",
+  invalid_input: "输入参数无效",
+  not_computable: "不可计算",
+  not_supported: "当前口径不支持",
+};
+
+export const REFERENCE_INDICES = [
+  { market: "SH" as const, code: "000300", label: "沪深300（SH.000300）" },
+  { market: "SH" as const, code: "000001", label: "上证指数（SH.000001）" },
+  { market: "SZ" as const, code: "399001", label: "深证成指（SZ.399001）" },
+  { market: "SZ" as const, code: "399006", label: "创业板指（SZ.399006）" },
+] as const;
 
 /**
  * 节点结果数量的一句话摘要，如「已分流 12 跳过1」；按节点类型换用对应名词，
  * 跳过数非零才附加。仅 succeeded/partial 调用，未知总数由调用方另行处理。
  */
+const TRADE_INTENT_NOUN: Record<TradeAction, string> = {
+  buy: "买入意图",
+  sell: "卖出意图",
+  rebalance: "调仓意图",
+};
+
 export function resultCountText(
   kind: NodeKind,
   r: { total: number; skipped_total: number },
   skippedLabel = "跳过",
+  action?: TradeAction,
 ): string {
-  const noun = RESULT_NOUN[kind];
+  const noun = kind === "trade" && action ? TRADE_INTENT_NOUN[action] : RESULT_NOUN[kind];
   const skipped = r.skipped_total ? ` ${skippedLabel}${r.skipped_total}` : "";
   return `${noun} ${r.total}${skipped}`;
 }
@@ -175,14 +339,18 @@ export function formatPortRatio(ratioPercent: number | undefined): string {
 const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
+  watchlist: "入池成员",
   positions: "持仓",
-  strategy_hits: "策略命中数",
+  open_orders: "在途委托",
+  securities: "指定股票",
+  compute: "计算结果",
   route: "条件分流",
   set: "集合结果",
   sort: "已排序",
   take: "保留",
-  buy: "买入意图",
-  sell: "卖出意图",
+  watchlist_write: "写入股票池",
+  trade: "交易意图",
+  cancel: "撤单",
 };
 
 /**
@@ -193,8 +361,10 @@ export function pipelineStepLabel(
   kind: NodeKind | undefined,
   known: boolean,
   fallback: string,
+  action?: TradeAction,
 ): string {
-  return known && kind ? PIPELINE_STEP_NOUN[kind] : fallback;
+  if (!known || !kind) return fallback;
+  return kind === "trade" && action ? TRADE_INTENT_NOUN[action] : PIPELINE_STEP_NOUN[kind];
 }
 
 /** 展示顺序按交易日排列；连续竞价始终允许，其他时段对应现有规则开关。 */

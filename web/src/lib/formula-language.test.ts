@@ -99,7 +99,7 @@ describe("前端诊断", () => {
   });
   it("未命名表达式的位置", () => {
     expect(messages("C>O; X:C;")).toEqual(["未命名的表达式只能写在公式末尾"]);
-    expect(messages("X:C; C>O")).toEqual(["已有 名称: 输出时，末尾表达式也要写成 名称:表达式"]);
+    expect(messages("X:C; C>O")).toEqual([]);
   });
   it("不支持的函数", () => {
     expect(messages("X:FOO(C);")).toEqual(["不支持的函数「FOO」"]);

@@ -420,8 +420,9 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     deadline: "2099-01-01T00:00:00+00:00",
     rule: {
       priority: 1,
-      pricing: { mode: "fixed", price: "10.00", offset_pct: "0" },
+      pricing: { mode: "fixed", price: "10.00", offset_mode: "none", offset_value: "0" },
       confirmation: "manual",
+      shortage_policy: "best_effort",
       opening_auction: false,
       pre_submit: false,
       closing_auction: false,
@@ -429,7 +430,14 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     status: "pending",
     reason: null,
     environment: "live",
+    pricing_source_kind: "frozen",
     cycle_id: null,
+    action: "buy",
+    current_shares: 0,
+    target_shares: 100,
+    delta_shares: 100,
+    source_node_ids: ["buy-1"],
+    source_actions: ["buy"],
   };
   const unknownOrder: Order = {
     order_id: "ord-u1",
@@ -459,6 +467,8 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     started_at: new Date().toISOString(),
     deadline: new Date().toISOString(),
     ended_at: new Date().toISOString(),
+    chain_path: [],
+    details_pruned: false,
   };
   const pendingPayload: PendingOverview = {
     pending_plans: [pendingPlan],
@@ -512,7 +522,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
         config: {
           name: "实盘主仓",
           max_holdings: 3,
-          allocation: "equal_batch",
+          max_single_position_pct: null,
         },
         cash: "54995.00",
         reserved_cash: "0.00",
@@ -539,6 +549,9 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
       entry_count: 2,
       live_authorized_entries: 1,
       simulated_authorized_entries: 2,
+      running_entries: 2,
+      run_state: "running",
+      has_draft: false,
     },
   ];
   vi.spyOn(api, "workflows").mockResolvedValue({ items: workflows, total: 1, refreshed_at: NOW });

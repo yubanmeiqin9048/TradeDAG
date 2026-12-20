@@ -4,16 +4,33 @@
 
 import math
 import re
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from contracts.common import Problem, Rejected
 from contracts.data import InputSpec
-from contracts.formulas import Definition, Dependencies, FormulaUse
+from contracts.formulas import ConstantValue, Definition, Dependencies, FormulaUse, ValueSpec
 
 from .language import CURRENT, EVENT_FIELDS, FACTS, HISTORY, IDENT, POSITION, RESERVED, TEXT_FUNCTIONS, Expr, _Parser
 
 WINDOWS = {"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"}
+INLINE_FORMULA_ID = "__inline_expression__"
+
+
+def _compile_parameter_map(parameters: Mapping[str, float | ValueSpec]) -> tuple[tuple[str, float | None], ...]:
+    items: list[tuple[str, float | None]] = []
+    for name, raw in sorted(parameters.items()):
+        if isinstance(raw, bool):
+            items.append((name, float("nan")))
+        elif isinstance(raw, (int, float)):
+            items.append((name, float(raw)))
+        elif isinstance(raw, ConstantValue):
+            items.append((name, float(raw.value)))
+        else:
+            items.append((name, None))
+    return tuple(items)
 
 
 @dataclass(frozen=True)
@@ -28,7 +45,10 @@ class Selection:
 
 
 def _compile(
-    definition: Definition, parameters: dict[str, float]
+    definition: Definition,
+    parameters: Mapping[str, float | None],
+    *,
+    external_variables: AbstractSet[str] = frozenset(),
 ) -> tuple[dict[str | None, Expr], dict[Expr, tuple[str, int, bool]]]:
     problem = Problem("invalid", "公式、参数或输出声明不合法", formula_id=definition.formula_id, line=1, column=1)
     if not definition.formula_id.strip() or not definition.name.strip():
@@ -42,16 +62,19 @@ def _compile(
     if set(parameters) != {p.name for p in definition.parameters}:
         raise Rejected(replace(problem, message="必须显式提供全部声明参数且不能包含额外参数", field="parameters"))
     for p in definition.parameters:
-        values = (p.minimum, p.default, p.maximum, parameters[p.name])
-        if (
-            not all(math.isfinite(v) for v in values)
-            or not p.minimum <= p.default <= p.maximum
-            or not p.minimum <= parameters[p.name] <= p.maximum
-            or p.kind == "integer"
-            and not all(float(v).is_integer() for v in values)
+        actual = parameters[p.name]
+        bounds = (p.minimum, p.default, p.maximum)
+        if not all(math.isfinite(v) for v in bounds) or not p.minimum <= p.default <= p.maximum:
+            raise Rejected(replace(problem, parameter=p.name))
+        if p.kind == "integer" and not all(float(v).is_integer() for v in bounds):
+            raise Rejected(replace(problem, parameter=p.name))
+        if actual is not None and (
+            not math.isfinite(actual)
+            or not p.minimum <= actual <= p.maximum
+            or (p.kind == "integer" and not float(actual).is_integer())
         ):
             raise Rejected(replace(problem, parameter=p.name))
-    parser = _Parser(definition, parameters)
+    parser = _Parser(definition, parameters, external_variables=external_variables)
     info: dict[Expr, tuple[str, int, bool]] = {}
 
     def infer(node: Expr) -> tuple[str, int, bool]:
@@ -74,7 +97,7 @@ def _compile(
         elif node.op in FACTS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
             # 通达信当前股本及名称/代码匹配在本次输入窗口中为常量，不代表逐日历史资料。
             shape = "constant"
-        elif node.op in CURRENT or node.op in POSITION:
+        elif node.op in CURRENT or node.op in POSITION or node.op.startswith(("PARAM:", "VAR:")):
             shape = "snapshot"
         elif node.op == "CONST":
             if "snapshot" in shapes:
@@ -115,9 +138,7 @@ def _compile(
                 if node.op not in {"EMA", "SMA"} and not (node.op == "SUM" and n == 0):
                     bars += int(n) - (0 if node.op == "REF" else 1)
         else:
-            if "snapshot" in shapes and "series" in shapes:
-                raise Rejected(replace(where, message="历史序列须先用 CONST 固定末值才能与当前标量组合"))
-            shape = "series" if "series" in shapes else "snapshot" if "snapshot" in shapes else "constant"
+            shape = "snapshot" if "snapshot" in shapes else "series" if "series" in shapes else "constant"
         info[node] = shape, bars, recursive
         return info[node]
 
@@ -142,10 +163,27 @@ def validate_definition(definition: Definition) -> None:
 
 def select(definition: Definition, use: FormulaUse) -> dict[str | None, Selection]:
     """
-    按完整定义和引用复用有界编译计划；None 为仅筛选公式的末尾条件。
+    按完整定义和引用复用有界编译计划；None 为仅筛选公式或带末尾未命名信号的末尾条件。
     """
-    parameters = tuple(sorted(use.parameters.items()))
+    parameters = _compile_parameter_map(use.parameters)
     return dict(_selected(definition, use.formula_id, use.outputs, parameters, use.inputs))
+
+
+def compile_expression(
+    text: str,
+    spec: InputSpec,
+    *,
+    external_variables: AbstractSet[str] = frozenset(),
+) -> Selection:
+    """
+    按与公式库一致的通达信子集校验并编译内联表达式，返回其执行计划与依赖闭包。
+    """
+    if not text.strip():
+        raise Rejected(Problem("invalid", "表达式不能为空", line=1, column=1))
+    definition = Definition(INLINE_FORMULA_ID, "内联表达式", text, (), ())
+    outputs, info = _compile(definition, {}, external_variables=external_variables)
+    use = FormulaUse(INLINE_FORMULA_ID, (), {}, spec)
+    return _select(definition, use, None, outputs, info)
 
 
 @lru_cache(maxsize=256)
@@ -153,12 +191,15 @@ def _selected(
     definition: Definition,
     formula_id: str,
     names: tuple[str, ...],
-    parameters: tuple[tuple[str, float], ...],
+    parameters: tuple[tuple[str, float | None], ...],
     inputs: InputSpec,
 ) -> tuple[tuple[str | None, Selection], ...]:
-    use = FormulaUse(formula_id, names, dict(parameters), inputs)
-    outputs, info = _compile(definition, use.parameters)
-    if definition.outputs and (not names or len(set(names)) != len(names)):
+    param_map = dict(parameters)
+    outputs, info = _compile(definition, param_map)
+    use = FormulaUse(formula_id, names, {}, inputs)
+    if len(set(names)) != len(names):
+        raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=use.formula_id, field="outputs"))
+    if definition.outputs and not names and None not in outputs:
         raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=use.formula_id, field="outputs"))
     if not definition.outputs and names:
         raise Rejected(Problem("invalid", "仅筛选公式不能选择输出", formula_id=use.formula_id, field="outputs"))
@@ -184,6 +225,8 @@ def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
             sorted(name for name, plan in plans.items() if name is not None and plan.deps.constant_only)
         ),
         signal_outputs=tuple(sorted({name for d in deps for name in d.signal_outputs})),
+        variable_fields=tuple(sorted({f for d in deps for f in d.variable_fields})),
+        dynamic_parameters=tuple(sorted({f for d in deps for f in d.dynamic_parameters})),
     )
 
 
@@ -245,9 +288,18 @@ def _select(
     if board_days > 60:
         raise Rejected(replace(where, message="龙虎榜最多回看 60 个交易日", field="inputs"))
     event_days = min_bars if event_fields - {"dragon_board"} else 0
-    has_member_data = bool(hist or cur or pos or facts or event_days or ops & {"BARSCOUNT", "BARSLASTCOUNT"}) or any(
-        op.startswith("CODELIKE:") for op in ops
-    )
+    variable_fields = tuple(sorted(op.removeprefix("VAR:") for op in ops if op.startswith("VAR:")))
+    dynamic_parameters = tuple(sorted(op.removeprefix("PARAM:") for op in ops if op.startswith("PARAM:")))
+    has_member_data = bool(
+        hist
+        or cur
+        or pos
+        or facts
+        or event_days
+        or variable_fields
+        or dynamic_parameters
+        or ops & {"BARSCOUNT", "BARSLASTCOUNT"}
+    ) or any(op.startswith("CODELIKE:") for op in ops)
     is_constant = not (has_member_data or board_days)
     is_signal = name is not None and any(o.name == name and o.kind == "signal" for o in definition.outputs)
     deps = Dependencies(
@@ -262,6 +314,8 @@ def _select(
         constant_only=is_constant,
         constant_outputs=(name,) if (is_constant and name is not None) else (),
         signal_outputs=(name,) if (is_signal and name is not None) else (),
+        variable_fields=variable_fields,
+        dynamic_parameters=dynamic_parameters,
     )
     return Selection(root, deps, bars)
 

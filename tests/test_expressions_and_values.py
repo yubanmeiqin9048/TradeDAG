@@ -1,0 +1,199 @@
+from dataclasses import replace
+from datetime import datetime, timedelta
+from decimal import Decimal as D
+
+import pytest
+
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
+from contracts.data import Bar, History, InputSpec, Quote, Stamp
+from contracts.formulas import (
+    ConstantValue,
+    Definition,
+    FieldRefValue,
+    FormulaInputs,
+    FormulaSnapshot,
+    FormulaUse,
+    Output,
+    Parameter,
+    PositionContext,
+)
+from factors.builtin_formulas import BUILTIN_FORMULAS
+from factors.engine import evaluate, evaluate_expression, matches
+from factors.validation import compile_expression, select, validate_definition
+
+NOW = datetime(2026, 11, 20, 14, 0, tzinfo=BEIJING)
+STAMP = Stamp("in-1", NOW, NOW, NOW.date(), "test")
+SEC = Security("SH", "600519", "贵州茅台")
+SPEC = InputSpec("day", "none", False, 10)
+
+
+def _bars(closes: list[float | None]) -> History:
+    bars = tuple(
+        Bar(
+            start=NOW - timedelta(days=len(closes) - i),
+            end=NOW - timedelta(days=len(closes) - i) + timedelta(hours=1),
+            open=D(str(c)) if c is not None else None,
+            high=D(str(c)) if c is not None else None,
+            low=D(str(c)) if c is not None else None,
+            close=D(str(c)) if c is not None else None,
+            volume_shares=D(10000),
+            amount=D(100000),
+            complete=True,
+        )
+        for i, c in enumerate(closes)
+    )
+    return History(SEC, SPEC, STAMP, bars)
+
+
+def _quote(last: float = 10.0, prev: float = 10.0, *, problems: tuple[Problem, ...] = ()) -> Quote:
+    pct = (D(str(last)) / D(str(prev)) - 1) * 100
+    return Quote(
+        SEC,
+        STAMP,
+        D(str(last)),
+        D(str(prev)),
+        D(str(prev)),
+        pct,
+        D("11.00"),
+        D("9.00"),
+        (),
+        (),
+        None,
+        high=D(str(last)),
+        low=D(str(prev)),
+        volume_shares=D(100000),
+        amount=D(1000000),
+        problems=problems,
+    )
+
+
+def test_percent_literals_and_ratio_fields_evaluate_as_ratios() -> None:
+    sel = compile_expression("最新价 * 20%", SPEC)
+    val = evaluate_expression(sel, SPEC, FormulaInputs(SEC, None, _quote(100.0), None))
+    assert val == pytest.approx(20.0)
+
+    sel_pct = compile_expression("涨跌幅 >= 5%", SPEC)
+    assert evaluate_expression(sel_pct, SPEC, FormulaInputs(SEC, None, _quote(10.5, 10.0), None)) == 1.0
+    assert evaluate_expression(sel_pct, SPEC, FormulaInputs(SEC, None, _quote(10.4, 10.0), None)) == 0.0
+
+    pos_key = PositionKey("u1", SEC)
+    pos = PositionContext(pos_key, D(10), NOW.date(), 3, D("-0.06"))
+    sel_ret = compile_expression("持仓收益率 < -5%", SPEC)
+    assert evaluate_expression(sel_ret, SPEC, FormulaInputs(pos_key, None, _quote(9.4, 10.0), pos)) == 1.0
+
+
+def test_auto_tail_mixes_history_and_snapshot_without_const_and_never_backfills_invalid_tail() -> None:
+    sel = compile_expression("最新价 < MA(CLOSE, 5) * 0.97", SPEC)
+    hist = _bars([10, 10, 10, 10, 10, 10, 10, 10, 10, 10])
+    assert evaluate_expression(sel, SPEC, FormulaInputs(SEC, hist, _quote(9.6), None)) == 1.0
+    assert evaluate_expression(sel, SPEC, FormulaInputs(SEC, hist, _quote(9.8), None)) == 0.0
+
+    bad_tail = _bars([10, 10, 10, 10, 10, 10, 10, 10, 10, None])
+    with pytest.raises(Rejected) as caught:
+        evaluate_expression(sel, SPEC, FormulaInputs(SEC, bad_tail, _quote(9.6), None))
+    assert caught.value.problem.code == "missing_input"
+
+    with pytest.raises(Rejected) as broadcast_err:
+        compile_expression("MA(持仓成本价, 5)", SPEC)
+    assert broadcast_err.value.problem.code == "invalid"
+
+    with pytest.raises(Rejected) as ref_err:
+        compile_expression("REF(最新价, 1)", SPEC)
+    assert ref_err.value.problem.code == "invalid"
+
+
+def test_coalesce_falls_back_on_missing_input_only_and_never_masks_read_failed_or_warmup() -> None:
+    sel = compile_expression("COALESCE(竞价最终价, 昨收价)", SPEC)
+    q_missing_auction = replace(_quote(10.5, 10.0), auction_price=None)
+    assert evaluate_expression(sel, SPEC, FormulaInputs(SEC, None, q_missing_auction, None)) == pytest.approx(10.0)
+
+    q_read_failed = replace(
+        q_missing_auction,
+        problems=(Problem("read_failed", "竞价来源失败", subject=SEC, field="auction_price"),),
+    )
+    with pytest.raises(Rejected) as failed:
+        evaluate_expression(sel, SPEC, FormulaInputs(SEC, None, q_read_failed, None))
+    assert failed.value.problem.code == "read_failed"
+
+    sel_var = compile_expression("IFNULL(入池价, 昨收价)", SPEC, external_variables=frozenset({"入池价"}))
+    assert evaluate_expression(
+        sel_var,
+        SPEC,
+        FormulaInputs(SEC, None, _quote(10.5, 10.0), None, variables={"入池价": Problem("missing_input", "缺失")}),
+    ) == pytest.approx(10.0)
+
+
+def test_trailing_unnamed_condition_works_alongside_named_outputs() -> None:
+    definition = Definition(
+        "f-dual",
+        "均线突破兼指标",
+        "均线:MA(C,N);\n偏离:最新价/均线-1;\n最新价>均线;",
+        (Parameter("N", "integer", 5, 1, 60),),
+        (Output("均线", "number"), Output("偏离", "number")),
+    )
+    validate_definition(definition)
+    hist = _bars([10, 10, 10, 10, 10, 10, 10, 10, 10, 10])
+    inputs = FormulaInputs(SEC, hist, _quote(10.5), None)
+
+    use_num = FormulaUse("f-dual", ("均线", "偏离"), {"N": 5}, SPEC)
+    snap_num = FormulaSnapshot("s1", "r1", definition, use_num)
+    out = evaluate(snap_num, inputs)
+    assert out["均线"] == pytest.approx(10.0)
+    assert out["偏离"] == pytest.approx(0.05)
+
+    use_sig = FormulaUse("f-dual", (), {"N": 5}, SPEC)
+    snap_sig = FormulaSnapshot("s2", "r1", definition, use_sig)
+    assert matches(snap_sig, inputs) is True
+    assert matches(snap_sig, replace(inputs, current=_quote(9.5))) is False
+
+
+def test_dynamic_value_spec_parameter_binding_in_formula_use() -> None:
+    definition = Definition(
+        "f-dev",
+        "基准偏离率",
+        "偏离率:最新价/BASE-1;",
+        (Parameter("BASE", "number", 10.0, 0.0001, 100000.0),),
+        (Output("偏离率", "number"),),
+    )
+    use_dyn = FormulaUse(
+        "f-dev",
+        ("偏离率",),
+        {"BASE": FieldRefValue("position", "cost_price")},
+        SPEC,
+    )
+    plans = select(definition, use_dyn)
+    assert "BASE" in plans["偏离率"].deps.dynamic_parameters
+    snap = FormulaSnapshot("s-dyn", "r1", definition, use_dyn)
+    out = evaluate(snap, FormulaInputs(SEC, None, _quote(12.0), None, parameter_values={"BASE": 10.0}))
+    assert out["偏离率"] == pytest.approx(0.2)
+
+    ma_def = Definition(
+        "f-ma",
+        "均线",
+        "均线:MA(C,N);",
+        (Parameter("N", "integer", 5, 1, 60),),
+        (Output("均线", "number"),),
+    )
+    bad_use = FormulaUse("f-ma", ("均线",), {"N": FieldRefValue("market", "last")}, SPEC)
+    with pytest.raises(Rejected) as err:
+        select(ma_def, bad_use)
+    assert err.value.problem.code == "invalid"
+
+
+def test_builtin_formulas_use_ratios_and_remove_trivial_field_wrappers() -> None:
+    ids = {d.formula_id for d in BUILTIN_FORMULAS}
+    for removed in (
+        "builtin-main-net-inflow",
+        "builtin-listing-age",
+        "builtin-min-amount",
+        "builtin-position-return",
+        "builtin-position-held-days",
+    ):
+        assert removed not in ids
+    assert "builtin-below-ma" in ids
+    assert "builtin-price-deviation" in ids
+    below_ma = next(d for d in BUILTIN_FORMULAS if d.formula_id == "builtin-below-ma")
+    use = FormulaUse("builtin-below-ma", ("均线", "偏离"), {"N": ConstantValue(5)}, SPEC)
+    snap = FormulaSnapshot("s-ma", "r1", below_ma, use)
+    out = evaluate(snap, FormulaInputs(SEC, _bars([10] * 10), _quote(10.5), None))
+    assert out["偏离"] == pytest.approx(0.05)

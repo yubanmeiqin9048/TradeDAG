@@ -3,14 +3,29 @@
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 
-from contracts.common import BEIJING, Problem, Rejected, Security, market_for
+from contracts.common import BEIJING, Problem, Rejected, Security, Side, market_for
 from contracts.data import Quote, SecurityFacts, Stamp, continuous_session_start
-from contracts.workflows import TradeRule
+from contracts.execution import Plan
+from contracts.workflows import PricingOffsetMode, PricingSourceKind, ShortagePolicy, TradeRule
 
 CENT = Decimal("0.01")
+BOOK_PRICING_MODES = frozenset({"bid", "ask", "counterparty", "same_side"})
+
+
+@dataclass(frozen=True)
+class PriceResolution:
+    """
+    委托限价解析结果；携带最终限价、输入依据身份、实时或固定口径及实时采集时点。
+    """
+
+    price: Decimal
+    input_ids: tuple[str, ...]
+    source_kind: PricingSourceKind
+    observed_at: datetime | None
 
 
 def phase_end(now: datetime, rule: TradeRule) -> datetime:
@@ -18,7 +33,7 @@ def phase_end(now: datetime, rule: TradeRule) -> datetime:
     返回本次允许提交的北京时间阶段结束时点（不含）；竞价与预提交仅限非盘口价。
     """
     local = now.astimezone(BEIJING)
-    fixed = rule.pricing.mode not in ("bid", "ask")
+    fixed = rule.pricing.mode not in BOOK_PRICING_MODES
     for start, end, allowed in (
         (time(9, 15), time(9, 25), fixed and rule.opening_auction),
         (time(9, 25), time(9, 30), fixed and rule.pre_submit),
@@ -115,6 +130,26 @@ def buy_quantity(budget: Decimal, price: Decimal, security: Security, fee: Calla
     return n if minimum <= n <= maximum else 0
 
 
+def max_affordable_buy_shares(
+    budget: Decimal, price: Decimal, security: Security, fee: Callable[[Decimal], Decimal]
+) -> int:
+    """
+    在单笔申报上限内求含费可用资金可买入的最大整步数量，供资源上限校验（不因账户余额大于单笔上限而归零）。
+    """
+    minimum, step, maximum = quantity_rule(security)
+    low = 0
+    high = min(maximum // step, int(max(Decimal(0), budget) // (price * step)))
+    while low < high:
+        mid = (low + high + 1) // 2
+        amount = mid * step * price
+        if amount + fee(amount) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    n = low * step
+    return n if minimum <= n <= maximum else 0
+
+
 def sell_quantity(shares: int, account_balance: int, security: Security) -> bool:
     """
     全部可卖份额须合法，仅清空账户全部零股时可例外最低量和步长。
@@ -123,32 +158,111 @@ def sell_quantity(shares: int, account_balance: int, security: Security) -> bool
     return 0 < shares <= maximum and (shares >= minimum and shares % step == 0 or shares == account_balance)
 
 
+def legal_buy_shares(desired: int, security: Security) -> int:
+    """
+    将期望买入股数按证券申报起点与步长向下取整；超过单笔上限或低于起点返回零（不拆单）。
+    """
+    minimum, step, maximum = quantity_rule(security)
+    if desired < minimum or desired > maximum:
+        return 0
+    floored = (desired // step) * step
+    return floored if floored >= minimum else 0
+
+
+def resolve_buy_shares(
+    desired: int,
+    affordable: int,
+    max_additional: int | None,
+    security: Security,
+    shortage_policy: ShortagePolicy,
+) -> tuple[int, str | None, str | None]:
+    """
+    结合合法步长、含费可买股数、单股仓位上限与不足处理策略计算最终买入股数，并返回跳过原因或缩量说明。
+    """
+    minimum, _step, maximum = quantity_rule(security)
+    if desired > maximum:
+        return 0, "超过单笔申报上限，不拆单", None
+    target = legal_buy_shares(desired, security)
+    if target == 0:
+        return 0, "无合法可申报数量", None
+    notes: list[str] = []
+    if max_additional is not None:
+        capped_add = legal_buy_shares(min(max_additional, maximum), security) if max_additional >= minimum else 0
+        if capped_add < target:
+            if shortage_policy == "skip":
+                return 0, "超过单元单股最大仓位上限，按策略跳过", None
+            target = capped_add
+            if target == 0:
+                return 0, "已达或超过单元单股最大仓位上限", None
+            notes.append(f"受单元单股最大仓位上限约束缩减至 {target} 股")
+    if affordable < target:
+        if shortage_policy == "skip":
+            return 0, "可用资金不足，按策略跳过", None
+        target = min(target, affordable)
+        if target == 0:
+            return 0, "可用资金不足以买入最低申报数量", None
+        notes.append(f"可用资金不足，已尽量缩减至 {target} 股")
+    return target, None, "；".join(notes) if notes else None
+
+
+def resolve_sell_shares(
+    desired: int,
+    sellable: int,
+    scope_balance: int,
+    security: Security,
+    shortage_policy: ShortagePolicy,
+) -> tuple[int, str | None, str | None]:
+    """
+    结合 T+1 可卖股数、申报步长、清仓零股例外与不足处理策略计算最终卖出股数，并返回跳过原因或缩量说明。
+    """
+    minimum, step, maximum = quantity_rule(security)
+    if sellable <= 0:
+        return 0, "当前无可卖股数（受 T+1 或在途冻结约束）", None
+    if desired > maximum:
+        return 0, "超过单笔申报上限，不拆单", None
+    desired_legal = (
+        desired
+        if desired == scope_balance and sell_quantity(desired, scope_balance, security)
+        else (desired // step) * step
+    )
+    if desired_legal <= 0 and not (desired == scope_balance and sell_quantity(desired, scope_balance, security)):
+        return 0, "无合法可申报数量", None
+    if shortage_policy == "skip" and sellable < desired_legal:
+        return 0, "可卖数量不足，按策略跳过", None
+    cap = min(desired, sellable, maximum)
+    shortage_note: str | None = None
+    if cap == scope_balance and sell_quantity(cap, scope_balance, security):
+        if cap < desired_legal:
+            shortage_note = f"可卖数量不足，已尽量缩减至 {cap} 股"
+        return cap, None, shortage_note
+    floored = (cap // step) * step
+    if floored >= minimum and sell_quantity(floored, scope_balance, security):
+        if floored < desired_legal:
+            shortage_note = f"可卖数量不足，已尽量缩减至 {floored} 股"
+        return floored, None, shortage_note
+    return 0, "无合法可申报数量", None
+
+
 def _valid(value: Decimal | None) -> bool:
     return value is not None and value.is_finite() and value > 0 and value % CENT == 0
 
 
-def _offset_reference_price(reference: Decimal | None, offset_pct: Decimal) -> Decimal | None:
-    if reference is None or not _valid(reference) or not offset_pct.is_finite():
-        return None
-    return (reference * (1 + offset_pct / 100)).quantize(CENT, ROUND_HALF_UP)
+def _stamp_current(stamp: Stamp, now: datetime, *, realtime: bool) -> bool:
+    age = (now - stamp.received_at).total_seconds()
+    return stamp.trading_date == now.astimezone(BEIJING).date() and age >= 0 and (not realtime or age <= 5)
 
 
-def price_at(
-    security: Security, rule: TradeRule, quote: Quote, facts: SecurityFacts, now: datetime
-) -> tuple[Decimal, tuple[str, ...]]:
-    """
-    定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘；涨跌停边界只用行情层给出的值，本层不另行推算。
-    """
+def _time_fresh(observed_at: datetime, now: datetime) -> bool:
+    age = (now - observed_at).total_seconds()
+    return observed_at.astimezone(BEIJING).date() == now.astimezone(BEIJING).date() and 0 <= age <= 5
 
-    def current(stamp: Stamp, realtime: bool) -> bool:
-        age = (now - stamp.received_at).total_seconds()
-        return stamp.trading_date == now.astimezone(BEIJING).date() and age >= 0 and (not realtime or age <= 5)
 
+def _require_market_status(security: Security, quote: Quote, facts: SecurityFacts, now: datetime) -> None:
     if quote.security != security or facts.security != security:
         raise Rejected(Problem("missing_input", "行情或证券状态与目标证券不一致"))
-    if not current(facts.stamp, True):
+    if not _stamp_current(facts.stamp, now, realtime=True):
         raise Rejected(Problem("expired", "证券状态依据已过期或非当日数据"))
-    if not current(quote.stamp, False):
+    if not _stamp_current(quote.stamp, now, realtime=False):
         raise Rejected(Problem("expired", "当日行情依据非当日数据或时点无效"))
     if facts.ordinary_a_share is False:
         raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票"))
@@ -160,25 +274,31 @@ def price_at(
         raise Rejected(Problem("missing_input", "缺少证券停牌状态依据"))
     if facts.st is None:
         raise Rejected(Problem("missing_input", "缺少证券风险警示（ST）状态依据"))
-    pricing = rule.pricing
-    ids = [facts.stamp.input_id, quote.stamp.input_id]
-    if pricing.mode in ("ask", "bid"):
-        book = quote.asks if pricing.mode == "ask" else quote.bids
-        rank = pricing.rank if pricing.rank is not None else 1
-        matches = [item for item in book if item.rank == rank and item.shares > 0]
-        if (
-            rank not in range(1, 6)
-            or len(matches) != 1
-            or quote.book_stamp is None
-            or not current(quote.book_stamp, True)
-        ):
-            raise Rejected(Problem("missing_input", "指定盘口档位不存在或已过期"))
-        ids.append(quote.book_stamp.input_id)
-        price = matches[0].price
-    elif pricing.mode == "fixed":
-        price = pricing.price
-    else:
-        price = _offset_reference_price(getattr(quote, pricing.mode), pricing.offset_pct)
+
+
+def _apply_offset(
+    base: Decimal | None,
+    offset_mode: PricingOffsetMode,
+    offset_value: Decimal,
+    *,
+    require_exact_tick: bool,
+) -> Decimal | None:
+    if base is None or not base.is_finite() or base <= 0 or not offset_value.is_finite():
+        return None
+    if offset_mode == "none":
+        if offset_value != 0:
+            return None
+        if _valid(base):
+            return base
+        return None if require_exact_tick else base.quantize(CENT, ROUND_HALF_UP)
+    if offset_mode == "amount":
+        return (base + offset_value).quantize(CENT, ROUND_HALF_UP)
+    if offset_value <= Decimal(-1):
+        return None
+    return (base * (Decimal(1) + offset_value)).quantize(CENT, ROUND_HALF_UP)
+
+
+def _check_limit_bounds(price: Decimal | None, quote: Quote, *, message: str) -> Decimal:
     lo, hi = quote.lower_limit, quote.upper_limit
     if (
         price is None
@@ -189,5 +309,110 @@ def price_at(
         or not _valid(hi)
         or not lo <= price <= hi
     ):
-        raise Rejected(Problem("invalid", "无有效的当日价格依据、价格步长或涨跌停边界"))
-    return price, tuple(ids)
+        raise Rejected(Problem("invalid", message))
+    return price
+
+
+def price_at(
+    security: Security,
+    rule: TradeRule,
+    quote: Quote,
+    facts: SecurityFacts,
+    now: datetime,
+    *,
+    side: Side = "buy",
+    resolved_base_price: Decimal | None = None,
+    resolved_input_ids: tuple[str, ...] = (),
+    resolved_realtime: bool | None = None,
+    resolved_observed_at: datetime | None = None,
+) -> PriceResolution:
+    """
+    定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘；涨跌停边界只用行情层给出的值，本层不另行推算。
+    支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式，并统一处理偏移与价格单位。
+    """
+    _require_market_status(security, quote, facts, now)
+    pricing = rule.pricing
+    ids = [facts.stamp.input_id, quote.stamp.input_id]
+    source_kind: PricingSourceKind = "frozen"
+    observed_at: datetime | None = None
+    require_exact_tick = False
+
+    if pricing.mode in BOOK_PRICING_MODES:
+        if pricing.mode == "counterparty":
+            book = quote.asks if side == "buy" else quote.bids
+        elif pricing.mode == "same_side":
+            book = quote.bids if side == "buy" else quote.asks
+        else:
+            book = quote.asks if pricing.mode == "ask" else quote.bids
+        rank = pricing.rank if pricing.rank is not None else 1
+        matches = [item for item in book if item.rank == rank and item.shares > 0]
+        if (
+            rank not in range(1, 6)
+            or len(matches) != 1
+            or quote.book_stamp is None
+            or not _stamp_current(quote.book_stamp, now, realtime=True)
+        ):
+            raise Rejected(Problem("missing_input", "指定盘口档位不存在或已过期"))
+        ids.append(quote.book_stamp.input_id)
+        base = matches[0].price
+        source_kind = "realtime"
+        observed_at = quote.book_stamp.received_at
+    elif pricing.mode == "last":
+        if not _stamp_current(quote.stamp, now, realtime=True):
+            raise Rejected(Problem("expired", "最新价实时行情依据已过期"))
+        base = quote.last
+        source_kind = "realtime"
+        observed_at = quote.stamp.received_at
+    elif pricing.mode == "fixed":
+        base = pricing.price
+        require_exact_tick = True
+    elif pricing.mode in ("field", "formula"):
+        if resolved_base_price is None:
+            raise Rejected(Problem("missing_input", "缺少字段或公式定价结果"))
+        for input_id in resolved_input_ids:
+            if input_id not in ids:
+                ids.append(input_id)
+        if resolved_realtime:
+            if resolved_observed_at is None or not _time_fresh(resolved_observed_at, now):
+                raise Rejected(Problem("expired", "实时字段或公式定价依据已过期"))
+            source_kind = "realtime"
+            observed_at = resolved_observed_at
+        else:
+            source_kind = "frozen"
+            observed_at = None
+        base = resolved_base_price
+    else:
+        base = getattr(quote, pricing.mode)
+
+    price = _apply_offset(
+        base,
+        pricing.offset_mode,
+        pricing.offset_value,
+        require_exact_tick=require_exact_tick,
+    )
+    checked = _check_limit_bounds(price, quote, message="无有效的当日价格依据、价格步长或涨跌停边界")
+    return PriceResolution(checked, tuple(ids), source_kind, observed_at)
+
+
+def verify_plan_submission_price(
+    security: Security,
+    plan: Plan,
+    quote: Quote,
+    facts: SecurityFacts,
+    now: datetime,
+) -> None:
+    """
+    提交前复核固定计划限价合法性；人工确认保留固定限价不因盘口波动失效，自动提交额外核验实时定价依据时效。
+    """
+    _require_market_status(security, quote, facts, now)
+    _check_limit_bounds(plan.limit_price, quote, message="原计划限价超出当日涨跌停或价格单位无效")
+    if plan.rule.confirmation != "auto" or plan.pricing_source_kind != "realtime":
+        return
+    basis_at = plan.pricing_observed_at or plan.generated_at
+    if not _time_fresh(basis_at, now):
+        raise Rejected(Problem("expired", "自动提交定价依据已过期，放弃本次计划"))
+    if plan.rule.pricing.mode in BOOK_PRICING_MODES:
+        if quote.book_stamp is None or not _stamp_current(quote.book_stamp, now, realtime=True):
+            raise Rejected(Problem("expired", "自动提交实时盘口定价依据已过期，放弃本次计划"))
+    elif not _stamp_current(quote.stamp, now, realtime=True):
+        raise Rejected(Problem("expired", "自动提交实时行情定价依据已过期，放弃本次计划"))

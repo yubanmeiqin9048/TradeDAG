@@ -9,11 +9,17 @@
 import {
   AlertTriangle,
   ArrowDownRight,
+  ArrowLeftRight,
   ArrowUpRight,
+  Bookmark,
+  BookmarkPlus,
   Briefcase,
+  Calculator,
+  Clock,
   Database,
   GitFork,
   GripVertical,
+  List,
   ListOrdered,
   Map as MapIcon,
   Maximize,
@@ -22,6 +28,7 @@ import {
   Plus,
   Scissors,
   Trash2,
+  XCircle,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -46,6 +53,7 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import {
   canConnectPorts,
+  compatibleInputPorts,
   defaultInputPort,
   findPort,
   inputPorts,
@@ -58,6 +66,7 @@ import {
   type NodeKind,
 } from "@/lib/graph";
 import { formatPortRatio, type Tone } from "@/lib/labels";
+import { nodeDisplayTitle } from "@/lib/node-summary";
 import {
   isRouteIncomputableHidden,
   isRouteOtherHidden,
@@ -429,26 +438,37 @@ const ENTRY_TONE = "bg-muted text-foreground";
 const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   trigger: { icon: Zap, tone: ENTRY_TONE },
   source: { icon: Database, tone: ENTRY_TONE },
+  watchlist: { icon: Bookmark, tone: ENTRY_TONE },
   positions: { icon: Briefcase, tone: ENTRY_TONE },
+  open_orders: { icon: Clock, tone: ENTRY_TONE },
+  securities: { icon: List, tone: ENTRY_TONE },
+  compute: { icon: Calculator, tone: NEUTRAL },
   route: { icon: GitFork, tone: NEUTRAL },
   set: { icon: Merge, tone: NEUTRAL },
   sort: { icon: ListOrdered, tone: NEUTRAL },
   take: { icon: Scissors, tone: NEUTRAL },
+  watchlist_write: { icon: BookmarkPlus, tone: NEUTRAL },
   buy: { icon: ArrowUpRight, tone: "bg-buy/10 text-buy-fg" },
   sell: { icon: ArrowDownRight, tone: "bg-sell/10 text-sell-fg" },
+  rebalance: { icon: ArrowLeftRight, tone: "bg-primary/10 text-primary" },
+  trade: { icon: ArrowLeftRight, tone: NEUTRAL },
+  cancel: { icon: XCircle, tone: "bg-sell/10 text-sell-fg" },
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */
 export function KindIcon({
   kind,
+  action,
   className,
   iconClassName,
 }: {
   kind: string;
+  action?: string | null;
   className?: string;
   iconClassName?: string;
 }) {
-  const visual = KIND_VISUAL[kind] ?? { icon: GitFork, tone: NEUTRAL };
+  const key = kind === "trade" && action ? action : kind;
+  const visual = KIND_VISUAL[key] ?? { icon: GitFork, tone: NEUTRAL };
   const Icon = visual.icon;
   return (
     <span aria-hidden className={cn("grid size-7 flex-none place-items-center rounded-md", visual.tone, className)}>
@@ -524,6 +544,8 @@ export interface CanvasProps {
   ) => void;
   /** 点击连线中点快捷删除按钮时回调。 */
   onDeleteEdge?: (edgeId: string) => void;
+  /** 点击连线中点「+」按钮，在线上插入中间节点。 */
+  onInsertOnEdge?: (edgeId: string, screenPos: { x: number; y: number }) => void;
   /** 从端口拖线到空白处松手，用于就地弹出兼容节点选择器。 */
   onDropLink?: (
     sourceId: string,
@@ -540,7 +562,7 @@ export interface CanvasProps {
   /** 空白处双击，在指针处就地弹出快捷添加浮层。 */
   onQuickAddAt?: (worldPos: { x: number; y: number }, screenPos: { x: number; y: number }) => void;
   /** 从左侧节点面板拖入画布并松手。 */
-  onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }) => void;
+  onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }, preset?: string) => void;
   /** 右键节点或画布空白处。 */
   onContextMenu?: (event: CanvasContextMenuEvent) => void;
   /** 公式定义目录，用于在画布条件分流卡片中实时展示每路条件摘要。 */
@@ -568,6 +590,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     onMoveNodes,
     onConnect,
     onDeleteEdge,
+    onInsertOnEdge,
     onDropLink,
     onQuickAddFrom,
     onQuickAddAt,
@@ -1020,11 +1043,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const handleDrop = (e: DragEvent) => {
     setDropActive(false);
     if (!onDropNodeKind) return;
-    const kind = e.dataTransfer.getData(NODE_DRAG_MIME) as NodeKind;
+    const raw = e.dataTransfer.getData(NODE_DRAG_MIME);
+    if (!raw) return;
+    const [kindPart, preset] = raw.split(":");
+    const kind = kindPart as NodeKind;
     if (!kind) return;
     e.preventDefault();
     const world = clientToWorld(e.clientX, e.clientY);
-    onDropNodeKind(kind, { x: snap(world.x - NODE_W / 2), y: snap(world.y - NODE_H / 2) });
+    onDropNodeKind(kind, { x: snap(world.x - NODE_W / 2), y: snap(world.y - NODE_H / 2) }, preset);
   };
 
   const handleBlankDoubleClick = (e: ReactMouseEvent) => {
@@ -1255,7 +1281,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   onMouseLeave={(ev) => {
                     if (!onDeleteEdge) return;
                     const related = ev.relatedTarget as Element | null;
-                    if (related?.closest("[data-edge-delete]")?.getAttribute("data-edge-delete") === e.edge_id) {
+                    if (
+                      related?.closest("[data-edge-action]")?.getAttribute("data-edge-action") === e.edge_id ||
+                      related?.closest("[data-edge-delete]")?.getAttribute("data-edge-delete") === e.edge_id
+                    ) {
                       return;
                     }
                     setHoveredEdgeId((cur) => (cur === e.edge_id ? null : cur));
@@ -1478,8 +1507,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   e.stopPropagation();
                   const sourceNode = byId.get(link.from);
                   const sourcePort = sourceNode ? findPort(sourceNode.config, link.fromPort) : undefined;
+                  const available = sourcePort ? compatibleInputPorts(graph, n, sourcePort) : [];
+                  if (available.length > 1) {
+                    onConnect?.(link.from, link.fromPort, n.node_id, "");
+                    setLink(undefined);
+                    return;
+                  }
                   const targetPort =
-                    (sourcePort && defaultInputPort(graph, n, sourcePort)) ?? ins[0];
+                    available[0] ?? (sourcePort && defaultInputPort(graph, n, sourcePort)) ?? ins[0];
                   onConnect?.(link.from, link.fromPort, n.node_id, targetPort?.port_id ?? "");
                   setLink(undefined);
                 }
@@ -1488,15 +1523,19 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               {ins.map((port) => {
                 const topPx = portOffsetYForNode(n, port.port_id, "in", graph.edges, hasRunPorts);
                 const isConnected = connectedIn.has(port.port_id);
-                const validDrop = Boolean(
-                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas).ok,
-                );
+                const dropCheck = link
+                  ? canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas)
+                  : undefined;
+                const validDrop = Boolean(dropCheck?.ok);
+                const dropHint = dropCheck && !dropCheck.ok ? dropCheck.reason : port.label;
                 return (
                   <span
                     key={port.port_id}
                     data-port-node={n.node_id}
                     data-port-id={port.port_id}
                     data-port-direction="in"
+                    data-port-hint={dropCheck && !dropCheck.ok ? dropCheck.reason : undefined}
+                    title={dropHint}
                     aria-label={`输入端口 ${port.label}`}
                     style={{ top: topPx }}
                     className={cn(
@@ -1536,12 +1575,19 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               >
                 <KindIcon
                   kind={kind}
+                  action={n.config.kind === "trade" ? n.config.action : undefined}
                   className="size-[22px] rounded-[6px] ring-1 ring-inset ring-foreground/[0.06]"
                   iconClassName="size-3"
                 />
                 <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] leading-none font-semibold tracking-[-0.01em] text-foreground">
-                  <span className="truncate">{kindName(kind)}</span>
+                  <span className="truncate">{nodeDisplayTitle(n, kindName)}</span>
+                  {n.name?.trim() && n.config.kind !== "trigger" && (
+                    <span className="flex-none rounded bg-inset px-1 py-0.5 text-[9.5px] leading-none font-normal text-faint">
+                      {kindName(kind)}
+                    </span>
+                  )}
                   {n.config.kind === "route" &&
+                    n.config.rules.length >= 2 &&
                     (() => {
                       const routeCfg = n.config;
                       const modeMeta = ROUTE_MODES.find((m) => m.value === routeCfg.match_mode);
@@ -2080,31 +2126,40 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       </Tip>
                     );
                   })}
-                  {onQuickAddFrom && !link && (
-                    <Tip content="在右侧快捷追加下游节点">
-                      <button
-                        type="button"
-                        aria-label={`在「${kindName(kind)}」右侧追加下游节点`}
-                        style={{ top: portOffsetYForNode(n, outs[0]!.port_id, "out", graph.edges) }}
-                        className={cn(
-                          "absolute -right-7 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-opacity hover:border-primary hover:bg-primary hover:text-primary-foreground",
-                          on ? "opacity-100" : "opacity-0 group-hover/node:opacity-100 focus-visible:opacity-100",
-                        )}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                          onQuickAddFrom(
-                            n.node_id,
-                            { x: rect.right + 6, y: rect.top + rect.height / 2 },
-                            outs[0]!.port_id,
-                          );
-                        }}
-                      >
-                        <Plus className="size-3" />
-                      </button>
-                    </Tip>
-                  )}
+                  {onQuickAddFrom &&
+                    !link &&
+                    outs.map((port) => {
+                      const addLabel =
+                        outs.length === 1
+                          ? `在「${kindName(kind)}」右侧追加下游节点`
+                          : `在「${port.label}」出口右侧追加下游节点`;
+                      return (
+                        <Tip key={`add-${port.port_id}`} content={addLabel}>
+                          <button
+                            type="button"
+                            data-port-add={port.port_id}
+                            aria-label={addLabel}
+                            style={{ top: portOffsetYForNode(n, port.port_id, "out", graph.edges) }}
+                            className={cn(
+                              "absolute -right-7 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-opacity hover:border-primary hover:bg-primary hover:text-primary-foreground",
+                              on ? "opacity-100" : "opacity-0 group-hover/node:opacity-100 focus-visible:opacity-100",
+                            )}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                              onQuickAddFrom(
+                                n.node_id,
+                                { x: rect.right + 6, y: rect.top + rect.height / 2 },
+                                port.port_id,
+                              );
+                            }}
+                          >
+                            <Plus className="size-3" />
+                          </button>
+                        </Tip>
+                      );
+                    })}
                 </>
               )}
             </div>
@@ -2115,48 +2170,77 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           renderedEdges
             .filter(({ on, hovered }) => on || hovered)
             .map(({ edge: e, midX, midY, hovered }) => (
-              <Tip key={e.edge_id} content="删除连线（Delete）">
-                <button
-                  type="button"
-                  data-edge-delete={e.edge_id}
-                  aria-label="删除连线"
-                  style={{
-                    left: midX,
-                    top: midY,
-                    transform:
-                      edgeBtnScale === 1
-                        ? "translate(-50%, -50%)"
-                        : `translate(-50%, -50%) scale(${edgeBtnScale})`,
-                  }}
-                  className={cn(
-                    "pointer-events-auto absolute grid size-6 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-colors hover:border-destructive hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    hovered ? "z-20" : "z-10",
-                  )}
-                  onMouseEnter={() => {
-                    setHoveredEdgeId(e.edge_id);
-                    setHoveredDeleteEdgeId(e.edge_id);
-                  }}
-                  onMouseLeave={(ev) => {
-                    setHoveredDeleteEdgeId((cur) => (cur === e.edge_id ? null : cur));
-                    const related = ev.relatedTarget as Element | null;
-                    if (related?.closest("[data-edge-id]")?.getAttribute("data-edge-id") === e.edge_id) {
-                      return;
-                    }
-                    setHoveredEdgeId((cur) => (cur === e.edge_id ? null : cur));
-                  }}
-                  onPointerDown={(ev) => ev.stopPropagation()}
-                  onDoubleClick={(ev) => ev.stopPropagation()}
-                  onContextMenu={(ev) => ev.stopPropagation()}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setHoveredEdgeId(null);
-                    setHoveredDeleteEdgeId(null);
-                    onDeleteEdge?.(e.edge_id);
-                  }}
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              </Tip>
+              <div
+                key={e.edge_id}
+                data-edge-action={e.edge_id}
+                style={{
+                  left: midX,
+                  top: midY,
+                  transform:
+                    edgeBtnScale === 1
+                      ? "translate(-50%, -50%)"
+                      : `translate(-50%, -50%) scale(${edgeBtnScale})`,
+                }}
+                className={cn(
+                  "pointer-events-auto absolute flex items-center gap-1",
+                  hovered ? "z-20" : "z-10",
+                )}
+                onMouseEnter={() => {
+                  setHoveredEdgeId(e.edge_id);
+                }}
+                onMouseLeave={(ev) => {
+                  setHoveredDeleteEdgeId((cur) => (cur === e.edge_id ? null : cur));
+                  const related = ev.relatedTarget as Element | null;
+                  if (related?.closest("[data-edge-id]")?.getAttribute("data-edge-id") === e.edge_id) {
+                    return;
+                  }
+                  setHoveredEdgeId((cur) => (cur === e.edge_id ? null : cur));
+                }}
+                onPointerDown={(ev) => ev.stopPropagation()}
+                onDoubleClick={(ev) => ev.stopPropagation()}
+                onContextMenu={(ev) => ev.stopPropagation()}
+              >
+                {onInsertOnEdge && e.kind === "data" && (
+                  <Tip content="在此连线插入节点">
+                    <button
+                      type="button"
+                      data-edge-insert={e.edge_id}
+                      aria-label="在此连线插入节点"
+                      className="grid size-6 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+                        onInsertOnEdge(e.edge_id, { x: rect.right + 6, y: rect.top + rect.height / 2 });
+                      }}
+                    >
+                      <Plus className="size-3.5" />
+                    </button>
+                  </Tip>
+                )}
+                <Tip content="删除连线（Delete）">
+                  <button
+                    type="button"
+                    data-edge-delete={e.edge_id}
+                    aria-label="删除连线"
+                    className="grid size-6 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-colors hover:border-destructive hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    onMouseEnter={() => {
+                      setHoveredEdgeId(e.edge_id);
+                      setHoveredDeleteEdgeId(e.edge_id);
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredDeleteEdgeId((cur) => (cur === e.edge_id ? null : cur));
+                    }}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setHoveredEdgeId(null);
+                      setHoveredDeleteEdgeId(null);
+                      onDeleteEdge?.(e.edge_id);
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </Tip>
+              </div>
             ))}
       </div>
 

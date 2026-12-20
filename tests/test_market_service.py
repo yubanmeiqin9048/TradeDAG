@@ -291,7 +291,7 @@ def test_unsupported_security_rejected_before_calling_reader() -> None:
     clock = Clock()
     reader = FakeReader(clock)
     service = MarketService(clock, reader)
-    bad = Security("SH", "000001")
+    bad = Security("SH", "510300")
     for call in (
         lambda: service.quote(bad, END),
         lambda: service.quote_many((bad,), END, fields=("last",)),
@@ -886,3 +886,29 @@ def test_host_market_modules_do_not_import_eltdx() -> None:
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
         assert "eltdx" not in imported, f"{path.name} 不应导入 eltdx"
+
+
+def test_market_service_allows_index_reference_securities_for_quotes_history_and_facts() -> None:
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+    hs300 = Security("SH", "000300")
+    chinext = Security("SZ", "399006")
+    spec = InputSpec("day", "none", False, 2)
+
+    q = service.quote(hs300, END)
+    assert q.security == hs300
+    many = service.quote_many((STOCK, hs300, chinext), END, fields=("last", "change_pct"))
+    assert isinstance(many[hs300], Quote)
+    assert isinstance(many[chinext], Quote)
+    hist = service.history(hs300, spec, clock.now(), END)
+    assert hist.security == hs300
+    facts_map = service.facts_many((hs300,), END, fields=("name",))
+    assert isinstance(facts_map[hs300], SecurityFacts)
+
+    with pytest.raises(Rejected) as auction_err:
+        service.auction(hs300, clock.now().date(), "open", END)
+    assert auction_err.value.problem.code == "unsupported"
+    with pytest.raises(Rejected) as bad_err:
+        service.quote(Security("SH", "510300"), END)
+    assert bad_err.value.problem.code == "unsupported"

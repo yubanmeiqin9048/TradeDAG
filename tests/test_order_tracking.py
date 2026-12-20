@@ -459,9 +459,7 @@ def test_workbench_reconciles_trades_and_attribution_after_restart_and_backup(tm
         s.wait_for(lambda: bool((result := s.call("GET", "account/reconciliation")) and result["complete"]), timeout=8)
         assert s.activity_ranges == [(friday, friday)] and len(s.asset_reads) == 1
         unit = s.setup_unit("连续买入", 6000)
-        recipient = s.call(
-            "POST", "units", {"environment": "live", "name": "归属", "max_holdings": 2, "allocation": "equal_batch"}
-        )["unit_id"]
+        recipient = s.call("POST", "units", {"environment": "live", "name": "归属", "max_holdings": 2})["unit_id"]
         initial_basis = s.call("GET", "account/resources")["baseline"]
         workflow, rev = s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")])
         s.asset_reads.clear()
