@@ -22,7 +22,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Link } from "@tanstack/react-router";
-import { api, type Definition, type Preset, type StrategyGroup, type Unit } from "@/api/resources";
+import { api, type Definition, type Preset, type StrategyGroup, type Unit, type Watchlist } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -139,6 +139,7 @@ export interface Catalog {
   strategies: StrategyGroup[];
   units: Unit[];
   formulas: Definition[];
+  watchlists?: Watchlist[];
 }
 
 type Of<K extends NodeConfig["kind"]> = Extract<NodeConfig, { kind: K }>;
@@ -1013,6 +1014,124 @@ export function NodeForm({
     }
     case "securities": {
       return <SecuritiesForm c={c} onChange={onChange} />;
+    }
+    case "watchlist": {
+      const list = catalog.watchlists ?? [];
+      return (
+        <Section title="目标股票池" aside={list.length ? `共 ${list.length} 个` : undefined}>
+          <Field label="选择股票池" hint="读取当前有效成员及冻结入池快照；当日池按北京时间自然日隔离">
+            {list.length ? (
+              <Select
+                ariaLabel="目标股票池"
+                value={c.watchlist_id}
+                placeholder="请选择股票池…"
+                options={list.map((w) => [
+                  w.watchlist_id,
+                  `${w.name}（${w.lifetime === "trading_day" ? "当日有效" : "长期有效"} · ${w.member_count} 只）`,
+                ])}
+                onChange={(watchlist_id) => onChange({ ...c, watchlist_id })}
+              />
+            ) : (
+              <Empty>
+                尚无股票池，请先在{" "}
+                <Link to="/watchlists" className="underline">
+                  股票池管理
+                </Link>{" "}
+                创建
+              </Empty>
+            )}
+          </Field>
+        </Section>
+      );
+    }
+    case "watchlist_write": {
+      const list = catalog.watchlists ?? [];
+      const captureText = (c.capture_fields ?? []).join(", ");
+      return (
+        <>
+          <Section title="写入目标与方式">
+            <Field label="目标股票池">
+              {list.length ? (
+                <Select
+                  ariaLabel="目标股票池"
+                  value={c.watchlist_id}
+                  placeholder="请选择股票池…"
+                  options={list.map((w) => [
+                    w.watchlist_id,
+                    `${w.name}（${w.lifetime === "trading_day" ? "当日有效" : "长期有效"}）`,
+                  ])}
+                  onChange={(watchlist_id) => onChange({ ...c, watchlist_id })}
+                />
+              ) : (
+                <Empty>
+                  尚无股票池，请先在{" "}
+                  <Link to="/watchlists" className="underline">
+                    股票池管理
+                  </Link>{" "}
+                  创建
+                </Empty>
+              )}
+            </Field>
+            <Field
+              label="写入方式"
+              hint={
+                c.operation === "add"
+                  ? "仅处理归属明确成员；已有成员默认保留首次入池快照"
+                  : c.operation === "replace"
+                    ? "采用本次名单与快照；正常空集清空原池，存在归属未知或上游读取失败时自动保留原池"
+                    : "仅移除归属明确的成员，不影响已有持仓；再次加入将重新计时"
+              }
+            >
+              <Segmented
+                label="写入方式"
+                value={c.operation}
+                options={[
+                  ["add", "添加"],
+                  ["replace", "覆盖"],
+                  ["remove", "移除"],
+                ]}
+                onChange={(operation) =>
+                  onChange({
+                    ...c,
+                    operation,
+                    update_existing: operation === "add" ? Boolean(c.update_existing) : false,
+                  })
+                }
+              />
+            </Field>
+            {c.operation === "add" && (
+              <Field label="已有成员处理" hint="勾选后，已存在于池中的股票将用本次报价、名次、评分及计算字段刷新快照">
+                <Check
+                  checked={Boolean(c.update_existing)}
+                  label="更新已有成员快照"
+                  onChange={(update_existing) => onChange({ ...c, update_existing })}
+                />
+              </Field>
+            )}
+          </Section>
+          {c.operation !== "remove" && (
+            <Section title="入池快照字段" aside="可选">
+              <Field
+                label="指定捕获字段（逗号分隔）"
+                hint="留空时自动保存上游全部命名计算字段；填写字段名则仅保存所列字段"
+              >
+                <Input
+                  aria-label="指定捕获字段"
+                  placeholder="例如：early_score, ma_bias（留空保存全部）"
+                  value={captureText}
+                  onChange={(e) => {
+                    const names = e.target.value
+                      .split(/[,，\s]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    onChange({ ...c, capture_fields: names });
+                  }}
+                />
+              </Field>
+            </Section>
+          )}
+        </>
+      );
     }
     case "compute":
       return (

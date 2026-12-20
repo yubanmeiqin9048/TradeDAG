@@ -326,6 +326,7 @@ export function GraphEditor({
   const strategies = usePoll((s) => api.strategies(s), []);
   const units = usePoll((s) => api.units({ limit: 100 }, s), [], { topics: ["account"] });
   const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), [], { topics: ["formulas"] });
+  const watchlists = usePoll((s) => api.watchlists(s), [], { topics: ["watchlists"] });
 
   const overlay = useMemo(() => {
     const g = structuralSnapshot.graph;
@@ -346,6 +347,7 @@ export function GraphEditor({
     strategies: strategies.data ?? [],
     units: units.data?.items ?? [],
     formulas: formulaDefinitions ?? [],
+    watchlists: watchlists.data ?? [],
   };
   const kindName = (kind: string) => nodeTypes.find((t) => t.kind === kind)?.name ?? kind;
   const issues = useMemo(

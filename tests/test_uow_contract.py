@@ -33,6 +33,7 @@ from storage.formulas import FormulaStore
 from storage.portfolio import PortfolioStore
 from storage.registry import SCHEMA_COMPONENTS, expected_indexes, expected_tables, expected_triggers
 from storage.tx import _read_conn, _write_conn
+from storage.watchlists import WatchlistRecord, WatchlistStore
 from storage.workflows import WorkflowStore
 from tests.memory_uow import MemoryUnitOfWork
 
@@ -357,6 +358,7 @@ def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit
     exec_store = ExecutionStore()
     workflows = WorkflowStore()
     formulas = FormulaStore()
+    watchlists = WatchlistStore()
     account = AccountStore()
 
     def on_change(topics: tuple[ChangeTopic, ...]) -> None:
@@ -374,6 +376,7 @@ def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit
         "w1", "工作流", "rev1", paused=False, live_authorized=False, simulated_authorized=False, archived=False
     )
     formula = _sample_formula("f1")
+    wl = WatchlistRecord("wl1", "观察池", "permanent", NOW, NOW)
     try:
         with uow.write() as tx:
             portfolio.create_unit(tx, "u1", unit_cfg)
@@ -382,6 +385,7 @@ def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit
             exec_store.save_batch(tx, batch)
             workflows.insert_workflow(tx, wf)
             formulas.save_definition(tx, formula)
+            watchlists.insert_watchlist(tx, wl)
             account.record_collection_reason(tx, "init")
 
         assert len(observed) == 1
@@ -394,6 +398,7 @@ def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit
             exec_store.save_batch(tx, batch)
             workflows.update_workflow(tx, wf)
             formulas.save_definition(tx, formula)
+            watchlists.update_watchlist(tx, wl)
             account.record_collection_reason(tx, "init")
             portfolio.update_unit_config(tx, "missing", unit_cfg)
 

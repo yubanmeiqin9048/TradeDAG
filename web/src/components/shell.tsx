@@ -2,6 +2,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  Bookmark,
   FileCode2,
   Inbox,
   LayoutDashboard,
@@ -78,6 +79,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "策略",
     items: [
       { id: "workflows", route: "workflows", to: "/workflows", label: "工作流", icon: Workflow },
+      { id: "watchlists", route: "watchlists", to: "/watchlists", label: "股票池", icon: Bookmark },
       { id: "formulas", route: "formulas", to: "/formulas", label: "公式库", icon: FileCode2 },
     ],
   },
@@ -103,6 +105,7 @@ const WORKSPACE_TITLE: Record<WorkspaceId, string> = {
   desk: "盘中执行",
   orders: "委托与成交",
   workflows: "工作流",
+  watchlists: "股票池",
   formulas: "公式库",
   ledger: "账户账本",
   settings: "设置",

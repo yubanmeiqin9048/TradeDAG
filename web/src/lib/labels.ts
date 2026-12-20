@@ -108,6 +108,7 @@ export function pricingText(p: Pricing): string {
 const RESULT_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
+  watchlist: "入池成员",
   positions: "持仓",
   securities: "指定股票",
   compute: "计算结果",
@@ -115,7 +116,19 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   set: "结果",
   sort: "已排序",
   take: "保留",
+  watchlist_write: "写入股票池",
   trade: "交易意图",
+};
+
+export const WATCHLIST_LIFETIME_LABEL: Record<"permanent" | "trading_day", string> = {
+  permanent: "长期有效",
+  trading_day: "当日有效",
+};
+
+export const WATCHLIST_OPERATION_LABEL: Record<"add" | "replace" | "remove", string> = {
+  add: "添加",
+  replace: "覆盖",
+  remove: "移除",
 };
 
 export const VALUE_UNIT_LABEL: Record<"number" | "percent" | "yuan" | "shares" | "days" | "seconds", string> = {
@@ -269,6 +282,7 @@ export function formatPortRatio(ratioPercent: number | undefined): string {
 const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
+  watchlist: "入池成员",
   positions: "持仓",
   securities: "指定股票",
   compute: "计算结果",
@@ -276,6 +290,7 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   set: "集合结果",
   sort: "已排序",
   take: "保留",
+  watchlist_write: "写入股票池",
   trade: "交易意图",
 };
 

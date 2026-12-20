@@ -49,6 +49,8 @@ from contracts.workflows import (
     TradeRule,
     TradeSizing,
     TriggerNode,
+    WatchlistNode,
+    WatchlistWriteNode,
     Workflow,
     WorkflowDraft,
     WorkflowDraftState,
@@ -79,6 +81,7 @@ def node_types() -> tuple[NodeType, ...]:
     ] = (
         ("trigger", "触发入口", "trigger", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual")), None),
         ("source", "选股来源", "fetch", (), SourceNode("source", "", ""), None),
+        ("watchlist", "股票池", "fetch", (), WatchlistNode("watchlist", ""), None),
         ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ()), None),
         ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ()), None),
         (
@@ -93,6 +96,7 @@ def node_types() -> tuple[NodeType, ...]:
         ("set", "集合运算", "process", stocks, SetNode("set", "union"), None),
         ("sort", "排序", "process", stocks, SortNode("sort", "single", ()), None),
         ("take", "截取", "process", stocks, TakeNode("take", 5), None),
+        ("watchlist_write", "写入股票池", "action", stocks, WatchlistWriteNode("watchlist_write", "", "add"), None),
         (
             "trade",
             "买入",
@@ -175,12 +179,14 @@ def list_available_fields(
     service: WorkflowsDep, workflow_id: str, body: AvailableFieldsRequest
 ) -> AvailableFieldsResponse:
     service.get_workflow(workflow_id)
+    wl_fields = service.available_watchlist_fields(body.graph)
     found = collect_available_fields(
         body.graph,
         body.node_id,
         port_id=body.port_id,
         query=body.query,
         field_index=body.field_index,
+        watchlist_snapshot_fields=wl_fields,
     )
     return AvailableFieldsResponse(
         node_id=body.node_id,

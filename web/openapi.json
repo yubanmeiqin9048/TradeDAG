@@ -3210,6 +3210,734 @@
         }
       }
     },
+    "/api/workbench/watchlists": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "List Watchlists",
+        "description": "列出全部具名股票池及其当前生效成员数量。",
+        "operationId": "list_watchlists",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Watchlist"
+                  },
+                  "type": "array",
+                  "title": "Response List Watchlists"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Create Watchlist",
+        "description": "创建新的具名股票池。",
+        "operationId": "create_watchlist",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWatchlistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Watchlist"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/watchlists/{watchlist_id}": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Get Watchlist",
+        "description": "查询单个具名股票池的元数据与当前有效成员快照。",
+        "operationId": "get_watchlist",
+        "parameters": [
+          {
+            "name": "watchlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Watchlist Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Update Watchlist",
+        "description": "重命名指定具名股票池。",
+        "operationId": "update_watchlist",
+        "parameters": [
+          {
+            "name": "watchlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Watchlist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWatchlistRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Watchlist"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Delete Watchlist",
+        "description": "删除指定具名股票池；被活动工作流引用时拒绝删除。",
+        "operationId": "delete_watchlist",
+        "parameters": [
+          {
+            "name": "watchlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Watchlist Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/watchlists/{watchlist_id}/members": {
+      "post": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Add Watchlist Members",
+        "description": "手工向股票池添加成员并返回更新后视图与结构化差异。",
+        "operationId": "add_watchlist_members",
+        "parameters": [
+          {
+            "name": "watchlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Watchlist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddWatchlistMembersRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistMutationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Remove Watchlist Members",
+        "description": "手工从股票池移除成员并返回更新后视图与结构化差异。",
+        "operationId": "remove_watchlist_members",
+        "parameters": [
+          {
+            "name": "watchlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Watchlist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveWatchlistMembersRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistMutationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/node-types": {
       "get": {
         "tags": [
@@ -12862,6 +13590,32 @@
         "title": "AccountSnapshot",
         "description": "已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。\nresource_revision 是与本轮实测证据核对时纳入的本地资源版本。"
       },
+      "AddWatchlistMembersRequest": {
+        "properties": {
+          "securities": {
+            "items": {
+              "$ref": "#/components/schemas/Security-Input"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Securities",
+            "description": "待加入的普通 A 股列表"
+          },
+          "update_existing": {
+            "type": "boolean",
+            "title": "Update Existing",
+            "description": "成员已存在时是否刷新其入池快照",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "securities"
+        ],
+        "title": "AddWatchlistMembersRequest",
+        "description": "手工向股票池添加成员的请求体。"
+      },
       "AdjustCash": {
         "properties": {
           "cycle_id": {
@@ -13196,6 +13950,7 @@
             "enum": [
               "market",
               "source",
+              "watchlist",
               "position",
               "sort",
               "computed"
@@ -14874,6 +15629,28 @@
         ],
         "title": "CreateUnit",
         "description": "新建单元时指定最大持股数与可选单股最大仓位上限。"
+      },
+      "CreateWatchlistRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "股票池名称"
+          },
+          "lifetime": {
+            "$ref": "#/components/schemas/WatchlistLifetime",
+            "description": "有效周期：permanent 长期有效，trading_day 当日有效"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "lifetime"
+        ],
+        "title": "CreateWatchlistRequest",
+        "description": "创建具名股票池的请求体。"
       },
       "CurrentCycle": {
         "properties": {
@@ -16937,6 +17714,17 @@
             "title": "Unit Ids",
             "description": "本成员归属或分单元筛选通过的交易单元标识；空元组表示未限定单元",
             "default": []
+          },
+          "watchlist_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WatchlistMember"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来自股票池节点读取时携带的冻结入池快照，供下游比较入池价、名次、评分及命名快照字段"
           }
         },
         "type": "object",
@@ -17358,6 +18146,9 @@
             "$ref": "#/components/schemas/SourceNode"
           },
           {
+            "$ref": "#/components/schemas/WatchlistNode"
+          },
+          {
             "$ref": "#/components/schemas/PositionsNode"
           },
           {
@@ -17379,6 +18170,9 @@
             "$ref": "#/components/schemas/TakeNode"
           },
           {
+            "$ref": "#/components/schemas/WatchlistWriteNode"
+          },
+          {
             "$ref": "#/components/schemas/TradeNode-Input"
           }
         ]
@@ -17390,6 +18184,9 @@
           },
           {
             "$ref": "#/components/schemas/SourceNode"
+          },
+          {
+            "$ref": "#/components/schemas/WatchlistNode"
           },
           {
             "$ref": "#/components/schemas/PositionsNode"
@@ -17411,6 +18208,9 @@
           },
           {
             "$ref": "#/components/schemas/TakeNode"
+          },
+          {
+            "$ref": "#/components/schemas/WatchlistWriteNode"
           },
           {
             "$ref": "#/components/schemas/TradeNode-Output"
@@ -17511,6 +18311,17 @@
             ],
             "title": "Deadline Reason",
             "description": "当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）"
+          },
+          "watchlist_diff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WatchlistDiff"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "写入股票池节点成功执行后记录的结构化成员变更差异"
           }
         },
         "type": "object",
@@ -21564,6 +22375,26 @@
         "title": "Reference",
         "description": "定位当前保存修订中每一处引用，含候选/持仓上下文。"
       },
+      "RemoveWatchlistMembersRequest": {
+        "properties": {
+          "securities": {
+            "items": {
+              "$ref": "#/components/schemas/Security-Input"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Securities",
+            "description": "待移出的普通 A 股列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "securities"
+        ],
+        "title": "RemoveWatchlistMembersRequest",
+        "description": "手工从股票池移除成员的请求体。"
+      },
       "Reservation": {
         "properties": {
           "reservation_id": {
@@ -24093,6 +24924,23 @@
         "title": "UnitConfig",
         "description": "持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。"
       },
+      "UpdateWatchlistRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "新的股票池名称"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "UpdateWatchlistRequest",
+        "description": "重命名具名股票池的请求体。"
+      },
       "Validation": {
         "properties": {
           "valid": {
@@ -24178,6 +25026,548 @@
           "shares",
           "days",
           "seconds"
+        ]
+      },
+      "Watchlist": {
+        "properties": {
+          "watchlist_id": {
+            "type": "string",
+            "title": "Watchlist Id",
+            "description": "股票池稳定标识"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "股票池唯一显示名称"
+          },
+          "lifetime": {
+            "$ref": "#/components/schemas/WatchlistLifetime",
+            "description": "有效周期：permanent 长期有效，trading_day 当日有效"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时刻"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时刻"
+          },
+          "member_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Member Count",
+            "description": "当前有效成员数",
+            "default": 0
+          },
+          "trading_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Date",
+            "description": "当日有效池对应的当前北京时间自然日；长期有效池为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "watchlist_id",
+          "name",
+          "lifetime",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "Watchlist",
+        "description": "具名股票池元数据与当前生效成员数摘要；当日有效池按北京时间自然日隔离。"
+      },
+      "WatchlistDetail": {
+        "properties": {
+          "watchlist_id": {
+            "type": "string",
+            "title": "Watchlist Id",
+            "description": "股票池稳定标识"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "股票池唯一显示名称"
+          },
+          "lifetime": {
+            "$ref": "#/components/schemas/WatchlistLifetime",
+            "description": "有效周期：permanent 长期有效，trading_day 当日有效"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "创建时刻"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时刻"
+          },
+          "member_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Member Count",
+            "description": "当前有效成员数",
+            "default": 0
+          },
+          "trading_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Date",
+            "description": "当日有效池对应的当前北京时间自然日；长期有效池为空"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistMember"
+            },
+            "type": "array",
+            "title": "Members",
+            "description": "当前有效成员列表，按市场与代码排序",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "watchlist_id",
+          "name",
+          "lifetime",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WatchlistDetail",
+        "description": "具名股票池完整视图，包含当前有效成员及其冻结入池快照。"
+      },
+      "WatchlistDiff": {
+        "properties": {
+          "watchlist_id": {
+            "type": "string",
+            "title": "Watchlist Id",
+            "description": "目标股票池稳定标识"
+          },
+          "watchlist_name": {
+            "type": "string",
+            "title": "Watchlist Name",
+            "description": "目标股票池名称"
+          },
+          "lifetime": {
+            "$ref": "#/components/schemas/WatchlistLifetime",
+            "description": "目标股票池有效周期"
+          },
+          "trading_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Date",
+            "description": "写入生效的北京时间自然日；长期池为空"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/WatchlistWriteOperation",
+            "description": "执行的写入方式：add、replace 或 remove"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At",
+            "description": "本次写入生效时刻"
+          },
+          "joined": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistMember"
+            },
+            "type": "array",
+            "title": "Joined",
+            "description": "本次真实新加入的成员快照",
+            "default": []
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistMember"
+            },
+            "type": "array",
+            "title": "Removed",
+            "description": "本次真实移出的原成员快照",
+            "default": []
+          },
+          "updated": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistMember"
+            },
+            "type": "array",
+            "title": "Updated",
+            "description": "原已在池内且本次刷新了快照的成员",
+            "default": []
+          },
+          "unchanged": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistMember"
+            },
+            "type": "array",
+            "title": "Unchanged",
+            "description": "原已在池内且保留旧快照的成员",
+            "default": []
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistSkippedMember"
+            },
+            "type": "array",
+            "title": "Skipped",
+            "description": "归属未知而被跳过的成员及原因",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "watchlist_id",
+          "watchlist_name",
+          "lifetime",
+          "trading_date",
+          "operation",
+          "occurred_at"
+        ],
+        "title": "WatchlistDiff",
+        "description": "一次手工维护或工作流写入股票池产生的结构化成员变更差异，供追溯与股票池事件触发复用。"
+      },
+      "WatchlistLifetime": {
+        "type": "string",
+        "enum": [
+          "permanent",
+          "trading_day"
+        ]
+      },
+      "WatchlistMember": {
+        "properties": {
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "按市场与代码确定的普通 A 股身份"
+          },
+          "entered_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Entered At",
+            "description": "本轮入池（或快照刷新）时刻"
+          },
+          "entry_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Price",
+            "description": "入池时采集的最新成交价（元）；缺报价时为空"
+          },
+          "entry_price_problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "入池价格不可计算的原因；报价有效时为空"
+          },
+          "entry_quote_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Quote At",
+            "description": "入池价格对应的行情时点；缺报价时为空"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Source Ids",
+            "description": "入池时携带的选股来源标识列表",
+            "default": []
+          },
+          "entry_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Rank",
+            "description": "入池时记录的上游排序名次"
+          },
+          "entry_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Score",
+            "description": "入池时记录的上游排序得分"
+          },
+          "snapshot_fields": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistSnapshotField"
+            },
+            "type": "array",
+            "title": "Snapshot Fields",
+            "description": "入池时固定的显式命名计算字段列表",
+            "default": []
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近一次写入或刷新快照的时刻"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "security",
+          "entered_at"
+        ],
+        "title": "WatchlistMember",
+        "description": "股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。"
+      },
+      "WatchlistMutationResult": {
+        "properties": {
+          "watchlist": {
+            "$ref": "#/components/schemas/WatchlistDetail",
+            "description": "变更后的股票池完整视图"
+          },
+          "diff": {
+            "$ref": "#/components/schemas/WatchlistDiff",
+            "description": "本次变更产生的结构化差异"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "watchlist",
+          "diff"
+        ],
+        "title": "WatchlistMutationResult",
+        "description": "手工增删股票池成员后的最新池视图与结构化变更差异。"
+      },
+      "WatchlistNode": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "watchlist",
+            "title": "Kind"
+          },
+          "watchlist_id": {
+            "type": "string",
+            "title": "Watchlist Id",
+            "description": "目标股票池稳定标识"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "watchlist_id"
+        ],
+        "title": "WatchlistNode",
+        "description": "读取具名股票池的当前有效成员及其冻结入池快照；当日池按北京时间自然日隔离。"
+      },
+      "WatchlistSkippedMember": {
+        "properties": {
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "被跳过的证券身份"
+          },
+          "problem": {
+            "$ref": "#/components/schemas/Problem",
+            "description": "未能确认归属的原因"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "security",
+          "problem"
+        ],
+        "title": "WatchlistSkippedMember",
+        "description": "添加或移除操作中因归属未知而被跳过的成员及其原因。"
+      },
+      "WatchlistSnapshotField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "快照字段名称"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "入池时固定的有限数值；缺失或不可计算时为空"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ValueUnit",
+            "description": "数值展示单位",
+            "default": "number"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At",
+            "description": "该计算字段的固定计算时刻"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "入池时该字段不可计算的原因；有效时为空"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id",
+            "description": "上游计算节点标识；手工维护时为空"
+          },
+          "source_node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Name",
+            "description": "上游计算节点展示名称"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "WatchlistSnapshotField",
+        "description": "入池时从上游命名计算节点固定下来的单个显式字段快照。"
+      },
+      "WatchlistWriteNode": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "watchlist_write",
+            "title": "Kind"
+          },
+          "watchlist_id": {
+            "type": "string",
+            "title": "Watchlist Id",
+            "description": "目标股票池稳定标识"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/WatchlistWriteOperation",
+            "description": "写入方式：add 添加、replace 覆盖、remove 移除",
+            "default": "add"
+          },
+          "update_existing": {
+            "type": "boolean",
+            "title": "Update Existing",
+            "description": "仅 add 生效：成员已存在时是否刷新其入池快照",
+            "default": false
+          },
+          "capture_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Capture Fields",
+            "description": "可选的显式捕获计算字段名列表；为空时自动保存上游全部命名计算字段",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "watchlist_id"
+        ],
+        "title": "WatchlistWriteNode",
+        "description": "将上游股票集合写入具名股票池；添加与移除仅处理归属明确成员，覆盖遇未知归属或上游失败时保留原池。"
+      },
+      "WatchlistWriteOperation": {
+        "type": "string",
+        "enum": [
+          "add",
+          "replace",
+          "remove"
         ]
       },
       "WorkbenchOverview": {

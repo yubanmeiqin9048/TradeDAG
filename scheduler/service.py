@@ -34,6 +34,7 @@ from scheduler.graph import analyze, entry_scopes, uses
 from scheduler.runner import Round
 from scheduler.schedules import slot_on_day
 from scheduler.store import dump, identity
+from scheduler.watchlists import WatchlistService
 from storage.workflows import SchedulableEntry, WorkflowStore
 
 _ADMISSION_SAVEPOINT = "entry_admission"
@@ -55,8 +56,9 @@ class WorkflowService(WorkflowCommands):
         clock: Clock,
         *,
         store: WorkflowStore | None = None,
+        watchlists: WatchlistService | None = None,
     ) -> None:
-        super().__init__(uow, sources, market, formulas, ledger, execution, clock, store=store)
+        super().__init__(uow, sources, market, formulas, ledger, execution, clock, store=store, watchlists=watchlists)
         self._lock = RLock()
         self._workers: dict[str, tuple[Thread, Round]] = {}
         self._closed = False

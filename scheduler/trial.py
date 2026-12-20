@@ -34,6 +34,7 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TakeNode,
+    WatchlistNode,
 )
 from factors.service import FormulaService
 from factors.validation import compile_expression, select, validate_definition
@@ -187,6 +188,7 @@ def _resolve_draft_input_members(
         ledger=ledger,
         uow=formulas.uow,
         sources=workflows.sources if workflows is not None else None,
+        watchlists=workflows.watchlists if workflows is not None else None,
     )
     now = clock.now()
     day = now.astimezone(BEIJING).date()
@@ -200,6 +202,25 @@ def _resolve_draft_input_members(
             port_rows[nid, "out"] = tuple(
                 Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or market.cached_name(sec))
                 for sec in sorted(cfg.securities, key=order_key)
+            )
+        elif isinstance(cfg, WatchlistNode) and proxy_service.watchlists is not None:
+            try:
+                _, members = proxy_service.watchlists.read_members(cfg.watchlist_id, now=now)
+            except Rejected:
+                members = ()
+            port_rows[nid, "out"] = tuple(
+                Member(
+                    wm.security,
+                    wm.source_ids,
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    None,
+                    watchlist_snapshot=wm,
+                ).with_name(wm.security.name or market.cached_name(wm.security))
+                for wm in members
             )
         elif isinstance(cfg, PositionsNode):
             with formulas.uow.read() as tx:
@@ -429,6 +450,7 @@ def run_batch_trial(
         ledger=ledger,
         uow=formulas.uow,
         sources=workflows.sources if workflows is not None else None,
+        watchlists=workflows.watchlists if workflows is not None else None,
     )
     evaluator = _BatchEvaluator(
         cast(WorkflowService, proxy_service),

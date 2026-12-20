@@ -358,6 +358,7 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         by_kind = {item["kind"]: item["category"] for item in items}
         assert by_kind["trigger"] == "trigger"
         assert by_kind["source"] == "fetch"
+        assert by_kind["watchlist"] == "fetch"
         assert by_kind["positions"] == "fetch"
         assert by_kind["route"] == "process"
         assert by_kind["set"] == "process"
@@ -367,6 +368,7 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
             (item["kind"], item["name"], item["preset"]) for item in items if item["category"] == "action"
         ]
         assert action_entries == [
+            ("watchlist_write", "写入股票池", None),
             ("trade", "买入", "buy"),
             ("trade", "卖出", "sell"),
             ("trade", "调仓", "rebalance"),

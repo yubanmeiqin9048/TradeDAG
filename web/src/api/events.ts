@@ -4,7 +4,7 @@
  */
 import { API_BASE } from "./client";
 
-export const CHANGE_TOPICS = ["plans", "orders", "runs", "account", "workflows", "formulas", "status"] as const;
+export const CHANGE_TOPICS = ["plans", "orders", "runs", "account", "workflows", "formulas", "watchlists", "status"] as const;
 
 export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
 

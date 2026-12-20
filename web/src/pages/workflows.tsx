@@ -123,7 +123,7 @@ import {
   summarizeWorkflowEntries,
   type WorkflowTriggerSummary,
 } from "@/lib/entry-summary";
-import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, type SummaryCatalog } from "@/lib/node-summary";
+import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, watchlistLabel, type SummaryCatalog } from "@/lib/node-summary";
 import { routeSummary } from "@/lib/route-rules";
 import {
   calcPortRatioPercent,
@@ -626,6 +626,7 @@ function WorkflowStudio({
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
   const strategies = usePoll((s) => api.strategies(s), [], { enabled: runViewPollsEnabled });
   const units = usePoll((s) => api.units({ limit: 200 }, s), [], { enabled: runViewPollsEnabled, topics: ["account"] });
+  const watchlists = usePoll((s) => api.watchlists(s), [], { enabled: runViewPollsEnabled, topics: ["watchlists"] });
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { enabled: runViewPollsEnabled, topics: ["runs"] });
   const action = useAction(api.workflowAction);
   const authorization = useAction(
@@ -697,6 +698,7 @@ function WorkflowStudio({
   const catalog: NodeCatalog = {
     strategies: strategies.data ?? [],
     units: units.data?.items ?? [],
+    watchlists: watchlists.data ?? [],
   };
   const runList = runs.data?.items ?? [];
   const listedRun = runList.find((r) => r.run_id === runId);
@@ -2725,6 +2727,11 @@ function nodeConfigDetails(
         heading: "选股来源",
         items: [`策略：${strategyLabel({ plugin_id: c.plugin_id, strategy_id: c.strategy_id }, catalog)}`],
       };
+    case "watchlist":
+      return {
+        heading: "股票池",
+        items: [`目标：${c.watchlist_id.trim() ? watchlistLabel(c.watchlist_id, catalog) : "未选股票池"}`],
+      };
     case "positions":
       return {
         heading: "持仓范围",
@@ -2809,6 +2816,14 @@ function nodeConfigDetails(
       };
     case "take":
       return { heading: "截取规则", items: [`保留前 ${c.count} 只`] };
+    case "watchlist_write":
+      return {
+        heading: "写入股票池",
+        items: [
+          `目标：${c.watchlist_id.trim() ? watchlistLabel(c.watchlist_id, catalog) : "未选股票池"}`,
+          `方式：${c.operation === "add" ? (c.update_existing ? "添加（更新已有快照）" : "添加（保留已有快照）") : c.operation === "replace" ? "覆盖" : "移除"}`,
+        ],
+      };
     case "trade": {
       const actionLabel = TRADE_ACTION_LABEL[c.action];
       const unitDesc =
@@ -4350,6 +4365,7 @@ function memberTabLabel(
   const noun: Record<GraphNode["config"]["kind"], string> = {
     trigger: "入口",
     source: "候选",
+    watchlist: "入池成员",
     positions: "持仓",
     securities: "指定股票",
     compute: "计算结果",
@@ -4357,6 +4373,7 @@ function memberTabLabel(
     set: "结果",
     sort: "已排序",
     take: "保留",
+    watchlist_write: "写入股票池",
     trade: "交易意图",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
@@ -4796,6 +4813,31 @@ function Members({
           {!isSwimlaneScoped && routeConfig?.match_mode === "independent" && (
             <span className="text-2xs text-faint">· 独立匹配允许多路命中</span>
           )}
+        </div>
+      )}
+      {!traceExpanded && result.watchlist_diff && (
+        <div
+          data-testid="watchlist-diff-summary"
+          className="flex flex-none flex-wrap items-center gap-2 border-b border-border-soft bg-inset/40 px-3 py-1.5 text-2xs sm:px-5"
+        >
+          <span className="font-medium text-foreground">
+            股票池变更（{result.watchlist_diff.watchlist_name}）
+          </span>
+          <Badge tone="ok">加入 {result.watchlist_diff.joined.length}</Badge>
+          <Badge tone="mute">移出 {result.watchlist_diff.removed.length}</Badge>
+          <Badge tone="mute">更新 {result.watchlist_diff.updated.length}</Badge>
+          <Badge tone="mute">保留 {result.watchlist_diff.unchanged.length}</Badge>
+          {result.watchlist_diff.skipped.length > 0 && (
+            <Badge tone="warn">跳过未知 {result.watchlist_diff.skipped.length}</Badge>
+          )}
+        </div>
+      )}
+      {!traceExpanded && result.problem && node?.config.kind === "watchlist_write" && (
+        <div data-testid="watchlist-write-failure" className="border-b border-border-soft px-3 py-2 sm:px-5">
+          <Banner tone="warn" variant="inline">
+            <span className="font-medium">股票池写入未生效：</span>
+            {result.problem.message}
+          </Banner>
         </div>
       )}
       {!traceExpanded && (

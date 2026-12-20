@@ -13,7 +13,7 @@ describe("变更事件合同", () => {
       "account",
       "status",
     ]);
-    expect([...CHANGE_TOPICS]).toEqual(["plans", "orders", "runs", "account", "workflows", "formulas", "status"]);
+    expect([...CHANGE_TOPICS]).toEqual(["plans", "orders", "runs", "account", "workflows", "formulas", "watchlists", "status"]);
   });
 
   it("非法正文和非数组正文按无变更处理", () => {

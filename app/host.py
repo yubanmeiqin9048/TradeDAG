@@ -167,7 +167,7 @@ def open_workbench(
             return None
 
         services = assemble(db, clock, sources, market, terminal)
-        workflows, execution = services.workflows, services.execution
+        workflows, watchlists, execution = services.workflows, services.watchlists, services.execution
         ledger, account, formulas, collection, orchestrator = (
             services.ledger,
             services.account,
@@ -299,6 +299,7 @@ def open_workbench(
             stack.callback(stop.set)
         app = create_app(
             workflows=workflows,
+            watchlists=watchlists,
             formulas=formulas,
             ledger=ledger,
             account=account,
