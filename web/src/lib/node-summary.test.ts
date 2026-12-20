@@ -129,7 +129,7 @@ describe("nodeSummary", () => {
     const defaultTrigger: NodeConfig = {
       kind: "trigger",
       name: "开盘入口",
-      schedule: { mode: "daily", at: "09:30:00" },
+      schedule: { mode: "daily", times: ["09:30:00"] },
       run_seconds: 300,
       result_seconds: 60,
       plan_seconds: 60,

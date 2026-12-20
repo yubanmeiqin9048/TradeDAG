@@ -188,7 +188,7 @@ function historyPage() {
   vi.spyOn(api, "workflows").mockResolvedValue(page([{
     workflow_id: old.workflow_id, name: "两轮历史", revision_id: current.revision_id,
     paused: true, live_authorized: false, simulated_authorized: false, archived: false,
-    entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 0, run_state: "paused",
     has_draft: false,
   }]));
   const revision = vi.spyOn(api, "revision").mockImplementation(async (_, id) => id === old.revision_id ? original : current);
@@ -250,7 +250,7 @@ it("按环境批量允许需确认，两种批量操作都会立即同步入口�
   const workflow = {
     workflow_id: "wf-1", name: "两轮历史", revision_id: "rev-2", paused: false, archived: false,
     live_authorized: false, simulated_authorized: false,
-    entry_count: 2, live_authorized_entries: 1, simulated_authorized_entries: 0,
+    entry_count: 2, live_authorized_entries: 1, simulated_authorized_entries: 0, running_entries: 2, run_state: "running" as const,
     has_draft: false,
   };
   vi.mocked(api.workflows).mockImplementation(async () => ({ items: [workflow], total: 1, refreshed_at: NOW }));
@@ -313,7 +313,7 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
   vi.mocked(api.workflows).mockImplementation(async () => ({
     items: [{
       workflow_id: "wf-1", name: "买卖", paused: false, live_authorized: false, simulated_authorized: false,
-      archived: false, revision_id: revision, entry_count: 2, live_authorized_entries: 0, simulated_authorized_entries: 0,
+      archived: false, revision_id: revision, entry_count: 2, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 2, run_state: "running",
       has_draft: false,
     }],
     total: 1, refreshed_at: NOW,
@@ -815,7 +815,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
 it("从画布连接一个新入口，保存后手动运行并查看归属", async () => {
   const wf = {
     workflow_id: "graph", name: "同图检查", revision_id: "r1", paused: false, live_authorized: false,
-    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 0, run_state: "paused" as const,
     has_draft: false,
   };
   const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, name: "", config:{kind:"source",plugin_id:"niulai",strategy_id:"auction_long"}};
@@ -838,7 +838,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_wid,body)=>{
     const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
     if (entry.config.kind !== "trigger") throw new Error("缺少入口");
-    expect(entry.config).toMatchObject({run_seconds: 90, result_seconds: 25, plan_seconds: 18});
+    expect(entry.config).toMatchObject({run_seconds: 90, result_seconds: 25, plan_seconds: 60});
     expect(entry.config.schedule).toEqual({
       mode:"interval", seconds:45,
       windows:[{start:"09:30:00",end:"11:30:00"},{start:"13:01:05",end:"15:00:00"}],
@@ -878,8 +878,10 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   fireEvent.click(await screen.findByRole("button", { name: "添加节点" }));
   fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
   fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
+  fireEvent.click(screen.getByRole("button", { name: "展开或收起执行期限" }));
+  expect(screen.queryByRole("textbox", { name: "计划有效期（秒）" })).not.toBeInTheDocument();
   for (const [label, initial, value] of [
-    ["最长轮次（秒）", 300, 90], ["实时结果有效期（秒）", 60, 25], ["计划有效期（秒）", 60, 18],
+    ["最长轮次（秒）", 300, 90], ["实时结果有效期（秒）", 60, 25],
   ] as const) {
     const input = screen.getByRole("textbox", {name: label});
     expect(input).toHaveValue(String(initial));
@@ -888,7 +890,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     fireEvent.change(input, {target: {value: String(value)}});
   }
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
-  fireEvent.change(screen.getByLabelText("每日指定时刻"), {target:{value:"09:35:07"}});
+  fireEvent.change(screen.getByLabelText("每日指定时刻 1"), {target:{value:"09:35:07"}});
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日窗口内固定间隔");
   fireEvent.change(screen.getByLabelText("间隔秒数"), {target:{value:"45"}});
   fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
@@ -953,7 +955,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
 it("复制入口并删除原入口时，在同一次保存前说明两者的运行影响", async () => {
   const wf = {
     workflow_id: "w", name: "盘中", revision_id: "r", paused: false, live_authorized: true,
-    simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 1, simulated_authorized_entries: 0,
+    simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 1, simulated_authorized_entries: 0, running_entries: 1, run_state: "running" as const,
     has_draft: false,
   };
   const source: GraphNode = { node_id: "src", x: 240, y: 0, enabled: true,
@@ -1376,7 +1378,7 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
 it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {
   const wf = {
     workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, live_authorized: false,
-    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 0, run_state: "paused" as const,
     has_draft: false,
   };
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
@@ -1423,6 +1425,8 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
     entry_count: 3,
     live_authorized_entries: 0,
     simulated_authorized_entries: 0,
+    running_entries: 3,
+    run_state: "running" as const,
     has_draft: false,
   };
   const makeEntry = (idx: number): EntryOverview => ({
@@ -1486,6 +1490,8 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     entry_count: 6,
     live_authorized_entries: 1,
     simulated_authorized_entries: 0,
+    running_entries: 5,
+    run_state: "partial" as const,
     has_draft: false,
   };
   const entriesList: EntryOverview[] = Array.from({ length: 6 }, (_, idx) => ({
@@ -2694,7 +2700,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   vi.spyOn(api, "workflows").mockResolvedValue(
     page([{
       workflow_id: "wf-1", name: "历史复盘", revision_id: "rev-new", paused: false, live_authorized: false,
-      simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0,
+      simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0, running_entries: 1, run_state: "running",
       has_draft: false,
     }]),
   );
@@ -3029,6 +3035,8 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
     entry_count: 2,
     live_authorized_entries: 1,
     simulated_authorized_entries: 0,
+    running_entries: 2,
+    run_state: "running" as const,
     has_draft: false,
   };
   const nextIso = "2099-05-06T09:26:00+08:00";
@@ -3039,7 +3047,7 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
       paused: false,
       live_authorized: true,
       simulated_authorized: false,
-      schedule: { mode: "daily", at: "09:26:00" },
+      schedule: { mode: "daily", times: ["09:26:00"] },
       next_scheduled_at: nextIso,
       schedule_problem: null,
       current_run_id: null,
@@ -3052,7 +3060,7 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
       paused: false,
       live_authorized: false,
       simulated_authorized: true,
-      schedule: { mode: "daily", at: "09:26:00" },
+      schedule: { mode: "daily", times: ["09:26:00"] },
       next_scheduled_at: nextIso,
       schedule_problem: null,
       current_run_id: null,
@@ -3088,7 +3096,7 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
           config: {
             kind: "trigger",
             name: "买入入口",
-            schedule: { mode: "daily", at: "09:26:00" },
+            schedule: { mode: "daily", times: ["09:26:00"] },
             run_seconds: 300,
             result_seconds: 60,
             plan_seconds: 60,
@@ -3103,7 +3111,7 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
           config: {
             kind: "trigger",
             name: "T+1 卖出",
-            schedule: { mode: "daily", at: "09:26:00" },
+            schedule: { mode: "daily", times: ["09:26:00"] },
             run_seconds: 300,
             result_seconds: 60,
             plan_seconds: 60,

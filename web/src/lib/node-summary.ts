@@ -103,7 +103,11 @@ function scheduleShortLabel(
   schedule: Extract<NodeConfig | GraphNode["config"], { kind: "trigger" }>["schedule"],
 ): string {
   if (schedule.mode === "manual") return "手动触发";
-  if (schedule.mode === "daily") return `每日 ${schedule.at.slice(0, 5)}`;
+  if (schedule.mode === "daily") {
+    const first = schedule.times[0]?.slice(0, 5) ?? "";
+    const extra = schedule.times.length > 1 ? ` 等 ${schedule.times.length} 个时刻` : "";
+    return first ? `每日 ${first}${extra}` : "每日定时";
+  }
   const win = schedule.windows?.length ? `（${schedule.windows.length} 时段）` : "";
   return `每 ${schedule.seconds}s${win}`;
 }

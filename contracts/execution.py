@@ -30,6 +30,7 @@ class Intent:
     rule: TradeRule
     deadline: datetime
     environment: Annotated[TradingEnvironment, Field(description="意图所属交易环境：实盘或模拟")] = "live"
+    deadline_reason: Annotated[str | None, Field(description="意图继承截止时间的来源说明")] = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,7 @@ class Plan:
     reason: str | None
     cycle_id: Annotated[str | None, Field(description="固定计划所属模拟周期，实盘为空")] = None
     environment: Annotated[TradingEnvironment, Field(description="固定计划所属交易环境：实盘或模拟")] = "live"
+    deadline_reason: Annotated[str | None, Field(description="固定计划生效截止时间的来源说明")] = None
 
 
 @dataclass(frozen=True)

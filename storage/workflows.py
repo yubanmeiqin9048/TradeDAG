@@ -63,6 +63,17 @@ class RunMemberEntry:
 
 _WORKFLOW_SUMMARY_DATA = (
     "json_set(w.data, "
+    "'$.paused', json(CASE WHEN "
+    "json_extract(w.data, '$.archived')=1 OR NOT EXISTS "
+    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.paused=0) "
+    "THEN 'true' ELSE 'false' END), "
+    "'$.run_state', CASE "
+    "WHEN json_extract(w.data, '$.archived')=1 OR NOT EXISTS "
+    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.paused=0) THEN 'paused' "
+    "WHEN NOT EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.paused=1) THEN 'running' "
+    "ELSE 'partial' END, "
+    "'$.running_entries', CASE WHEN json_extract(w.data, '$.archived')=1 THEN 0 ELSE "
+    "(SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id AND e.paused=0) END, "
     "'$.live_authorized', json(CASE WHEN "
     "EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id) AND NOT EXISTS "
     "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.live_authorized=0) "
@@ -239,6 +250,18 @@ class WorkflowStore:
         :return: 工作流对象元组。
         """
         rows = _read_conn(tx).execute("SELECT data FROM wf_workflows ORDER BY rowid").fetchall()
+        return tuple(_load(Workflow, row[0]) for row in rows)
+
+    def list_all_workflow_summaries(self, tx: ReadTx) -> tuple[Workflow, ...]:
+        """
+        读取全部工作流的入口汇总状态，用于统计活跃与运行中工作流数。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: 汇总后的工作流对象元组。
+        """
+        rows = (
+            _read_conn(tx).execute(f"SELECT {_WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid").fetchall()
+        )
         return tuple(_load(Workflow, row[0]) for row in rows)
 
     def insert_workflow(self, tx: WriteTx, workflow: Workflow) -> None:
@@ -596,6 +619,19 @@ class WorkflowStore:
             (int(authorized), workflow_id, entry_id),
         )
 
+    def set_workflow_entries_paused(self, tx: WriteTx, workflow_id: str, paused: bool) -> None:
+        """
+        批量设置指定工作流下所有入口的暂停状态，不改变实盘与模拟提交授权。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param paused: True 表示全部暂停，False 表示全部恢复运行。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_entries SET paused=? WHERE workflow=?",
+            (int(paused), workflow_id),
+        )
+
     def set_workflow_entries_authorized(
         self,
         tx: WriteTx,
@@ -636,17 +672,9 @@ class WorkflowStore:
             (workflow_id,),
         )
 
-    def clear_all_entries_authorized(self, tx: WriteTx) -> None:
-        """
-        重启恢复时撤销全部工作流入口的实盘与模拟提交授权，保留入口暂停控制。
-
-        :param tx: 调用方提供的活动可写短事务句柄。
-        """
-        _write_conn(tx).execute("UPDATE wf_entries SET live_authorized=0,simulated_authorized=0")
-
     def list_schedulable_entries(self, tx: ReadTx) -> tuple[SchedulableEntry, ...]:
         """
-        读取当前未暂停、所属工作流未暂停且未归档的非手动触发入口，按创建顺序返回。
+        读取当前未暂停且所属工作流未归档的非手动触发入口，按创建顺序返回。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :return: 可参与自动调度检查的入口元组。
@@ -656,7 +684,7 @@ class WorkflowStore:
             .execute(
                 "SELECT e.entry,e.config,e.live_authorized,e.simulated_authorized,w.data FROM wf_entries e "
                 "JOIN wf_workflows w ON w.id=e.workflow WHERE e.paused=0 "
-                "AND json_extract(e.config,'$.schedule.mode')!='manual' AND json_extract(w.data,'$.paused')=0 "
+                "AND json_extract(e.config,'$.schedule.mode')!='manual' "
                 "AND json_extract(w.data,'$.archived')=0 ORDER BY e.rowid"
             )
             .fetchall()

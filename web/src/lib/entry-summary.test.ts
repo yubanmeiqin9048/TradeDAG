@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { EntryOverview } from "@/api/resources";
+import type { EntryOverview, Workflow } from "@/api/resources";
+import { workflowScheduleState } from "./workflow-summary";
 import {
   describeEntryState,
   formatNextTrigger,
@@ -17,7 +18,7 @@ function makeEntry(overrides: Partial<EntryOverview> = {}): EntryOverview {
     paused: false,
     live_authorized: false,
     simulated_authorized: false,
-    schedule: { mode: "daily", at: "09:26:00" },
+    schedule: { mode: "daily", times: ["09:26:00"] },
     next_scheduled_at: "2026-12-21T09:26:00+08:00",
     schedule_problem: null,
     current_run_id: null,
@@ -31,8 +32,14 @@ describe("entry-summary 时间与调度格式", () => {
   it("整分省略 :00，非整分保留秒精度", () => {
     expect(trimZeroSeconds("09:26:00")).toBe("09:26");
     expect(trimZeroSeconds("09:25:30")).toBe("09:25:30");
-    expect(formatScheduleCompact({ mode: "daily", at: "09:26:00" })).toBe("交易日 09:26");
-    expect(formatScheduleCompact({ mode: "daily", at: "09:25:30" })).toBe("交易日 09:25:30");
+    expect(formatScheduleCompact({ mode: "daily", times: ["09:26:00"] })).toBe("交易日 09:26");
+    expect(formatScheduleCompact({ mode: "daily", times: ["09:25:30"] })).toBe("交易日 09:25:30");
+    expect(formatScheduleCompact({ mode: "daily", times: ["14:50:00", "09:26:00", "09:26:00"] })).toBe(
+      "交易日 09:26、14:50",
+    );
+    expect(formatScheduleCompact({ mode: "daily", times: ["09:26:00", "12:00:00", "14:50:00"] })).toBe(
+      "交易日 09:26 等 3 时刻",
+    );
     expect(
       formatScheduleCompact({
         mode: "interval",
@@ -73,7 +80,7 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
     const e3 = makeEntry({
       entry_id: "sell-1",
       name: "T+1 卖出",
-      schedule: { mode: "daily", at: "14:55:00" },
+      schedule: { mode: "daily", times: ["14:55:00"] },
       next_scheduled_at: "2026-12-21T14:55:00+08:00",
     });
 
@@ -196,13 +203,45 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
     expect(manual.showPlayIcon).toBe(true);
   });
 
-  it("describeEntryState 在工作流暂停时标注工作流已暂停", () => {
-    const state = describeEntryState(makeEntry(), {
+  it("describeEntryState 仅按入口自身暂停状态判定，不再叠加整图第二层暂停", () => {
+    const runningEntry = describeEntryState(makeEntry({ paused: false }), {
       workflowPaused: true,
       workflowArchived: false,
       now,
     });
-    expect(state.kind).toBe("paused");
-    expect(state.triggerLine).toBe("工作流已暂停");
+    expect(runningEntry.kind).toBe("scheduled");
+
+    const pausedEntry = describeEntryState(makeEntry({ paused: true, next_scheduled_at: null }), {
+      workflowPaused: false,
+      workflowArchived: false,
+      now,
+    });
+    expect(pausedEntry.kind).toBe("paused");
+    expect(pausedEntry.triggerLine).toBe("入口已暂停");
+  });
+
+  it("workflowScheduleState 按 run_state 汇总为运行中、部分运行、已暂停与已归档", () => {
+    const base: Workflow = {
+      workflow_id: "w1",
+      name: "汇总测试",
+      revision_id: "r1",
+      paused: false,
+      live_authorized: false,
+      simulated_authorized: false,
+      archived: false,
+      entry_count: 2,
+      live_authorized_entries: 0,
+      simulated_authorized_entries: 0,
+      running_entries: 2,
+      run_state: "running",
+      has_draft: false,
+    };
+    expect(workflowScheduleState(base)).toEqual(["运行中", "ok"]);
+    expect(workflowScheduleState({ ...base, running_entries: 1, run_state: "partial" })).toEqual(["部分运行", "warn"]);
+    expect(workflowScheduleState({ ...base, paused: true, running_entries: 0, run_state: "paused" })).toEqual([
+      "已暂停",
+      "warn",
+    ]);
+    expect(workflowScheduleState({ ...base, archived: true })).toEqual(["已归档", "mute"]);
   });
 });

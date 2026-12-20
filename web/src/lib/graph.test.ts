@@ -9,6 +9,7 @@ import {
   defaultConfig,
   defaultOutputPort,
   emptyUse,
+  entryHasTradePath,
   extractRunBranches,
   formulaOperand,
   insertNodeOnEdge,
@@ -439,26 +440,51 @@ it("入口只能连接起点，且须覆盖汇合所需的每个输入", () => {
   expect([...reachableNodes(g, ["entry"])]).toEqual(["entry"]);
 });
 
-it("入口调度须至少有一个午休外的实际格点", () => {
+it("入口调度支持多时刻每日调度且独立于交易时段（允许午休与盘前盘后时刻）", () => {
   const config = defaultConfig("trigger");
   if (config.kind !== "trigger") throw new Error("缺少入口配置");
   const interval = (start: string, end: string, seconds: number) => ({
-    mode: "interval" as const, seconds, windows: [{ start, end }],
+    mode: "interval" as const,
+    seconds,
+    windows: [{ start, end }],
   });
-  for (const [schedule, valid] of [
-    [{mode: "daily", at: "12:00:00"}, false],
-    [{mode: "daily", at: "11:30:00"}, false],
-    [{mode: "daily", at: "13:00:00"}, true],
-    [interval("12:30:00", "13:01:00", 3600), false],
-    [interval("12:30:00", "13:01:00", 1800), true],
-    [interval("11:29:59", "12:00:00", 3600), true],
-  ] as const) {
-    const graph = {nodes: [node("入口", {...config, schedule}), node("来源", {kind:"source", plugin_id:"niulai", strategy_id:"s"})],
-      edges: [edge("入口", "来源", "start")]};
+  const cases: Array<[Extract<NodeConfig, { kind: "trigger" }>["schedule"], boolean]> = [
+    [{ mode: "daily", times: ["12:00:00"] }, true],
+    [{ mode: "daily", times: ["09:30:00", "11:30:00", "14:50:00"] }, true],
+    [{ mode: "daily", times: ["09:30:00", "09:30:00"] }, true],
+    [{ mode: "daily", times: [] }, false],
+    [interval("12:30:00", "13:01:00", 3600), true],
+    [interval("11:30:00", "13:00:00", 60), true],
+    [interval("13:00:00", "12:00:00", 60), false],
+  ];
+  for (const [schedule, valid] of cases) {
+    const graph = {
+      nodes: [
+        node("入口", { ...config, schedule }),
+        node("来源", { kind: "source", plugin_id: "niulai", strategy_id: "s" }),
+      ],
+      edges: [edge("入口", "来源", "start")],
+    };
     const errors = validate(graph);
     if (valid) expect(errors).toEqual([]);
-    else expect(errors).toContainEqual(expect.objectContaining({node_id: "入口", field: "schedule", message: expect.stringContaining("午休")}));
+    else expect(errors).toContainEqual(expect.objectContaining({ node_id: "入口", field: "schedule" }));
   }
+
+  const pureSelectionGraph: Graph = {
+    nodes: [
+      node("入口", config),
+      node("来源", { kind: "source", plugin_id: "niulai", strategy_id: "s" }),
+      node("截取", { kind: "take", count: 5 }),
+    ],
+    edges: [edge("入口", "来源", "start"), edge("来源", "截取")],
+  };
+  expect(entryHasTradePath(pureSelectionGraph, "入口")).toBe(false);
+
+  const tradeGraph: Graph = {
+    nodes: [...pureSelectionGraph.nodes, node("买入", defaultConfig("buy"))],
+    edges: [...pureSelectionGraph.edges, edge("截取", "买入")],
+  };
+  expect(entryHasTradePath(tradeGraph, "入口")).toBe(true);
 });
 
 it("来源节点必须同时具备 plugin_id 与 strategy_id", () => {

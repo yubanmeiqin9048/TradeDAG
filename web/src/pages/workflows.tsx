@@ -963,14 +963,29 @@ function WorkflowStudio({
         <MoreMenu
           items={[
             ...(!wf.archived
-              ? [
-                  {
-                    label: wf.paused ? "恢复调度" : "暂停调度",
-                    icon: wf.paused ? <Play /> : <Pause />,
-                    disabled: action.pending,
-                    onSelect: () => runAction(wf.paused ? "resume" : "pause"),
-                  },
-                ]
+              ? wf.run_state === "partial"
+                ? [
+                    {
+                      label: "全部恢复",
+                      icon: <Play />,
+                      disabled: action.pending,
+                      onSelect: () => runAction("resume"),
+                    },
+                    {
+                      label: "全部暂停",
+                      icon: <Pause />,
+                      disabled: action.pending,
+                      onSelect: () => runAction("pause"),
+                    },
+                  ]
+                : [
+                    {
+                      label: wf.paused ? "恢复调度" : "暂停调度",
+                      icon: wf.paused ? <Play /> : <Pause />,
+                      disabled: action.pending,
+                      onSelect: () => runAction(wf.paused ? "resume" : "pause"),
+                    },
+                  ]
               : []),
             { label: "改名…", icon: <PenLine />, onSelect: () => setForm("rename") },
             { label: "复制为新工作流…", icon: <Copy />, onSelect: () => setForm("copy") },
@@ -1003,7 +1018,7 @@ function WorkflowStudio({
             </Button>
           }
         >
-          已暂停：不按计划触发，也不能立即运行。恢复调度后即可运行。
+          全部入口已暂停：不按计划触发，也不能立即运行。恢复全部入口或单独恢复任一入口即可运行。
         </Banner>
       )}
       {wf.archived && (
@@ -1731,7 +1746,7 @@ function EntryRow({
   });
   const busyRunId = trigger.error?.problem.current_run_id;
 
-  const canRun = !trigger.pending && (!!original || (!wf.archived && !wf.paused && !entry.paused));
+  const canRun = !trigger.pending && (!!original || (!wf.archived && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
 
   return (
@@ -3544,6 +3559,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                               ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined)}`
                               : ""}
                           {" · "}截止 {beijingTime(r.deadline)}
+                          {r.deadline_reason ? `（${r.deadline_reason}）` : ""}
                         </div>
                         {meta.outcome && <div className="text-body">{meta.outcome}</div>}
                         <div className="text-2xs text-faint">点击在右侧抽屉查看详情</div>
@@ -3719,9 +3735,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                               <Badge tone={meta.badgeTone} dot={meta.badgeTone === "live" || meta.badgeTone === "ok"}>
                                 {meta.badgeLabel}
                               </Badge>
-                              {customDeadline && (
+                              {(customDeadline || r.deadline_reason) && (
                                 <span className="text-2xs whitespace-nowrap text-faint">
                                   截止 {beijingTime(r.deadline)}
+                                  {r.deadline_reason ? `（${r.deadline_reason}）` : ""}
                                 </span>
                               )}
                               {meta.known ? (
@@ -4010,6 +4027,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId, on
                     <SheetDescription className="mt-0.5 truncate">
                       {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
                       步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
+                      {drawerResult.deadline_reason ? `（${drawerResult.deadline_reason}）` : ""}
                       {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
                     </SheetDescription>
                   </div>

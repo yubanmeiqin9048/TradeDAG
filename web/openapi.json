@@ -13914,19 +13914,24 @@
             "title": "Mode",
             "description": "交易日指定时刻"
           },
-          "at": {
-            "$ref": "#/components/schemas/BeijingTime",
-            "description": "北京时间，格式为 HH:MM:SS"
+          "times": {
+            "items": {
+              "$ref": "#/components/schemas/BeijingTime"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Times",
+            "description": "北京时间列表，每项格式为 HH:MM:SS，重复时刻按精确到秒仅触发一次"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "mode",
-          "at"
+          "times"
         ],
         "title": "DailySchedule",
-        "description": "每个交易日在指定的北京时间整秒启动。"
+        "description": "每个交易日在指定的北京时间整秒启动；可配置多个时刻，重复时刻按精确到秒去重，仅触发一次。"
       },
       "Definition": {
         "properties": {
@@ -15108,6 +15113,18 @@
             "$ref": "#/components/schemas/TradingEnvironment",
             "description": "意图所属交易环境：实盘或模拟",
             "default": "live"
+          },
+          "deadline_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Reason",
+            "description": "意图继承截止时间的来源说明"
           }
         },
         "type": "object",
@@ -16018,6 +16035,18 @@
             "title": "Ports",
             "description": "本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列",
             "default": []
+          },
+          "deadline_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Reason",
+            "description": "当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）"
           }
         },
         "type": "object",
@@ -18457,6 +18486,18 @@
             "$ref": "#/components/schemas/TradingEnvironment",
             "description": "固定计划所属交易环境：实盘或模拟",
             "default": "live"
+          },
+          "deadline_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Reason",
+            "description": "固定计划生效截止时间的来源说明"
           }
         },
         "additionalProperties": false,
@@ -22391,7 +22432,8 @@
           },
           "paused": {
             "type": "boolean",
-            "title": "Paused"
+            "title": "Paused",
+            "description": "是否无运行中入口（全部入口暂停、无入口或已归档）；仅用于汇总"
           },
           "live_authorized": {
             "type": "boolean",
@@ -22425,6 +22467,17 @@
             "description": "允许模拟提交的触发入口数；仅用于汇总",
             "default": 0
           },
+          "running_entries": {
+            "type": "integer",
+            "title": "Running Entries",
+            "description": "未暂停的触发入口数；仅用于汇总",
+            "default": 0
+          },
+          "run_state": {
+            "$ref": "#/components/schemas/WorkflowRunState",
+            "description": "按入口汇总的运行状态：全部运行为 running，部分运行为 partial，全部暂停或无入口为 paused",
+            "default": "paused"
+          },
           "has_draft": {
             "type": "boolean",
             "title": "Has Draft",
@@ -22444,7 +22497,7 @@
           "archived"
         ],
         "title": "Workflow",
-        "description": "当前保存身份及控制状态；整图实盘与模拟提交授权及入口计数均为入口状态汇总。"
+        "description": "当前保存身份及控制状态；整图运行状态、实盘与模拟提交授权及入口计数均为入口状态汇总。"
       },
       "WorkflowDraft": {
         "properties": {
@@ -22516,6 +22569,14 @@
         ],
         "title": "WorkflowDraftState",
         "description": "工作流草稿查询与放弃响应；无活动草稿时返回最新单调序号，供新编辑继续递增并防迟到暂存复活旧草稿。"
+      },
+      "WorkflowRunState": {
+        "type": "string",
+        "enum": [
+          "running",
+          "partial",
+          "paused"
+        ]
       }
     }
   }

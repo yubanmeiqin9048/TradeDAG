@@ -108,8 +108,8 @@ class SubmissionGate:
         r = self._store.get_run(tx, run_id)
         if r is None:
             raise Rejected(Problem("not_found", "未找到指定工作流资源"))
-        if w.archived or w.paused:
-            raise Rejected(Problem("paused", "工作流已暂停或归档"))
+        if w.archived:
+            raise Rejected(Problem("paused", "工作流已归档"))
         gate = self._store.get_submission_gate_state(tx, workflow_id, run_id)
         if gate is None:
             raise Rejected(Problem("paused", "入口已删除", workflow_id, entry_id=r.entry_id))

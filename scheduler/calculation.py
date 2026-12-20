@@ -76,11 +76,21 @@ def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
 @dataclass
 class Evidence:
     """
-    原绝对期限只可缩短；以输入标识去重保留沿途采集依据。
+    原绝对期限只可缩短；以输入标识去重保留沿途采集依据及生效截止原因。
     """
 
     deadline: datetime
     stamps: dict[str, Stamp] = field(default_factory=dict)
+    deadline_reason: str = "本轮最长运行期限"
+
+    def tighten(self, deadline: datetime, reason: str) -> None:
+        if deadline < self.deadline:
+            self.deadline = deadline
+            self.deadline_reason = reason
+
+    def merge(self, other: Evidence) -> None:
+        self.tighten(other.deadline, other.deadline_reason)
+        self.stamps.update(other.stamps)
 
     def add(self, stamp: Stamp, ttl: int | None = None) -> None:
         """
@@ -88,7 +98,7 @@ class Evidence:
         """
         self.stamps[stamp.input_id] = stamp
         if ttl is not None:
-            self.deadline = min(self.deadline, deadline_after(stamp.received_at, ttl))
+            self.tighten(deadline_after(stamp.received_at, ttl), "实时结果有效期")
 
 
 @dataclass(frozen=True)
@@ -140,8 +150,7 @@ class _RouteDecision:
 def _merge_route_evidence(current: Evidence | None, proof: Evidence) -> Evidence:
     if current is None:
         return proof
-    current.deadline = min(current.deadline, proof.deadline)
-    current.stamps.update(proof.stamps)
+    current.merge(proof)
     return current
 
 
@@ -172,7 +181,9 @@ class _BatchEvaluator:
         self.dependencies: dict[str, Dependencies] = {}
         self.leaf_dependencies: dict[tuple[str, str | None], Dependencies] = {}
         self.skipped: dict[Subject, Member] = {m.subject: m for m in rows if m.problem is not None}
-        self.member_evidence: dict[Subject, Evidence] = {m.subject: Evidence(evidence.deadline) for m in rows}
+        self.member_evidence: dict[Subject, Evidence] = {
+            m.subject: Evidence(evidence.deadline, deadline_reason=evidence.deadline_reason) for m in rows
+        }
 
     def _formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float], ...]]:
         cached = self.round_cache.formula_keys.get(snap.snapshot_id)
@@ -646,8 +657,7 @@ class _BatchEvaluator:
         """
         for sub in valid_subjects:
             proof = self.member_evidence[sub]
-            self.evidence.deadline = min(self.evidence.deadline, proof.deadline)
-            self.evidence.stamps.update(proof.stamps)
+            self.evidence.merge(proof)
         self._check_deadline(self.evidence.deadline)
 
 
@@ -1088,7 +1098,10 @@ def calculate_route(
 
     for rule in rules:
         if independent:
-            evaluator.member_evidence = {member.subject: Evidence(evidence.deadline) for member in undecided}
+            evaluator.member_evidence = {
+                member.subject: Evidence(evidence.deadline, deadline_reason=evidence.deadline_reason)
+                for member in undecided
+            }
         if not independent:
             for decision in decisions.values():
                 if decision.matched_data_backed or decision.unknowns:

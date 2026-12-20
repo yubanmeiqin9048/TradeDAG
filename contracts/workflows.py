@@ -53,11 +53,14 @@ class ManualSchedule:
 @dataclass(frozen=True)
 class DailySchedule:
     """
-    每个交易日在指定的北京时间整秒启动。
+    每个交易日在指定的北京时间整秒启动；可配置多个时刻，重复时刻按精确到秒去重，仅触发一次。
     """
 
     mode: Annotated[Literal["daily"], Field(description="交易日指定时刻")]
-    at: Annotated[BeijingTime, Field(description="北京时间，格式为 HH:MM:SS")]
+    times: Annotated[
+        tuple[BeijingTime, ...],
+        Field(min_length=1, description="北京时间列表，每项格式为 HH:MM:SS，重复时刻按精确到秒仅触发一次"),
+    ]
 
 
 @dataclass(frozen=True)
@@ -545,22 +548,30 @@ class GraphWarning:
     ] = None
 
 
+type WorkflowRunState = Literal["running", "partial", "paused"]
+
+
 @dataclass(frozen=True)
 class Workflow:
     """
-    当前保存身份及控制状态；整图实盘与模拟提交授权及入口计数均为入口状态汇总。
+    当前保存身份及控制状态；整图运行状态、实盘与模拟提交授权及入口计数均为入口状态汇总。
     """
 
     workflow_id: str
     name: str
     revision_id: str
-    paused: bool
+    paused: Annotated[bool, Field(description="是否无运行中入口（全部入口暂停、无入口或已归档）；仅用于汇总")]
     live_authorized: Annotated[bool, Field(description="是否至少有一个入口且所有入口均允许实盘提交；仅用于汇总")]
     simulated_authorized: Annotated[bool, Field(description="是否至少有一个入口且所有入口均允许模拟提交；仅用于汇总")]
     archived: bool
     entry_count: Annotated[int, Field(description="当前修订的触发入口总数；仅用于汇总")] = 0
     live_authorized_entries: Annotated[int, Field(description="允许实盘提交的触发入口数；仅用于汇总")] = 0
     simulated_authorized_entries: Annotated[int, Field(description="允许模拟提交的触发入口数；仅用于汇总")] = 0
+    running_entries: Annotated[int, Field(description="未暂停的触发入口数；仅用于汇总")] = 0
+    run_state: Annotated[
+        WorkflowRunState,
+        Field(description="按入口汇总的运行状态：全部运行为 running，部分运行为 partial，全部暂停或无入口为 paused"),
+    ] = "paused"
     has_draft: Annotated[bool, Field(description="是否存在尚未正式保存或放弃的工作流草稿；仅用于汇总")] = False
 
 
@@ -735,6 +746,10 @@ class NodeResult:
         tuple[PortResult, ...],
         Field(description="本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列"),
     ] = ()
+    deadline_reason: Annotated[
+        str | None,
+        Field(description="当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）"),
+    ] = None
 
 
 type ConditionStatus = Literal["matched", "not_matched", "not_computable", "not_evaluated"]
