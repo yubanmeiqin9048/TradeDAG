@@ -9,7 +9,7 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import EntryImpact, PositionKey, Problem, Security, Subject
+from .common import EntryImpact, PositionKey, Problem, Security, Side, Subject
 from .data import Stamp
 from .formulas import (
     CompareCondition,
@@ -101,7 +101,63 @@ class IntervalSchedule:
     windows: Annotated[tuple[ScheduleWindow, ...], Field(min_length=1, description="互不重叠的交易时间窗口")]
 
 
-type EntrySchedule = Annotated[ManualSchedule | DailySchedule | IntervalSchedule, Field(discriminator="mode")]
+type WatchlistEventChange = Literal["joined", "removed"]
+type OrderEventKind = Literal[
+    "each_fill",
+    "first_fill",
+    "all_filled",
+    "cancelled_remainder",
+    "rejected_or_unsent",
+    "any_terminal",
+]
+type OrderEventScope = Literal["current_workflow", "units"]
+
+
+@dataclass(frozen=True)
+class WatchlistEventSchedule:
+    """
+    监听具名股票池的真实成员加入或移出事件，按单次操作同向合并触发独立轮次；仅刷新快照不触发。
+    """
+
+    mode: Annotated[Literal["watchlist_event"], Field(description="股票池成员变化事件触发")]
+    watchlist_id: Annotated[str, Field(description="监听的具名股票池稳定标识")]
+    change: Annotated[WatchlistEventChange, Field(description="监听的变化方向：joined 真实加入，removed 真实移出")]
+
+
+@dataclass(frozen=True)
+class OrderEventSchedule:
+    """
+    监听工作台管理原单的逐笔成交、首次成交或终结事件；默认限定本工作流，也可按节点、单元与方向筛选。
+    """
+
+    mode: Annotated[Literal["order_event"], Field(description="委托成交或终结事件触发")]
+    event_kind: Annotated[
+        OrderEventKind,
+        Field(
+            description="委托事件类型：each_fill 每笔成交、first_fill 首次成交、all_filled 全部成交、"
+            "cancelled_remainder 已撤余量、rejected_or_unsent 拒单或确认未发送、any_terminal 任意终结"
+        ),
+    ]
+    scope: Annotated[
+        OrderEventScope,
+        Field(description="监听范围：current_workflow 本工作流，units 指定交易单元"),
+    ] = "current_workflow"
+    node_ids: Annotated[tuple[str, ...], Field(description="可选来源交易节点标识筛选；空表示不限节点")] = ()
+    unit_ids: Annotated[tuple[str, ...], Field(description="可选交易单元标识筛选；scope=units 时至少选一个单元")] = ()
+    side: Annotated[Side | None, Field(description="可选买卖方向筛选；为空表示买卖均可")] = None
+
+
+type EntrySchedule = Annotated[
+    ManualSchedule | DailySchedule | IntervalSchedule | WatchlistEventSchedule | OrderEventSchedule,
+    Field(discriminator="mode"),
+]
+
+
+def is_event_schedule(schedule: EntrySchedule) -> bool:
+    """
+    判断入口调度是否属于事件驱动模式（股票池变化或委托事件）。
+    """
+    return isinstance(schedule, (WatchlistEventSchedule, OrderEventSchedule))
 
 
 @dataclass(frozen=True)
@@ -538,6 +594,11 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
     :return: 按输入在前、输出在后的稳定声明顺序返回的端口元组。
     """
     if isinstance(config, TriggerNode):
+        if is_event_schedule(config.schedule):
+            return (
+                PortDescriptor("out", "out", "data", "事件股票", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
+                PortDescriptor("start", "out", "start", "启动", (), min_edges=0, max_edges=None),
+            )
         return (PortDescriptor("start", "out", "start", "启动", (), min_edges=1, max_edges=None),)
     if isinstance(config, (SourceNode, WatchlistNode, PositionsNode, SecuritiesNode)):
         return (
@@ -743,6 +804,91 @@ class ScheduleSkip:
     current_run_id: Annotated[str | None, Field(description="当时占用入口的轮次")]
 
 
+type EntryEventStatus = Literal["queued", "dispatched", "deduped", "expired", "loop_blocked"]
+type EntryEventKind = Literal["watchlist_event", "order_event"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class WatchlistEventFacts:
+    """
+    股票池成员真实加入或移出事件在写入时固定下来的批次事实，后续排队派发时保持不变。
+    """
+
+    watchlist_id: Annotated[str, Field(description="股票池稳定标识")]
+    watchlist_name: Annotated[str, Field(description="股票池名称")]
+    change: Annotated[WatchlistEventChange, Field(description="变化方向：joined 真实加入，removed 真实移出")]
+    operation: Annotated[WatchlistWriteOperation, Field(description="产生该变化的写入方式：add、replace 或 remove")]
+    event_time: Annotated[datetime, Field(description="本次写入生效的原始时刻")]
+    members: Annotated[tuple[WatchlistMember, ...], Field(description="本批真实加入或移出的冻结成员快照")] = ()
+    source_workflow_id: Annotated[str | None, Field(description="发起写入的工作流标识；手工维护时为空")] = None
+    source_entry_id: Annotated[str | None, Field(description="发起写入的入口标识；手工维护时为空")] = None
+    source_node_id: Annotated[str | None, Field(description="发起写入的节点标识；手工维护时为空")] = None
+    source_run_id: Annotated[str | None, Field(description="发起写入的轮次标识；手工维护时为空")] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class OrderEventFacts:
+    """
+    委托成交或终结事件发生时固定下来的原单与成交事实；零成交终结时成交均价为空（不可计算）。
+    """
+
+    event_kind: Annotated[OrderEventKind, Field(description="触发本次事件的委托事件类型")]
+    order_id: Annotated[str, Field(description="工作台原单稳定身份")]
+    plan_id: Annotated[str, Field(description="来源固定计划身份")]
+    source_workflow_id: Annotated[str, Field(description="发起该委托的工作流标识")]
+    source_node_id: Annotated[str, Field(description="发起该委托的主交易节点标识")]
+    unit_id: Annotated[str, Field(description="委托所属交易单元标识")]
+    environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境")]
+    side: Annotated[Side, Field(description="委托买卖方向")]
+    security: Annotated[Security, Field(description="委托标的证券")]
+    event_time: Annotated[datetime, Field(description="事件发生的原始时刻")]
+    source_node_ids: Annotated[tuple[str, ...], Field(description="参与合并该计划的全部交易节点标识")] = ()
+    termination: Annotated[str | None, Field(description="终结事件对应的终结类型；逐笔成交时为空")] = None
+    fill_id: Annotated[str | None, Field(description="逐笔或首次成交对应的成交稳定身份；终结事件为空")] = None
+    fill_price: Annotated[Decimal | None, Field(description="本笔成交价格（元/股）；终结事件为空")] = None
+    fill_shares: Annotated[int | None, Field(description="本笔成交股数；终结事件为空")] = None
+    fill_amount: Annotated[Decimal | None, Field(description="本笔成交金额（元）；终结事件为空")] = None
+    cumulative_filled_shares: Annotated[int | None, Field(description="原单累计成交股数")] = None
+    cumulative_filled_amount: Annotated[Decimal | None, Field(description="原单累计成交金额（元）")] = None
+    average_fill_price: Annotated[
+        Decimal | None,
+        Field(description="原单累计成交均价（元/股）；零成交时为空（不可计算）"),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class EntryEvent:
+    """
+    事件入口的排队、派发、去重、过期与防循环记录，供运行视图追溯与异常高频联动排查。
+    """
+
+    event_id: Annotated[str, Field(description="入口内去重使用的稳定事件身份")]
+    workflow_id: Annotated[str, Field(description="目标工作流标识")]
+    entry_id: Annotated[str, Field(description="目标事件入口标识")]
+    event_type: Annotated[EntryEventKind, Field(description="事件大类：watchlist_event 或 order_event")]
+    status: Annotated[
+        EntryEventStatus,
+        Field(
+            description="事件处理状态：queued 排队中、dispatched 已派发、deduped 已去重、expired 已过期、loop_blocked 防循环阻断"
+        ),
+    ]
+    chain_id: Annotated[str, Field(description="派生链稳定标识")]
+    event_time: Annotated[datetime, Field(description="原始事件发生时刻")]
+    created_at: Annotated[datetime, Field(description="事件入队或记录时刻")]
+    chain_path: Annotated[tuple[str, ...], Field(description="派生链经过的来源与事件入口路径")] = ()
+    expires_at: Annotated[datetime | None, Field(description="事件排队过期截止时刻")] = None
+    updated_at: Annotated[datetime | None, Field(description="最近状态变更时刻")] = None
+    run_id: Annotated[str | None, Field(description="派发启动的轮次标识；未派发时为空")] = None
+    reason: Annotated[str | None, Field(description="去重、过期、暂停、重启或防循环阻断的原因说明")] = None
+    dedup_count: Annotated[int, Field(ge=0, description="相同稳定事件身份被去重忽略的重复送达次数")] = 0
+    securities: Annotated[tuple[Security, ...], Field(description="本次事件携带的相关证券列表")] = ()
+    watchlist_event: Annotated[WatchlistEventFacts | None, Field(description="股票池事件原始事实")] = None
+    order_event: Annotated[OrderEventFacts | None, Field(description="委托事件原始事实")] = None
+
+
 @dataclass(frozen=True)
 class EntryOverview(Entry):
     """
@@ -755,6 +901,11 @@ class EntryOverview(Entry):
     current_run_id: Annotated[str | None, Field(description="当前活动轮次")]
     latest_skip: Annotated[ScheduleSkip | None, Field(description="最近一次实际检查到的跳过证据")]
     skip_count: Annotated[int, Field(description="实际记录的跳过总数")]
+    queued_event_count: Annotated[int, Field(description="当前排队等待处理的事件数")] = 0
+    loop_blocked_event_count: Annotated[int, Field(description="被防循环或异常高频联动阻断的事件数")] = 0
+    latest_event: Annotated[EntryEvent | None, Field(description="最近一条事件排队、派发、去重、过期或防循环记录")] = (
+        None
+    )
 
 
 @dataclass(frozen=True)
@@ -797,6 +948,10 @@ class Run:
     ended_at: datetime | None
     status: Literal["running", "succeeded", "partial", "failed", "timed_out", "interrupted"]
     scheduled_at: Annotated[datetime | None, Field(description="自动触发的预定整秒，手动轮次为空")] = None
+    event_id: Annotated[str | None, Field(description="触发本轮的事件稳定身份，非事件轮次为空")] = None
+    event_time: Annotated[datetime | None, Field(description="触发本轮的原始事件发生时刻，非事件轮次为空")] = None
+    chain_id: Annotated[str | None, Field(description="本轮所属派生链稳定标识")] = None
+    chain_path: Annotated[tuple[str, ...], Field(description="本轮所属派生链经过的入口路径")] = ()
 
 
 type ResultStatus = Literal[
@@ -1074,6 +1229,10 @@ class Member:
     watchlist_snapshot: Annotated[
         WatchlistMember | None,
         Field(description="来自股票池节点读取时携带的冻结入池快照，供下游比较入池价、名次、评分及命名快照字段"),
+    ] = None
+    order_event: Annotated[
+        OrderEventFacts | None,
+        Field(description="来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段"),
     ] = None
 
     @property

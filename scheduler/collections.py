@@ -56,6 +56,13 @@ def _merge_watchlist_snapshot(members: Sequence[Member]):
     return None
 
 
+def _merge_order_event(members: Sequence[Member]):
+    for member in members:
+        if member.order_event is not None:
+            return member.order_event
+    return None
+
+
 def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
     indexed: dict[Security, Member] = {}
     for member in rows:
@@ -72,6 +79,7 @@ def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
         holdings = _merge_holdings((prev, member))
         computed = _merge_computed_fields((prev, member))
         wl_snap = _merge_watchlist_snapshot((prev, member))
+        ord_evt = _merge_order_event((prev, member))
         merged_units = tuple(sorted(set(prev.unit_ids) | set(member.unit_ids) | {h.unit_id for h in holdings}))
         indexed[sec] = replace(
             prev,
@@ -81,6 +89,7 @@ def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
             computed_fields=computed,
             unit_ids=merged_units,
             watchlist_snapshot=wl_snap,
+            order_event=ord_evt,
             shares=sum(h.shares for h in holdings) if holdings else prev.shares,
             trade_restricted=prev.trade_restricted and member.trade_restricted,
         )
@@ -141,6 +150,7 @@ def combine(
             holdings = _merge_holdings((primary,))
             computed = _merge_computed_fields((primary,))
             wl_snap = _merge_watchlist_snapshot((primary,))
+            ord_evt = _merge_order_event((primary,))
             unit_ids_out = primary.unit_ids or tuple(h.unit_id for h in holdings)
             source_ids = primary.source_ids
             hit_count = primary.strategy_hit_count if chosen.problem is None else None
@@ -164,6 +174,7 @@ def combine(
             holdings = _merge_holdings(attr_members)
             computed = _merge_computed_fields(attr_members)
             wl_snap = _merge_watchlist_snapshot(attr_members)
+            ord_evt = _merge_order_event(attr_members)
             unit_ids_out = tuple(
                 sorted({uid for m in attr_members for uid in m.unit_ids} | {h.unit_id for h in holdings})
             )
@@ -191,6 +202,7 @@ def combine(
                 computed_fields=computed,
                 unit_ids=unit_ids_out,
                 watchlist_snapshot=wl_snap,
+                order_event=ord_evt,
                 shares=sum(h.shares for h in holdings) if holdings else None,
                 strategy_hit_count=hit_count,
                 outputs=outputs,

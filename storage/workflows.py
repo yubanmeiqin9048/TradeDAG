@@ -16,6 +16,8 @@ from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import (
     ConditionHistoryRecord,
+    EntryEvent,
+    EntryEventStatus,
     Graph,
     Member,
     NodeResult,
@@ -27,6 +29,7 @@ from contracts.workflows import (
     Workflow,
     WorkflowDraft,
     WorkflowDraftState,
+    is_event_schedule,
 )
 
 from ._codec import canonical_json as _dump
@@ -118,6 +121,20 @@ class SchedulableEntry:
 
 
 @dataclass(frozen=True)
+class EventEntryRecord:
+    """
+    非归档工作流中的事件触发入口及其控制状态，用于股票池与委托事件匹配。
+    """
+
+    workflow: Workflow
+    entry_id: str
+    paused: bool
+    live_authorized: bool
+    simulated_authorized: bool
+    config: TriggerNode
+
+
+@dataclass(frozen=True)
 class SubmissionGateState:
     """
     发送前许可复查所需的入口暂停、按环境入口授权及本轮按环境许可状态。
@@ -150,6 +167,8 @@ def install_workflows_tables(conn: Connection) -> None:
         "CREATE TABLE wf_port_results (result TEXT NOT NULL REFERENCES wf_results(id), run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, port TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,port), UNIQUE(run,node,port))",
         "CREATE TABLE wf_members (result TEXT NOT NULL REFERENCES wf_results(id), port TEXT NOT NULL, kind TEXT NOT NULL, ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,port,kind,ordinal))",
         "CREATE TABLE wf_condition_history (workflow TEXT NOT NULL REFERENCES wf_workflows(id), node TEXT NOT NULL, port TEXT NOT NULL, fingerprint TEXT NOT NULL, unit_id TEXT NOT NULL, market TEXT NOT NULL, code TEXT NOT NULL, trading_date TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(workflow,node,port,fingerprint,unit_id,market,code,trading_date))",
+        "CREATE TABLE wf_event_queue (event_id TEXT NOT NULL, workflow TEXT NOT NULL REFERENCES wf_workflows(id), entry TEXT NOT NULL, status TEXT NOT NULL, chain_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT, data TEXT NOT NULL, PRIMARY KEY(workflow,entry,event_id))",
+        "CREATE INDEX wf_event_queue_status ON wf_event_queue(status,created_at)",
     ):
         conn.execute(sql)
 
@@ -167,8 +186,9 @@ WORKFLOWS_SCHEMA = SchemaComponent(
         "wf_port_results",
         "wf_members",
         "wf_condition_history",
+        "wf_event_queue",
     ),
-    indexes=("wf_skips", "wf_trigger_once", "wf_one_active"),
+    indexes=("wf_skips", "wf_trigger_once", "wf_one_active", "wf_event_queue_status"),
     install=install_workflows_tables,
     change_rules=(
         ChangeRule("wf_workflows", ("revision", "data"), ("workflows",)),
@@ -181,6 +201,7 @@ WORKFLOWS_SCHEMA = SchemaComponent(
         ChangeRule("wf_results", ("data",), ("runs",)),
         ChangeRule("wf_port_results", ("data",), ("runs",)),
         ChangeRule("wf_schedule_checks", ("data",), ("runs",)),
+        ChangeRule("wf_event_queue", ("status", "data"), ("runs",)),
     ),
 )
 
@@ -1444,3 +1465,213 @@ class WorkflowStore:
                 member_kind: MemberKind = "skipped" if kind == "skipped" else "delivered"
                 found.append(RunMemberEntry(str(node_id), str(result_id), str(port_id), member_kind, member))
         return tuple(found)
+
+    def list_event_entries(self, tx: ReadTx) -> tuple[EventEntryRecord, ...]:
+        """
+        返回全部非归档工作流中的事件触发入口（含暂停态），供事件匹配与记录使用。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT w.data, e.entry, e.paused, e.live_authorized, e.simulated_authorized, e.config "
+            "FROM wf_entries e JOIN wf_workflows w ON w.id=e.workflow "
+            "WHERE json_extract(w.data,'$.archived')=0 "
+            "ORDER BY e.rowid"
+        )
+        found: list[EventEntryRecord] = []
+        for wf_data, entry_id, paused, live_auth, sim_auth, cfg_raw in rows:
+            cfg = _load(TriggerNode, cfg_raw)
+            if is_event_schedule(cfg.schedule):
+                found.append(
+                    EventEntryRecord(
+                        _load(Workflow, wf_data),
+                        str(entry_id),
+                        bool(paused),
+                        bool(live_auth),
+                        bool(sim_auth),
+                        cfg,
+                    )
+                )
+        return tuple(found)
+
+    def get_entry_event(self, tx: ReadTx, workflow_id: str, entry_id: str, event_id: str) -> EntryEvent | None:
+        """
+        按 `(workflow_id, entry_id, event_id)` 读取单条事件记录。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT data FROM wf_event_queue WHERE workflow=? AND entry=? AND event_id=?",
+                (workflow_id, entry_id, event_id),
+            )
+            .fetchone()
+        )
+        return None if row is None else _load(EntryEvent, row[0])
+
+    def insert_entry_event(self, tx: WriteTx, event: EntryEvent) -> bool:
+        """
+        以主键 `(workflow, entry, event_id)` 原子插入事件记录；已存在时返回 False 不覆盖。
+        """
+        cur = _write_conn(tx).execute(
+            "INSERT OR IGNORE INTO wf_event_queue "
+            "(event_id, workflow, entry, status, chain_id, created_at, expires_at, data) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                event.event_id,
+                event.workflow_id,
+                event.entry_id,
+                event.status,
+                event.chain_id,
+                event.created_at.isoformat(),
+                event.expires_at.isoformat() if event.expires_at is not None else None,
+                _dump(event),
+            ),
+        )
+        return cur.rowcount == 1
+
+    def update_entry_event(self, tx: WriteTx, event: EntryEvent) -> None:
+        """
+        更新已存在事件记录的状态、轮次关联、去重次数或过期/阻断原因。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_event_queue SET status=?, expires_at=?, data=? WHERE workflow=? AND entry=? AND event_id=?",
+            (
+                event.status,
+                event.expires_at.isoformat() if event.expires_at is not None else None,
+                _dump(event),
+                event.workflow_id,
+                event.entry_id,
+                event.event_id,
+            ),
+        )
+
+    def record_event_dedup(
+        self, tx: WriteTx, workflow_id: str, entry_id: str, event_id: str, at: datetime
+    ) -> EntryEvent | None:
+        """
+        累加已存在稳定事件身份的重复送达次数，不重复排队或重复启动。
+        """
+        existing = self.get_entry_event(tx, workflow_id, entry_id, event_id)
+        if existing is None:
+            return None
+        updated = replace(existing, dedup_count=existing.dedup_count + 1, updated_at=at)
+        self.update_entry_event(tx, updated)
+        return updated
+
+    def list_queued_events(self, tx: ReadTx) -> tuple[EntryEvent, ...]:
+        """
+        按先入先出顺序返回全部排队等待处理的事件记录。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT data FROM wf_event_queue WHERE status='queued' ORDER BY created_at ASC, rowid ASC"
+        )
+        return tuple(_load(EntryEvent, row[0]) for row in rows)
+
+    def expire_queued_events(
+        self,
+        tx: WriteTx,
+        *,
+        now: datetime,
+        reason: str,
+        workflow_id: str | None = None,
+        entry_id: str | None = None,
+        only_overdue: bool = False,
+    ) -> int:
+        """
+        将符合条件的排队事件标记为 expired 并记录原因，防止暂停、重启或超期后补发过时操作。
+        """
+        clauses = ["status='queued'"]
+        params: list[object] = []
+        if workflow_id is not None:
+            clauses.append("workflow=?")
+            params.append(workflow_id)
+        if entry_id is not None:
+            clauses.append("entry=?")
+            params.append(entry_id)
+        where = " AND ".join(clauses)
+        conn = _write_conn(tx)
+        rows = conn.execute(f"SELECT data FROM wf_event_queue WHERE {where}", tuple(params)).fetchall()
+        expired_count = 0
+        for (raw,) in rows:
+            evt = _load(EntryEvent, raw)
+            if only_overdue and (evt.expires_at is None or now < evt.expires_at):
+                continue
+            updated = replace(evt, status="expired", reason=reason, updated_at=now)
+            self.update_entry_event(tx, updated)
+            expired_count += 1
+        return expired_count
+
+    def list_entry_events_page(
+        self,
+        tx: ReadTx,
+        workflow_id: str,
+        entry_id: str,
+        *,
+        status: EntryEventStatus | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[tuple[EntryEvent, ...], int]:
+        """
+        分页读取指定事件入口的事件记录（最新记录在前），支持按处理状态过滤。
+        """
+        conn = _read_conn(tx)
+        clauses = ["workflow=?", "entry=?"]
+        params: list[object] = [workflow_id, entry_id]
+        if status is not None:
+            clauses.append("status=?")
+            params.append(status)
+        where = " AND ".join(clauses)
+        total = int(conn.execute(f"SELECT COUNT(*) FROM wf_event_queue WHERE {where}", tuple(params)).fetchone()[0])
+        rows = conn.execute(
+            f"SELECT data FROM wf_event_queue WHERE {where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        ).fetchall()
+        return tuple(_load(EntryEvent, row[0]) for row in rows), total
+
+    def summarize_entry_events(self, tx: ReadTx, workflow_id: str, entry_id: str) -> tuple[int, int, EntryEvent | None]:
+        """
+        汇总指定事件入口的排队中数量、防循环阻断数量及最近一条事件记录。
+        """
+        conn = _read_conn(tx)
+        row = conn.execute(
+            "SELECT "
+            "SUM(CASE WHEN status='queued' THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN status='loop_blocked' THEN 1 ELSE 0 END) "
+            "FROM wf_event_queue WHERE workflow=? AND entry=?",
+            (workflow_id, entry_id),
+        ).fetchone()
+        queued = int(row[0] or 0) if row is not None else 0
+        blocked = int(row[1] or 0) if row is not None else 0
+        latest_row = conn.execute(
+            "SELECT data FROM wf_event_queue WHERE workflow=? AND entry=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (workflow_id, entry_id),
+        ).fetchone()
+        latest = None if latest_row is None else _load(EntryEvent, latest_row[0])
+        return queued, blocked, latest
+
+    def count_recent_entry_events(self, tx: ReadTx, workflow_id: str, entry_id: str, since: datetime) -> int:
+        """
+        统计指定事件入口自 since 以来已入队或派发的事件次数，用于异常高频联动保护。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT COUNT(*) FROM wf_event_queue "
+                "WHERE workflow=? AND entry=? AND status IN ('queued','dispatched') AND created_at>=?",
+                (workflow_id, entry_id, since.isoformat()),
+            )
+            .fetchone()
+        )
+        return int(row[0]) if row is not None else 0
+
+    def count_chain_events(self, tx: ReadTx, chain_id: str) -> int:
+        """
+        统计同一派生链下已入队或派发的事件总数，用于异常高频联动保护。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT COUNT(*) FROM wf_event_queue WHERE chain_id=? AND status IN ('queued','dispatched')",
+                (chain_id,),
+            )
+            .fetchone()
+        )
+        return int(row[0]) if row is not None else 0

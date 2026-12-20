@@ -74,6 +74,7 @@ const CATEGORY_LABEL: Record<AvailableField["category"], string> = {
   watchlist: "股票池",
   position: "持仓",
   sort: "排序",
+  event: "委托事件",
 };
 
 const UNIT_OPTIONS: [ValueUnit, string][] = (

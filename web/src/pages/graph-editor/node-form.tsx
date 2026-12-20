@@ -554,6 +554,18 @@ function ClockField({
   return compact ? input : <Field label={label}>{input}</Field>;
 }
 
+const ORDER_EVENT_KIND_OPTIONS: [
+  Extract<Of<"trigger">["schedule"], { mode: "order_event" }>["event_kind"],
+  string,
+][] = [
+  ["each_fill", "每笔成交"],
+  ["first_fill", "首次成交"],
+  ["all_filled", "全部成交"],
+  ["cancelled_remainder", "已撤余量"],
+  ["rejected_or_unsent", "拒单或确认未发送"],
+  ["any_terminal", "任意终结"],
+];
+
 function scheduleSummary(schedule: Of<"trigger">["schedule"]): string {
   switch (schedule.mode) {
     case "manual":
@@ -566,19 +578,32 @@ function scheduleSummary(schedule: Of<"trigger">["schedule"]): string {
     }
     case "interval":
       return `每 ${schedule.seconds || "?"}s · ${schedule.windows.length} 个窗口`;
+    case "watchlist_event":
+      return `股票池${schedule.change === "joined" ? "加入" : "移出"}`;
+    case "order_event": {
+      const label = ORDER_EVENT_KIND_OPTIONS.find(([k]) => k === schedule.event_kind)?.[1] ?? schedule.event_kind;
+      return `委托·${label}`;
+    }
   }
 }
 
 function ScheduleForm({
   schedule,
   change,
+  catalog,
+  editorContext,
 }: {
   schedule: Of<"trigger">["schedule"];
   change: (schedule: Of<"trigger">["schedule"]) => void;
+  catalog: Catalog;
+  editorContext?: EditorContext;
 }) {
+  const watchlists = catalog.watchlists ?? [];
+  const activeUnits = catalog.units.filter((u) => !u.archived);
+  const tradeNodes = (editorContext?.graph?.nodes ?? []).filter((n) => n.config.kind === "trade");
   return (
     <Section title="触发调度" aside={scheduleSummary(schedule)}>
-      <Field label="调度模式" hint="自动触发使用北京时间和沪深交易日历，调度时刻独立于交易时段">
+      <Field label="调度模式" hint="支持手动、定时、间隔及股票池/委托事件驱动，切换模式保持入口身份不变">
         <Select
           ariaLabel="调度模式"
           value={schedule.mode}
@@ -586,6 +611,8 @@ function ScheduleForm({
             ["manual", "仅手动"],
             ["daily", "交易日指定时刻"],
             ["interval", "交易日窗口内固定间隔"],
+            ["watchlist_event", "股票池变化事件"],
+            ["order_event", "委托事件"],
           ]}
           onChange={(mode) => {
             switch (mode) {
@@ -603,6 +630,23 @@ function ScheduleForm({
                     { start: "09:30:00", end: "11:30:00" },
                     { start: "13:00:00", end: "15:00:00" },
                   ],
+                });
+                break;
+              case "watchlist_event":
+                change({
+                  mode: "watchlist_event",
+                  watchlist_id: watchlists[0]?.watchlist_id ?? "",
+                  change: "joined",
+                });
+                break;
+              case "order_event":
+                change({
+                  mode: "order_event",
+                  event_kind: "each_fill",
+                  scope: "current_workflow",
+                  node_ids: [],
+                  unit_ids: [],
+                  side: null,
                 });
                 break;
             }
@@ -754,6 +798,130 @@ function ScheduleForm({
           </div>
         </>
       )}
+
+      {schedule.mode === "watchlist_event" && (
+        <>
+          <Field label="监听股票池" hint="手工维护与工作流写入均按真实成员变化触发，仅刷新快照不触发">
+            <Select
+              ariaLabel="监听股票池"
+              value={schedule.watchlist_id}
+              placeholder="选择目标股票池"
+              options={watchlists.map((w) => [w.watchlist_id, w.name])}
+              onChange={(watchlist_id) => change({ ...schedule, watchlist_id })}
+            />
+          </Field>
+          <Field label="变化方向">
+            <Segmented
+              label="股票池变化方向"
+              value={schedule.change}
+              options={[
+                ["joined", "成员加入"],
+                ["removed", "成员移出"],
+              ]}
+              onChange={(nextChange) => change({ ...schedule, change: nextChange })}
+            />
+          </Field>
+        </>
+      )}
+
+      {schedule.mode === "order_event" && (
+        <>
+          <Field label="委托事件类型" hint="逐笔成交提供本笔价量，终结事件提供累计股数、金额与成交均价">
+            <Select
+              ariaLabel="委托事件类型"
+              value={schedule.event_kind}
+              options={ORDER_EVENT_KIND_OPTIONS}
+              onChange={(event_kind) => change({ ...schedule, event_kind })}
+            />
+          </Field>
+          <Field label="监听范围">
+            <Segmented
+              label="委托监听范围"
+              value={schedule.scope ?? "current_workflow"}
+              options={[
+                ["current_workflow", "本工作流"],
+                ["units", "指定交易单元"],
+              ]}
+              onChange={(scope) =>
+                change({
+                  ...schedule,
+                  scope,
+                  node_ids: scope === "units" ? [] : (schedule.node_ids ?? []),
+                })
+              }
+            />
+          </Field>
+          {(schedule.scope ?? "current_workflow") === "current_workflow" && tradeNodes.length > 0 && (
+            <Field label="限定来源交易节点（可选）" hint="不选表示监听本工作流全部交易节点">
+              <div className="flex flex-wrap gap-1.5">
+                {tradeNodes.map((tn) => {
+                  const selected = (schedule.node_ids ?? []).includes(tn.node_id);
+                  const label = tn.name?.trim() || (tn.config.kind === "trade" ? tn.config.action : tn.node_id);
+                  return (
+                    <button
+                      key={tn.node_id}
+                      type="button"
+                      onClick={() => {
+                        const prev = schedule.node_ids ?? [];
+                        const next = selected ? prev.filter((id) => id !== tn.node_id) : [...prev, tn.node_id];
+                        change({ ...schedule, node_ids: next });
+                      }}
+                      className={cn(
+                        "rounded-md border px-2 py-1 text-2xs transition-colors",
+                        selected
+                          ? "border-primary bg-primary/10 font-medium text-foreground"
+                          : "border-border-soft bg-card text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
+          <Field
+            label={(schedule.scope ?? "current_workflow") === "units" ? "监听交易单元" : "限定交易单元（可选）"}
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {activeUnits.map((u) => {
+                const selected = (schedule.unit_ids ?? []).includes(u.unit_id);
+                return (
+                  <button
+                    key={u.unit_id}
+                    type="button"
+                    onClick={() => {
+                      const prev = schedule.unit_ids ?? [];
+                      const next = selected ? prev.filter((id) => id !== u.unit_id) : [...prev, u.unit_id];
+                      change({ ...schedule, unit_ids: next });
+                    }}
+                    className={cn(
+                      "rounded-md border px-2 py-1 text-2xs transition-colors",
+                      selected
+                        ? "border-primary bg-primary/10 font-medium text-foreground"
+                        : "border-border-soft bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {u.config.name}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+          <Field label="买卖方向筛选">
+            <Segmented
+              label="委托方向筛选"
+              value={schedule.side ?? "all"}
+              options={[
+                ["all", "全部"],
+                ["buy", "仅买入"],
+                ["sell", "仅卖出"],
+              ]}
+              onChange={(val) => change({ ...schedule, side: val === "all" ? null : val })}
+            />
+          </Field>
+        </>
+      )}
     </Section>
   );
 }
@@ -835,6 +1003,8 @@ export function NodeForm({
           <ScheduleForm
             schedule={c.schedule}
             change={(schedule) => onChange({ ...c, schedule })}
+            catalog={catalog}
+            editorContext={editorContext}
           />
 
           <Collapsible open={deadlinesOpen} onOpenChange={setDeadlinesOpen}>

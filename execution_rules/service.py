@@ -20,7 +20,9 @@ from contracts.execution import (
     FillRecord,
     Order,
     OrderEvidence,
+    OrderLifecycleNotification,
     OrderSummary,
+    OrderTerminalNotification,
     Plan,
     PlanCancellationConflict,
     PlanningSkip,
@@ -143,6 +145,34 @@ class WorkbenchExecution(Planner):
         self._action_lock = Lock()
         self._order_actions: dict[str, datetime | None] = {}
         self._actions_in_flight: set[str] = set()
+        self._order_event_tx_listeners: list[Callable[[WriteTx, tuple[OrderLifecycleNotification, ...]], None]] = []
+        self._order_event_commit_listeners: list[Callable[[], None]] = []
+
+    def add_order_event_listener(
+        self,
+        tx_listener: Callable[[WriteTx, tuple[OrderLifecycleNotification, ...]], None],
+        on_commit: Callable[[], None] | None = None,
+    ) -> None:
+        """
+        注册原单成交与终结生命周期监听：tx_listener 在同一写事务内原子入队，on_commit 在事务提交后唤醒派发。
+        """
+        self._order_event_tx_listeners.append(tx_listener)
+        if on_commit is not None:
+            self._order_event_commit_listeners.append(on_commit)
+
+    def _notify_order_events_in_tx(self, tx: WriteTx, notifications: Sequence[OrderLifecycleNotification]) -> None:
+        if not notifications or not self._order_event_tx_listeners:
+            return
+        payload = tuple(notifications)
+        for listener in self._order_event_tx_listeners:
+            listener(tx, payload)
+
+    def notify_order_events_committed(self) -> None:
+        """
+        在原单证据或模拟撮合写事务提交后通知已注册监听器立即派发排队事件。
+        """
+        for listener in self._order_event_commit_listeners:
+            listener()
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
@@ -526,7 +556,9 @@ class WorkbenchExecution(Planner):
         :param tx: 行情调度持有的活动写事务句柄。
         :param update: 宿主判断后的市场行情更新事件。
         """
-        consume_market_update(tx, self.store, self.ledger, self.market, update)
+        notifications: list[OrderLifecycleNotification] = []
+        consume_market_update(tx, self.store, self.ledger, self.market, update, notifications=notifications)
+        self._notify_order_events_in_tx(tx, notifications)
 
     def settle_simulated_sessions(self, now: datetime) -> None:
         """
@@ -539,8 +571,14 @@ class WorkbenchExecution(Planner):
         with self.uow.read() as tx:
             stale = any(origin.trading_date < today for origin in self.store.list_open_simulated_origins(tx))
         if stale:
+            notifications: list[OrderLifecycleNotification] = []
             with self.uow.write() as tx:
-                recover_simulated_orders(tx, self.store, self.ledger, now, on_startup=False)
+                recover_simulated_orders(
+                    tx, self.store, self.ledger, now, on_startup=False, notifications=notifications
+                )
+                self._notify_order_events_in_tx(tx, notifications)
+            if notifications:
+                self.notify_order_events_committed()
 
     def pending_plans_in_tx(
         self,
@@ -1129,6 +1167,7 @@ class WorkbenchExecution(Planner):
             if recovered is None:
                 raise Rejected(Problem("commit_unknown", "原单查询证据提交未确认")) from exc
             return recovered, False
+        self.notify_order_events_committed()
         return observation.order, observation.conflict
 
     def observe_collection_in_tx(
@@ -1160,6 +1199,7 @@ class WorkbenchExecution(Planner):
             return CollectionObservation(order, False, resource_revision(tx), None)
         try:
             with tx.savepoint("terminal_observation"):
+                notifications: list[OrderLifecycleNotification] = []
                 observed = apply_evidence(
                     tx,
                     self.store,
@@ -1169,10 +1209,12 @@ class WorkbenchExecution(Planner):
                     self.clock.now(),
                     None,
                     refresh_observation=True,
+                    notifications=notifications,
                 )
                 demand = self._record_resource_rejection(tx, observed, evidence)
                 if query_key is not None:
                     self.store.complete_query_command(tx, order_id, query_key, evidence.evidence_id)
+                self._notify_order_events_in_tx(tx, notifications)
                 return CollectionObservation(observed, False, resource_revision(tx), demand)
         except Rejected as exc:
             if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
@@ -1250,8 +1292,12 @@ class WorkbenchExecution(Planner):
         current = self.store.get_order(tx, order_id)
         if current.environment == "simulated":
             raise Rejected(Problem("blocked", "模拟委托不支持实盘终端核对或补录证据"))
-        result = apply_evidence(tx, self.store, self.ledger, order_id, evidence, self.clock.now(), key)
+        notifications: list[OrderLifecycleNotification] = []
+        result = apply_evidence(
+            tx, self.store, self.ledger, order_id, evidence, self.clock.now(), key, notifications=notifications
+        )
         demand = self._record_resource_rejection(tx, result, evidence) if key is None else None
+        self._notify_order_events_in_tx(tx, notifications)
         return result, demand
 
     def recover_committed_evidence_in_tx(
@@ -1295,6 +1341,7 @@ class WorkbenchExecution(Planner):
             if recovered is None:
                 raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
             result = recovered
+        self.notify_order_events_committed()
         return result
 
     def _record_resource_rejection(
@@ -1430,7 +1477,25 @@ class WorkbenchExecution(Planner):
                     waiting_reason=None,
                 )
                 self.store.save_order(tx, cancelled)
-                return cancelled
+                batch = self.store.get_batch(tx, plan.batch_id)
+                intent_ids = set(plan.intent_ids)
+                node_ids = tuple(
+                    dict.fromkeys((plan.main_node_id, *(i.node_id for i in batch.intents if i.intent_id in intent_ids)))
+                )
+                self._notify_order_events_in_tx(
+                    tx,
+                    (
+                        OrderTerminalNotification(
+                            order=cancelled,
+                            plan=plan,
+                            workflow_id=batch.workflow_id,
+                            node_ids=node_ids,
+                            event_time=cancel_now,
+                        ),
+                    ),
+                )
+            self.notify_order_events_committed()
+            return cancelled
         should_send = False
         with self.uow.write() as tx:
             order = self.store.get_order(tx, order_id)

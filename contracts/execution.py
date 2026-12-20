@@ -322,6 +322,41 @@ class OrderEvidence:
         return self.cumulative_shares, self.cumulative_amount
 
 
+@dataclass(frozen=True)
+class OrderFillNotification:
+    """
+    原单逐笔成交落盘后的生命周期通知，供事件驱动入口按稳定成交身份去重入队。
+    """
+
+    order_id: str
+    plan: Plan
+    workflow_id: str
+    node_ids: tuple[str, ...]
+    fill: BookedFill
+    is_first_fill: bool
+    cumulative_filled_shares: int
+    cumulative_filled_amount: Decimal
+    event_time: datetime
+    duplicate: bool = False
+
+
+@dataclass(frozen=True)
+class OrderTerminalNotification:
+    """
+    原单核清进入终结态后的生命周期通知，供事件驱动入口按稳定原单身份去重入队。
+    """
+
+    order: Order
+    plan: Plan
+    workflow_id: str
+    node_ids: tuple[str, ...]
+    event_time: datetime
+    duplicate: bool = False
+
+
+type OrderLifecycleNotification = OrderFillNotification | OrderTerminalNotification
+
+
 class Execution(Protocol):
     """
     P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内按环境使未发计划失效。

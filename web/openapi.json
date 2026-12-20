@@ -6240,6 +6240,155 @@
         }
       }
     },
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/events": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "List Entry Events",
+        "operationId": "list_entry_events",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/EntryEventStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_EntryEvent_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/pause": {
       "post": {
         "tags": [
@@ -13953,6 +14102,7 @@
               "watchlist",
               "position",
               "sort",
+              "event",
               "computed"
             ],
             "title": "Category",
@@ -15884,6 +16034,178 @@
         "title": "Entry",
         "description": "当前修订中一个触发入口的名称及运行控制；实盘与模拟提交授权相互独立。"
       },
+      "EntryEvent": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id",
+            "description": "入口内去重使用的稳定事件身份"
+          },
+          "workflow_id": {
+            "type": "string",
+            "title": "Workflow Id",
+            "description": "目标工作流标识"
+          },
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id",
+            "description": "目标事件入口标识"
+          },
+          "event_type": {
+            "$ref": "#/components/schemas/EntryEventKind",
+            "description": "事件大类：watchlist_event 或 order_event"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EntryEventStatus",
+            "description": "事件处理状态：queued 排队中、dispatched 已派发、deduped 已去重、expired 已过期、loop_blocked 防循环阻断"
+          },
+          "chain_id": {
+            "type": "string",
+            "title": "Chain Id",
+            "description": "派生链稳定标识"
+          },
+          "event_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Event Time",
+            "description": "原始事件发生时刻"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "事件入队或记录时刻"
+          },
+          "chain_path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Chain Path",
+            "description": "派生链经过的来源与事件入口路径",
+            "default": []
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "事件排队过期截止时刻"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近状态变更时刻"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id",
+            "description": "派发启动的轮次标识；未派发时为空"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "去重、过期、暂停、重启或防循环阻断的原因说明"
+          },
+          "dedup_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Dedup Count",
+            "description": "相同稳定事件身份被去重忽略的重复送达次数",
+            "default": 0
+          },
+          "securities": {
+            "items": {
+              "$ref": "#/components/schemas/Security-Output"
+            },
+            "type": "array",
+            "title": "Securities",
+            "description": "本次事件携带的相关证券列表",
+            "default": []
+          },
+          "watchlist_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WatchlistEventFacts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "股票池事件原始事实"
+          },
+          "order_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderEventFacts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "委托事件原始事实"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "workflow_id",
+          "entry_id",
+          "event_type",
+          "status",
+          "chain_id",
+          "event_time",
+          "created_at"
+        ],
+        "title": "EntryEvent",
+        "description": "事件入口的排队、派发、去重、过期与防循环记录，供运行视图追溯与异常高频联动排查。"
+      },
+      "EntryEventKind": {
+        "type": "string",
+        "enum": [
+          "watchlist_event",
+          "order_event"
+        ]
+      },
+      "EntryEventStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "dispatched",
+          "deduped",
+          "expired",
+          "loop_blocked"
+        ]
+      },
       "EntryImpact": {
         "properties": {
           "workflow_id": {
@@ -16011,6 +16333,29 @@
             "type": "integer",
             "title": "Skip Count",
             "description": "实际记录的跳过总数"
+          },
+          "queued_event_count": {
+            "type": "integer",
+            "title": "Queued Event Count",
+            "description": "当前排队等待处理的事件数",
+            "default": 0
+          },
+          "loop_blocked_event_count": {
+            "type": "integer",
+            "title": "Loop Blocked Event Count",
+            "description": "被防循环或异常高频联动阻断的事件数",
+            "default": 0
+          },
+          "latest_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntryEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一条事件排队、派发、去重、过期或防循环记录"
           }
         },
         "type": "object",
@@ -16040,6 +16385,12 @@
           },
           {
             "$ref": "#/components/schemas/IntervalSchedule"
+          },
+          {
+            "$ref": "#/components/schemas/WatchlistEventSchedule"
+          },
+          {
+            "$ref": "#/components/schemas/OrderEventSchedule"
           }
         ],
         "discriminator": {
@@ -16047,7 +16398,9 @@
           "mapping": {
             "daily": "#/components/schemas/DailySchedule",
             "interval": "#/components/schemas/IntervalSchedule",
-            "manual": "#/components/schemas/ManualSchedule"
+            "manual": "#/components/schemas/ManualSchedule",
+            "order_event": "#/components/schemas/OrderEventSchedule",
+            "watchlist_event": "#/components/schemas/WatchlistEventSchedule"
           }
         }
       },
@@ -17829,6 +18182,17 @@
               }
             ],
             "description": "来自股票池节点读取时携带的冻结入池快照，供下游比较入池价、名次、评分及命名快照字段"
+          },
+          "order_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderEventFacts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段"
           }
         },
         "type": "object",
@@ -18667,6 +19031,252 @@
         ],
         "title": "Order",
         "description": "本地原单身份在发送前固定；发送认知、受理、终结和撤单分别表达。"
+      },
+      "OrderEventFacts": {
+        "properties": {
+          "event_kind": {
+            "$ref": "#/components/schemas/OrderEventKind",
+            "description": "触发本次事件的委托事件类型"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "工作台原单稳定身份"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id",
+            "description": "来源固定计划身份"
+          },
+          "source_workflow_id": {
+            "type": "string",
+            "title": "Source Workflow Id",
+            "description": "发起该委托的工作流标识"
+          },
+          "source_node_id": {
+            "type": "string",
+            "title": "Source Node Id",
+            "description": "发起该委托的主交易节点标识"
+          },
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "委托所属交易单元标识"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "委托所属交易环境"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "委托买卖方向"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "委托标的证券"
+          },
+          "event_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Event Time",
+            "description": "事件发生的原始时刻"
+          },
+          "source_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Source Node Ids",
+            "description": "参与合并该计划的全部交易节点标识",
+            "default": []
+          },
+          "termination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Termination",
+            "description": "终结事件对应的终结类型；逐笔成交时为空"
+          },
+          "fill_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Id",
+            "description": "逐笔或首次成交对应的成交稳定身份；终结事件为空"
+          },
+          "fill_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Price",
+            "description": "本笔成交价格（元/股）；终结事件为空"
+          },
+          "fill_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Shares",
+            "description": "本笔成交股数；终结事件为空"
+          },
+          "fill_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Amount",
+            "description": "本笔成交金额（元）；终结事件为空"
+          },
+          "cumulative_filled_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Filled Shares",
+            "description": "原单累计成交股数"
+          },
+          "cumulative_filled_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Filled Amount",
+            "description": "原单累计成交金额（元）"
+          },
+          "average_fill_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Fill Price",
+            "description": "原单累计成交均价（元/股）；零成交时为空（不可计算）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_kind",
+          "order_id",
+          "plan_id",
+          "source_workflow_id",
+          "source_node_id",
+          "unit_id",
+          "environment",
+          "side",
+          "security",
+          "event_time"
+        ],
+        "title": "OrderEventFacts",
+        "description": "委托成交或终结事件发生时固定下来的原单与成交事实；零成交终结时成交均价为空（不可计算）。"
+      },
+      "OrderEventKind": {
+        "type": "string",
+        "enum": [
+          "each_fill",
+          "first_fill",
+          "all_filled",
+          "cancelled_remainder",
+          "rejected_or_unsent",
+          "any_terminal"
+        ]
+      },
+      "OrderEventSchedule": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "order_event",
+            "title": "Mode",
+            "description": "委托成交或终结事件触发"
+          },
+          "event_kind": {
+            "$ref": "#/components/schemas/OrderEventKind",
+            "description": "委托事件类型：each_fill 每笔成交、first_fill 首次成交、all_filled 全部成交、cancelled_remainder 已撤余量、rejected_or_unsent 拒单或确认未发送、any_terminal 任意终结"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/OrderEventScope",
+            "description": "监听范围：current_workflow 本工作流，units 指定交易单元",
+            "default": "current_workflow"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Node Ids",
+            "description": "可选来源交易节点标识筛选；空表示不限节点",
+            "default": []
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "可选交易单元标识筛选；scope=units 时至少选一个单元",
+            "default": []
+          },
+          "side": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Side"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选买卖方向筛选；为空表示买卖均可"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "event_kind"
+        ],
+        "title": "OrderEventSchedule",
+        "description": "监听工作台管理原单的逐笔成交、首次成交或终结事件；默认限定本工作流，也可按节点、单元与方向筛选。"
+      },
+      "OrderEventScope": {
+        "type": "string",
+        "enum": [
+          "current_workflow",
+          "units"
+        ]
       },
       "OrderEvidence-Input": {
         "properties": {
@@ -19897,6 +20507,34 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Definition"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
+      "Page_EntryEvent_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EntryEvent"
             },
             "type": "array",
             "title": "Items"
@@ -23136,6 +23774,52 @@
             ],
             "title": "Scheduled At",
             "description": "自动触发的预定整秒，手动轮次为空"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id",
+            "description": "触发本轮的事件稳定身份，非事件轮次为空"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "触发本轮的原始事件发生时刻，非事件轮次为空"
+          },
+          "chain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Id",
+            "description": "本轮所属派生链稳定标识"
+          },
+          "chain_path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Chain Path",
+            "description": "本轮所属派生链经过的入口路径",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -25822,6 +26506,137 @@
         ],
         "title": "WatchlistDiff",
         "description": "一次手工维护或工作流写入股票池产生的结构化成员变更差异，供追溯与股票池事件触发复用。"
+      },
+      "WatchlistEventChange": {
+        "type": "string",
+        "enum": [
+          "joined",
+          "removed"
+        ]
+      },
+      "WatchlistEventFacts": {
+        "properties": {
+          "watchlist_id": {
+            "type": "string",
+            "title": "Watchlist Id",
+            "description": "股票池稳定标识"
+          },
+          "watchlist_name": {
+            "type": "string",
+            "title": "Watchlist Name",
+            "description": "股票池名称"
+          },
+          "change": {
+            "$ref": "#/components/schemas/WatchlistEventChange",
+            "description": "变化方向：joined 真实加入，removed 真实移出"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/WatchlistWriteOperation",
+            "description": "产生该变化的写入方式：add、replace 或 remove"
+          },
+          "event_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Event Time",
+            "description": "本次写入生效的原始时刻"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistMember"
+            },
+            "type": "array",
+            "title": "Members",
+            "description": "本批真实加入或移出的冻结成员快照",
+            "default": []
+          },
+          "source_workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Workflow Id",
+            "description": "发起写入的工作流标识；手工维护时为空"
+          },
+          "source_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Entry Id",
+            "description": "发起写入的入口标识；手工维护时为空"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id",
+            "description": "发起写入的节点标识；手工维护时为空"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id",
+            "description": "发起写入的轮次标识；手工维护时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "watchlist_id",
+          "watchlist_name",
+          "change",
+          "operation",
+          "event_time"
+        ],
+        "title": "WatchlistEventFacts",
+        "description": "股票池成员真实加入或移出事件在写入时固定下来的批次事实，后续排队派发时保持不变。"
+      },
+      "WatchlistEventSchedule": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "watchlist_event",
+            "title": "Mode",
+            "description": "股票池成员变化事件触发"
+          },
+          "watchlist_id": {
+            "type": "string",
+            "title": "Watchlist Id",
+            "description": "监听的具名股票池稳定标识"
+          },
+          "change": {
+            "$ref": "#/components/schemas/WatchlistEventChange",
+            "description": "监听的变化方向：joined 真实加入，removed 真实移出"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "watchlist_id",
+          "change"
+        ],
+        "title": "WatchlistEventSchedule",
+        "description": "监听具名股票池的真实成员加入或移出事件，按单次操作同向合并触发独立轮次；仅刷新快照不触发。"
       },
       "WatchlistLifetime": {
         "type": "string",

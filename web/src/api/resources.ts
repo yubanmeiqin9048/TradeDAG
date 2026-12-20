@@ -101,9 +101,13 @@ export type BatchTrialResponse = S["BatchTrialResponse"];
 export type Strategy = S["Strategy"];
 export type StrategyGroup = S["StrategyGroup"];
 export type Entry = S["Entry"];
+export type EntryEvent = S["EntryEvent"];
+export type EntryEventStatus = S["EntryEventStatus"];
 export type EntryImpact = S["EntryImpact"];
 export type EntryOverview = S["EntryOverview"];
 export type ScheduleSkip = S["ScheduleSkip"];
+export type WatchlistEventSchedule = S["WatchlistEventSchedule"];
+export type OrderEventSchedule = S["OrderEventSchedule"];
 export type Revision = S["Revision"];
 export type GraphNode = S["Node-Output"];
 export type GraphInput = S["Graph-Input"];
@@ -269,6 +273,12 @@ export const api = {
   entries: (id: string, q: Paging, signal?: AbortSignal) => get<Page<EntryOverview>>(`/workflows/${seg(id)}/entries`, q, signal),
   entrySkips: (id: string, entry: string, q: Paging, signal?: AbortSignal) =>
     get<Page<ScheduleSkip>>(`/workflows/${seg(id)}/entries/${seg(entry)}/skips`, q, signal),
+  entryEvents: (
+    id: string,
+    entry: string,
+    q: Paging & { status?: EntryEventStatus },
+    signal?: AbortSignal,
+  ) => get<Page<EntryEvent>>(`/workflows/${seg(id)}/entries/${seg(entry)}/events`, q, signal),
   entryAction: (id: string, entry: string, action: "pause" | "resume") =>
     write<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`),
   authorizeEntry: (id: string, entry: string, environment: TradingEnvironment, authorized: boolean) =>

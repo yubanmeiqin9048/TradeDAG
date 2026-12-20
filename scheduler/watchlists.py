@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security, market_for
 from contracts.data import MarketData, Quote
-from contracts.runtime import ReadTx, UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.watchlists import (
     Watchlist,
     WatchlistDetail,
@@ -27,7 +27,23 @@ from contracts.watchlists import (
 )
 from storage.watchlists import WatchlistRecord, WatchlistStore
 
+
+@dataclass(frozen=True)
+class WatchlistWriteOrigin:
+    """
+    记录触发股票池写入的来源工作流、入口、轮次与派生链上下文，供事件驱动防循环与追溯使用。
+    """
+
+    workflow_id: str | None = None
+    entry_id: str | None = None
+    node_id: str | None = None
+    run_id: str | None = None
+    chain_id: str | None = None
+    chain_path: tuple[str, ...] = ()
+
+
 type WatchlistDiffListener = Callable[[WatchlistDiff], None]
+type WatchlistTxDiffListener = Callable[[WriteTx, WatchlistDiff, WatchlistWriteOrigin | None], None]
 
 
 @dataclass(frozen=True)
@@ -132,12 +148,19 @@ class WatchlistService:
         self._store = store if store is not None else WatchlistStore()
         self._workflow_references = workflow_references
         self._diff_listeners: list[WatchlistDiffListener] = []
+        self._tx_diff_listeners: list[WatchlistTxDiffListener] = []
 
     def add_diff_listener(self, listener: WatchlistDiffListener) -> None:
         """
         注册股票池写入差异监听回调，供后续事件驱动模块订阅真实成员变化。
         """
         self._diff_listeners.append(listener)
+
+    def add_tx_diff_listener(self, listener: WatchlistTxDiffListener) -> None:
+        """
+        注册事务内股票池写入差异监听回调，使事件入队与成员变更在同一短事务内原子提交。
+        """
+        self._tx_diff_listeners.append(listener)
 
     def exists(self, tx: ReadTx, watchlist_id: str) -> bool:
         """
@@ -286,6 +309,7 @@ class WatchlistService:
         skipped: Sequence[WatchlistSkippedMember] = (),
         now: datetime | None = None,
         deadline: datetime | None = None,
+        origin: WatchlistWriteOrigin | None = None,
     ) -> WatchlistDiff:
         """
         按 add/replace/remove 语义执行股票池写入，返回结构化差异并通知监听者。
@@ -388,6 +412,8 @@ class WatchlistService:
                 unchanged=tuple(unchanged),
                 skipped=tuple(skipped),
             )
+            for tx_listener in self._tx_diff_listeners:
+                tx_listener(tx, diff, origin)
 
         for listener in self._diff_listeners:
             listener(diff)

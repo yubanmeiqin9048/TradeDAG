@@ -577,6 +577,12 @@ export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolea
   return false;
 }
 
+export function isEventSchedule(
+  schedule: Extract<NodeConfig, { kind: "trigger" }>["schedule"],
+): boolean {
+  return schedule.mode === "watchlist_event" || schedule.mode === "order_event";
+}
+
 /**
  * 返回指定节点配置声明的全部输入与输出端口。
  * 固定端口与后续动态端口共用同一 PortDescriptor 契约，端口在节点内以 port_id 唯一标识。
@@ -584,6 +590,30 @@ export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolea
 export function nodePorts(config: NodeConfig): PortDescriptor[] {
   switch (config.kind) {
     case "trigger":
+      if (isEventSchedule(config.schedule)) {
+        return [
+          {
+            port_id: "out",
+            direction: "out",
+            edge_kind: "data",
+            label: "事件股票",
+            data_types: STOCKS_DATA_TYPES,
+            min_edges: 0,
+            max_edges: null,
+            dynamic: false,
+          },
+          {
+            port_id: "start",
+            direction: "out",
+            edge_kind: "start",
+            label: "启动",
+            data_types: [],
+            min_edges: 0,
+            max_edges: null,
+            dynamic: false,
+          },
+        ];
+      }
       return [
         {
           port_id: "start",
@@ -2379,6 +2409,26 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           if (i > 0 && w.start < windows[i - 1].end) at("同一入口的窗口不能重叠", "schedule");
         });
       }
+      if (schedule.mode === "watchlist_event") {
+        if (!schedule.watchlist_id.trim()) at("须选择监听的目标股票池", "schedule");
+        step.hasWatchlist = true;
+      }
+      if (schedule.mode === "order_event") {
+        const unitIds = schedule.unit_ids ?? [];
+        const nodeIds = schedule.node_ids ?? [];
+        if ((schedule.scope ?? "current_workflow") === "units") {
+          if (unitIds.length === 0) at("按交易单元监听委托事件时至少选择一个交易单元", "schedule");
+          if (nodeIds.length > 0) at("按交易单元跨工作流监听时不能限定来源交易节点", "schedule");
+        }
+        step.hasHoldings = true;
+        for (const uid of unitIds) step.holdingUnitIds.add(uid);
+      }
+      if (isEventSchedule(schedule)) {
+        const outTotal =
+          (outgoingByPort.get(portKey(k, "out"))?.length ?? 0) +
+          (outgoingByPort.get(portKey(k, "start"))?.length ?? 0);
+        if (outTotal < 1) at("事件入口至少需要连接一条事件股票或启动连线", "edges", "out");
+      }
       const covered = reachableNodes(g, [k]);
       for (const edge of g.edges) {
         if (edge.kind === "data" && covered.has(edge.target_node_id) && !covered.has(edge.source_node_id)) {
@@ -3043,6 +3093,15 @@ export const FIELD_LABEL_BY_KEY: Record<string, string> = Object.fromEntries([
   ["sort:score", "排序得分"],
 ]);
 
+const LOCAL_EVENT_FIELDS: Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "event", field: "fill_price", label: "本笔成交价", category: "event", unit: "yuan", expression_token: "本笔成交价", supports_security_override: false, description: "本笔成交价格（元/股）" },
+  { namespace: "event", field: "fill_shares", label: "本笔成交股数", category: "event", unit: "shares", expression_token: "本笔成交股数", supports_security_override: false, description: "本笔成交股数（股）" },
+  { namespace: "event", field: "fill_amount", label: "本笔成交金额", category: "event", unit: "yuan", expression_token: "本笔成交金额", supports_security_override: false, description: "本笔成交金额（元）" },
+  { namespace: "event", field: "cumulative_filled_shares", label: "累计成交股数", category: "event", unit: "shares", expression_token: "累计成交股数", supports_security_override: false, description: "原单累计成交股数（股）" },
+  { namespace: "event", field: "cumulative_filled_amount", label: "累计成交金额", category: "event", unit: "yuan", expression_token: "累计成交金额", supports_security_override: false, description: "原单累计成交金额（元）" },
+  { namespace: "event", field: "average_fill_price", label: "成交均价", category: "event", unit: "yuan", expression_token: "成交均价", supports_security_override: false, description: "原单累计成交均价（元/股）；零成交时不可计算" },
+];
+
 /**
  * 本地草稿可用字段收集器（与后端 scheduler/fields.py 口径一致），供编辑器即时展示或离线单元测试使用。
  * 同源计算字段自动去重，仅在异源同名冲突时附加来源节点标签。
@@ -3065,6 +3124,7 @@ export function collectAvailableFieldsLocal(
     hasHoldings: boolean;
     hasStrategyHitCount: boolean;
     hasWatchlist: boolean;
+    hasOrderEvent: boolean;
     ranked: boolean;
     scored: boolean;
     computed: ComputedFieldMeta[];
@@ -3073,6 +3133,7 @@ export function collectAvailableFieldsLocal(
     hasHoldings: false,
     hasStrategyHitCount: false,
     hasWatchlist: false,
+    hasOrderEvent: false,
     ranked: false,
     scored: false,
     computed: [],
@@ -3088,7 +3149,15 @@ export function collectAvailableFieldsLocal(
     visiting.add(id);
     const ins = incoming.get(id) ?? [];
     let state: LocalState;
-    if (node.config.kind === "source") {
+    if (node.config.kind === "trigger") {
+      if (node.config.schedule.mode === "watchlist_event") {
+        state = { ...empty, hasWatchlist: true };
+      } else if (node.config.schedule.mode === "order_event") {
+        state = { ...empty, hasHoldings: true, hasOrderEvent: true };
+      } else {
+        state = empty;
+      }
+    } else if (node.config.kind === "source") {
       state = { ...empty, hasStrategyHitCount: true };
     } else if (node.config.kind === "watchlist") {
       state = { ...empty, hasWatchlist: true };
@@ -3107,6 +3176,7 @@ export function collectAvailableFieldsLocal(
           hasHoldings: states.some((s) => s.hasHoldings),
           hasStrategyHitCount: states.some((s) => s.hasStrategyHitCount),
           hasWatchlist: states.some((s) => s.hasWatchlist),
+          hasOrderEvent: states.some((s) => s.hasOrderEvent),
           ranked: false,
           scored: false,
           computed: deduplicateComputedMeta(states.flatMap((s) => s.computed)),
@@ -3144,6 +3214,7 @@ export function collectAvailableFieldsLocal(
     );
   const hasStrategyHitCount = inStates.some((s) => s.hasStrategyHitCount);
   const hasWatchlist = inStates.some((s) => s.hasWatchlist);
+  const hasOrderEvent = inStates.some((s) => s.hasOrderEvent);
   const ranked = inStates.some((s) => s.ranked);
   const scored = inStates.some((s) => s.scored);
   let computed = deduplicateComputedMeta(inStates.flatMap((s) => s.computed));
@@ -3230,6 +3301,11 @@ export function collectAvailableFieldsLocal(
       supports_security_override: false,
       description: "上游排序节点的综合得分",
     });
+  }
+  if (hasOrderEvent) {
+    for (const ev of LOCAL_EVENT_FIELDS) {
+      fields.push({ ...ev, display_label: ev.label, disambiguate_source: false });
+    }
   }
 
   const q = query.trim().toLowerCase();

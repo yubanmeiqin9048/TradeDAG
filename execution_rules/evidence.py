@@ -10,7 +10,16 @@ from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 from contracts.common import BEIJING, Problem, Rejected
-from contracts.execution import BookedFill, Fill, Order, OrderEvidence, Plan
+from contracts.execution import (
+    BookedFill,
+    Fill,
+    Order,
+    OrderEvidence,
+    OrderFillNotification,
+    OrderLifecycleNotification,
+    OrderTerminalNotification,
+    Plan,
+)
 from contracts.ledger import Ledger
 from contracts.runtime import WriteTx
 from storage.execution import ExecutionStore
@@ -97,6 +106,15 @@ def same_observation(previous: OrderEvidence, current: OrderEvidence) -> bool:
     return same_facts and (current.fills == previous.fills or Counter(current.fills) == Counter(previous.fills))
 
 
+def _plan_source_origin(tx: WriteTx, store: ExecutionStore, plan: Plan) -> tuple[str, tuple[str, ...]]:
+    batch = store.get_batch(tx, plan.batch_id)
+    intent_id_set = set(plan.intent_ids)
+    node_ids = tuple(
+        dict.fromkeys((plan.main_node_id, *(i.node_id for i in batch.intents if i.intent_id in intent_id_set)))
+    )
+    return batch.workflow_id, node_ids
+
+
 def apply_evidence(
     tx: WriteTx,
     store: ExecutionStore,
@@ -107,6 +125,7 @@ def apply_evidence(
     key: str | None,
     *,
     refresh_observation: bool = False,
+    notifications: list[OrderLifecycleNotification] | None = None,
 ) -> Order:
     """
     在调用方事务内核对并保存证据。冲突拒绝整份输入；确切成交可先入账，终结另验。
@@ -135,6 +154,44 @@ def apply_evidence(
         _check(previous == e and e.order_id == order_id, "证据身份已用于其他内容")
         if key is not None:
             store.mark_manual_evidence(tx, e.evidence_id)
+        if notifications is not None:
+            origin = store.get_order_origin(tx, order_id)
+            plan, day = origin.plan, origin.trading_date
+            wf_id, node_ids = _plan_source_origin(tx, store, plan)
+            for f in e.fills:
+                fill_ident = uuid5(NAMESPACE_URL, json.dumps([order_id, day.isoformat(), f.fill_id])).hex
+                existing_fill = store.find_fill(tx, fill_ident)
+                if existing_fill is not None:
+                    notifications.append(
+                        OrderFillNotification(
+                            order_id=order_id,
+                            plan=plan,
+                            workflow_id=wf_id,
+                            node_ids=node_ids,
+                            fill=existing_fill,
+                            is_first_fill=False,
+                            cumulative_filled_shares=order.filled_shares,
+                            cumulative_filled_amount=order.filled_amount,
+                            event_time=e.observed_at,
+                            duplicate=True,
+                        )
+                    )
+            if order.reconciliation == "reconciled" and order.termination in (
+                "filled",
+                "remainder_cancelled",
+                "rejected",
+                "not_sent",
+            ):
+                notifications.append(
+                    OrderTerminalNotification(
+                        order=order,
+                        plan=plan,
+                        workflow_id=wf_id,
+                        node_ids=node_ids,
+                        event_time=e.observed_at,
+                        duplicate=True,
+                    )
+                )
         return order
     origin = store.get_order_origin(tx, order_id)
     plan, day = origin.plan, origin.trading_date
@@ -198,6 +255,10 @@ def apply_evidence(
         )
     validate_amounts(plan, e)
     total, amount = order.filled_shares, order.filled_amount
+    prior_filled_shares = order.filled_shares
+    prior_reconciled = order.reconciliation == "reconciled"
+    wf_id, node_ids = _plan_source_origin(tx, store, plan) if notifications is not None else ("", ())
+    first_fill_emitted = prior_filled_shares > 0
     for f in e.fills:
         _check(
             bool(f.fill_id)
@@ -213,12 +274,44 @@ def apply_evidence(
         old = store.find_fill(tx, identity)
         if old is not None:
             _check(old == booked, "同一成交身份内容不一致")
+            if notifications is not None:
+                notifications.append(
+                    OrderFillNotification(
+                        order_id=order_id,
+                        plan=plan,
+                        workflow_id=wf_id,
+                        node_ids=node_ids,
+                        fill=old,
+                        is_first_fill=False,
+                        cumulative_filled_shares=total,
+                        cumulative_filled_amount=amount,
+                        event_time=e.observed_at,
+                        duplicate=True,
+                    )
+                )
             continue
         total += f.shares
         _check(total <= plan.shares and (not terminal or total <= terminal[1]), "逐笔成交超过原单或已确认终结数量")
         store.save_fill(tx, booked)
         ledger.apply_fill(tx, plan, booked, total - f.shares, amount)
         amount += f.amount
+        if notifications is not None:
+            is_first = not first_fill_emitted
+            first_fill_emitted = True
+            notifications.append(
+                OrderFillNotification(
+                    order_id=order_id,
+                    plan=plan,
+                    workflow_id=wf_id,
+                    node_ids=node_ids,
+                    fill=booked,
+                    is_first_fill=is_first,
+                    cumulative_filled_shares=total,
+                    cumulative_filled_amount=amount,
+                    event_time=e.observed_at,
+                    duplicate=False,
+                )
+            )
     final_shares = terminal[1] if terminal else plan.shares
     _validate_reported_amount_progression(plan, reports, total, amount, final_shares)
     result = replace(
@@ -260,5 +353,16 @@ def apply_evidence(
         store.mark_manual_evidence(tx, e.evidence_id)
     store.save_order(tx, result)
     if complete:
+        if notifications is not None:
+            notifications.append(
+                OrderTerminalNotification(
+                    order=result,
+                    plan=plan,
+                    workflow_id=wf_id,
+                    node_ids=node_ids,
+                    event_time=e.observed_at,
+                    duplicate=prior_reconciled,
+                )
+            )
         store.prune_commands(tx, now.astimezone(BEIJING).date(), exclude_order_id=order_id)
     return result

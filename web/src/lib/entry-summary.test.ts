@@ -24,6 +24,8 @@ function makeEntry(overrides: Partial<EntryOverview> = {}): EntryOverview {
     current_run_id: null,
     latest_skip: null,
     skip_count: 0,
+    queued_event_count: 0,
+    loop_blocked_event_count: 0,
     ...overrides,
   };
 }

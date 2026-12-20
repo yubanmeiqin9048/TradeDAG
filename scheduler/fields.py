@@ -16,16 +16,19 @@ from contracts.workflows import (
     ComputeNode,
     Graph,
     Node,
+    OrderEventSchedule,
     PositionsNode,
     RouteNode,
     SetNode,
     SortNode,
     SourceNode,
     TradeNode,
+    TriggerNode,
+    WatchlistEventSchedule,
     WatchlistNode,
 )
 
-type FieldCategory = Literal["market", "source", "watchlist", "position", "sort", "computed"]
+type FieldCategory = Literal["market", "source", "watchlist", "position", "sort", "event", "computed"]
 
 
 @dataclass(frozen=True)
@@ -347,11 +350,52 @@ SORT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec("sort", "score", "排序得分", "sort", "number", "排序得分", False, "上游单项或加权排序产生的得分"),
 )
 
+EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec("event", "fill_price", "本笔成交价", "event", "yuan", "本笔成交价", False, "本笔成交价格（元/股）"),
+    StaticFieldSpec(
+        "event", "fill_shares", "本笔成交股数", "event", "shares", "本笔成交股数", False, "本笔成交股数（股）"
+    ),
+    StaticFieldSpec(
+        "event", "fill_amount", "本笔成交金额", "event", "yuan", "本笔成交金额", False, "本笔成交金额（元）"
+    ),
+    StaticFieldSpec(
+        "event",
+        "cumulative_filled_shares",
+        "累计成交股数",
+        "event",
+        "shares",
+        "累计成交股数",
+        False,
+        "原单累计成交股数（股）",
+    ),
+    StaticFieldSpec(
+        "event",
+        "cumulative_filled_amount",
+        "累计成交金额",
+        "event",
+        "yuan",
+        "累计成交金额",
+        False,
+        "原单累计成交金额（元）",
+    ),
+    StaticFieldSpec(
+        "event",
+        "average_fill_price",
+        "成交均价",
+        "event",
+        "yuan",
+        "成交均价",
+        False,
+        "原单累计成交均价（元/股）；零成交时不可计算",
+    ),
+)
+
 MARKET_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in MARKET_FIELD_SPECS}
 SOURCE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SOURCE_FIELD_SPECS}
 WATCHLIST_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in WATCHLIST_FIELD_SPECS}
 POSITION_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in POSITION_FIELD_SPECS}
 SORT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SORT_FIELD_SPECS}
+EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in EVENT_FIELD_SPECS}
 BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
     "来源策略命中数": ("source", "strategy_hit_count"),
     "入池价格": ("watchlist", "entry_price"),
@@ -363,6 +407,12 @@ BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
     "排序得分": ("sort", "score"),
     "持仓股数": ("position", "shares"),
     "可卖股数": ("position", "sellable_shares"),
+    "本笔成交价": ("event", "fill_price"),
+    "本笔成交股数": ("event", "fill_shares"),
+    "本笔成交金额": ("event", "fill_amount"),
+    "累计成交股数": ("event", "cumulative_filled_shares"),
+    "累计成交金额": ("event", "cumulative_filled_amount"),
+    "成交均价": ("event", "average_fill_price"),
 }
 
 
@@ -422,16 +472,16 @@ def collect_available_fields(
                 continue
             incoming[edge.target_node_id].append((edge.source_node_id, edge.target_port_id))
 
-    memo: dict[str, tuple[bool, bool, bool, tuple[str, ...], bool, bool, tuple[ComputedFieldMeta, ...]]] = {}
+    memo: dict[str, tuple[bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]] = {}
     visiting: set[str] = set()
 
     def upstream_caps(
         nid: str, *, only_port: str | None = None
-    ) -> tuple[bool, bool, bool, tuple[str, ...], bool, bool, tuple[ComputedFieldMeta, ...]]:
+    ) -> tuple[bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
         if only_port is None and nid in memo:
             return memo[nid]
         if nid in visiting:
-            return False, False, False, (), False, False, ()
+            return False, False, False, (), False, False, False, ()
         visiting.add(nid)
         has_source = False
         has_holdings = False
@@ -439,6 +489,7 @@ def collect_available_fields(
         wl_ids: list[str] = []
         ranked = False
         scored = False
+        has_order_event = False
         computed: list[ComputedFieldMeta] = []
         target_node = nodes[nid]
         edges_in = incoming.get(nid, [])
@@ -448,7 +499,7 @@ def collect_available_fields(
             edges_in = [(src, tp) for src, tp in edges_in if tp == "minuend"]
         for src_id, _ in edges_in:
             src_node = nodes[src_id]
-            s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_comp = node_output_caps(src_node)
+            s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp = node_output_caps(src_node)
             has_source = has_source or s_src
             has_holdings = has_holdings or s_hold
             has_watchlist = has_watchlist or s_wl
@@ -457,6 +508,7 @@ def collect_available_fields(
                     wl_ids.append(wid)
             ranked = ranked or s_rank
             scored = scored or s_score
+            has_order_event = has_order_event or s_oe
             computed.extend(s_comp)
         visiting.remove(nid)
         result = (
@@ -466,6 +518,7 @@ def collect_available_fields(
             tuple(wl_ids),
             ranked,
             scored,
+            has_order_event,
             deduplicate_computed_meta(tuple(computed)),
         )
         if only_port is None:
@@ -474,26 +527,33 @@ def collect_available_fields(
 
     def node_output_caps(
         node: Node,
-    ) -> tuple[bool, bool, bool, tuple[str, ...], bool, bool, tuple[ComputedFieldMeta, ...]]:
+    ) -> tuple[bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
         cfg = node.config
+        if isinstance(cfg, TriggerNode):
+            if isinstance(cfg.schedule, WatchlistEventSchedule):
+                wids = (cfg.schedule.watchlist_id,) if cfg.schedule.watchlist_id.strip() else ()
+                return False, False, True, wids, False, False, False, ()
+            if isinstance(cfg.schedule, OrderEventSchedule):
+                return False, True, False, (), False, False, True, ()
+            return False, False, False, (), False, False, False, ()
         if isinstance(cfg, SourceNode):
-            return True, False, False, (), False, False, ()
+            return True, False, False, (), False, False, False, ()
         if isinstance(cfg, WatchlistNode):
             wids = (cfg.watchlist_id,) if cfg.watchlist_id.strip() else ()
-            return False, False, True, wids, False, False, ()
+            return False, False, True, wids, False, False, False, ()
         if isinstance(cfg, PositionsNode):
-            return False, True, False, (), False, False, ()
-        s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_comp = upstream_caps(node.node_id)
+            return False, True, False, (), False, False, False, ()
+        s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp = upstream_caps(node.node_id)
         if isinstance(cfg, SetNode):
-            return s_src, s_hold, s_wl, s_wl_ids, False, False, s_comp
+            return s_src, s_hold, s_wl, s_wl_ids, False, False, s_oe, s_comp
         if isinstance(cfg, SortNode):
-            return s_src, s_hold, s_wl, s_wl_ids, True, cfg.method != "lexicographic", s_comp
+            return s_src, s_hold, s_wl, s_wl_ids, True, cfg.method != "lexicographic", s_oe, s_comp
         if isinstance(cfg, ComputeNode):
             local = compute_node_emitted_fields(node)
-            return s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, deduplicate_computed_meta((*s_comp, *local))
-        return s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_comp
+            return s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_oe, deduplicate_computed_meta((*s_comp, *local))
+        return s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp
 
-    has_source, has_holdings, has_watchlist, wl_ids, ranked, scored, upstream_computed = upstream_caps(
+    has_source, has_holdings, has_watchlist, wl_ids, ranked, scored, has_order_event, upstream_computed = upstream_caps(
         node_id, only_port=port_id
     )
     if (isinstance(target.config, RouteNode) and bool(target.config.unit_ids)) or (
@@ -548,6 +608,8 @@ def collect_available_fields(
         fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
     if ranked:
         fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
+    if has_order_event:
+        fields.extend(_static_info(spec) for spec in EVENT_FIELD_SPECS)
     for meta in all_computed:
         collision = name_counts[meta.name] > 1
         source_label = meta.source_node_name if collision else None

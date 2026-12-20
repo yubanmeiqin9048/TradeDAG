@@ -37,6 +37,8 @@ import {
   api,
   type Batch,
   type Definition,
+  type EntryEvent,
+  type EntryEventStatus,
   type EntryOverview,
   type FormulaSnapshot,
   type GraphNode,
@@ -1271,6 +1273,81 @@ function PanelHeader({
   );
 }
 
+const EVENT_STATUS_META: Record<EntryEventStatus, { label: string; tone: Tone }> = {
+  queued: { label: "排队中", tone: "live" },
+  dispatched: { label: "已派发", tone: "ok" },
+  deduped: { label: "已去重", tone: "mute" },
+  expired: { label: "已过期", tone: "warn" },
+  loop_blocked: { label: "防循环阻断", tone: "fail" },
+};
+
+function EntryEventHistory({
+  id,
+  entry,
+  onNavigateRun,
+}: {
+  id: string;
+  entry: EntryOverview;
+  onNavigateRun?: (runId: string) => void;
+}) {
+  const go = useWorkflowNavigation();
+  const events = usePoll(
+    (s) => api.entryEvents(id, entry.entry_id, { offset: 0, limit: 20 }, s),
+    [id, entry.entry_id, entry.queued_event_count, entry.loop_blocked_event_count, entry.latest_event?.event_id],
+    { topics: ["runs"] },
+  );
+  const openRun = (targetRunId: string) => {
+    if (onNavigateRun) onNavigateRun(targetRunId);
+    else go(id, targetRunId);
+  };
+  return (
+    <div className="rounded-md border bg-inset/70 text-2xs" data-testid="entry-event-history">
+      {events.loading && !events.data ? (
+        <div className="space-y-1.5 p-2.5">
+          <Skeleton className="h-5 w-full" />
+        </div>
+      ) : (
+        <PollStatus poll={events} compact empty="暂无事件记录" count={events.data?.items.length} />
+      )}
+      <ul className="divide-y divide-border-soft">
+        {events.data?.items.map((item: EntryEvent) => {
+          const meta = EVENT_STATUS_META[item.status];
+          return (
+            <li key={item.event_id} className="flex flex-col gap-1 px-2.5 py-1.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <Badge tone={meta.tone}>{meta.label}</Badge>
+                <span className="font-mono text-body tabular-nums">{beijingDateTime(item.event_time)}</span>
+                {item.securities.length > 0 && (
+                  <span className="font-mono text-muted-foreground">
+                    {item.securities.map((s) => s.code).join("、")}
+                  </span>
+                )}
+                {item.dedup_count > 0 && (
+                  <span className="text-faint">去重忽略 {item.dedup_count} 次</span>
+                )}
+                {item.run_id && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto h-6"
+                    onClick={() => openRun(item.run_id!)}
+                  >
+                    查看轮次 {shortId(item.run_id)}
+                  </Button>
+                )}
+              </div>
+              {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
+              {item.status === "loop_blocked" && item.chain_path.length > 0 && (
+                <p className="font-mono text-[10px] text-faint">路径：{item.chain_path.join(" → ")}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function SkipHistory({
   id,
   entry,
@@ -1753,7 +1830,8 @@ function EntryRow({
   });
   const busyRunId = trigger.error?.problem.current_run_id;
 
-  const canRun = !trigger.pending && (!!original || (!wf.archived && !entry.paused));
+  const isEventEntry = entry.schedule.mode === "watchlist_event" || entry.schedule.mode === "order_event";
+  const canRun = !isEventEntry && !trigger.pending && (!!original || (!wf.archived && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
 
   return (
@@ -1797,7 +1875,7 @@ function EntryRow({
           <Tip content={scheduleLabel}>
             <div className="truncate">{scheduleLabel}</div>
           </Tip>
-          {entry.schedule.mode !== "manual" && (
+          {!isEventEntry && entry.schedule.mode !== "manual" && (
             <div className="flex items-center gap-1 font-mono text-faint tabular-nums">
               <Clock aria-hidden className="size-3 flex-none" />
               <span className={cn("truncate", entry.next_scheduled_at && "font-medium text-body")}>
@@ -1806,6 +1884,27 @@ function EntryRow({
                   ? beijingDateTime(entry.next_scheduled_at)
                   : entry.schedule_problem ?? "暂无"}
               </span>
+            </div>
+          )}
+          {isEventEntry && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
+              {(entry.queued_event_count ?? 0) > 0 && (
+                <Badge tone="live">排队 {entry.queued_event_count}</Badge>
+              )}
+              {(entry.loop_blocked_event_count ?? 0) > 0 && (
+                <Badge tone="fail">防循环阻断 {entry.loop_blocked_event_count}</Badge>
+              )}
+              <CollapsibleTrigger className="group inline-flex min-w-0 cursor-pointer items-center gap-0.5 text-body hover:underline">
+                <span className="truncate">
+                  {entry.latest_event
+                    ? `最近事件 · ${EVENT_STATUS_META[entry.latest_event.status].label}`
+                    : "查看事件队列与历史"}
+                </span>
+                <ChevronRight
+                  aria-hidden
+                  className="size-3 flex-none transition-transform group-data-panel-open:rotate-90"
+                />
+              </CollapsibleTrigger>
             </div>
           )}
           {(entry.current_run_id || entry.latest_skip) && (
@@ -1892,12 +1991,16 @@ function EntryRow({
         </div>
 
         <CollapsibleContent className="mt-2">
-          <SkipHistory
-            id={id}
-            entry={entry}
-            onOpenDrawer={onOpenSkipDrawer}
-            onNavigateRun={onNavigateRun}
-          />
+          {isEventEntry ? (
+            <EntryEventHistory id={id} entry={entry} onNavigateRun={onNavigateRun} />
+          ) : (
+            <SkipHistory
+              id={id}
+              entry={entry}
+              onOpenDrawer={onOpenSkipDrawer}
+              onNavigateRun={onNavigateRun}
+            />
+          )}
         </CollapsibleContent>
       </Collapsible>
       {original && !trigger.pending && <p className="mt-1.5 pl-3 text-2xs text-faint">原修订 {original.revision}</p>}

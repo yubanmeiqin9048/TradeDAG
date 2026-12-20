@@ -19,8 +19,10 @@ from contracts.sources import SourceResult
 from contracts.watchlists import WatchlistDiff, WatchlistSkippedMember, WatchlistSnapshotField
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
+    ComputedValue,
     ComputeNode,
     ConditionEvaluation,
+    EntryEvent,
     Member,
     MemberHolding,
     Node,
@@ -36,6 +38,7 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
     TradeNode,
+    TriggerNode,
     WatchlistNode,
     WatchlistWriteNode,
     sort_term_value,
@@ -63,7 +66,7 @@ from scheduler.condition_history import (
 )
 from scheduler.graph import Step
 from scheduler.store import dump, identity
-from scheduler.watchlists import WatchlistWriteEntry
+from scheduler.watchlists import WatchlistWriteEntry, WatchlistWriteOrigin
 from storage.workflows import PortMemberBatch
 
 
@@ -316,6 +319,7 @@ class Round:
     snapshots: dict[str, FormulaSnapshot]
     states: dict[str, NodeResult]
     stop: Event
+    event: EntryEvent | None = None
     wake: Event = field(default_factory=Event)
     source_deadlines: dict[str, tuple[datetime, str]] = field(default_factory=dict)
     _rank_backed: dict[tuple[str, str], bool] = field(default_factory=dict)
@@ -890,6 +894,8 @@ class Round:
         cache: RoundCache,
         e: Evidence,
     ) -> NodeExecution | SourceResult:
+        if isinstance(s.node.config, TriggerNode):
+            return self._execute_event_trigger(s, e)
         if isinstance(s.node.config, RouteNode):
             inp = s.inputs[0]
             members = rows[inp.source_node_id, inp.source_port_id]
@@ -1067,6 +1073,79 @@ class Round:
             skipped_total=len(skipped),
         )
 
+    def _execute_event_trigger(self, s: Step, e: Evidence) -> NodeExecution:
+        svc = self.service
+        now = svc.clock.now()
+        day = now.astimezone(BEIJING).date()
+        evt = self.event
+        if evt is None:
+            raise Rejected(Problem("invalid", "事件入口缺少触发事件载荷", node_id=s.node.node_id))
+        members: list[Member] = []
+        if evt.watchlist_event is not None:
+            we = evt.watchlist_event
+            e.add(Stamp(evt.event_id, we.event_time, None, day, f"watchlist_event:{we.watchlist_id}"))
+            for wm in we.members:
+                computed = tuple(
+                    ComputedValue(
+                        source_node_id=sf.source_node_id or "",
+                        source_node_name=sf.source_node_name or we.watchlist_name,
+                        name=sf.name,
+                        value=sf.value,
+                        unit=sf.unit,
+                        computed_at=sf.computed_at or wm.entered_at,
+                        problem=sf.problem,
+                    )
+                    for sf in wm.snapshot_fields
+                )
+                members.append(
+                    Member(
+                        wm.security,
+                        wm.source_ids,
+                        {},
+                        (),
+                        wm.entry_score,
+                        wm.entry_rank,
+                        None,
+                        None,
+                        computed_fields=computed,
+                        watchlist_snapshot=wm,
+                    ).with_name(wm.security.name or svc.market.cached_name(wm.security))
+                )
+        elif evt.order_event is not None:
+            oe = evt.order_event
+            e.add(Stamp(evt.event_id, oe.event_time, None, day, f"order_event:{oe.order_id}"))
+            with svc.uow.read() as tx:
+                positions = svc.ledger.positions(tx, (oe.unit_id,))
+            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
+            held = next((p for p in positions if p.position.security == oe.security), None)
+            holdings: tuple[MemberHolding, ...] = ()
+            shares: int = 0
+            if held is not None and held.shares > 0:
+                holdings = (MemberHolding(oe.unit_id, held.shares, held.sellable_shares, held.cost_price),)
+                shares = held.shares
+            members.append(
+                Member(
+                    oe.security,
+                    (),
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    shares,
+                    holdings=holdings,
+                    unit_ids=(oe.unit_id,),
+                    order_event=oe,
+                ).with_name(oe.security.name or svc.market.cached_name(oe.security))
+            )
+        ordered = tuple(members)
+        return NodeExecution(
+            "succeeded",
+            (PortDelivery("out", ordered), PortDelivery("start", ())),
+            total=len(ordered),
+            skipped_total=0,
+        )
+
     def _execute_watchlist_write(
         self,
         s: Step,
@@ -1134,6 +1213,14 @@ class Round:
             for m in unknown
         )
         now = svc.clock.now()
+        origin = WatchlistWriteOrigin(
+            workflow_id=self.run.workflow_id,
+            entry_id=self.run.entry_id,
+            node_id=s.node.node_id,
+            run_id=self.run.run_id,
+            chain_id=self.run.chain_id or f"run:{self.run.run_id}",
+            chain_path=self.run.chain_path or (f"{self.run.workflow_id}:{self.run.entry_id}",),
+        )
         diff = svc.watchlists.write_from_workflow(
             cfg.watchlist_id,
             cfg.operation,
@@ -1142,6 +1229,7 @@ class Round:
             skipped=skipped_members,
             now=now,
             deadline=e.deadline,
+            origin=origin,
         )
         day = now.astimezone(BEIJING).date()
         e.add(Stamp(identity(), now, None, day, f"watchlist:{cfg.watchlist_id}"))

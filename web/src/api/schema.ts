@@ -873,6 +873,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Entry Events */
+        get: operations["list_entry_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/pause": {
         parameters: {
             query?: never;
@@ -2225,7 +2242,7 @@ export interface components {
              * @description 业务分组
              * @enum {string}
              */
-            category: "market" | "source" | "watchlist" | "position" | "sort" | "computed";
+            category: "market" | "source" | "watchlist" | "position" | "sort" | "event" | "computed";
             /** @description 展示与输入单位提示 */
             unit: components["schemas"]["ValueUnit"];
             /**
@@ -3262,6 +3279,94 @@ export interface components {
             simulated_authorized: boolean;
         };
         /**
+         * EntryEvent
+         * @description 事件入口的排队、派发、去重、过期与防循环记录，供运行视图追溯与异常高频联动排查。
+         */
+        EntryEvent: {
+            /**
+             * Event Id
+             * @description 入口内去重使用的稳定事件身份
+             */
+            event_id: string;
+            /**
+             * Workflow Id
+             * @description 目标工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Entry Id
+             * @description 目标事件入口标识
+             */
+            entry_id: string;
+            /** @description 事件大类：watchlist_event 或 order_event */
+            event_type: components["schemas"]["EntryEventKind"];
+            /** @description 事件处理状态：queued 排队中、dispatched 已派发、deduped 已去重、expired 已过期、loop_blocked 防循环阻断 */
+            status: components["schemas"]["EntryEventStatus"];
+            /**
+             * Chain Id
+             * @description 派生链稳定标识
+             */
+            chain_id: string;
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 原始事件发生时刻
+             */
+            event_time: string;
+            /**
+             * Created At
+             * Format: date-time
+             * @description 事件入队或记录时刻
+             */
+            created_at: string;
+            /**
+             * Chain Path
+             * @description 派生链经过的来源与事件入口路径
+             * @default []
+             */
+            chain_path: string[];
+            /**
+             * Expires At
+             * @description 事件排队过期截止时刻
+             */
+            expires_at?: string | null;
+            /**
+             * Updated At
+             * @description 最近状态变更时刻
+             */
+            updated_at?: string | null;
+            /**
+             * Run Id
+             * @description 派发启动的轮次标识；未派发时为空
+             */
+            run_id?: string | null;
+            /**
+             * Reason
+             * @description 去重、过期、暂停、重启或防循环阻断的原因说明
+             */
+            reason?: string | null;
+            /**
+             * Dedup Count
+             * @description 相同稳定事件身份被去重忽略的重复送达次数
+             * @default 0
+             */
+            dedup_count: number;
+            /**
+             * Securities
+             * @description 本次事件携带的相关证券列表
+             * @default []
+             */
+            securities: components["schemas"]["Security-Output"][];
+            /** @description 股票池事件原始事实 */
+            watchlist_event?: components["schemas"]["WatchlistEventFacts"] | null;
+            /** @description 委托事件原始事实 */
+            order_event?: components["schemas"]["OrderEventFacts"] | null;
+        };
+        /** @enum {string} */
+        EntryEventKind: "watchlist_event" | "order_event";
+        /** @enum {string} */
+        EntryEventStatus: "queued" | "dispatched" | "deduped" | "expired" | "loop_blocked";
+        /**
          * EntryImpact
          * @description 定位一次图或公式保存影响的入口，同名入口按工作流和节点身份区分。
          */
@@ -3347,8 +3452,22 @@ export interface components {
              * @description 实际记录的跳过总数
              */
             skip_count: number;
+            /**
+             * Queued Event Count
+             * @description 当前排队等待处理的事件数
+             * @default 0
+             */
+            queued_event_count: number;
+            /**
+             * Loop Blocked Event Count
+             * @description 被防循环或异常高频联动阻断的事件数
+             * @default 0
+             */
+            loop_blocked_event_count: number;
+            /** @description 最近一条事件排队、派发、去重、过期或防循环记录 */
+            latest_event?: components["schemas"]["EntryEvent"] | null;
         };
-        EntrySchedule: components["schemas"]["ManualSchedule"] | components["schemas"]["DailySchedule"] | components["schemas"]["IntervalSchedule"];
+        EntrySchedule: components["schemas"]["ManualSchedule"] | components["schemas"]["DailySchedule"] | components["schemas"]["IntervalSchedule"] | components["schemas"]["WatchlistEventSchedule"] | components["schemas"]["OrderEventSchedule"];
         /**
          * ExpressionValue
          * @description 与公式库共用通达信子集的内联表达式；支持百分号字面量、字段、历史末值混算及 COALESCE 缺失回退。
@@ -4220,6 +4339,8 @@ export interface components {
             unit_ids: string[];
             /** @description 来自股票池节点读取时携带的冻结入池快照，供下游比较入池价、名次、评分及命名快照字段 */
             watchlist_snapshot?: components["schemas"]["WatchlistMember"] | null;
+            /** @description 来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段 */
+            order_event?: components["schemas"]["OrderEventFacts"] | null;
         };
         /**
          * MemberHolding
@@ -4614,6 +4735,133 @@ export interface components {
              */
             waiting_reason?: string | null;
         };
+        /**
+         * OrderEventFacts
+         * @description 委托成交或终结事件发生时固定下来的原单与成交事实；零成交终结时成交均价为空（不可计算）。
+         */
+        OrderEventFacts: {
+            /** @description 触发本次事件的委托事件类型 */
+            event_kind: components["schemas"]["OrderEventKind"];
+            /**
+             * Order Id
+             * @description 工作台原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 来源固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Source Workflow Id
+             * @description 发起该委托的工作流标识
+             */
+            source_workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 发起该委托的主交易节点标识
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 委托所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 委托买卖方向 */
+            side: components["schemas"]["Side"];
+            /** @description 委托标的证券 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 事件发生的原始时刻
+             */
+            event_time: string;
+            /**
+             * Source Node Ids
+             * @description 参与合并该计划的全部交易节点标识
+             * @default []
+             */
+            source_node_ids: string[];
+            /**
+             * Termination
+             * @description 终结事件对应的终结类型；逐笔成交时为空
+             */
+            termination?: string | null;
+            /**
+             * Fill Id
+             * @description 逐笔或首次成交对应的成交稳定身份；终结事件为空
+             */
+            fill_id?: string | null;
+            /**
+             * Fill Price
+             * @description 本笔成交价格（元/股）；终结事件为空
+             */
+            fill_price?: string | null;
+            /**
+             * Fill Shares
+             * @description 本笔成交股数；终结事件为空
+             */
+            fill_shares?: number | null;
+            /**
+             * Fill Amount
+             * @description 本笔成交金额（元）；终结事件为空
+             */
+            fill_amount?: string | null;
+            /**
+             * Cumulative Filled Shares
+             * @description 原单累计成交股数
+             */
+            cumulative_filled_shares?: number | null;
+            /**
+             * Cumulative Filled Amount
+             * @description 原单累计成交金额（元）
+             */
+            cumulative_filled_amount?: string | null;
+            /**
+             * Average Fill Price
+             * @description 原单累计成交均价（元/股）；零成交时为空（不可计算）
+             */
+            average_fill_price?: string | null;
+        };
+        /** @enum {string} */
+        OrderEventKind: "each_fill" | "first_fill" | "all_filled" | "cancelled_remainder" | "rejected_or_unsent" | "any_terminal";
+        /**
+         * OrderEventSchedule
+         * @description 监听工作台管理原单的逐笔成交、首次成交或终结事件；默认限定本工作流，也可按节点、单元与方向筛选。
+         */
+        OrderEventSchedule: {
+            /**
+             * @description 委托成交或终结事件触发 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            mode: "order_event";
+            /** @description 委托事件类型：each_fill 每笔成交、first_fill 首次成交、all_filled 全部成交、cancelled_remainder 已撤余量、rejected_or_unsent 拒单或确认未发送、any_terminal 任意终结 */
+            event_kind: components["schemas"]["OrderEventKind"];
+            /**
+             * @description 监听范围：current_workflow 本工作流，units 指定交易单元
+             * @default current_workflow
+             */
+            scope: components["schemas"]["OrderEventScope"];
+            /**
+             * Node Ids
+             * @description 可选来源交易节点标识筛选；空表示不限节点
+             * @default []
+             */
+            node_ids: string[];
+            /**
+             * Unit Ids
+             * @description 可选交易单元标识筛选；scope=units 时至少选一个单元
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 可选买卖方向筛选；为空表示买卖均可 */
+            side?: components["schemas"]["Side"] | null;
+        };
+        /** @enum {string} */
+        OrderEventScope: "current_workflow" | "units";
         /**
          * OrderEvidence
          * @description 一次可追查的原单证据。只有已证实的状态/成交可用于释放或记账，不接受费用补证。
@@ -5326,6 +5574,21 @@ export interface components {
         Page_Definition_: {
             /** Items */
             items: components["schemas"]["Definition"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_EntryEvent_: {
+            /** Items */
+            items: components["schemas"]["EntryEvent"][];
             /** Total */
             total: number;
             /**
@@ -6974,6 +7237,27 @@ export interface components {
              * @description 自动触发的预定整秒，手动轮次为空
              */
             scheduled_at?: string | null;
+            /**
+             * Event Id
+             * @description 触发本轮的事件稳定身份，非事件轮次为空
+             */
+            event_id?: string | null;
+            /**
+             * Event Time
+             * @description 触发本轮的原始事件发生时刻，非事件轮次为空
+             */
+            event_time?: string | null;
+            /**
+             * Chain Id
+             * @description 本轮所属派生链稳定标识
+             */
+            chain_id?: string | null;
+            /**
+             * Chain Path
+             * @description 本轮所属派生链经过的入口路径
+             * @default []
+             */
+            chain_path: string[];
         };
         /**
          * SaveDraft
@@ -8457,6 +8741,78 @@ export interface components {
              * @default []
              */
             skipped: components["schemas"]["WatchlistSkippedMember"][];
+        };
+        /** @enum {string} */
+        WatchlistEventChange: "joined" | "removed";
+        /**
+         * WatchlistEventFacts
+         * @description 股票池成员真实加入或移出事件在写入时固定下来的批次事实，后续排队派发时保持不变。
+         */
+        WatchlistEventFacts: {
+            /**
+             * Watchlist Id
+             * @description 股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Watchlist Name
+             * @description 股票池名称
+             */
+            watchlist_name: string;
+            /** @description 变化方向：joined 真实加入，removed 真实移出 */
+            change: components["schemas"]["WatchlistEventChange"];
+            /** @description 产生该变化的写入方式：add、replace 或 remove */
+            operation: components["schemas"]["WatchlistWriteOperation"];
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 本次写入生效的原始时刻
+             */
+            event_time: string;
+            /**
+             * Members
+             * @description 本批真实加入或移出的冻结成员快照
+             * @default []
+             */
+            members: components["schemas"]["WatchlistMember"][];
+            /**
+             * Source Workflow Id
+             * @description 发起写入的工作流标识；手工维护时为空
+             */
+            source_workflow_id?: string | null;
+            /**
+             * Source Entry Id
+             * @description 发起写入的入口标识；手工维护时为空
+             */
+            source_entry_id?: string | null;
+            /**
+             * Source Node Id
+             * @description 发起写入的节点标识；手工维护时为空
+             */
+            source_node_id?: string | null;
+            /**
+             * Source Run Id
+             * @description 发起写入的轮次标识；手工维护时为空
+             */
+            source_run_id?: string | null;
+        };
+        /**
+         * WatchlistEventSchedule
+         * @description 监听具名股票池的真实成员加入或移出事件，按单次操作同向合并触发独立轮次；仅刷新快照不触发。
+         */
+        WatchlistEventSchedule: {
+            /**
+             * @description 股票池成员变化事件触发 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            mode: "watchlist_event";
+            /**
+             * Watchlist Id
+             * @description 监听的具名股票池稳定标识
+             */
+            watchlist_id: string;
+            /** @description 监听的变化方向：joined 真实加入，removed 真实移出 */
+            change: components["schemas"]["WatchlistEventChange"];
         };
         /** @enum {string} */
         WatchlistLifetime: "permanent" | "trading_day";
@@ -13735,6 +14091,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_ScheduleSkip_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_entry_events: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["EntryEventStatus"] | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_EntryEvent_"];
                 };
             };
             /** @description 正文无法解析 */

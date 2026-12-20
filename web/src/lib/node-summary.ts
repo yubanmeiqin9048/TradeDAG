@@ -173,14 +173,35 @@ function tradeRuleSummaryParts(rule: TradeRule): string[] {
   return parts;
 }
 
+const ORDER_EVENT_SHORT: Record<string, string> = {
+  each_fill: "每笔成交",
+  first_fill: "首次成交",
+  all_filled: "全部成交",
+  cancelled_remainder: "已撤余量",
+  rejected_or_unsent: "拒单/未发",
+  any_terminal: "任意终结",
+};
+
 function scheduleShortLabel(
   schedule: Extract<NodeConfig | GraphNode["config"], { kind: "trigger" }>["schedule"],
+  catalog?: SummaryCatalog,
 ): string {
   if (schedule.mode === "manual") return "手动触发";
   if (schedule.mode === "daily") {
     const first = schedule.times[0]?.slice(0, 5) ?? "";
     const extra = schedule.times.length > 1 ? ` 等 ${schedule.times.length} 个时刻` : "";
     return first ? `每日 ${first}${extra}` : "每日定时";
+  }
+  if (schedule.mode === "watchlist_event") {
+    const wlName = schedule.watchlist_id
+      ? catalog?.watchlists?.find((w) => w.watchlist_id === schedule.watchlist_id)?.name ?? shortId(schedule.watchlist_id)
+      : "未选股票池";
+    return `${wlName} ${schedule.change === "joined" ? "加入" : "移出"}`;
+  }
+  if (schedule.mode === "order_event") {
+    const kind = ORDER_EVENT_SHORT[schedule.event_kind] ?? schedule.event_kind;
+    const side = schedule.side === "buy" ? "买入" : schedule.side === "sell" ? "卖出" : "";
+    return `委托${side}${kind}`;
   }
   const win = schedule.windows?.length ? `（${schedule.windows.length} 时段）` : "";
   return `每 ${schedule.seconds}s${win}`;
@@ -212,7 +233,7 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
   const c = config;
   switch (c.kind) {
     case "trigger": {
-      const parts = [scheduleShortLabel(c.schedule)];
+      const parts = [scheduleShortLabel(c.schedule, catalog)];
       if (c.run_seconds !== 300 || c.result_seconds !== 60 || c.plan_seconds !== 60) {
         parts.push(`期限 ${c.run_seconds}/${c.result_seconds}/${c.plan_seconds}s`);
       }

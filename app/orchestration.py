@@ -146,6 +146,7 @@ class WorkbenchOrchestrator:
             result = recovered
         if demand is not None:
             self.collection.resolve_resource_rejection(demand.order_id, demand.plan)
+        self.execution.notify_order_events_committed()
         return result
 
     def observe_terminal(
@@ -170,6 +171,7 @@ class WorkbenchOrchestrator:
             if recovered is None:
                 raise Rejected(Problem("commit_unknown", "原单查询证据提交未确认")) from exc
             return recovered, False
+        self.execution.notify_order_events_committed()
         return observation.order, observation.conflict
 
     def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
@@ -217,4 +219,5 @@ class WorkbenchOrchestrator:
         """
         outcome = self.collection.collect_tracking()
         self.collection.handle_tracking_follow_up(outcome)
+        self.execution.notify_order_events_committed()
         return outcome.orders

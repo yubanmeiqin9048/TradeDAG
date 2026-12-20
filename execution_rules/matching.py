@@ -14,7 +14,16 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from contracts.common import BEIJING, Security
 from contracts.data import AuctionSession, MarketData, MarketDemand, MarketUpdate, auction_at, continuous_session_start
-from contracts.execution import BookedFill, Order, SimulatedMatch, SimulatedMatchLevel
+from contracts.execution import (
+    BookedFill,
+    Order,
+    OrderFillNotification,
+    OrderLifecycleNotification,
+    OrderTerminalNotification,
+    Plan,
+    SimulatedMatch,
+    SimulatedMatchLevel,
+)
 from contracts.ledger import Ledger
 from contracts.runtime import ReadTx, WriteTx
 from storage.execution import ExecutionStore, OrderOrigin, SimBookSide, SimulatedBaseline
@@ -214,12 +223,23 @@ def _record_non_fill_match(
     )
 
 
+def _sim_plan_source_origin(tx: WriteTx, store: ExecutionStore, plan: Plan) -> tuple[str, tuple[str, ...]]:
+    batch = store.get_batch(tx, plan.batch_id)
+    intent_id_set = set(plan.intent_ids)
+    node_ids = tuple(
+        dict.fromkeys((plan.main_node_id, *(i.node_id for i in batch.intents if i.intent_id in intent_id_set)))
+    )
+    return batch.workflow_id, node_ids
+
+
 def _match_order(
     tx: WriteTx,
     store: ExecutionStore,
     ledger: Ledger,
     origin: OrderOrigin,
     update: MarketUpdate,
+    *,
+    notifications: list[OrderLifecycleNotification] | None = None,
 ) -> Order:
     order = origin.order
     plan = origin.plan
@@ -272,9 +292,11 @@ def _match_order(
     cycle_id = plan.cycle_id
 
     matched_levels: list[SimulatedMatchLevel] = []
+    booked_fills: list[tuple[BookedFill, bool, int, Decimal]] = []
     previous_shares = order.filled_shares
     previous_amount = order.filled_amount
     previous_fee = order.calculated_fee
+    first_fill_emitted = previous_shares > 0
     had_price_eligible = False
     exhausted_by_unit = False
 
@@ -314,6 +336,9 @@ def _match_order(
         previous_shares += fill_shares
         previous_amount += fill_amount
         remaining -= fill_shares
+        is_first = not first_fill_emitted
+        first_fill_emitted = True
+        booked_fills.append((booked, is_first, previous_shares, previous_amount))
         matched_levels.append(
             SimulatedMatchLevel(
                 rank=level.rank,
@@ -401,6 +426,32 @@ def _match_order(
         ),
     )
     store.save_order(tx, updated)
+    if notifications is not None:
+        wf_id, node_ids = _sim_plan_source_origin(tx, store, plan)
+        for booked, is_first, cum_s, cum_a in booked_fills:
+            notifications.append(
+                OrderFillNotification(
+                    order_id=order.order_id,
+                    plan=plan,
+                    workflow_id=wf_id,
+                    node_ids=node_ids,
+                    fill=booked,
+                    is_first_fill=is_first,
+                    cumulative_filled_shares=cum_s,
+                    cumulative_filled_amount=cum_a,
+                    event_time=update.observed_at,
+                )
+            )
+        if updated.reconciliation == "reconciled":
+            notifications.append(
+                OrderTerminalNotification(
+                    order=updated,
+                    plan=plan,
+                    workflow_id=wf_id,
+                    node_ids=node_ids,
+                    event_time=update.observed_at,
+                )
+            )
     return updated
 
 
@@ -410,6 +461,8 @@ def consume_continuous_update(
     ledger: Ledger,
     market: MarketData,
     update: MarketUpdate,
+    *,
+    notifications: list[OrderLifecycleNotification] | None = None,
 ) -> tuple[Order, ...]:
     """
     在统一行情调度的短写事务内消费一次连续竞价行情更新，按虚拟单元隔离并原子更新所有相关模拟委托。
@@ -433,10 +486,19 @@ def consume_continuous_update(
     origins = _active_simulated_origins(tx, store, ledger, security=update.security, trading_date=local.date())
     if not origins:
         return ()
-    return tuple(_match_order(tx, store, ledger, origin, update) for origin in origins)
+    return tuple(_match_order(tx, store, ledger, origin, update, notifications=notifications) for origin in origins)
 
 
-def _terminate_eod(tx: WriteTx, store: ExecutionStore, ledger: Ledger, order: Order) -> Order:
+def _terminate_eod(
+    tx: WriteTx,
+    store: ExecutionStore,
+    ledger: Ledger,
+    order: Order,
+    *,
+    plan: Plan | None = None,
+    event_time: datetime | None = None,
+    notifications: list[OrderLifecycleNotification] | None = None,
+) -> Order:
     ledger.release_remainder(tx, order.order_id)
     terminated = replace(
         order,
@@ -447,6 +509,17 @@ def _terminate_eod(tx: WriteTx, store: ExecutionStore, ledger: Ledger, order: Or
         waiting_reason=None,
     )
     store.save_order(tx, terminated)
+    if notifications is not None and plan is not None and event_time is not None:
+        wf_id, node_ids = _sim_plan_source_origin(tx, store, plan)
+        notifications.append(
+            OrderTerminalNotification(
+                order=terminated,
+                plan=plan,
+                workflow_id=wf_id,
+                node_ids=node_ids,
+                event_time=event_time,
+            )
+        )
     return terminated
 
 
@@ -509,6 +582,8 @@ def _match_auction_order(
     update: MarketUpdate,
     session: AuctionSession,
     at: datetime,
+    *,
+    notifications: list[OrderLifecycleNotification] | None = None,
 ) -> Order:
     order = origin.order
     plan = origin.plan
@@ -558,7 +633,15 @@ def _match_auction_order(
             ),
         )
         if session == "close":
-            return _terminate_eod(tx, store, ledger, order)
+            return _terminate_eod(
+                tx,
+                store,
+                ledger,
+                order,
+                plan=plan,
+                event_time=update.observed_at,
+                notifications=notifications,
+            )
         updated = replace(order, waiting_reason=reason)
         store.save_order(tx, updated)
         return updated
@@ -623,6 +706,7 @@ def _match_auction_order(
     previous_fee = order.calculated_fee
     fill_amount = auction_price * fill_shares
     fill_id = uuid5(NAMESPACE_URL, json.dumps(["sim_fill", order.order_id, update.update_id, "auction"])).hex
+    booked: BookedFill | None = None
     if store.find_fill(tx, fill_id) is None:
         booked = BookedFill(
             fill_id=fill_id,
@@ -703,9 +787,43 @@ def _match_auction_order(
             waiting_reason=match_waiting_reason,
         ),
     )
+    if notifications is not None and booked is not None:
+        wf_id, node_ids = _sim_plan_source_origin(tx, store, plan)
+        notifications.append(
+            OrderFillNotification(
+                order_id=order.order_id,
+                plan=plan,
+                workflow_id=wf_id,
+                node_ids=node_ids,
+                fill=booked,
+                is_first_fill=previous_shares == 0,
+                cumulative_filled_shares=new_shares,
+                cumulative_filled_amount=new_amount,
+                event_time=update.observed_at,
+            )
+        )
     if session == "close" and new_remaining > 0:
-        return _terminate_eod(tx, store, ledger, updated)
+        return _terminate_eod(
+            tx,
+            store,
+            ledger,
+            updated,
+            plan=plan,
+            event_time=update.observed_at,
+            notifications=notifications,
+        )
     store.save_order(tx, updated)
+    if notifications is not None and updated.reconciliation == "reconciled":
+        wf_id, node_ids = _sim_plan_source_origin(tx, store, plan)
+        notifications.append(
+            OrderTerminalNotification(
+                order=updated,
+                plan=plan,
+                workflow_id=wf_id,
+                node_ids=node_ids,
+                event_time=update.observed_at,
+            )
+        )
     return updated
 
 
@@ -715,6 +833,8 @@ def consume_auction_update(
     ledger: Ledger,
     market: MarketData,
     update: MarketUpdate,
+    *,
+    notifications: list[OrderLifecycleNotification] | None = None,
 ) -> tuple[Order, ...]:
     """
     在统一行情调度的短写事务内消费一次开收盘集合竞价更新：
@@ -740,7 +860,10 @@ def consume_auction_update(
     origins = _active_simulated_origins(tx, store, ledger, security=update.security, trading_date=today)
     if not origins:
         return ()
-    return tuple(_match_auction_order(tx, store, ledger, origin, update, session, at) for origin in origins)
+    return tuple(
+        _match_auction_order(tx, store, ledger, origin, update, session, at, notifications=notifications)
+        for origin in origins
+    )
 
 
 def consume_market_update(
@@ -749,6 +872,8 @@ def consume_market_update(
     ledger: Ledger,
     market: MarketData,
     update: MarketUpdate,
+    *,
+    notifications: list[OrderLifecycleNotification] | None = None,
 ) -> tuple[Order, ...]:
     """
     统一消费连续竞价盘口或开收盘集合竞价更新事件。
@@ -761,8 +886,8 @@ def consume_market_update(
     :return: 本次处理后的相关模拟原单元组。
     """
     if update.session is None:
-        return consume_continuous_update(tx, store, ledger, market, update)
-    return consume_auction_update(tx, store, ledger, market, update)
+        return consume_continuous_update(tx, store, ledger, market, update, notifications=notifications)
+    return consume_auction_update(tx, store, ledger, market, update, notifications=notifications)
 
 
 def recover_simulated_orders(
@@ -772,6 +897,7 @@ def recover_simulated_orders(
     now: datetime,
     *,
     on_startup: bool,
+    notifications: list[OrderLifecycleNotification] | None = None,
 ) -> tuple[Order, ...]:
     """
     在重启恢复或跨日推进时处理未终结模拟委托：
@@ -838,7 +964,17 @@ def recover_simulated_orders(
                         waiting_reason=reason,
                     ),
                 )
-            results.append(_terminate_eod(tx, store, ledger, order))
+            results.append(
+                _terminate_eod(
+                    tx,
+                    store,
+                    ledger,
+                    order,
+                    plan=plan,
+                    event_time=now,
+                    notifications=None if on_startup else notifications,
+                )
+            )
             continue
 
         if not on_startup or origin.trading_date != today:
@@ -901,7 +1037,17 @@ def recover_simulated_orders(
                         waiting_reason="停机期间错过收盘集合竞价，跳过撮合且不补算，余单日终终结并释放预占",
                     ),
                 )
-            results.append(_terminate_eod(tx, store, ledger, order))
+            results.append(
+                _terminate_eod(
+                    tx,
+                    store,
+                    ledger,
+                    order,
+                    plan=plan,
+                    event_time=now,
+                    notifications=None if on_startup else notifications,
+                )
+            )
             continue
 
         if local > open_at and effective_at < open_at:

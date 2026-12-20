@@ -53,6 +53,18 @@ export function uniqueSortedDailyTimes(times: readonly string[]): string[] {
   return [...new Set(times.map((t) => t.trim()).filter(Boolean))].sort();
 }
 
+const ORDER_EVENT_KIND_LABEL: Record<
+  Extract<EntryOverview["schedule"], { mode: "order_event" }>["event_kind"],
+  string
+> = {
+  each_fill: "每笔成交",
+  first_fill: "首次成交",
+  all_filled: "全部成交",
+  cancelled_remainder: "已撤余量",
+  rejected_or_unsent: "拒单或未发",
+  any_terminal: "任意终结",
+};
+
 /** 紧凑调度规则文案，供画布触发节点与悬停速览使用。 */
 export function formatScheduleCompact(schedule: EntryOverview["schedule"]): string {
   switch (schedule.mode) {
@@ -68,6 +80,10 @@ export function formatScheduleCompact(schedule: EntryOverview["schedule"]): stri
       return `每 ${schedule.seconds} 秒 · ${schedule.windows
         .map((w) => `${trimZeroSeconds(w.start)}–${trimZeroSeconds(w.end)}`)
         .join("、")}`;
+    case "watchlist_event":
+      return `股票池${schedule.change === "joined" ? "加入" : "移出"}事件`;
+    case "order_event":
+      return `委托${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}`;
   }
 }
 
@@ -82,6 +98,13 @@ export function formatScheduleFull(schedule: EntryOverview["schedule"]): string 
     }
     case "interval":
       return `交易日每 ${schedule.seconds} 秒 · ${schedule.windows.map((w) => `${w.start}–${w.end}`).join("、")}`;
+    case "watchlist_event":
+      return `股票池事件 · ${schedule.change === "joined" ? "成员真实加入" : "成员真实移出"}`;
+    case "order_event": {
+      const scopeText = schedule.scope === "units" ? "指定交易单元" : "本工作流";
+      const sideText = schedule.side === "buy" ? " · 仅买入" : schedule.side === "sell" ? " · 仅卖出" : "";
+      return `委托事件 · ${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}（${scopeText}${sideText}）`;
+    }
   }
 }
 
@@ -199,6 +222,26 @@ export function describeEntryState(
       scheduleCompact,
       triggerLine: "等待手动运行",
       hoverRightText: "仅手动",
+      next: null,
+    };
+  }
+  if (entry.schedule.mode === "watchlist_event" || entry.schedule.mode === "order_event") {
+    const queued = entry.queued_event_count ?? 0;
+    const blocked = entry.loop_blocked_event_count ?? 0;
+    const detail =
+      blocked > 0
+        ? `防循环阻断 ${blocked} 条`
+        : queued > 0
+          ? `排队中 ${queued} 条`
+          : "等待事件触发";
+    return {
+      kind: "scheduled",
+      statusLabel: blocked > 0 ? "防循环阻断" : "事件监听",
+      tone: blocked > 0 ? "warn" : "ok",
+      pulse: false,
+      scheduleCompact,
+      triggerLine: detail,
+      hoverRightText: blocked > 0 ? `阻断 ${blocked}` : queued > 0 ? `排队 ${queued}` : "事件监听",
       next: null,
     };
   }

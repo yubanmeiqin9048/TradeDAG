@@ -32,6 +32,7 @@ const RUN: Run = {
   entry_id:"entry-1", node_ids:["n-filter","n-sort"], run_seconds:300, result_seconds:60, plan_seconds:60,
   trigger_id: "trig-1",
   scheduled_at: null,
+  chain_path: [],
   started_at: NOW,
   deadline: "2026-11-29T01:35:00+00:00",
   ended_at: "2026-11-29T01:30:05+00:00",
@@ -221,7 +222,7 @@ function entryControl(id: string): EntryOverview {
   return {
     entry_id: id, name: id, paused: false, live_authorized: false, simulated_authorized: false, schedule: {mode: "manual"},
     next_scheduled_at: null, schedule_problem: null, current_run_id: null,
-    latest_skip: null, skip_count: 0,
+    latest_skip: null, skip_count: 0, queued_event_count: 0, loop_blocked_event_count: 0,
   };
 }
 
@@ -858,7 +859,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     });
     control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,live_authorized:false,simulated_authorized:false,
       schedule:entry.config.schedule,next_scheduled_at:null,schedule_problem:null,current_run_id:null,
-      latest_skip:null,skip_count:0}];
+      latest_skip:null,skip_count:0,queued_event_count:0,loop_blocked_event_count:0}];
     rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:entry.config}],edges:body.graph.edges}};
     return {...rev, affected_entries: [{workflow_id:"graph", workflow_name:wf.name,
       entry_id:entry.node_id, entry_name:"开盘检查", change:"created" as const}]};
@@ -1459,6 +1460,8 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
     current_run_id: null,
     skip_count: 0,
     latest_skip: null,
+    queued_event_count: 0,
+    loop_blocked_event_count: 0,
   });
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
@@ -1524,6 +1527,8 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     current_run_id: null,
     skip_count: 0,
     latest_skip: null,
+    queued_event_count: 0,
+    loop_blocked_event_count: 0,
   }));
   const runsList: Run[] = [
     { ...RUN, run_id: "run-a", workflow_id: wf.workflow_id, revision_id: "r1", entry_id: "e-1", node_ids: [] },
@@ -3095,6 +3100,8 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
       current_run_id: null,
       latest_skip: null,
       skip_count: 0,
+      queued_event_count: 0,
+      loop_blocked_event_count: 0,
     },
     {
       entry_id: "trg-sell",
@@ -3108,6 +3115,8 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
       current_run_id: null,
       latest_skip: null,
       skip_count: 0,
+      queued_event_count: 0,
+      loop_blocked_event_count: 0,
     },
   ];
   const empty = { items: [], total: 0, refreshed_at: NOW };

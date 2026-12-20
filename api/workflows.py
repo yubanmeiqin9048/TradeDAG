@@ -25,6 +25,8 @@ from contracts.workflows import (
     ComputeNode,
     ConditionGroup,
     Entry,
+    EntryEvent,
+    EntryEventStatus,
     EntryOverview,
     Graph,
     ManualSchedule,
@@ -269,6 +271,18 @@ def list_entry_skips(
     service: WorkflowsDep, workflow_id: str, entry_id: str, offset: Offset = 0, limit: Limit = 50
 ) -> Page[ScheduleSkip]:
     return service.list_skips(workflow_id, entry_id, offset, limit)
+
+
+@router.get("/workflows/{workflow_id}/entries/{entry_id}/events", operation_id="list_entry_events")
+def list_entry_events(
+    service: WorkflowsDep,
+    workflow_id: str,
+    entry_id: str,
+    status: EntryEventStatus | None = None,
+    offset: Offset = 0,
+    limit: Limit = 50,
+) -> Page[EntryEvent]:
+    return service.list_entry_events(workflow_id, entry_id, status=status, offset=offset, limit=limit)
 
 
 @router.post("/workflows/{workflow_id}/entries/{entry_id}/pause", operation_id="pause_entry")

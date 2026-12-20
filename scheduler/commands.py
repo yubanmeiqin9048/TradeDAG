@@ -17,6 +17,8 @@ from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.sources import Sources
 from contracts.workflows import (
     Entry,
+    EntryEvent,
+    EntryEventStatus,
     EntryOverview,
     Graph,
     GraphWarning,
@@ -34,11 +36,13 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TriggerNode,
+    WatchlistEventSchedule,
     WatchlistNode,
     WatchlistWriteNode,
     Workflow,
     WorkflowDraft,
     WorkflowDraftState,
+    is_event_schedule,
 )
 from scheduler.diagnostics import diagnose_graph
 from scheduler.fields import WatchlistFieldMeta, collect_available_fields
@@ -203,11 +207,16 @@ class WorkflowCommands:
         """
         收集草稿图中引用的股票池已知入池快照字段元数据（合并当前有效成员快照与工作流写入节点的上游计算字段）。
         """
-        wl_ids = {
-            node.config.watchlist_id
-            for node in graph.nodes
-            if isinstance(node.config, WatchlistNode) and node.config.watchlist_id.strip()
-        }
+        wl_ids: set[str] = set()
+        for node in graph.nodes:
+            if isinstance(node.config, WatchlistNode) and node.config.watchlist_id.strip():
+                wl_ids.add(node.config.watchlist_id)
+            elif (
+                isinstance(node.config, TriggerNode)
+                and isinstance(node.config.schedule, WatchlistEventSchedule)
+                and node.config.schedule.watchlist_id.strip()
+            ):
+                wl_ids.add(node.config.schedule.watchlist_id)
         if not wl_ids:
             return {}
         by_wl: dict[str, dict[str, WatchlistFieldMeta]] = {wid: {} for wid in wl_ids}
@@ -262,13 +271,34 @@ class WorkflowCommands:
 
     def _sync_entries(self, tx: WriteTx, wid: str, graph: Graph) -> None:
         current = self.store.list_entry_ids(tx, wid)
+        now = self.clock.now()
         for node in graph.nodes:
             if isinstance(node.config, TriggerNode):
+                prev = self.store.get_entry(tx, wid, node.node_id)
                 self.store.upsert_entry(tx, wid, node.node_id, node.config)
+                if (
+                    prev is not None
+                    and is_event_schedule(prev.config.schedule)
+                    and prev.config.schedule.mode != node.config.schedule.mode
+                ):
+                    self.store.expire_queued_events(
+                        tx,
+                        now=now,
+                        reason="入口调度模式已变更，原排队事件已失效不补发",
+                        workflow_id=wid,
+                        entry_id=node.node_id,
+                    )
                 current.discard(node.node_id)
         for entry_id in current:
             self._revoke_entry(tx, wid, entry_id, "入口已删除")
             self._interrupt(tx, wid, entry_id)
+            self.store.expire_queued_events(
+                tx,
+                now=now,
+                reason="入口已删除，排队事件已失效不补发",
+                workflow_id=wid,
+                entry_id=entry_id,
+            )
             self.store.delete_entry(tx, wid, entry_id)
 
     def list_entries(self, wid: str, offset: int = 0, limit: int = 50) -> Page[EntryOverview]:
@@ -285,6 +315,7 @@ class WorkflowCommands:
                 due, reason = (None, None) if w.archived or record.paused else next_slot(schedule, now, self.market)
                 active_run_id = self.store.find_active_run_id(tx, wid, record.entry_id)
                 skip_items, skip_total = self.store.list_skips_page(tx, wid, record.entry_id, offset=0, limit=1)
+                queued_cnt, blocked_cnt, latest_evt = self.store.summarize_entry_events(tx, wid, record.entry_id)
                 entries.append(
                     EntryOverview(
                         record.entry_id,
@@ -298,6 +329,9 @@ class WorkflowCommands:
                         active_run_id,
                         next(iter(skip_items), None),
                         skip_total,
+                        queued_event_count=queued_cnt,
+                        loop_blocked_event_count=blocked_cnt,
+                        latest_event=latest_evt,
                     )
                 )
             return Page(tuple(entries), total, now)
@@ -309,6 +343,25 @@ class WorkflowCommands:
         with self.uow.read() as tx:
             self._require_workflow(tx, wid)
             items, total = self.store.list_skips_page(tx, wid, eid, offset=offset, limit=limit)
+            return Page(items, total, self.clock.now())
+
+    def list_entry_events(
+        self,
+        wid: str,
+        eid: str,
+        *,
+        status: EntryEventStatus | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> Page[EntryEvent]:
+        """
+        分页查询指定事件入口的排队、派发、去重、过期与防循环事件记录（最新在前）。
+        """
+        with self.uow.read() as tx:
+            self._require_workflow(tx, wid)
+            if self.store.get_entry(tx, wid, eid) is None:
+                raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=eid))
+            items, total = self.store.list_entry_events_page(tx, wid, eid, status=status, offset=offset, limit=limit)
             return Page(items, total, self.clock.now())
 
     def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"]) -> Entry:
@@ -327,6 +380,13 @@ class WorkflowCommands:
                 self._revoke_entry(tx, wid, entry_id, "入口已暂停")
                 self._interrupt(tx, wid, entry_id)
                 self.store.interrupt_condition_streaks(tx, workflow_id=wid)
+                self.store.expire_queued_events(
+                    tx,
+                    now=self.clock.now(),
+                    reason="入口已暂停，排队事件已失效不补发",
+                    workflow_id=wid,
+                    entry_id=entry_id,
+                )
             return Entry(entry_id, record.name, paused, record.live_authorized, record.simulated_authorized)
 
     def authorize_entry(self, wid: str, entry_id: str, environment: TradingEnvironment, authorized: bool) -> Entry:
@@ -519,6 +579,12 @@ class WorkflowCommands:
                 self.store.revoke_workflow_runs(tx, wid)
                 self._interrupt(tx, wid)
                 self.store.interrupt_condition_streaks(tx, workflow_id=wid)
+                self.store.expire_queued_events(
+                    tx,
+                    now=self.clock.now(),
+                    reason="工作流已暂停，排队事件已失效不补发",
+                    workflow_id=wid,
+                )
             else:
                 w = replace(w, paused=True, archived=True, live_authorized=False, simulated_authorized=False)
                 self.store.set_workflow_entries_paused(tx, wid, True)
@@ -526,6 +592,12 @@ class WorkflowCommands:
                 self.execution.invalidate_unsent(tx, wid, "归档")
                 self.store.revoke_workflow_runs(tx, wid)
                 self._interrupt(tx, wid)
+                self.store.expire_queued_events(
+                    tx,
+                    now=self.clock.now(),
+                    reason="工作流已归档，排队事件已失效不补发",
+                    workflow_id=wid,
+                )
                 self.store.interrupt_condition_streaks(tx, workflow_id=wid)
                 self.store.update_workflow(tx, w)
             return self._require_workflow_summary(tx, wid)

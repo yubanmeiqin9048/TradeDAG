@@ -466,6 +466,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     started_at: new Date().toISOString(),
     deadline: new Date().toISOString(),
     ended_at: new Date().toISOString(),
+    chain_path: [],
   };
   const pendingPayload: PendingOverview = {
     pending_plans: [pendingPlan],

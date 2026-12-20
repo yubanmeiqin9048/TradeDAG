@@ -42,6 +42,7 @@ from contracts.workflows import (
     Graph,
     Node,
     NodeConfig,
+    OrderEventSchedule,
     PortDescriptor,
     PositionsNode,
     RouteNode,
@@ -53,9 +54,11 @@ from contracts.workflows import (
     TakeNode,
     TradeNode,
     TriggerNode,
+    WatchlistEventSchedule,
     WatchlistNode,
     WatchlistWriteNode,
     Workflow,
+    is_event_schedule,
     iter_conditions,
     node_ports,
     sort_term_value,
@@ -66,6 +69,7 @@ from factors.validation import compile_expression
 from scheduler.diagnostics import diagnose_graph, diagnose_route_rules
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
+    EVENT_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
     POSITION_FIELDS_BY_NAME,
     SORT_FIELDS_BY_NAME,
@@ -324,6 +328,7 @@ class PortState:
     source_strategies: frozenset[str] = frozenset()
     has_strategy_hit_count: bool = False
     has_watchlist: bool = False
+    has_order_event: bool = False
     computed_fields: tuple[ComputedFieldMeta, ...] = ()
 
 
@@ -345,6 +350,7 @@ class Step:
     source_strategies: frozenset[str] = frozenset()
     has_strategy_hit_count: bool = False
     has_watchlist: bool = False
+    has_order_event: bool = False
     computed_fields: tuple[ComputedFieldMeta, ...] = ()
 
     def output_port(self, port_id: str) -> PortState:
@@ -486,6 +492,10 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     """
     返回持仓、固定单元交易、计算、排序或筛选节点显式选择及固定引用的交易单元。
     """
+    if isinstance(config, TriggerNode):
+        if isinstance(config.schedule, OrderEventSchedule):
+            return tuple(dict.fromkeys(u for u in config.schedule.unit_ids if u.strip()))
+        return ()
     if isinstance(config, PositionsNode):
         return config.unit_ids
     if isinstance(config, TradeNode):
@@ -527,10 +537,16 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
 
 def watchlist_ids(config: NodeConfig) -> tuple[str, ...]:
     """
-    返回读取或写入股票池节点引用的具名股票池标识。
+    返回读取、写入或事件监听股票池节点引用的具名股票池标识。
     """
     if isinstance(config, (WatchlistNode, WatchlistWriteNode)) and config.watchlist_id.strip():
         return (config.watchlist_id,)
+    if (
+        isinstance(config, TriggerNode)
+        and isinstance(config.schedule, WatchlistEventSchedule)
+        and config.schedule.watchlist_id.strip()
+    ):
+        return (config.schedule.watchlist_id,)
     return ()
 
 
@@ -564,6 +580,7 @@ def _validate_fallback(
     has_holdings: bool,
     has_strategy_hit_count: bool,
     has_watchlist: bool,
+    has_order_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...],
     local_node_id: str | None,
     signal_outputs: Mapping[str, AbstractSet[str]],
@@ -584,6 +601,7 @@ def _validate_fallback(
             has_holdings=has_holdings,
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             has_unit_scope=has_unit_scope,
@@ -603,6 +621,7 @@ def _validate_operand(
     has_holdings: bool = False,
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
+    has_order_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
@@ -632,6 +651,7 @@ def _validate_operand(
                 has_holdings=has_holdings,
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
+                has_order_event=has_order_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -652,6 +672,7 @@ def _validate_operand(
                 has_holdings=has_holdings,
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
+                has_order_event=has_order_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -668,6 +689,7 @@ def _validate_operand(
             has_holdings=has_holdings,
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
@@ -731,6 +753,13 @@ def _validate_operand(
                     node_id,
                     port=port_id,
                 )
+        elif op.namespace == "event":
+            if op.field not in EVENT_FIELDS_BY_NAME:
+                invalid(f"不支持的委托事件字段 {op.field}", "field", node_id, port=port_id)
+            if op.unit_scope != "current" or op.unit_id is not None:
+                invalid("委托事件字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if not has_order_event:
+                invalid("委托事件字段仅在委托事件入口下游可用", "value", node_id, port=port_id)
         elif op.namespace == "sort":
             if op.field not in SORT_FIELDS_BY_NAME:
                 invalid(f"不支持的排序字段 {op.field}", "field", node_id, port=port_id)
@@ -775,6 +804,7 @@ def _validate_operand(
             has_holdings=has_holdings,
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
@@ -798,6 +828,10 @@ def _validate_operand(
             available_builtin_vars.add("来源策略命中数")
         if has_watchlist:
             available_builtin_vars.update({"入池价格", "入池名次", "入池评分", "入池天数", "入池经过秒数"})
+        if has_order_event:
+            available_builtin_vars.update(
+                {"本笔成交价", "本笔成交股数", "本笔成交金额", "累计成交股数", "累计成交金额", "成交均价"}
+            )
         if ranked:
             available_builtin_vars.add("排序名次")
         if scored:
@@ -832,6 +866,7 @@ def _validate_operand(
             has_holdings=has_holdings,
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
@@ -868,6 +903,7 @@ def _validate_operand(
                 has_holdings=has_holdings,
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
+                has_order_event=has_order_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 signal_outputs=signal_outputs,
@@ -898,6 +934,7 @@ def _validate_comparison(
     has_holdings: bool = False,
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
+    has_order_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
@@ -932,6 +969,7 @@ def _validate_comparison(
             has_holdings=has_holdings,
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             has_unit_scope=has_unit_scope,
@@ -959,6 +997,7 @@ def _validate_condition_group(
     has_holdings: bool = False,
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
+    has_order_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
@@ -978,6 +1017,7 @@ def _validate_condition_group(
                 has_holdings=has_holdings,
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
+                has_order_event=has_order_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -1010,6 +1050,7 @@ def _validate_condition_group(
                         has_holdings=has_holdings,
                         has_strategy_hit_count=has_strategy_hit_count,
                         has_watchlist=has_watchlist,
+                        has_order_event=has_order_event,
                         computed_fields=computed_fields,
                         local_node_id=local_node_id,
                         has_unit_scope=has_unit_scope,
@@ -1030,6 +1071,7 @@ def _validate_condition_group(
                         has_holdings=has_holdings,
                         has_strategy_hit_count=has_strategy_hit_count,
                         has_watchlist=has_watchlist,
+                        has_order_event=has_order_event,
                         computed_fields=computed_fields,
                         local_node_id=local_node_id,
                         has_unit_scope=has_unit_scope,
@@ -1046,6 +1088,7 @@ def _validate_condition_group(
                 has_holdings=has_holdings,
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
+                has_order_event=has_order_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -1068,6 +1111,7 @@ def _validate_condition_group(
                     has_holdings=has_holdings,
                     has_strategy_hit_count=has_strategy_hit_count,
                     has_watchlist=has_watchlist,
+                    has_order_event=has_order_event,
                     computed_fields=computed_fields,
                     local_node_id=local_node_id,
                     has_unit_scope=has_unit_scope,
@@ -1188,6 +1232,7 @@ def analyze(
         source_strategies: frozenset[str] = frozenset()
         has_strategy_hit_count = False
         has_watchlist = False
+        has_order_event = False
         computed_fields: tuple[ComputedFieldMeta, ...] = ()
         ranked = scored = False
         trade_eligibility: TradeEligibility = "eligible"
@@ -1200,6 +1245,22 @@ def analyze(
                 invalid(error, "schedule", k)
             if not n.enabled:
                 invalid("请通过暂停控制停用入口", "enabled", k)
+            if is_event_schedule(c.schedule):
+                out_count = len(outgoing_by_port.get((k, "out"), [])) + len(outgoing_by_port.get((k, "start"), []))
+                if out_count < 1:
+                    invalid("事件入口至少需要连接一条事件股票或启动连线", "edges", k, port="out")
+            if isinstance(c.schedule, WatchlistEventSchedule):
+                has_watchlist = True
+            elif isinstance(c.schedule, OrderEventSchedule):
+                if c.schedule.scope == "current_workflow":
+                    for target_nid in c.schedule.node_ids:
+                        target_node = nodes.get(target_nid)
+                        if target_node is None or not isinstance(target_node.config, TradeNode):
+                            invalid(f"监听的交易节点 {target_nid} 不存在或不是交易节点", "schedule", k)
+                has_order_event = True
+                has_holdings = True
+                if c.schedule.unit_ids:
+                    holding_unit_ids = frozenset(c.schedule.unit_ids)
         elif isinstance(c, SourceNode):
             if not c.plugin_id.strip() or not c.strategy_id.strip():
                 invalid("须选择来源策略", "source", k)
@@ -1234,6 +1295,7 @@ def analyze(
                 source_strategies = frozenset().union(*(st.source_strategies for st in in_states))
                 has_strategy_hit_count = bool(source_strategies)
                 has_watchlist = any(st.has_watchlist for st in in_states)
+                has_order_event = any(st.has_order_event for st in in_states)
                 computed_fields = deduplicate_computed_meta(
                     tuple(meta for st in in_states for meta in st.computed_fields)
                 )
@@ -1249,6 +1311,7 @@ def analyze(
                 source_strategies = frozenset().union(*(st.source_strategies for st in in_states))
                 has_strategy_hit_count = bool(source_strategies)
                 has_watchlist = any(st.has_watchlist for st in in_states)
+                has_order_event = any(st.has_order_event for st in in_states)
                 computed_fields = deduplicate_computed_meta(
                     tuple(meta for st in in_states for meta in st.computed_fields)
                 )
@@ -1266,6 +1329,7 @@ def analyze(
                 source_strategies = minuend_state.source_strategies
                 has_strategy_hit_count = minuend_state.has_strategy_hit_count
                 has_watchlist = minuend_state.has_watchlist
+                has_order_event = minuend_state.has_order_event
                 computed_fields = minuend_state.computed_fields
                 trade_eligibility = minuend_state.trade_eligibility
         else:
@@ -1276,6 +1340,7 @@ def analyze(
             source_strategies = prev_port.source_strategies
             has_strategy_hit_count = prev_port.has_strategy_hit_count
             has_watchlist = prev_port.has_watchlist
+            has_order_event = prev_port.has_order_event
             computed_fields = prev_port.computed_fields
             ranked, scored = prev_port.ranked, prev_port.scored
             trade_eligibility = prev_port.trade_eligibility
@@ -1303,6 +1368,7 @@ def analyze(
                             has_holdings=has_holdings,
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
+                            has_order_event=has_order_event,
                             computed_fields=tuple(progressive_fields),
                             local_node_id=k,
                             signal_outputs=signal_outputs,
@@ -1337,6 +1403,7 @@ def analyze(
                                     has_holdings=has_holdings,
                                     has_strategy_hit_count=has_strategy_hit_count,
                                     has_watchlist=has_watchlist,
+                                    has_order_event=has_order_event,
                                     computed_fields=tuple(progressive_fields),
                                     local_node_id=k,
                                     signal_outputs=signal_outputs,
@@ -1351,6 +1418,7 @@ def analyze(
                             has_holdings=has_holdings,
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
+                            has_order_event=has_order_event,
                             computed_fields=tuple(progressive_fields),
                             local_node_id=k,
                             signal_outputs=signal_outputs,
@@ -1403,6 +1471,7 @@ def analyze(
                         has_holdings=has_holdings,
                         has_strategy_hit_count=has_strategy_hit_count,
                         has_watchlist=has_watchlist,
+                        has_order_event=has_order_event,
                         computed_fields=computed_fields,
                         has_unit_scope=route_has_unit_scope,
                         signal_outputs=signal_outputs,
@@ -1444,6 +1513,7 @@ def analyze(
                         has_holdings=has_holdings,
                         has_strategy_hit_count=has_strategy_hit_count,
                         has_watchlist=has_watchlist,
+                        has_order_event=has_order_event,
                         computed_fields=computed_fields,
                         signal_outputs=signal_outputs,
                         allow_signal=True,
@@ -1535,6 +1605,7 @@ def analyze(
                         has_holdings=has_holdings,
                         has_strategy_hit_count=has_strategy_hit_count,
                         has_watchlist=has_watchlist,
+                        has_order_event=has_order_event,
                         computed_fields=computed_fields,
                         has_unit_scope=trade_has_unit_scope,
                         signal_outputs=signal_outputs,
@@ -1579,6 +1650,7 @@ def analyze(
                         has_holdings=has_holdings,
                         has_strategy_hit_count=has_strategy_hit_count,
                         has_watchlist=has_watchlist,
+                        has_order_event=has_order_event,
                         computed_fields=computed_fields,
                         has_unit_scope=trade_has_unit_scope,
                         signal_outputs=signal_outputs,
@@ -1629,6 +1701,7 @@ def analyze(
                 source_strategies=source_strategies if port.edge_kind == "data" else frozenset(),
                 has_strategy_hit_count=has_strategy_hit_count if port.edge_kind == "data" else False,
                 has_watchlist=has_watchlist if port.edge_kind == "data" else False,
+                has_order_event=has_order_event if port.edge_kind == "data" else False,
                 computed_fields=computed_fields if port.edge_kind == "data" else (),
             )
             for port in declared.values()
@@ -1647,6 +1720,7 @@ def analyze(
             source_strategies=source_strategies,
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
             computed_fields=computed_fields,
         )
         for child in children[k]:
@@ -1656,7 +1730,11 @@ def analyze(
 
     if len(steps) != len(nodes):
         invalid("图中不能有循环", "edges", next(k for k in nodes if k not in steps))
-    ordered = tuple(s for s in steps.values() if not isinstance(s.node.config, TriggerNode))
+    ordered = tuple(
+        s
+        for s in steps.values()
+        if not isinstance(s.node.config, TriggerNode) or is_event_schedule(s.node.config.schedule)
+    )
     for entry_id, (_, scope) in entry_scopes(graph, ordered).items():
         covered_ids = {step.node.node_id for step in scope}
         for step in scope:
@@ -1678,7 +1756,7 @@ def analyze(
 
 def entry_steps(ordered: tuple[Step, ...], roots: set[str]) -> tuple[Step, ...]:
     """
-    从启动连线目标沿数据依赖取得入口覆盖的拓扑序列。
+    从启动连线或事件入口沿数据依赖取得入口覆盖的拓扑序列。
     """
     reachable = roots.copy()
     selected = []
@@ -1697,11 +1775,14 @@ def entry_scopes(graph: Graph, ordered: tuple[Step, ...]) -> dict[str, tuple[Tri
     for edge in graph.edges:
         if edge.kind == "start":
             starts.setdefault(edge.source_node_id, set()).add(edge.target_node_id)
-    return {
-        node.node_id: (node.config, entry_steps(ordered, starts[node.node_id]))
-        for node in graph.nodes
-        if isinstance(node.config, TriggerNode)
-    }
+    scopes: dict[str, tuple[TriggerNode, tuple[Step, ...]]] = {}
+    for node in graph.nodes:
+        if isinstance(node.config, TriggerNode):
+            roots = set(starts.get(node.node_id, ()))
+            if is_event_schedule(node.config.schedule):
+                roots.add(node.node_id)
+            scopes[node.node_id] = (node.config, entry_steps(ordered, roots))
+    return scopes
 
 
 def _route_execution_basis(config: RouteNode) -> RouteNode:

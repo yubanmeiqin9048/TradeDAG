@@ -151,7 +151,9 @@ class AvailableField(Form):
     field: str = Field(description="字段标识或命名计算字段名")
     label: str = Field(description="字段业务名称（无冲突时不带来源前缀）")
     display_label: str = Field(description="展示名称；存在异源同名冲突时附加来源节点名称")
-    category: Literal["market", "source", "watchlist", "position", "sort", "computed"] = Field(description="业务分组")
+    category: Literal["market", "source", "watchlist", "position", "sort", "event", "computed"] = Field(
+        description="业务分组"
+    )
     unit: ValueUnit = Field(description="展示与输入单位提示")
     expression_token: str = Field(description="可直接插入内联表达式的标识文本")
     source_node_id: str | None = Field(default=None, description="来源计算节点身份")

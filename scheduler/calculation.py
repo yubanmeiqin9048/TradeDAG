@@ -1116,6 +1116,24 @@ def _member_expression_variables(
                     variables[sf.name] = sf.problem
                 elif sf.value is not None:
                     variables[sf.name] = sf.value
+    if member.order_event is not None:
+        oe = member.order_event
+        if oe.fill_price is not None:
+            variables["本笔成交价"] = float(oe.fill_price)
+        if oe.fill_shares is not None:
+            variables["本笔成交股数"] = float(oe.fill_shares)
+        if oe.fill_amount is not None:
+            variables["本笔成交金额"] = float(oe.fill_amount)
+        if oe.cumulative_filled_shares is not None:
+            variables["累计成交股数"] = float(oe.cumulative_filled_shares)
+        if oe.cumulative_filled_amount is not None:
+            variables["累计成交金额"] = float(oe.cumulative_filled_amount)
+        if oe.average_fill_price is not None:
+            variables["成交均价"] = float(oe.average_fill_price)
+        else:
+            variables["成交均价"] = Problem(
+                "missing_input", "零成交委托无成交均价", subject=member.subject, field="average_fill_price"
+            )
     if member.rank is not None:
         variables["排序名次"] = float(member.rank)
     if member.score is not None:
@@ -1298,6 +1316,52 @@ def _evaluate_field_ref(
                     field=op.field,
                 )
                 out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+        return out
+
+    if op.namespace == "event":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            oe = m.order_event
+            if oe is None:
+                prob = Problem(
+                    "missing_input",
+                    "当前股票缺少委托事件事实",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                continue
+            val_map: dict[str, tuple[Decimal | int | None, str]] = {
+                "fill_price": (oe.fill_price, "当前委托事件缺少本笔成交价"),
+                "fill_shares": (oe.fill_shares, "当前委托事件缺少本笔成交股数"),
+                "fill_amount": (oe.fill_amount, "当前委托事件缺少本笔成交金额"),
+                "cumulative_filled_shares": (oe.cumulative_filled_shares, "当前委托事件缺少累计成交股数"),
+                "cumulative_filled_amount": (oe.cumulative_filled_amount, "当前委托事件缺少累计成交金额"),
+                "average_fill_price": (oe.average_fill_price, "零成交委托无成交均价"),
+            }
+            if op.field not in val_map:
+                prob = Problem(
+                    "invalid",
+                    f"不支持的委托事件字段 {op.field}",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                continue
+            raw_val, missing_msg = val_map[op.field]
+            if raw_val is None:
+                prob = Problem(
+                    "missing_input",
+                    missing_msg,
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(raw_val), data_backed=True)
         return out
 
     if op.namespace == "watchlist_field":
