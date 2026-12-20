@@ -445,24 +445,81 @@ class Pricing:
 
 type TradeAction = Literal["buy", "sell", "rebalance"]
 type TradeUnitScope = Literal["inherit", "fixed"]
-type TradeSizingMode = Literal["fixed_shares", "all", "target_shares"]
+type BuySizingMode = Literal[
+    "fixed_shares",
+    "fixed_amount",
+    "available_cash_pct",
+    "total_assets_pct",
+    "equal_batch",
+    "remaining_quota",
+]
+type SellSizingMode = Literal[
+    "all",
+    "fixed_shares",
+    "fixed_amount",
+    "position_pct",
+    "sellable_pct",
+]
+type RebalanceSizingMode = Literal[
+    "target_shares",
+    "target_value",
+    "target_weight_pct",
+    "equal_weight_batch",
+]
+type TradeSizingMode = BuySizingMode | SellSizingMode | RebalanceSizingMode
+type RebalanceDirection = Literal["both", "buy_only", "sell_only"]
+type MinDeltaUnit = Literal["shares", "amount", "weight_pct"]
 type ShortagePolicy = Literal["best_effort", "skip"]
 
 
 @dataclass(frozen=True)
 class TradeSizing:
     """
-    交易节点的数量表达；买入支持 fixed_shares，卖出支持 all 或 fixed_shares，调仓支持 target_shares。
+    交易节点的数量与资金分配表达；支持固定值、可用字段、内联表达式与公式输出。
+    百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。
     """
 
     mode: Annotated[
         TradeSizingMode,
-        Field(description="数量方式：fixed_shares（固定股数）、all（全部卖出）、target_shares（目标股数）"),
+        Field(
+            description=(
+                "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/"
+                "equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；"
+                "调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
+            )
+        ),
     ]
     shares: Annotated[
         int | None,
-        Field(description="固定股数或目标股数；mode 为 all 时为空，target_shares 允许为 0 表示目标清仓"),
+        Field(description="兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value"),
     ] = None
+    value: Annotated[
+        ValueSpec | None,
+        Field(description="数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"),
+    ] = None
+    direction: Annotated[
+        RebalanceDirection,
+        Field(description="调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）"),
+    ] = "both"
+    min_delta: Annotated[
+        ValueSpec | None,
+        Field(description="调仓最小调整差额阈值；为空表示关闭，达到阈值（含等号）后按完整差额规划"),
+    ] = None
+    min_delta_unit: Annotated[
+        MinDeltaUnit,
+        Field(description="调仓最小调整差额单位：shares（股）、amount（元）、weight_pct（仓位比例，如 0.01 表示 1%）"),
+    ] = "amount"
+
+
+def trade_sizing_value(sizing: TradeSizing) -> ValueSpec | None:
+    """
+    将交易数量配置规范为统一 ValueSpec；同时兼容 shares 整型简写。
+    """
+    if sizing.value is not None:
+        return sizing.value
+    if sizing.shares is not None:
+        return ConstantValue(float(sizing.shares), "shares")
+    return None
 
 
 @dataclass(frozen=True)
@@ -502,6 +559,10 @@ class TradeNode:
     ] = ()
     sizing: Annotated[TradeSizing, Field(description="交易数量设置")] = TradeSizing("fixed_shares", 100)
     rule: TradeRule = TradeRule()
+    max_buy_count: Annotated[
+        int | None,
+        Field(description="本次最多买入证券数（仅买入生效）；为空表示不限，规划阶段按原输入顺序递补"),
+    ] = None
 
 
 type NodeConfig = (

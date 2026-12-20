@@ -73,7 +73,7 @@ describe("nodeSummary", () => {
       action: "buy",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "fixed_shares", shares: 200 },
+      sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 0,
         pricing: { mode: "ask", rank: 1, price: null, offset_pct: "0" },
@@ -98,7 +98,7 @@ describe("nodeSummary", () => {
       action: "buy",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "fixed_shares", shares: 300 },
+      sizing: { mode: "fixed_shares", shares: 300, direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 3,
         pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "2" },
@@ -123,7 +123,7 @@ describe("nodeSummary", () => {
       action: "sell",
       unit_scope: "inherit",
       unit_ids: [],
-      sizing: { mode: "all", shares: null },
+      sizing: { mode: "all", shares: null, direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 2,
         pricing: { mode: "fixed", rank: null, price: "12.50", offset_pct: "0" },
@@ -147,7 +147,7 @@ describe("nodeSummary", () => {
       action: "rebalance",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "target_shares", shares: 1200 },
+      sizing: { mode: "target_shares", shares: 1200, direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 0,
         pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "0" },
@@ -181,5 +181,64 @@ describe("nodeSummary", () => {
       plan_seconds: 90,
     };
     expect(nodeSummary(customDeadlineTrigger, CATALOG)).toContain("期限 180/30/90s");
+  });
+
+  it("交易节点摘要展示多种资金分配方式、调仓方向/阈值与折叠买入上限", () => {
+    const baseRule = {
+      priority: 0,
+      pricing: { mode: "ask" as const, rank: 1, price: null, offset_pct: "0" },
+      confirmation: "auto" as const,
+      shortage_policy: "best_effort" as const,
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    };
+
+    const equalBatchBuy: NodeConfig = {
+      kind: "trade",
+      action: "buy",
+      unit_scope: "fixed",
+      unit_ids: ["u-live"],
+      sizing: {
+        mode: "equal_batch",
+        value: { kind: "constant", value: 0.8, unit: "percent" },
+        direction: "both",
+        min_delta_unit: "amount",
+      },
+      max_buy_count: 3,
+      rule: baseRule,
+    };
+    const eqText = nodeSummary(equalBatchBuy, CATALOG);
+    expect(eqText).toContain("等额分配可用资金 80%");
+    expect(eqText).toContain("限买 3 只");
+
+    const remainingQuotaBuy: NodeConfig = {
+      kind: "trade",
+      action: "buy",
+      unit_scope: "fixed",
+      unit_ids: ["u-live"],
+      sizing: { mode: "remaining_quota", direction: "both", min_delta_unit: "amount" },
+      rule: baseRule,
+    };
+    expect(nodeSummary(remainingQuotaBuy, CATALOG)).toContain("按剩余名额分配");
+
+    const ewRebalance: NodeConfig = {
+      kind: "trade",
+      action: "rebalance",
+      unit_scope: "fixed",
+      unit_ids: ["u-live"],
+      sizing: {
+        mode: "equal_weight_batch",
+        value: { kind: "constant", value: 0.6, unit: "percent" },
+        direction: "buy_only",
+        min_delta: { kind: "constant", value: 0.01, unit: "percent" },
+        min_delta_unit: "weight_pct",
+      },
+      rule: baseRule,
+    };
+    const ewText = nodeSummary(ewRebalance, CATALOG);
+    expect(ewText).toContain("本批等权 60%");
+    expect(ewText).toContain("仅买入");
+    expect(ewText).toContain("差额≥1%");
   });
 });

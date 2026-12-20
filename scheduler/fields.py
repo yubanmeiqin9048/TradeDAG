@@ -17,9 +17,11 @@ from contracts.workflows import (
     Graph,
     Node,
     PositionsNode,
+    RouteNode,
     SetNode,
     SortNode,
     SourceNode,
+    TradeNode,
     WatchlistNode,
 )
 
@@ -494,6 +496,10 @@ def collect_available_fields(
     has_source, has_holdings, has_watchlist, wl_ids, ranked, scored, upstream_computed = upstream_caps(
         node_id, only_port=port_id
     )
+    if (isinstance(target.config, RouteNode) and bool(target.config.unit_ids)) or (
+        isinstance(target.config, TradeNode) and target.config.unit_scope == "fixed" and bool(target.config.unit_ids)
+    ):
+        has_holdings = True
     local_computed: tuple[ComputedFieldMeta, ...] = ()
     if isinstance(target.config, ComputeNode) and field_index is not None:
         local_computed = compute_node_emitted_fields(target, limit=field_index)

@@ -2547,6 +2547,8 @@ export interface components {
              */
             broker_fill_id: string;
         };
+        /** @enum {string} */
+        BuySizingMode: "fixed_shares" | "fixed_amount" | "available_cash_pct" | "total_assets_pct" | "equal_batch" | "remaining_quota";
         /**
          * CapabilitySummaryView
          * @description 宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
@@ -3973,7 +3975,7 @@ export interface components {
             /** @description 交易节点原始操作：buy（买入）、sell（卖出）、rebalance（调仓） */
             action: components["schemas"]["TradeAction"];
             /** @description 交易节点原始数量表达 */
-            sizing: components["schemas"]["TradeSizing"];
+            sizing: components["schemas"]["TradeSizing-Output"];
             rule: components["schemas"]["TradeRule-Output"];
             /**
              * Deadline
@@ -3990,6 +3992,31 @@ export interface components {
              * @description 意图继承截止时间的来源说明
              */
             deadline_reason?: string | null;
+            /**
+             * Sizing Value
+             * @description 节点阶段求值固定的数量、金额或比例实值；直接规划常量时可为空
+             */
+            sizing_value?: string | null;
+            /**
+             * Min Delta Value
+             * @description 调仓最小调整差额阈值的求值实值
+             */
+            min_delta_value?: string | null;
+            /**
+             * Batch Size
+             * @description 同节点同单元本批有效输入证券数，供本批等权等批级分配使用
+             */
+            batch_size?: number | null;
+            /**
+             * Max Buy Count
+             * @description 买入节点配置的本次最多买入证券数上限；为空表示不限
+             */
+            max_buy_count?: number | null;
+            /**
+             * Sizing Problem
+             * @description 节点阶段求值交易数量或阈值失败时的原因说明
+             */
+            sizing_problem?: string | null;
         };
         /**
          * IntervalSchedule
@@ -4353,6 +4380,8 @@ export interface components {
             /** @description 成员在该节点不可计算或交易拦截的原始原因 */
             problem?: components["schemas"]["Problem"] | null;
         };
+        /** @enum {string} */
+        MinDeltaUnit: "shares" | "amount" | "weight_pct";
         /**
          * MultipleCapabilitySelection
          * @description 多选能力的插件选择提交体；传空列表表示不选用任何插件。
@@ -5857,6 +5886,16 @@ export interface components {
              * @default []
              */
             source_actions: components["schemas"]["TradeAction"][];
+            /**
+             * Planned Budget
+             * @description 规划阶段为本笔分配的含费预算（元）；按金额、资金比例或等权缩减时记录
+             */
+            planned_budget?: string | null;
+            /**
+             * Shortage Note
+             * @description 尽量执行时因资金、单股上限、可卖量或等权同比例缩减而调减股数的说明
+             */
+            shortage_note?: string | null;
         };
         /**
          * PlanCancellationConflict
@@ -6503,6 +6542,10 @@ export interface components {
              */
             sellable_shares: number | null;
         };
+        /** @enum {string} */
+        RebalanceDirection: "both" | "buy_only" | "sell_only";
+        /** @enum {string} */
+        RebalanceSizingMode: "target_shares" | "target_value" | "target_weight_pct" | "equal_weight_batch";
         /**
          * ReconciliationCheck
          * @description 一项核对的实际结果；因其他证据失败而未取得时明确标记为未核验。
@@ -7086,6 +7129,8 @@ export interface components {
              */
             name?: string | null;
         };
+        /** @enum {string} */
+        SellSizingMode: "all" | "fixed_shares" | "fixed_amount" | "position_pct" | "sellable_pct";
         /**
          * ServiceStatus
          * @description 分别显示各项能力和内置服务的最新证据。插件启动状态和外部读取状态分开显示。
@@ -7669,10 +7714,12 @@ export interface components {
              * @description 交易数量设置
              * @default {
              *       "mode": "fixed_shares",
-             *       "shares": 100
+             *       "shares": 100,
+             *       "direction": "both",
+             *       "min_delta_unit": "amount"
              *     }
              */
-            sizing: components["schemas"]["TradeSizing"];
+            sizing: components["schemas"]["TradeSizing-Input"];
             /**
              * @default {
              *       "priority": 0,
@@ -7688,6 +7735,11 @@ export interface components {
              *     }
              */
             rule: components["schemas"]["TradeRule-Input"];
+            /**
+             * Max Buy Count
+             * @description 本次最多买入证券数（仅买入生效）；为空表示不限，规划阶段按原输入顺序递补
+             */
+            max_buy_count?: number | null;
         };
         /**
          * TradeNode
@@ -7717,10 +7769,12 @@ export interface components {
              * @description 交易数量设置
              * @default {
              *       "mode": "fixed_shares",
-             *       "shares": 100
+             *       "shares": 100,
+             *       "direction": "both",
+             *       "min_delta_unit": "amount"
              *     }
              */
-            sizing: components["schemas"]["TradeSizing"];
+            sizing: components["schemas"]["TradeSizing-Output"];
             /**
              * @default {
              *       "priority": 0,
@@ -7736,6 +7790,11 @@ export interface components {
              *     }
              */
             rule: components["schemas"]["TradeRule-Output"];
+            /**
+             * Max Buy Count
+             * @description 本次最多买入证券数（仅买入生效）；为空表示不限，规划阶段按原输入顺序递补
+             */
+            max_buy_count?: number | null;
         };
         /**
          * TradeRule
@@ -7829,19 +7888,61 @@ export interface components {
         };
         /**
          * TradeSizing
-         * @description 交易节点的数量表达；买入支持 fixed_shares，卖出支持 all 或 fixed_shares，调仓支持 target_shares。
+         * @description 交易节点的数量与资金分配表达；支持固定值、可用字段、内联表达式与公式输出。
+         *     百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。
          */
-        TradeSizing: {
-            /** @description 数量方式：fixed_shares（固定股数）、all（全部卖出）、target_shares（目标股数） */
+        "TradeSizing-Input": {
+            /** @description 数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
             mode: components["schemas"]["TradeSizingMode"];
             /**
              * Shares
-             * @description 固定股数或目标股数；mode 为 all 时为空，target_shares 允许为 0 表示目标清仓
+             * @description 兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value
              */
             shares?: number | null;
+            /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空 */
+            value?: components["schemas"]["ValueSpec-Input"] | null;
+            /**
+             * @description 调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）
+             * @default both
+             */
+            direction: components["schemas"]["RebalanceDirection"];
+            /** @description 调仓最小调整差额阈值；为空表示关闭，达到阈值（含等号）后按完整差额规划 */
+            min_delta?: components["schemas"]["ValueSpec-Input"] | null;
+            /**
+             * @description 调仓最小调整差额单位：shares（股）、amount（元）、weight_pct（仓位比例，如 0.01 表示 1%）
+             * @default amount
+             */
+            min_delta_unit: components["schemas"]["MinDeltaUnit"];
         };
-        /** @enum {string} */
-        TradeSizingMode: "fixed_shares" | "all" | "target_shares";
+        /**
+         * TradeSizing
+         * @description 交易节点的数量与资金分配表达；支持固定值、可用字段、内联表达式与公式输出。
+         *     百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。
+         */
+        "TradeSizing-Output": {
+            /** @description 数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
+            mode: components["schemas"]["TradeSizingMode"];
+            /**
+             * Shares
+             * @description 兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value
+             */
+            shares?: number | null;
+            /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空 */
+            value?: components["schemas"]["ValueSpec-Output"] | null;
+            /**
+             * @description 调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）
+             * @default both
+             */
+            direction: components["schemas"]["RebalanceDirection"];
+            /** @description 调仓最小调整差额阈值；为空表示关闭，达到阈值（含等号）后按完整差额规划 */
+            min_delta?: components["schemas"]["ValueSpec-Output"] | null;
+            /**
+             * @description 调仓最小调整差额单位：shares（股）、amount（元）、weight_pct（仓位比例，如 0.01 表示 1%）
+             * @default amount
+             */
+            min_delta_unit: components["schemas"]["MinDeltaUnit"];
+        };
+        TradeSizingMode: components["schemas"]["BuySizingMode"] | components["schemas"]["SellSizingMode"] | components["schemas"]["RebalanceSizingMode"];
         /** @enum {string} */
         TradeUnitScope: "inherit" | "fixed";
         /** @enum {string} */

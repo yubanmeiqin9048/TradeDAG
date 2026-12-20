@@ -14600,6 +14600,17 @@
         "title": "BookedFill",
         "description": "已入账成交：fill_id 为稳定本地复合身份；broker_fill_id 保留原始券商编号。"
       },
+      "BuySizingMode": {
+        "type": "string",
+        "enum": [
+          "fixed_shares",
+          "fixed_amount",
+          "available_cash_pct",
+          "total_assets_pct",
+          "equal_batch",
+          "remaining_quota"
+        ]
+      },
       "CapabilitySummaryView": {
         "properties": {
           "capability_id": {
@@ -17257,7 +17268,7 @@
             "description": "交易节点原始操作：buy（买入）、sell（卖出）、rebalance（调仓）"
           },
           "sizing": {
-            "$ref": "#/components/schemas/TradeSizing",
+            "$ref": "#/components/schemas/TradeSizing-Output",
             "description": "交易节点原始数量表达"
           },
           "rule": {
@@ -17284,6 +17295,66 @@
             ],
             "title": "Deadline Reason",
             "description": "意图继承截止时间的来源说明"
+          },
+          "sizing_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizing Value",
+            "description": "节点阶段求值固定的数量、金额或比例实值；直接规划常量时可为空"
+          },
+          "min_delta_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Delta Value",
+            "description": "调仓最小调整差额阈值的求值实值"
+          },
+          "batch_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Size",
+            "description": "同节点同单元本批有效输入证券数，供本批等权等批级分配使用"
+          },
+          "max_buy_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Buy Count",
+            "description": "买入节点配置的本次最多买入证券数上限；为空表示不限"
+          },
+          "sizing_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizing Problem",
+            "description": "节点阶段求值交易数量或阈值失败时的原因说明"
           }
         },
         "type": "object",
@@ -18020,6 +18091,14 @@
         ],
         "title": "MemberTraceHop",
         "description": "单个成员在指定轮次中经过某一节点时的持久化轨迹与判断快照，不重新抓行情或重算。"
+      },
+      "MinDeltaUnit": {
+        "type": "string",
+        "enum": [
+          "shares",
+          "amount",
+          "weight_pct"
+        ]
       },
       "MultipleCapabilitySelection": {
         "properties": {
@@ -20792,6 +20871,30 @@
             "title": "Source Actions",
             "description": "与 intent_ids 一一对应的原始交易操作列表",
             "default": []
+          },
+          "planned_budget": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Budget",
+            "description": "规划阶段为本笔分配的含费预算（元）；按金额、资金比例或等权缩减时记录"
+          },
+          "shortage_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shortage Note",
+            "description": "尽量执行时因资金、单股上限、可卖量或等权同比例缩减而调减股数的说明"
           }
         },
         "additionalProperties": false,
@@ -22262,6 +22365,23 @@
         "title": "ProjectedAccountHolding",
         "description": "账户层推算份额，受证据异常影响的数量为空。"
       },
+      "RebalanceDirection": {
+        "type": "string",
+        "enum": [
+          "both",
+          "buy_only",
+          "sell_only"
+        ]
+      },
+      "RebalanceSizingMode": {
+        "type": "string",
+        "enum": [
+          "target_shares",
+          "target_value",
+          "target_weight_pct",
+          "equal_weight_batch"
+        ]
+      },
       "ReconciliationCheck": {
         "properties": {
           "state": {
@@ -23287,6 +23407,16 @@
         ],
         "title": "Security",
         "description": "候选按市场和六位代码区分，不使用名称或来源作为身份。"
+      },
+      "SellSizingMode": {
+        "type": "string",
+        "enum": [
+          "all",
+          "fixed_shares",
+          "fixed_amount",
+          "position_pct",
+          "sellable_pct"
+        ]
       },
       "ServiceStatus": {
         "properties": {
@@ -24314,11 +24444,13 @@
             "default": []
           },
           "sizing": {
-            "$ref": "#/components/schemas/TradeSizing",
+            "$ref": "#/components/schemas/TradeSizing-Input",
             "description": "交易数量设置",
             "default": {
               "mode": "fixed_shares",
-              "shares": 100
+              "shares": 100,
+              "direction": "both",
+              "min_delta_unit": "amount"
             }
           },
           "rule": {
@@ -24335,6 +24467,18 @@
               "closing_auction": false,
               "pre_submit": false
             }
+          },
+          "max_buy_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Buy Count",
+            "description": "本次最多买入证券数（仅买入生效）；为空表示不限，规划阶段按原输入顺序递补"
           }
         },
         "additionalProperties": false,
@@ -24372,11 +24516,13 @@
             "default": []
           },
           "sizing": {
-            "$ref": "#/components/schemas/TradeSizing",
+            "$ref": "#/components/schemas/TradeSizing-Output",
             "description": "交易数量设置",
             "default": {
               "mode": "fixed_shares",
-              "shares": 100
+              "shares": 100,
+              "direction": "both",
+              "min_delta_unit": "amount"
             }
           },
           "rule": {
@@ -24393,6 +24539,18 @@
               "closing_auction": false,
               "pre_submit": false
             }
+          },
+          "max_buy_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Buy Count",
+            "description": "本次最多买入证券数（仅买入生效）；为空表示不限，规划阶段按原输入顺序递补"
           }
         },
         "additionalProperties": false,
@@ -24504,11 +24662,11 @@
         "title": "TradeRule",
         "description": "交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。"
       },
-      "TradeSizing": {
+      "TradeSizing-Input": {
         "properties": {
           "mode": {
             "$ref": "#/components/schemas/TradeSizingMode",
-            "description": "数量方式：fixed_shares（固定股数）、all（全部卖出）、target_shares（目标股数）"
+            "description": "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
           },
           "shares": {
             "anyOf": [
@@ -24520,7 +24678,39 @@
               }
             ],
             "title": "Shares",
-            "description": "固定股数或目标股数；mode 为 all 时为空，target_shares 允许为 0 表示目标清仓"
+            "description": "兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/RebalanceDirection",
+            "description": "调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）",
+            "default": "both"
+          },
+          "min_delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "调仓最小调整差额阈值；为空表示关闭，达到阈值（含等号）后按完整差额规划"
+          },
+          "min_delta_unit": {
+            "$ref": "#/components/schemas/MinDeltaUnit",
+            "description": "调仓最小调整差额单位：shares（股）、amount（元）、weight_pct（仓位比例，如 0.01 表示 1%）",
+            "default": "amount"
           }
         },
         "additionalProperties": false,
@@ -24529,14 +24719,78 @@
           "mode"
         ],
         "title": "TradeSizing",
-        "description": "交易节点的数量表达；买入支持 fixed_shares，卖出支持 all 或 fixed_shares，调仓支持 target_shares。"
+        "description": "交易节点的数量与资金分配表达；支持固定值、可用字段、内联表达式与公式输出。\n百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。"
+      },
+      "TradeSizing-Output": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/TradeSizingMode",
+            "description": "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares",
+            "description": "兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/RebalanceDirection",
+            "description": "调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）",
+            "default": "both"
+          },
+          "min_delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "调仓最小调整差额阈值；为空表示关闭，达到阈值（含等号）后按完整差额规划"
+          },
+          "min_delta_unit": {
+            "$ref": "#/components/schemas/MinDeltaUnit",
+            "description": "调仓最小调整差额单位：shares（股）、amount（元）、weight_pct（仓位比例，如 0.01 表示 1%）",
+            "default": "amount"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "TradeSizing",
+        "description": "交易节点的数量与资金分配表达；支持固定值、可用字段、内联表达式与公式输出。\n百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。"
       },
       "TradeSizingMode": {
-        "type": "string",
-        "enum": [
-          "fixed_shares",
-          "all",
-          "target_shares"
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/BuySizingMode"
+          },
+          {
+            "$ref": "#/components/schemas/SellSizingMode"
+          },
+          {
+            "$ref": "#/components/schemas/RebalanceSizingMode"
+          }
         ]
       },
       "TradeUnitScope": {
