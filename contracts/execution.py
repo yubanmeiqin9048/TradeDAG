@@ -2,6 +2,7 @@
 P06 同轮收拢、固定计划、可靠发送及结构化原单核对的输入输出，不定义撮合行为。
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -9,10 +10,10 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import PositionKey, Problem, Side
+from .common import PositionKey, Problem, Security, Side
 from .ledger import AccountBaseline, AccountResourceIssue, FeeRule, TradingEnvironment
-from .runtime import WriteTx
-from .workflows import TradeAction, TradeRule, TradeSizing
+from .runtime import ReadTx, WriteTx
+from .workflows import PricingSourceKind, TradeAction, TradeRule, TradeSizing
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,26 @@ class Intent:
     deadline: datetime
     environment: Annotated[TradingEnvironment, Field(description="意图所属交易环境：实盘或模拟")] = "live"
     deadline_reason: Annotated[str | None, Field(description="意图继承截止时间的来源说明")] = None
+    resolved_base_price: Annotated[
+        Decimal | None,
+        Field(description="字段或公式定价在工作流节点求值得到的基础价格（元，偏移前）；盘口或行情基础定价为空"),
+    ] = None
+    pricing_input_ids: Annotated[
+        tuple[str, ...],
+        Field(description="字段或公式定价求值使用的行情与输入依据身份"),
+    ] = ()
+    pricing_realtime: Annotated[
+        bool | None,
+        Field(description="字段或公式定价是否依赖实时行情；False 表示已固定的上游字段或静态口径"),
+    ] = None
+    pricing_observed_at: Annotated[
+        datetime | None,
+        Field(description="字段或公式实时定价依据的采集时点；已固定上游字段为空"),
+    ] = None
+    pricing_error: Annotated[
+        str | None,
+        Field(description="字段或公式定价求值失败原因；为空表示无错误"),
+    ] = None
     sizing_value: Annotated[
         Decimal | None,
         Field(description="节点阶段求值固定的数量、金额或比例实值；直接规划常量时可为空"),
@@ -142,6 +163,24 @@ class Plan:
     source_actions: Annotated[
         tuple[TradeAction, ...], Field(description="与 intent_ids 一一对应的原始交易操作列表")
     ] = ()
+    pricing_source_kind: Annotated[
+        PricingSourceKind,
+        Field(
+            description="限价依据性质：realtime（依赖实时盘口或实时行情）或 frozen（固定价、当日静态参考价或已固定上游字段）"
+        ),
+    ] = "realtime"
+    pricing_observed_at: Annotated[
+        datetime | None,
+        Field(description="实时定价依据的采集时点；frozen 定价为空"),
+    ] = None
+    replaced_by_plan_id: Annotated[
+        str | None,
+        Field(description="被同来源新目标替换后的替代计划身份；未被替换时为空"),
+    ] = None
+    replaces_plan_id: Annotated[
+        str | None,
+        Field(description="本计划所替换的同来源旧计划身份；非替换计划时为空"),
+    ] = None
     planned_budget: Annotated[
         Decimal | None, Field(description="规划阶段为本笔分配的含费预算（元）；按金额、资金比例或等权缩减时记录")
     ] = None
@@ -357,9 +396,36 @@ class OrderTerminalNotification:
 type OrderLifecycleNotification = OrderFillNotification | OrderTerminalNotification
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class OpenOrderSnapshot:
+    """
+    未终结在途委托的结构化只读快照；合并原单进度、固定计划、所属工作流与提交时刻，供交易事实与在途撤单共用。
+    """
+
+    order_id: Annotated[str, Field(description="本地原单稳定身份")]
+    plan_id: Annotated[str, Field(description="对应固定计划身份")]
+    workflow_id: Annotated[str, Field(description="来源工作流身份")]
+    source_node_id: Annotated[str, Field(description="来源交易节点身份")]
+    unit_id: Annotated[str, Field(description="所属交易单元身份")]
+    environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境")]
+    cycle_id: Annotated[str | None, Field(description="模拟周期身份；实盘为空")]
+    security: Annotated[Security, Field(description="委托证券")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    order_price: Annotated[Decimal, Field(description="委托限价（元/股）")]
+    order_shares: Annotated[int, Field(description="申报股数")]
+    filled_shares: Annotated[int, Field(description="已成交股数")]
+    remaining_shares: Annotated[int, Field(description="当前未成交余量股数")]
+    submitted_at: Annotated[datetime, Field(description="委托提交或本地生效时刻")]
+    status: Annotated[str, Field(description="委托当前状态摘要")]
+    reconciliation: Literal["tracking", "needs_evidence", "reconciled"]
+    termination: Literal["unknown", "open", "filled", "remainder_cancelled", "rejected", "not_sent"]
+    cancel_state: Literal["none", "requested", "unknown", "confirmed", "rejected"]
+
+
 class Execution(Protocol):
     """
-    P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内按环境使未发计划失效。
+    P04 将已收拢批次交 P06；暂停/关闭授权在工作流控制事务内按环境使未发计划失效，同时支持查询在途委托、成交事实及发起撤单。
     """
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]: ...
@@ -372,6 +438,24 @@ class Execution(Protocol):
         run_ids: frozenset[str] | None = None,
         environment: TradingEnvironment | None = None,
     ) -> None: ...
+    def open_orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_ids: tuple[str, ...] = (),
+        workflow_id: str | None = None,
+        side: Side | None = None,
+        active_cycles: Mapping[str, str | None] | None = None,
+    ) -> tuple[OpenOrderSnapshot, ...]: ...
+    def trade_fills_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_id: str,
+        environment: TradingEnvironment | None = None,
+        cycle_id: str | None = None,
+    ) -> tuple[FillRecord, ...]: ...
+    def cancel_order(self, order_id: str, key: str) -> Order: ...
 
 
 class TradingTerminal(Protocol):

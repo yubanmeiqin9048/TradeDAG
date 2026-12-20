@@ -217,6 +217,15 @@ def install_portfolio_tables(conn: Connection) -> None:
         "CREATE TABLE wb_external_fill(id TEXT PRIMARY KEY, evidence TEXT NOT NULL, allocation TEXT NOT NULL)",
         "CREATE TABLE wb_external_order(id TEXT PRIMARY KEY, amount TEXT NOT NULL, rule TEXT NOT NULL)",
         "CREATE TABLE wb_cash_sync(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)",
+        """CREATE TABLE wb_day_start_position (
+            unit_id TEXT NOT NULL REFERENCES wb_unit(id),
+            cycle_id TEXT NOT NULL,
+            trading_date TEXT NOT NULL,
+            market TEXT NOT NULL,
+            code TEXT NOT NULL,
+            shares INTEGER NOT NULL,
+            PRIMARY KEY(unit_id, cycle_id, trading_date, market, code)
+        )""",
     ):
         conn.execute(ddl)
 
@@ -238,6 +247,7 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         "wb_external_fill",
         "wb_external_order",
         "wb_cash_sync",
+        "wb_day_start_position",
     ),
     indexes=("wb_current_cycle",),
     install=install_portfolio_tables,
@@ -281,6 +291,9 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         ChangeRule("wb_external_fill", ("evidence", "allocation"), ("account",)),
         ChangeRule("wb_external_order", ("amount", "rule"), ("account",)),
         ChangeRule("wb_cash_sync", ("body",), ("account",)),
+        ChangeRule(
+            "wb_day_start_position", ("unit_id", "cycle_id", "trading_date", "market", "code", "shares"), ("account",)
+        ),
     ),
 )
 
@@ -1183,3 +1196,61 @@ class PortfolioStore:
         :param sync: 已完成的现金同步记录。
         """
         _write_conn(tx).execute("INSERT INTO wb_cash_sync(body) VALUES(?)", (canonical_json(sync, adapter=_CASH_SYNC),))
+
+    def ensure_day_start_position(
+        self,
+        tx: WriteTx,
+        *,
+        unit_id: str,
+        cycle_id: str | None,
+        trading_date: date,
+        security: Security,
+        shares: int,
+    ) -> None:
+        """
+        在当日首笔成交变更持仓前冻结该单元、周期与证券的日初持仓股数；已有快照时保持不变。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param unit_id: 交易单元身份。
+        :param cycle_id: 模拟周期身份；实盘为 None。
+        :param trading_date: 北京时间交易日。
+        :param security: 目标证券。
+        :param shares: 首笔成交前的持仓总股数。
+        """
+        _write_conn(tx).execute(
+            "INSERT OR IGNORE INTO wb_day_start_position(unit_id, cycle_id, trading_date, market, code, shares) "
+            "VALUES(?,?,?,?,?,?)",
+            (unit_id, cycle_id or "", trading_date.isoformat(), security.market, security.code, shares),
+        )
+
+    def list_day_start_positions(
+        self,
+        tx: ReadTx,
+        unit_ids: tuple[str, ...],
+        *,
+        trading_date: date,
+        active_cycles: Mapping[str, str | None],
+    ) -> dict[PositionKey, int]:
+        """
+        读取指定交易日及各单元当前有效周期已冻结的日初持仓股数映射。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param unit_ids: 待查询交易单元身份元组；为空表示全部单元。
+        :param trading_date: 北京时间交易日。
+        :param active_cycles: 各单元当前活动模拟周期映射（实盘对应 None）。
+        :return: PositionKey 到日初持仓股数的映射。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT unit_id, cycle_id, market, code, shares FROM wb_day_start_position WHERE trading_date=?",
+            (trading_date.isoformat(),),
+        )
+        result: dict[PositionKey, int] = {}
+        scoped = set(unit_ids) if unit_ids else None
+        for uid, cid, market, code, shares in rows:
+            if scoped is not None and uid not in scoped:
+                continue
+            expected_cycle = active_cycles.get(uid) or ""
+            if cid != expected_cycle:
+                continue
+            result[PositionKey(uid, Security(market, code))] = int(shares)
+        return result

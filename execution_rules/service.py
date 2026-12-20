@@ -12,12 +12,13 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from contracts.boundaries import capture_untrusted
-from contracts.common import BEIJING, Clock, Problem, Rejected
+from contracts.common import BEIJING, Clock, Problem, Rejected, Side
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.execution import (
     Batch,
     BookedFill,
     FillRecord,
+    OpenOrderSnapshot,
     Order,
     OrderEvidence,
     OrderLifecycleNotification,
@@ -56,10 +57,10 @@ from .rules import (
     cancellable,
     initial_waiting_reason,
     phase_end,
-    price_at,
     quantity_rule,
     sell_quantity,
     tracks_stable_orders,
+    verify_plan_submission_price,
 )
 
 CANCELLED_REASON = "用户已取消计划"
@@ -123,6 +124,7 @@ class WorkbenchExecution(Planner):
     """
 
     notify_authorized_plans: Callable[[], None] | None = None
+    cancel_reconciler: Callable[[str, OrderEvidence], Order] | None = None
 
     def __init__(
         self,
@@ -783,9 +785,7 @@ class WorkbenchExecution(Planner):
         self.account_submission_check(tx, p)
         phase_end(now, p.rule)
         sec = p.position.security
-        price, _ = price_at(sec, p.rule, *data, now)
-        if price != p.limit_price:
-            raise Rejected(Problem("blocked", "定价依据已变更，不能修改原计划限价"))
+        verify_plan_submission_price(sec, p, *data, now)
         self._require_execution_quantity_rule(p, account)
 
     @staticmethod
@@ -952,9 +952,7 @@ class WorkbenchExecution(Planner):
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment="simulated")
                 phase_end(now, p.rule)
                 sec = p.position.security
-                price, _ = price_at(sec, p.rule, *data, now)
-                if price != p.limit_price:
-                    raise Rejected(Problem("blocked", "定价依据已变更，不能修改原计划限价"))
+                verify_plan_submission_price(sec, p, *data, now)
                 if p.side == "buy":
                     minimum, step, maximum = quantity_rule(sec)
                     if not minimum <= p.shares <= maximum or p.shares % step:
@@ -1538,11 +1536,50 @@ class WorkbenchExecution(Planner):
         finally:
             self._finish_order_action(order_id)
 
+    def open_orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_ids: tuple[str, ...] = (),
+        workflow_id: str | None = None,
+        side: Side | None = None,
+        active_cycles: Mapping[str, str | None] | None = None,
+    ) -> tuple[OpenOrderSnapshot, ...]:
+        """
+        在调用方只读事务快照内查询未终结在途委托的结构化明细，供工作流交易事实与在途撤单共用。
+        """
+        return self.store.list_open_orders(
+            tx,
+            unit_ids=unit_ids,
+            workflow_id=workflow_id,
+            side=side,
+            active_cycles=active_cycles,
+        )
+
+    def trade_fills_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_id: str,
+        environment: TradingEnvironment | None = None,
+        cycle_id: str | None = None,
+    ) -> tuple[FillRecord, ...]:
+        """
+        在调用方只读事务快照内按入账倒序返回指定单元及当前周期的已入账成交事实，供交易事实指标统一统计。
+        """
+        return self.list_fill_records_in_tx(
+            tx,
+            fee_by_fill={},
+            environment=environment,
+            unit_id=unit_id,
+            cycle_id=cycle_id,
+        )
+
     def cancel_order(self, order_id: str, key: str) -> Order:
         """
         仅申请撤单；先记请求，再在事务外调用终端。撤单结果未知不重发、不释放余量。
         """
-        return self.execute_cancel_order(order_id, key)
+        return self.execute_cancel_order(order_id, key, reconcile=self.cancel_reconciler)
 
     def prepare_simulated_retries(self) -> tuple[Plan, ...]:
         """

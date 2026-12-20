@@ -19,14 +19,19 @@ from contracts.sources import SourceResult
 from contracts.watchlists import WatchlistDiff, WatchlistSkippedMember, WatchlistSnapshotField
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
+    CancelActionOutcome,
+    CancelNode,
     ComputedValue,
     ComputeNode,
     ConditionEvaluation,
     EntryEvent,
     Member,
+    MemberCancelAction,
     MemberHolding,
+    MemberOpenOrder,
     Node,
     NodeResult,
+    OpenOrdersNode,
     PortResult,
     PositionsNode,
     ResultStatus,
@@ -48,10 +53,12 @@ from market.calendar import closed_session_cutoff
 from scheduler.calculation import (
     Evidence,
     RoundCache,
+    TradePriceEvaluation,
     _collapse_by_security,
     calculate_compute_detailed,
     calculate_route,
     calculate_sort,
+    calculate_trade_pricing,
     evaluate_trade_sizing,
     trade_member_units,
 )
@@ -65,7 +72,7 @@ from scheduler.condition_history import (
     rule_is_stateful,
 )
 from scheduler.graph import Step
-from scheduler.store import dump, identity
+from scheduler.store import SubmissionGate, dump, identity
 from scheduler.watchlists import WatchlistWriteEntry, WatchlistWriteOrigin
 from storage.workflows import PortMemberBatch
 
@@ -133,6 +140,7 @@ def _trade_intents(
     sequence: int,
     member: Member,
     *,
+    pricing_by_pos: dict[tuple[str, PositionKey], TradePriceEvaluation] | None = None,
     evaluated: dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]],
     batch_sizes: Counter[str],
 ) -> tuple[Intent, ...]:
@@ -143,6 +151,8 @@ def _trade_intents(
         return ()
     intents: list[Intent] = []
     for uid in target_units:
+        pos = PositionKey(uid, member.security)
+        ev = pricing_by_pos.get((node.node_id, pos)) if pricing_by_pos is not None else None
         val, min_val, problem = evaluated.get((member.security, uid), (None, None, None))
         intents.append(
             Intent(
@@ -150,12 +160,17 @@ def _trade_intents(
                 state.result_id,
                 node.node_id,
                 sequence,
-                PositionKey(uid, member.security),
+                pos,
                 cfg.action,
                 cfg.sizing,
                 cfg.rule,
                 state.deadline,
                 deadline_reason=state.deadline_reason,
+                resolved_base_price=ev.base_price if ev is not None else None,
+                pricing_input_ids=ev.input_ids if ev is not None else (),
+                pricing_realtime=ev.realtime if ev is not None else None,
+                pricing_observed_at=ev.observed_at if ev is not None else None,
+                pricing_error=ev.error if ev is not None else None,
                 sizing_value=val,
                 min_delta_value=min_val,
                 batch_size=batch_sizes[uid] or None,
@@ -324,6 +339,7 @@ class Round:
     source_deadlines: dict[str, tuple[datetime, str]] = field(default_factory=dict)
     _rank_backed: dict[tuple[str, str], bool] = field(default_factory=dict)
     _source_snapshots: dict[str, frozenset[Security]] = field(default_factory=dict)
+    _trade_pricing: dict[tuple[str, PositionKey], TradePriceEvaluation] = field(default_factory=dict)
     _trade_sizing: dict[str, dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]]] = field(
         default_factory=dict
     )
@@ -350,6 +366,8 @@ class Round:
         r = self.run
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         self._rank_backed.clear()
+        self._trade_pricing.clear()
+        self._trade_sizing.clear()
         self._source_snapshots.clear()
         cache = RoundCache()
         plans = _RoundPlans(self.steps)
@@ -666,7 +684,17 @@ class Round:
             batch_sizes = Counter({uid: len(secs) for uid, secs in unit_secs.items()})
             evaluated = self._trade_sizing.get(n.node_id, {})
             for sequence, m in enumerate(valid_members, 1):
-                intents.extend(_trade_intents(n, state, sequence, m, evaluated=evaluated, batch_sizes=batch_sizes))
+                intents.extend(
+                    _trade_intents(
+                        n,
+                        state,
+                        sequence,
+                        m,
+                        pricing_by_pos=self._trade_pricing,
+                        evaluated=evaluated,
+                        batch_sizes=batch_sizes,
+                    )
+                )
         if intents:
             unit_ids = tuple(dict.fromkeys(intent.position.unit_id for intent in intents))
             with svc.uow.read() as tx:
@@ -1008,6 +1036,8 @@ class Round:
             )
         if isinstance(s.node.config, WatchlistWriteNode):
             return self._execute_watchlist_write(s, rows, e)
+        if isinstance(s.node.config, CancelNode):
+            return self._execute_cancel(s, rows, e)
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
             return fetched
@@ -1055,6 +1085,25 @@ class Round:
                 if m.problem is None and m.trade_restricted
             )
             skipped = tuple(m for m in fetched if m.problem is not None) + restricted + missing_units
+            if result and s.node.config.rule.pricing.mode in ("field", "formula"):
+                evaluated = calculate_trade_pricing(
+                    self.service,
+                    s.node.node_id,
+                    s.node.config,
+                    result,
+                    self.snapshots,
+                    cache,
+                    e,
+                    self.run.result_seconds,
+                    lambda: self._check(e),
+                    rank_data_backed=(
+                        self._rank_backed.get((s.inputs[0].source_node_id, s.inputs[0].source_port_id), False)
+                        if s.inputs
+                        else False
+                    ),
+                )
+                for pos, ev in evaluated.items():
+                    self._trade_pricing[s.node.node_id, pos] = ev
         else:
             skipped = tuple(m for m in fetched if m.problem is not None)
             result = tuple(m for m in fetched if m.problem is None)
@@ -1251,6 +1300,161 @@ class Round:
             watchlist_diff=diff,
         )
 
+    def _execute_cancel(
+        self,
+        s: Step,
+        rows: dict[tuple[str, str], tuple[Member, ...]],
+        e: Evidence,
+    ) -> NodeExecution:
+        svc, r = self.service, self.run
+        cfg = s.node.config
+        assert isinstance(cfg, CancelNode)
+        inp = s.inputs[0]
+        incoming = rows[inp.source_node_id, inp.source_port_id]
+        inherit_units = cfg.unit_scope == "inherit"
+        now = svc.clock.now()
+        if now >= e.deadline:
+            raise Rejected(Problem("expired", f"撤单前结果已过期（{e.deadline_reason}）"))
+
+        valid_members: list[Member] = []
+        skipped: list[Member] = []
+        for m in incoming:
+            if m.problem is not None:
+                skipped.append(m)
+            elif m.trade_restricted:
+                skipped.append(
+                    replace(
+                        m,
+                        problem=Problem(
+                            "blocked",
+                            "成员来自不可计算出口且未经有效替代判断，不得执行撤单",
+                            node_id=s.node.node_id,
+                            subject=m.subject,
+                        ),
+                    )
+                )
+            elif inherit_units and not (
+                m.unit_ids or m.holdings or m.open_orders or isinstance(m.subject, PositionKey)
+            ):
+                skipped.append(
+                    replace(
+                        m,
+                        problem=Problem(
+                            "missing_input",
+                            "该证券无交易单元归属，无法沿用输入归属执行撤单",
+                            node_id=s.node.node_id,
+                            subject=m.subject,
+                        ),
+                    )
+                )
+            else:
+                valid_members.append(m)
+
+        if not valid_members:
+            self._check(e)
+            status: ResultStatus = "not_computable" if skipped else "succeeded"
+            return NodeExecution(
+                status,
+                (PortDelivery("", (), tuple(skipped)),),
+                skipped[0].problem if skipped else None,
+                skipped_total=len(skipped),
+            )
+
+        member_target_units: dict[Security, tuple[str, ...]] = {}
+        all_unit_ids: list[str] = []
+        for m in valid_members:
+            if inherit_units:
+                uids = (
+                    m.unit_ids
+                    or tuple(dict.fromkeys([*(o.unit_id for o in m.open_orders), *(h.unit_id for h in m.holdings)]))
+                    or ((m.subject.unit_id,) if isinstance(m.subject, PositionKey) else ())
+                )
+            else:
+                uids = cfg.unit_ids
+            member_target_units[m.security] = uids
+            for uid in uids:
+                if uid not in all_unit_ids:
+                    all_unit_ids.append(uid)
+
+        with svc.uow.read() as tx:
+            active = svc.store.is_run_active(tx, r.run_id)
+            if not active:
+                raise _Interrupted
+            perms = SubmissionGate(svc.store).require_planning(tx, r.workflow_id, r.run_id, now)
+            units = {u.unit_id: u for u in svc.ledger.units(tx, tuple(all_unit_ids))}
+            active_cycles = {u.unit_id: u.cycle_id for u in units.values()}
+            open_orders = svc.execution.open_orders_in_tx(
+                tx,
+                unit_ids=tuple(units),
+                workflow_id=r.workflow_id if cfg.scope == "current_workflow" else None,
+                side=cfg.side,
+                active_cycles=active_cycles,
+            )
+        if self.stop.is_set():
+            raise _Interrupted
+
+        actions_by_sec: dict[Security, list[MemberCancelAction]] = {}
+        for o in open_orders:
+            target_uids = member_target_units.get(o.security)
+            if not target_uids or o.unit_id not in target_uids:
+                continue
+            wait_s = max(0.0, (now - o.submitted_at).total_seconds())
+            outcome: CancelActionOutcome
+            reason: str | None = None
+            if not perms.allows(o.environment):
+                outcome = "preview"
+                reason = "目标环境交易许可关闭，仅供预览"
+            elif o.cancel_state in ("requested", "unknown", "confirmed"):
+                outcome = "already_requested"
+                reason = "原单已申请撤单或等待确认"
+            else:
+                cancel_key = f"wf-cancel:{r.run_id}:{s.node.node_id}:{o.order_id}"
+                try:
+                    updated_order = svc.execution.cancel_order(o.order_id, cancel_key)
+                except Rejected as exc:
+                    outcome = "rejected"
+                    reason = exc.problem.message
+                else:
+                    if updated_order.cancel_state == "confirmed":
+                        outcome = "confirmed"
+                    elif updated_order.cancel_state == "requested":
+                        outcome = "requested"
+                    elif updated_order.cancel_state == "rejected":
+                        outcome = "rejected"
+                        reason = "终端拒绝撤单"
+                    else:
+                        outcome = "unknown"
+                        reason = "撤单结果未知，继续核对"
+            actions_by_sec.setdefault(o.security, []).append(
+                MemberCancelAction(
+                    order_id=o.order_id,
+                    plan_id=o.plan_id,
+                    workflow_id=o.workflow_id,
+                    source_node_id=o.source_node_id,
+                    unit_id=o.unit_id,
+                    environment=o.environment,
+                    side=o.side,
+                    order_price=o.order_price,
+                    order_shares=o.order_shares,
+                    filled_shares=o.filled_shares,
+                    remaining_shares=o.remaining_shares,
+                    wait_seconds=wait_s,
+                    outcome=outcome,
+                    reason=reason,
+                )
+            )
+
+        day = self.run.started_at.astimezone(BEIJING).date()
+        e.add(Stamp(identity(), now, None, day, "execution.cancel"), self.run.result_seconds)
+        delivered = tuple(replace(m, cancel_actions=tuple(actions_by_sec.get(m.security, ()))) for m in valid_members)
+        self._check(e)
+        return NodeExecution(
+            "partial" if skipped else "succeeded",
+            (PortDelivery("", delivered, tuple(skipped)),),
+            None,
+            skipped_total=len(skipped),
+        )
+
     def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> tuple[datetime, str]:
         result_bound = (evidence.deadline, evidence.deadline_reason)
         if node_id in self.source_deadlines:
@@ -1330,6 +1534,57 @@ class Round:
                     sec.name or svc.market.cached_name(sec)
                 )
                 for sec in unique_members
+            )
+        if isinstance(c, OpenOrdersNode):
+            with svc.uow.read() as tx:
+                units = svc.ledger.units(tx, c.unit_ids)
+                active_cycles = {u.unit_id: u.cycle_id for u in units}
+                orders = svc.execution.open_orders_in_tx(
+                    tx,
+                    unit_ids=c.unit_ids,
+                    workflow_id=self.run.workflow_id if c.scope == "current_workflow" else None,
+                    side=c.side,
+                    active_cycles=active_cycles,
+                )
+            e.add(Stamp(identity(), now, None, day, "execution.open_orders"), self.run.result_seconds)
+            by_sec_orders: dict[Security, list[MemberOpenOrder]] = {}
+            order_names: dict[Security, str | None] = {}
+            for o in orders:
+                sec = o.security
+                by_sec_orders.setdefault(sec, []).append(
+                    MemberOpenOrder(
+                        order_id=o.order_id,
+                        plan_id=o.plan_id,
+                        workflow_id=o.workflow_id,
+                        source_node_id=o.source_node_id,
+                        unit_id=o.unit_id,
+                        environment=o.environment,
+                        side=o.side,
+                        order_price=o.order_price,
+                        order_shares=o.order_shares,
+                        filled_shares=o.filled_shares,
+                        remaining_shares=o.remaining_shares,
+                        status=o.status,
+                        submitted_at=o.submitted_at,
+                        wait_seconds=max(0.0, (now - o.submitted_at).total_seconds()),
+                    )
+                )
+                if sec not in order_names or (not order_names[sec] and sec.name):
+                    order_names[sec] = sec.name
+            return tuple(
+                Member(
+                    replace(sec, name=order_names.get(sec)),
+                    (),
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    None,
+                    unit_ids=tuple(sorted({item.unit_id for item in sec_orders})),
+                    open_orders=tuple(sec_orders),
+                ).with_name(order_names.get(sec) or svc.market.cached_name(sec))
+                for sec, sec_orders in sorted(by_sec_orders.items(), key=lambda pair: order_key(pair[0]))
             )
         if isinstance(c, PositionsNode):
             with svc.uow.read() as tx:

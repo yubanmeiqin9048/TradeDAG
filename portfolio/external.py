@@ -237,7 +237,17 @@ class ExternalSettlement(Settlement):
                 remaining -= take
             for uid, q in quantities.items():
                 if uid and q:
-                    _, consumptions = self._plan_lot_consumptions(tx, PositionKey(uid, security), q, fill.fill_date)
+                    pos_key = PositionKey(uid, security)
+                    pre_shares = sum(lot.remaining_shares for lot in self.lots(tx, (uid,)) if lot.position == pos_key)
+                    self.store.ensure_day_start_position(
+                        tx,
+                        unit_id=uid,
+                        cycle_id=None,
+                        trading_date=fill.fill_date,
+                        security=security,
+                        shares=pre_shares,
+                    )
+                    _, consumptions = self._plan_lot_consumptions(tx, pos_key, q, fill.fill_date)
                     unit_lot_consumptions.extend(consumptions)
         unit_cash_updates: list[tuple[str, Decimal]] = []
         new_external_cash: Decimal | None = None

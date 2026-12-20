@@ -341,15 +341,31 @@ export function defaultRouteRule(portId = "rule-1", name = "满足"): RouteRule 
   };
 }
 
-export function defaultRule(): TradeRule {
+export function defaultPricing(action?: TradeAction): TradeRule["pricing"] {
+  if (action === "rebalance") {
+    return {
+      mode: "counterparty",
+      rank: 1,
+      price: null,
+      value: null,
+      offset_mode: "none",
+      offset_value: "0",
+    };
+  }
+  return {
+    mode: "previous_close",
+    rank: null,
+    price: null,
+    value: null,
+    offset_mode: "none",
+    offset_value: "0",
+  };
+}
+
+export function defaultRule(action?: TradeAction): TradeRule {
   return {
     priority: 0,
-    pricing: {
-      mode: "previous_close",
-      rank: null,
-      price: null,
-      offset_pct: "0",
-    },
+    pricing: defaultPricing(action),
     confirmation: "manual",
     shortage_policy: "best_effort",
     opening_auction: false,
@@ -507,6 +523,8 @@ export function defaultConfig(
       return { kind, watchlist_id: "" };
     case "positions":
       return { kind, unit_ids: [] };
+    case "open_orders":
+      return { kind, unit_ids: [], side: null, scope: "current_workflow" };
     case "securities":
       return { kind, securities: [] };
     case "compute":
@@ -542,18 +560,20 @@ export function defaultConfig(
         unit_ids: [],
         sizing: defaultTradeSizing(action),
         max_buy_count: null,
-        rule: defaultRule(),
+        rule: defaultRule(action),
       };
     }
+    case "cancel":
+      return { kind, unit_scope: "inherit", unit_ids: [], side: null, scope: "current_workflow" };
   }
 }
 
 export function isTerminal(kind: NodeKind): boolean {
-  return kind === "trade" || kind === "watchlist_write";
+  return kind === "trade" || kind === "cancel" || kind === "watchlist_write";
 }
 
 export function isStart(kind: NodeKind): boolean {
-  return kind === "source" || kind === "watchlist" || kind === "positions" || kind === "securities";
+  return kind === "source" || kind === "watchlist" || kind === "positions" || kind === "open_orders" || kind === "securities";
 }
 
 const STOCKS_DATA_TYPES: Array<"stocks"> = ["stocks"];
@@ -629,6 +649,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
     case "source":
     case "watchlist":
     case "positions":
+    case "open_orders":
     case "securities":
       return [
         {
@@ -779,6 +800,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
       ];
     case "watchlist_write":
     case "trade":
+    case "cancel":
       return [
         {
           port_id: "in",
@@ -863,7 +885,12 @@ function inferNodeHoldings(g: Pick<Graph, "nodes" | "edges">): Map<string, boole
     visiting.add(id);
     let result = false;
     const c = node.config;
-    if (c.kind === "positions" || (c.kind === "route" && (c.unit_ids?.length ?? 0) > 0)) {
+    if (
+      c.kind === "positions" ||
+      c.kind === "open_orders" ||
+      (c.kind === "route" && (c.unit_ids?.length ?? 0) > 0) ||
+      (c.kind === "trigger" && c.schedule.mode === "order_event")
+    ) {
       result = true;
     } else if (c.kind === "source" || c.kind === "watchlist" || c.kind === "securities" || c.kind === "trigger") {
       result = false;
@@ -1569,15 +1596,15 @@ function createsIllegalRestrictedTrade(
       const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
       defaultEligibility = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
       rankDataBacked = prevStep?.rankDataBacked ?? false;
-    } else if (c.kind === "trade") {
+    } else if (c.kind === "trade" || c.kind === "cancel") {
       const prevInp = ins[0];
       const prevElig = prevInp ? portEligibilityOf(steps.get(prevInp.source_node_id), prevInp.source_port_id) : "eligible";
       if (prevElig === "restricted") return true;
     }
 
     steps.set(k, {
-      context: c.kind === "positions" ? "position" : "candidate",
-      hasHoldings: c.kind === "positions",
+      context: c.kind === "positions" || c.kind === "open_orders" ? "position" : "candidate",
+      hasHoldings: c.kind === "positions" || c.kind === "open_orders",
       holdingUnitIds: new Set(),
       hasStrategyHitCount: c.kind === "source",
       hasWatchlist: c.kind === "watchlist",
@@ -1693,13 +1720,18 @@ function validateOperand(
       }
       return;
     }
-    if (op.namespace === "position") {
+    if (
+      op.namespace === "unit" ||
+      op.namespace === "position" ||
+      op.namespace === "trade" ||
+      op.namespace === "open_order"
+    ) {
       if (op.unit_scope === "fixed") {
         if (!op.unit_id?.trim()) at("固定引用单元时必须指定交易单元", "comparisons", portId);
       } else if (rejectUnscopedPosition) {
         at("多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值", "terms", portId);
       } else if (!prev.hasHoldings && prev.holdingUnitIds.size === 0) {
-        at("当前输入缺少明确交易单元归属，请先接入持仓或在筛选中指定交易单元", "comparisons", portId);
+        at("当前输入缺少明确交易单元归属，请先接入持仓、在途委托或在筛选中指定交易单元", "comparisons", portId);
       }
       return;
     }
@@ -2148,40 +2180,73 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
         at("本次最多买入证券数须为正整数", "max_buy_count");
       }
     }
-    const r = c.rule ?? defaultRule();
-    const p = r.pricing ?? defaultRule().pricing!;
+    const r = c.rule ?? defaultRule(c.action);
+    const p = r.pricing ?? defaultPricing(c.action);
     const rank = p.rank ?? null;
     const price = decimal(p.price);
-    const offset = decimal(p.offset_pct) ?? 0;
+    const offsetMode = p.offset_mode ?? "none";
+    const offsetVal = decimal(p.offset_value);
+    if (offsetMode === "none") {
+      if (offsetVal !== null && offsetVal !== 0) {
+        at("未启用价格偏移时偏移量须为 0", "pricing");
+      }
+    } else if (offsetMode === "amount") {
+      if (offsetVal === null || !Number.isFinite(offsetVal)) {
+        at("金额偏移量无效", "pricing");
+      }
+    } else if (offsetVal === null || !Number.isFinite(offsetVal) || offsetVal <= -1) {
+      at("比例偏移量须大于 -100%", "pricing");
+    }
     if (p.mode === "bid" || p.mode === "ask") {
       if (
         rank === null ||
         ![1, 2, 3, 4, 5].includes(rank) ||
         price !== null ||
-        offset !== 0 ||
+        p.value != null ||
         r.pre_submit ||
         r.opening_auction ||
         r.closing_auction
       ) {
         at("盘口定价仅限连续竞价有效档位", "pricing");
       }
-    } else if (p.mode === "fixed") {
+    } else if (p.mode === "counterparty" || p.mode === "same_side") {
       if (
-        rank !== null ||
-        price === null ||
-        !Number.isFinite(price) ||
-        price <= 0 ||
-        offset !== 0
+        (rank !== null && ![1, 2, 3, 4, 5].includes(rank)) ||
+        price !== null ||
+        p.value != null ||
+        r.pre_submit ||
+        r.opening_auction ||
+        r.closing_auction
       ) {
-        at("固定价格须为正且无档位或偏移", "pricing");
+        at("对手方或同侧盘口定价仅限连续竞价 1 至 5 档", "pricing");
       }
-    } else if (
-      rank !== null ||
-      price !== null ||
-      !Number.isFinite(offset) ||
-      offset <= -100
-    ) {
-      at("参考量偏移无效", "pricing");
+    } else if (p.mode === "fixed") {
+      if (rank !== null || p.value != null || price === null || !Number.isFinite(price) || price <= 0) {
+        at("固定价格须为正数", "pricing");
+      }
+    } else if (p.mode === "field") {
+      if (rank !== null || price !== null || p.value?.kind !== "field") {
+        at("字段定价须选择有效字段引用", "pricing");
+      }
+    } else if (p.mode === "formula") {
+      if (rank !== null || price !== null || (p.value?.kind !== "formula" && p.value?.kind !== "expression")) {
+        at("公式定价须选择有效公式输出或表达式", "pricing");
+      }
+    } else if (rank !== null || price !== null || p.value != null) {
+      at("参考价定价不能同时填写档位、固定价或动态来源", "pricing");
+    }
+  } else if (c.kind === "cancel") {
+    const scope = c.unit_scope ?? "inherit";
+    const ids = c.unit_ids ?? [];
+    if (scope === "inherit") {
+      if (!prev.hasHoldings && prev.holdingUnitIds.size === 0) {
+        at("当前输入缺少交易单元归属，请改为指定交易单元或从持仓、在途委托路径接入", "edges");
+      }
+      if (ids.length > 0) {
+        at("沿用输入归属时不能同时指定交易单元列表", "unit_ids");
+      }
+    } else if (!ids.length || new Set(ids).size !== ids.length || ids.some((u) => !u.trim())) {
+      at("须明确选择不同的交易单元", "unit_ids");
     }
   }
 }
@@ -2442,16 +2507,22 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           });
         }
       }
-    } else if (c.kind === "source" || c.kind === "watchlist" || c.kind === "positions" || c.kind === "securities") {
+    } else if (
+      c.kind === "source" ||
+      c.kind === "watchlist" ||
+      c.kind === "positions" ||
+      c.kind === "open_orders" ||
+      c.kind === "securities"
+    ) {
       if (c.kind === "source") {
         if (!c.plugin_id.trim() || !c.strategy_id.trim()) at("须选择来源策略", "source");
         step = { ...step, hasStrategyHitCount: true };
       } else if (c.kind === "watchlist") {
         if (!c.watchlist_id.trim()) at("须选择目标股票池", "watchlist_id");
         step = { ...step, hasWatchlist: true };
-      } else if (c.kind === "positions") {
-        step = { ...step, context: "position", hasHoldings: true, holdingUnitIds: new Set(c.unit_ids) };
-        const ids = c.unit_ids;
+      } else if (c.kind === "positions" || c.kind === "open_orders") {
+        const ids = c.unit_ids ?? [];
+        step = { ...step, context: "position", hasHoldings: true, holdingUnitIds: new Set(ids) };
         if (
           !ids.length ||
           new Set(ids).size !== ids.length ||
@@ -3069,11 +3140,54 @@ const LOCAL_MARKET_FIELDS: readonly Omit<AvailableField, "display_label" | "disa
   { namespace: "market", field: "main_net_inflow", label: "当日主力净流入", category: "market", unit: "yuan", expression_token: "当日主力净流入", supports_security_override: false, description: "当日主力净流入（元）" },
 ];
 
+const LOCAL_UNIT_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "unit", field: "total_assets", label: "单元总资产", category: "unit", unit: "yuan", expression_token: "单元总资产", supports_security_override: false, description: "交易单元现金与当前全部持仓市值之和（元）" },
+  { namespace: "unit", field: "available_cash", label: "单元可用资金", category: "unit", unit: "yuan", expression_token: "单元可用资金", supports_security_override: false, description: "交易单元现金扣除在途买单预占后的可用资金（元）" },
+  { namespace: "unit", field: "market_value", label: "单元持仓市值", category: "unit", unit: "yuan", expression_token: "单元持仓市值", supports_security_override: false, description: "交易单元当前全部持仓按最新价计算的市值（元）" },
+  { namespace: "unit", field: "holding_count", label: "单元持股数", category: "unit", unit: "number", expression_token: "单元持股数", supports_security_override: false, description: "交易单元当前持有不同证券的只数" },
+  { namespace: "unit", field: "remaining_holding_quota", label: "单元剩余持股名额", category: "unit", unit: "number", expression_token: "单元剩余持股名额", supports_security_override: false, description: "交易单元最大持股数扣除持仓及在途买单占名额后的剩余名额" },
+];
+
 const LOCAL_POSITION_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "position", field: "shares", label: "持仓股数", category: "position", unit: "shares", expression_token: "持仓股数", supports_security_override: false, description: "当前持仓总股数（股）" },
+  { namespace: "position", field: "sellable_shares", label: "可卖股数", category: "position", unit: "shares", expression_token: "可卖股数", supports_security_override: false, description: "扣除预占后的当前可卖股数（股）" },
   { namespace: "position", field: "cost_price", label: "持仓成本价", category: "position", unit: "yuan", expression_token: "持仓成本价", supports_security_override: false, description: "含费持仓成本价（元/股）" },
+  { namespace: "position", field: "market_value", label: "持仓市值", category: "position", unit: "yuan", expression_token: "持仓市值", supports_security_override: false, description: "该证券当前持仓股数乘最新价（元），空仓为 0" },
+  { namespace: "position", field: "position_pct", label: "持仓占比", category: "position", unit: "percent", expression_token: "持仓占比", supports_security_override: false, description: "该证券持仓市值占单元总资产比例（0.2 表示 20%）" },
   { namespace: "position", field: "return_pct", label: "持仓收益率", category: "position", unit: "percent", expression_token: "持仓收益率", supports_security_override: false, description: "持仓收益率比例（0.2 表示 20%）" },
-  { namespace: "position", field: "held_trading_days", label: "持有交易日数", category: "position", unit: "days", expression_token: "持有交易日数", supports_security_override: false, description: "买入当日为 0" },
-  { namespace: "position", field: "high_since_entry", label: "买入以来最高价", category: "position", unit: "yuan", expression_token: "买入以来最高价", supports_security_override: false, description: "最早剩余买入批次起最高价" },
+  { namespace: "position", field: "held_days", label: "持有交易日数", category: "position", unit: "days", expression_token: "持有交易日数", supports_security_override: false, description: "按最早剩余批次计算的交易日数" },
+  { namespace: "position", field: "day_start_shares", label: "日初持仓股数", category: "position", unit: "shares", expression_token: "日初持仓股数", supports_security_override: false, description: "该单元该证券当日交易开始前的持仓股数，盘中重开保持" },
+  { namespace: "position", field: "holding_high", label: "买入以来最高价", category: "position", unit: "yuan", expression_token: "买入以来最高价", supports_security_override: false, description: "持仓期间不复权最高价（元）" },
+];
+
+const LOCAL_TRADE_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "trade", field: "today_buy_shares", label: "今日买入股数", category: "trade", unit: "shares", expression_token: "今日买入股数", supports_security_override: false, description: "该单元该证券今日已成交买入总股数" },
+  { namespace: "trade", field: "today_buy_amount", label: "今日买入金额", category: "trade", unit: "yuan", expression_token: "今日买入金额", supports_security_override: false, description: "该单元该证券今日已成交买入总金额（元）" },
+  { namespace: "trade", field: "today_buy_count", label: "今日买入次数", category: "trade", unit: "number", expression_token: "今日买入次数", supports_security_override: false, description: "该单元该证券今日有成交的独立买单张数" },
+  { namespace: "trade", field: "today_sell_shares", label: "今日卖出股数", category: "trade", unit: "shares", expression_token: "今日卖出股数", supports_security_override: false, description: "该单元该证券今日已成交卖出总股数" },
+  { namespace: "trade", field: "today_sell_amount", label: "今日卖出金额", category: "trade", unit: "yuan", expression_token: "今日卖出金额", supports_security_override: false, description: "该单元该证券今日已成交卖出总金额（元）" },
+  { namespace: "trade", field: "today_sell_count", label: "今日卖出次数", category: "trade", unit: "number", expression_token: "今日卖出次数", supports_security_override: false, description: "该单元该证券今日有成交的独立卖单张数" },
+  { namespace: "trade", field: "last_fill_price", label: "最近成交价", category: "trade", unit: "yuan", expression_token: "最近成交价", supports_security_override: false, description: "该单元该证券最近一笔成交均价（元/股）" },
+  { namespace: "trade", field: "last_fill_elapsed_seconds", label: "距最近成交秒数", category: "trade", unit: "seconds", expression_token: "距最近成交秒数", supports_security_override: false, description: "当前时刻距最近一笔成交经过的秒数" },
+  { namespace: "trade", field: "last_buy_price", label: "最近买入价", category: "trade", unit: "yuan", expression_token: "最近买入价", supports_security_override: false, description: "该单元该证券最近一笔买入成交均价（元/股）" },
+  { namespace: "trade", field: "last_buy_elapsed_seconds", label: "距最近买入秒数", category: "trade", unit: "seconds", expression_token: "距最近买入秒数", supports_security_override: false, description: "当前时刻距最近一笔买入成交经过的秒数" },
+  { namespace: "trade", field: "last_sell_price", label: "最近卖出价", category: "trade", unit: "yuan", expression_token: "最近卖出价", supports_security_override: false, description: "该单元该证券最近一笔卖出成交均价（元/股）" },
+  { namespace: "trade", field: "last_sell_elapsed_seconds", label: "距最近卖出秒数", category: "trade", unit: "seconds", expression_token: "距最近卖出秒数", supports_security_override: false, description: "当前时刻距最近一笔卖出成交经过的秒数" },
+];
+
+const LOCAL_OPEN_ORDER_SUMMARY_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "open_order", field: "inflight_buy_shares", label: "在途买入股数", category: "open_order", unit: "shares", expression_token: "在途买入股数", supports_security_override: false, description: "当前未终结买单的未成交余量（股）" },
+  { namespace: "open_order", field: "inflight_sell_shares", label: "在途卖出股数", category: "open_order", unit: "shares", expression_token: "在途卖出股数", supports_security_override: false, description: "当前未终结卖单的未成交余量（股）" },
+  { namespace: "open_order", field: "has_inflight_buy", label: "存在在途买单", category: "open_order", unit: "number", expression_token: "存在在途买单", supports_security_override: false, description: "是否存在未终结买单（1/0）" },
+  { namespace: "open_order", field: "has_inflight_sell", label: "存在在途卖单", category: "open_order", unit: "number", expression_token: "存在在途卖单", supports_security_override: false, description: "是否存在未终结卖单（1/0）" },
+];
+
+const LOCAL_OPEN_ORDER_DETAIL_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "open_order", field: "order_price", label: "委托限价", category: "open_order", unit: "yuan", expression_token: "委托限价", supports_security_override: false, description: "当前未终结委托限价（元/股）" },
+  { namespace: "open_order", field: "order_shares", label: "委托申报股数", category: "open_order", unit: "shares", expression_token: "委托申报股数", supports_security_override: false, description: "当前未终结委托申报股数" },
+  { namespace: "open_order", field: "filled_shares", label: "委托已成交股数", category: "open_order", unit: "shares", expression_token: "委托已成交股数", supports_security_override: false, description: "当前未终结委托已成交股数" },
+  { namespace: "open_order", field: "remaining_shares", label: "委托未成交股数", category: "open_order", unit: "shares", expression_token: "委托未成交股数", supports_security_override: false, description: "当前未终结委托未成交余量股数" },
+  { namespace: "open_order", field: "wait_seconds", label: "委托等待秒数", category: "open_order", unit: "seconds", expression_token: "委托等待秒数", supports_security_override: false, description: "当前未终结委托自提交以来的等待秒数" },
 ];
 
 const LOCAL_WATCHLIST_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
@@ -3087,7 +3201,11 @@ const LOCAL_WATCHLIST_FIELDS: readonly Omit<AvailableField, "display_label" | "d
 export const FIELD_LABEL_BY_KEY: Record<string, string> = Object.fromEntries([
   ...LOCAL_MARKET_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
   ...LOCAL_WATCHLIST_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
+  ...LOCAL_UNIT_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
   ...LOCAL_POSITION_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
+  ...LOCAL_TRADE_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
+  ...LOCAL_OPEN_ORDER_SUMMARY_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
+  ...LOCAL_OPEN_ORDER_DETAIL_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
   ["source:strategy_hit_count", "来源策略命中数"],
   ["sort:rank", "排序名次"],
   ["sort:score", "排序得分"],
@@ -3122,6 +3240,7 @@ export function collectAvailableFieldsLocal(
   }
   type LocalState = {
     hasHoldings: boolean;
+    hasOpenOrders: boolean;
     hasStrategyHitCount: boolean;
     hasWatchlist: boolean;
     hasOrderEvent: boolean;
@@ -3131,6 +3250,7 @@ export function collectAvailableFieldsLocal(
   };
   const empty: LocalState = {
     hasHoldings: false,
+    hasOpenOrders: false,
     hasStrategyHitCount: false,
     hasWatchlist: false,
     hasOrderEvent: false,
@@ -3163,6 +3283,8 @@ export function collectAvailableFieldsLocal(
       state = { ...empty, hasWatchlist: true };
     } else if (node.config.kind === "positions") {
       state = { ...empty, hasHoldings: true };
+    } else if (node.config.kind === "open_orders") {
+      state = { ...empty, hasHoldings: true, hasOpenOrders: true };
     } else if (node.config.kind === "securities") {
       state = empty;
     } else if (node.config.kind === "set") {
@@ -3174,6 +3296,7 @@ export function collectAvailableFieldsLocal(
         const states = ins.map((e) => outOf(e.source_node_id));
         state = {
           hasHoldings: states.some((s) => s.hasHoldings),
+          hasOpenOrders: states.some((s) => s.hasOpenOrders),
           hasStrategyHitCount: states.some((s) => s.hasStrategyHitCount),
           hasWatchlist: states.some((s) => s.hasWatchlist),
           hasOrderEvent: states.some((s) => s.hasOrderEvent),
@@ -3189,6 +3312,8 @@ export function collectAvailableFieldsLocal(
           ...parent,
           computed: deduplicateComputedMeta([...parent.computed, ...computeNodeEmittedFields(node)]),
         };
+      } else if (node.config.kind === "route") {
+        state = { ...parent, hasHoldings: parent.hasHoldings || (node.config.unit_ids?.length ?? 0) > 0 };
       } else if (node.config.kind === "sort") {
         state = { ...parent, ranked: true, scored: node.config.method !== "lexicographic" };
       } else {
@@ -3203,15 +3328,17 @@ export function collectAvailableFieldsLocal(
   const targetNode = nodes.get(nodeId);
   const ins = incoming.get(nodeId) ?? [];
   const inStates = ins.map((e) => outOf(e.source_node_id));
-  const hasHoldings =
-    inStates.some((s) => s.hasHoldings) ||
-    Boolean(targetNode && targetNode.config.kind === "route" && (targetNode.config.unit_ids?.length ?? 0) > 0) ||
-    Boolean(
-      targetNode &&
-        targetNode.config.kind === "trade" &&
-        (targetNode.config.unit_scope ?? "fixed") === "fixed" &&
-        (targetNode.config.unit_ids?.length ?? 0) > 0,
-    );
+  let hasHoldings = inStates.some((s) => s.hasHoldings);
+  const hasOpenOrders = inStates.some((s) => s.hasOpenOrders);
+  if (targetNode?.config.kind === "route" && (targetNode.config.unit_ids?.length ?? 0) > 0) {
+    hasHoldings = true;
+  } else if (
+    (targetNode?.config.kind === "trade" || targetNode?.config.kind === "cancel") &&
+    (targetNode.config.unit_scope ?? (targetNode.config.kind === "trade" ? "fixed" : "inherit")) === "fixed" &&
+    (targetNode.config.unit_ids?.length ?? 0) > 0
+  ) {
+    hasHoldings = true;
+  }
   const hasStrategyHitCount = inStates.some((s) => s.hasStrategyHitCount);
   const hasWatchlist = inStates.some((s) => s.hasWatchlist);
   const hasOrderEvent = inStates.some((s) => s.hasOrderEvent);
@@ -3270,8 +3397,22 @@ export function collectAvailableFieldsLocal(
     }
   }
   if (hasHoldings) {
+    for (const u of LOCAL_UNIT_FIELDS) {
+      fields.push({ ...u, display_label: u.label, disambiguate_source: false });
+    }
     for (const p of LOCAL_POSITION_FIELDS) {
       fields.push({ ...p, display_label: p.label, disambiguate_source: false });
+    }
+    for (const t of LOCAL_TRADE_FIELDS) {
+      fields.push({ ...t, display_label: t.label, disambiguate_source: false });
+    }
+    for (const o of LOCAL_OPEN_ORDER_SUMMARY_FIELDS) {
+      fields.push({ ...o, display_label: o.label, disambiguate_source: false });
+    }
+  }
+  if (hasOpenOrders) {
+    for (const o of LOCAL_OPEN_ORDER_DETAIL_FIELDS) {
+      fields.push({ ...o, display_label: o.label, disambiguate_source: false });
     }
   }
   if (ranked) {

@@ -404,7 +404,7 @@ describe("图本地校验", () => {
     buy.rule = {
       ...buy.rule,
       opening_auction: true,
-      pricing: { mode: "bid", rank: 1, price: null, offset_pct: "0" },
+      pricing: { mode: "bid", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
     };
     g.nodes[4] = node("buy", buy);
     g.nodes[1] = node("sort", {

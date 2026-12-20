@@ -224,7 +224,9 @@ def _record_non_fill_match(
 
 
 def _sim_plan_source_origin(tx: WriteTx, store: ExecutionStore, plan: Plan) -> tuple[str, tuple[str, ...]]:
-    batch = store.get_batch(tx, plan.batch_id)
+    batch = store.find_batch(tx, plan.batch_id)
+    if batch is None:
+        return "", (plan.main_node_id,) if plan.main_node_id else ()
     intent_id_set = set(plan.intent_ids)
     node_ids = tuple(
         dict.fromkeys((plan.main_node_id, *(i.node_id for i in batch.intents if i.intent_id in intent_id_set)))

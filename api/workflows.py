@@ -22,6 +22,7 @@ from api.http import Key
 from contracts.common import EntryImpact, Page, PositionKey, Security
 from contracts.formulas import ConstantValue
 from contracts.workflows import (
+    CancelNode,
     ComputeNode,
     ConditionGroup,
     Entry,
@@ -34,6 +35,7 @@ from contracts.workflows import (
     MemberTrace,
     NodeConfig,
     NodeResult,
+    OpenOrdersNode,
     PortResult,
     PositionsNode,
     Pricing,
@@ -57,6 +59,7 @@ from contracts.workflows import (
     Workflow,
     WorkflowDraft,
     WorkflowDraftState,
+    default_trade_pricing,
     node_ports,
 )
 from scheduler.fields import collect_available_fields
@@ -86,6 +89,7 @@ def node_types() -> tuple[NodeType, ...]:
         ("source", "选股来源", "fetch", (), SourceNode("source", "", ""), None),
         ("watchlist", "股票池", "fetch", (), WatchlistNode("watchlist", ""), None),
         ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ()), None),
+        ("open_orders", "在途委托", "fetch", (), OpenOrdersNode("open_orders", (), None, "current_workflow"), None),
         ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ()), None),
         (
             "route",
@@ -129,9 +133,17 @@ def node_types() -> tuple[NodeType, ...]:
                 "fixed",
                 (),
                 TradeSizing("target_shares", value=ConstantValue(100.0, "shares")),
-                rule,
+                TradeRule(0, default_trade_pricing("rebalance")),
             ),
             "rebalance",
+        ),
+        (
+            "cancel",
+            "撤单",
+            "action",
+            stocks,
+            CancelNode("cancel", "inherit", (), None, "current_workflow"),
+            None,
         ),
     )
     return tuple(

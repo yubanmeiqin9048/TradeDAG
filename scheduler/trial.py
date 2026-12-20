@@ -51,7 +51,7 @@ from scheduler.calculation import (
     calculate_route,
 )
 from scheduler.collections import combine, order_key
-from scheduler.fields import MARKET_FIELDS_BY_NAME
+from scheduler.fields import BUILTIN_EXPRESSION_FIELD_MAP, MARKET_FIELDS_BY_NAME
 from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.service import WorkflowService
 from scheduler.store import dump
@@ -568,7 +568,7 @@ def run_batch_trial(
             raise Rejected(Problem("invalid", "须提供待试算的公式、内联表达式或 ValueSpec", field="expression"))
         if isinstance(spec_to_eval, ExpressionValue):
             ref_security = spec_to_eval.security
-            ext_vars = {cv.name for m in members for cv in m.computed_fields}
+            ext_vars = {cv.name for m in members for cv in m.computed_fields} | set(BUILTIN_EXPRESSION_FIELD_MAP)
             compile_expression(
                 spec_to_eval.text, spec_to_eval.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC, external_variables=ext_vars
             )

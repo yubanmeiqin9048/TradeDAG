@@ -86,22 +86,52 @@ function countConditionLeaves(
 }
 
 const PRICE_MODE_SHORT: Record<string, string> = {
-  previous_close: "昨收",
-  open: "开盘",
+  counterparty: "对手",
+  same_side: "同侧",
   bid: "买",
   ask: "卖",
+  last: "最新",
+  previous_close: "昨收",
+  open: "开盘",
   upper_limit: "涨停",
   lower_limit: "跌停",
   fixed: "固定",
+  field: "字段",
+  formula: "公式",
 };
+
+function pricingOffsetShort(p: TradeRule["pricing"]): string | null {
+  const mode = p.offset_mode ?? "none";
+  if (mode === "none") return null;
+  const raw = String(p.offset_value ?? "0").trim();
+  const num = Number(raw);
+  if (!raw || !Number.isFinite(num) || num === 0) return null;
+  if (mode === "amount") return `${num > 0 ? "+" : ""}${raw} 元`;
+  const pct = Number((num * 100).toPrecision(10));
+  return `${pct > 0 ? "+" : ""}${pct}%`;
+}
 
 function pricingShortLabel(p: TradeRule["pricing"]): string {
   const mode = PRICE_MODE_SHORT[p.mode] ?? p.mode;
-  if (p.mode === "bid" || p.mode === "ask") return `${mode} ${p.rank ?? 1} 档`;
-  if (p.mode === "fixed") return p.price ? `固定 ${p.price} 元` : "固定未填";
-  const o = Number(p.offset_pct ?? 0);
-  if (!o || Number.isNaN(o)) return `${mode}价`;
-  return `${mode} ${o > 0 ? "+" : ""}${o}%`;
+  let base: string;
+  if (p.mode === "counterparty" || p.mode === "same_side" || p.mode === "bid" || p.mode === "ask") {
+    base = `${mode} ${p.rank ?? 1} 档`;
+  } else if (p.mode === "fixed") {
+    base = p.price ? `固定 ${p.price} 元` : "固定未填";
+  } else if (p.mode === "field") {
+    base = p.value?.kind === "field" ? `字段 ${p.value.field}` : "字段定价";
+  } else if (p.mode === "formula") {
+    base =
+      p.value?.kind === "formula"
+        ? `公式 ${p.value.output ?? p.value.use.formula_id}`
+        : p.value?.kind === "expression"
+          ? `表达式 ${p.value.text || "未填"}`
+          : "公式定价";
+  } else {
+    base = `${mode}价`;
+  }
+  const offset = pricingOffsetShort(p);
+  return offset ? `${base} ${offset}` : base;
 }
 
 function formatPctRatio(ratio: number): string {
@@ -162,7 +192,16 @@ function tradeSizingSummaryParts(
 
 function tradeRuleSummaryParts(rule: TradeRule): string[] {
   const parts: string[] = [
-    pricingShortLabel(rule.pricing ?? { mode: "previous_close" }),
+    pricingShortLabel(
+      rule.pricing ?? {
+        mode: "previous_close",
+        rank: null,
+        price: null,
+        value: null,
+        offset_mode: "none",
+        offset_value: "0",
+      },
+    ),
     rule.confirmation === "auto" ? "自动提交" : "人工确认",
   ];
   if ((rule.priority ?? 0) !== 0) parts.push(`优先级 ${rule.priority}`);
@@ -249,6 +288,16 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       return c.unit_ids.length <= 2
         ? `${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")} 持仓`
         : `${c.unit_ids.length} 个单元的持仓`;
+    case "open_orders": {
+      const ids = c.unit_ids ?? [];
+      if (!ids.length) return "未选单元";
+      const unitText =
+        ids.length <= 2 ? ids.map((id) => unitLabel(id, catalog)).join("、") : `${ids.length} 个单元`;
+      const parts = [unitText];
+      if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
+      if (c.scope === "unit_managed") parts.push("单元内受管委托");
+      return parts.join(" · ");
+    }
     case "securities":
       if (!c.securities.length) return "未指定股票";
       return c.securities.length <= 2
@@ -325,6 +374,22 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
               : `${ids.length} 个单元`;
       const sizingParts = tradeSizingSummaryParts(c.action, c.sizing, c.max_buy_count);
       return [`${actionLabel} · ${target}`, ...sizingParts, ...tradeRuleSummaryParts(c.rule ?? {})].join(" · ");
+    }
+    case "cancel": {
+      const scope = c.unit_scope ?? "inherit";
+      const ids = c.unit_ids ?? [];
+      const target =
+        scope === "inherit"
+          ? "沿用输入归属"
+          : !ids.length
+            ? "未选单元"
+            : ids.length <= 2
+              ? ids.map((id) => unitLabel(id, catalog)).join("、")
+              : `${ids.length} 个单元`;
+      const parts = [`撤单 · ${target}`];
+      if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
+      if (c.scope === "unit_managed") parts.push("单元内受管委托");
+      return parts.join(" · ");
     }
   }
 }

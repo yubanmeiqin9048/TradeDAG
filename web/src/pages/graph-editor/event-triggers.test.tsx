@@ -138,7 +138,7 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
       <TooltipProvider>
         <Canvas
           graph={{ nodes: [wlTrigger], edges: [] }}
-          selection={{ kind: "node", id: "t_wl" }}
+          selection={{ node: "t_wl" }}
           kindName={(k) => (k === "trigger" ? "触发入口" : k)}
           summary={() => nodeSummary(wlTrigger.config, CATALOG)}
         />
@@ -230,6 +230,7 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
       running_entries: 1,
       live_authorized_entries: 0,
       simulated_authorized_entries: 0,
+      has_draft: false,
     };
     const rev: Revision = {
       workflow_id: wf.workflow_id,

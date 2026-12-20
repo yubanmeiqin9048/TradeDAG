@@ -11,11 +11,13 @@ from typing import Literal
 
 from contracts.formulas import FieldNamespace, ValueUnit
 from contracts.workflows import (
+    CancelNode,
     ComputedField,
     ComputedFormulaOutputs,
     ComputeNode,
     Graph,
     Node,
+    OpenOrdersNode,
     OrderEventSchedule,
     PositionsNode,
     RouteNode,
@@ -28,7 +30,10 @@ from contracts.workflows import (
     WatchlistNode,
 )
 
-type FieldCategory = Literal["market", "source", "watchlist", "position", "sort", "event", "computed"]
+type FieldCategory = Literal[
+    "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+]
+UNIT_SCOPED_NAMESPACES: frozenset[FieldNamespace] = frozenset({"unit", "position", "trade", "open_order"})
 
 
 @dataclass(frozen=True)
@@ -296,6 +301,59 @@ WATCHLIST_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
 )
 
+UNIT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "unit",
+        "total_assets",
+        "单元总资产",
+        "unit",
+        "yuan",
+        "单元总资产",
+        False,
+        "交易单元现金与当前全部持仓市值之和（元）",
+    ),
+    StaticFieldSpec(
+        "unit",
+        "available_cash",
+        "单元可用资金",
+        "unit",
+        "yuan",
+        "单元可用资金",
+        False,
+        "交易单元现金扣除在途买单预占后的可用资金（元）",
+    ),
+    StaticFieldSpec(
+        "unit",
+        "market_value",
+        "单元持仓市值",
+        "unit",
+        "yuan",
+        "单元持仓市值",
+        False,
+        "交易单元当前全部持仓按最新价计算的市值（元）",
+    ),
+    StaticFieldSpec(
+        "unit",
+        "holding_count",
+        "单元持股数",
+        "unit",
+        "number",
+        "单元持股数",
+        False,
+        "交易单元当前持有不同证券的只数",
+    ),
+    StaticFieldSpec(
+        "unit",
+        "remaining_holding_quota",
+        "单元剩余持股名额",
+        "unit",
+        "number",
+        "单元剩余持股名额",
+        False,
+        "交易单元最大持股数扣除持仓及在途买单占名额后的剩余名额",
+    ),
+)
+
 POSITION_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec("position", "shares", "持仓股数", "position", "shares", "持仓股数", False, "当前持仓总股数（股）"),
     StaticFieldSpec(
@@ -310,6 +368,26 @@ POSITION_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
     StaticFieldSpec(
         "position", "cost_price", "持仓成本价", "position", "yuan", "持仓成本价", False, "剩余份额含费成本价（元/股）"
+    ),
+    StaticFieldSpec(
+        "position",
+        "market_value",
+        "持仓市值",
+        "position",
+        "yuan",
+        "持仓市值",
+        False,
+        "该证券当前持仓股数乘最新价（元），空仓为 0",
+    ),
+    StaticFieldSpec(
+        "position",
+        "position_pct",
+        "持仓占比",
+        "position",
+        "percent",
+        "持仓占比",
+        False,
+        "该证券持仓市值占单元总资产比例（比例口径，0.2 表示 20%）",
     ),
     StaticFieldSpec(
         "position",
@@ -333,6 +411,16 @@ POSITION_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
     StaticFieldSpec(
         "position",
+        "day_start_shares",
+        "日初持仓股数",
+        "position",
+        "shares",
+        "日初持仓股数",
+        False,
+        "该单元该证券当日交易开始前的持仓股数，盘中重开保持",
+    ),
+    StaticFieldSpec(
+        "position",
         "holding_high",
         "买入以来最高价",
         "position",
@@ -341,6 +429,230 @@ POSITION_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         False,
         "持仓期间不复权最高价（元）",
     ),
+)
+
+TRADE_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "trade",
+        "today_buy_shares",
+        "今日买入股数",
+        "trade",
+        "shares",
+        "今日买入股数",
+        False,
+        "该单元该证券今日已成交买入总股数",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "today_buy_amount",
+        "今日买入金额",
+        "trade",
+        "yuan",
+        "今日买入金额",
+        False,
+        "该单元该证券今日已成交买入总金额（元）",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "today_buy_count",
+        "今日买入次数",
+        "trade",
+        "number",
+        "今日买入次数",
+        False,
+        "该单元该证券今日有成交的独立买单张数（分笔计 1，无成交撤单计 0）",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "today_sell_shares",
+        "今日卖出股数",
+        "trade",
+        "shares",
+        "今日卖出股数",
+        False,
+        "该单元该证券今日已成交卖出总股数",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "today_sell_amount",
+        "今日卖出金额",
+        "trade",
+        "yuan",
+        "今日卖出金额",
+        False,
+        "该单元该证券今日已成交卖出总金额（元）",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "today_sell_count",
+        "今日卖出次数",
+        "trade",
+        "number",
+        "今日卖出次数",
+        False,
+        "该单元该证券今日有成交的独立卖单张数（分笔计 1，无成交撤单计 0）",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "last_fill_price",
+        "最近成交价",
+        "trade",
+        "yuan",
+        "最近成交价",
+        False,
+        "该单元该证券最近一笔成交均价（元/股）；无成交时不可计算",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "last_fill_elapsed_seconds",
+        "距最近成交秒数",
+        "trade",
+        "seconds",
+        "距最近成交秒数",
+        False,
+        "当前时刻距最近一笔成交经过的秒数；无成交时不可计算",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "last_buy_price",
+        "最近买入价",
+        "trade",
+        "yuan",
+        "最近买入价",
+        False,
+        "该单元该证券最近一笔买入成交均价（元/股）；无买入成交时不可计算",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "last_buy_elapsed_seconds",
+        "距最近买入秒数",
+        "trade",
+        "seconds",
+        "距最近买入秒数",
+        False,
+        "当前时刻距最近一笔买入成交经过的秒数；无买入成交时不可计算",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "last_sell_price",
+        "最近卖出价",
+        "trade",
+        "yuan",
+        "最近卖出价",
+        False,
+        "该单元该证券最近一笔卖出成交均价（元/股）；无卖出成交时不可计算",
+    ),
+    StaticFieldSpec(
+        "trade",
+        "last_sell_elapsed_seconds",
+        "距最近卖出秒数",
+        "trade",
+        "seconds",
+        "距最近卖出秒数",
+        False,
+        "当前时刻距最近一笔卖出成交经过的秒数；无卖出成交时不可计算",
+    ),
+)
+
+OPEN_ORDER_SUMMARY_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "open_order",
+        "inflight_buy_shares",
+        "在途买入股数",
+        "open_order",
+        "shares",
+        "在途买入股数",
+        False,
+        "该单元该证券当前未终结买单的未成交余量（股）",
+    ),
+    StaticFieldSpec(
+        "open_order",
+        "inflight_sell_shares",
+        "在途卖出股数",
+        "open_order",
+        "shares",
+        "在途卖出股数",
+        False,
+        "该单元该证券当前未终结卖单的未成交余量（股）",
+    ),
+    StaticFieldSpec(
+        "open_order",
+        "has_inflight_buy",
+        "存在在途买单",
+        "open_order",
+        "number",
+        "存在在途买单",
+        False,
+        "是否存在未终结买单（1 为存在，0 为不存在）",
+    ),
+    StaticFieldSpec(
+        "open_order",
+        "has_inflight_sell",
+        "存在在途卖单",
+        "open_order",
+        "number",
+        "存在在途卖单",
+        False,
+        "是否存在未终结卖单（1 为存在，0 为不存在）",
+    ),
+)
+
+OPEN_ORDER_DETAIL_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "open_order",
+        "order_price",
+        "委托限价",
+        "open_order",
+        "yuan",
+        "委托限价",
+        False,
+        "当前未终结委托限价（元/股）；无在途委托时不可计算",
+    ),
+    StaticFieldSpec(
+        "open_order",
+        "order_shares",
+        "委托申报股数",
+        "open_order",
+        "shares",
+        "委托申报股数",
+        False,
+        "当前未终结委托申报股数；无在途委托时不可计算",
+    ),
+    StaticFieldSpec(
+        "open_order",
+        "filled_shares",
+        "委托已成交股数",
+        "open_order",
+        "shares",
+        "委托已成交股数",
+        False,
+        "当前未终结委托已成交股数；无在途委托时不可计算",
+    ),
+    StaticFieldSpec(
+        "open_order",
+        "remaining_shares",
+        "委托未成交股数",
+        "open_order",
+        "shares",
+        "委托未成交股数",
+        False,
+        "当前未终结委托未成交余量股数；无在途委托时不可计算",
+    ),
+    StaticFieldSpec(
+        "open_order",
+        "wait_seconds",
+        "委托等待秒数",
+        "open_order",
+        "seconds",
+        "委托等待秒数",
+        False,
+        "当前未终结委托自提交以来的等待秒数；无在途委托时不可计算",
+    ),
+)
+
+OPEN_ORDER_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    *OPEN_ORDER_SUMMARY_FIELD_SPECS,
+    *OPEN_ORDER_DETAIL_FIELD_SPECS,
 )
 
 SORT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
@@ -393,9 +705,13 @@ EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
 MARKET_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in MARKET_FIELD_SPECS}
 SOURCE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SOURCE_FIELD_SPECS}
 WATCHLIST_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in WATCHLIST_FIELD_SPECS}
+UNIT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in UNIT_FIELD_SPECS}
 POSITION_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in POSITION_FIELD_SPECS}
+TRADE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in TRADE_FIELD_SPECS}
+OPEN_ORDER_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in OPEN_ORDER_FIELD_SPECS}
 SORT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SORT_FIELD_SPECS}
 EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in EVENT_FIELD_SPECS}
+_LANGUAGE_POSITION_TOKENS = frozenset({"持仓成本价", "持仓收益率", "持有交易日数", "买入以来最高价"})
 BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
     "来源策略命中数": ("source", "strategy_hit_count"),
     "入池价格": ("watchlist", "entry_price"),
@@ -405,14 +721,15 @@ BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
     "入池经过秒数": ("watchlist", "elapsed_seconds_in_watchlist"),
     "排序名次": ("sort", "rank"),
     "排序得分": ("sort", "score"),
-    "持仓股数": ("position", "shares"),
-    "可卖股数": ("position", "sellable_shares"),
-    "本笔成交价": ("event", "fill_price"),
-    "本笔成交股数": ("event", "fill_shares"),
-    "本笔成交金额": ("event", "fill_amount"),
-    "累计成交股数": ("event", "cumulative_filled_shares"),
-    "累计成交金额": ("event", "cumulative_filled_amount"),
-    "成交均价": ("event", "average_fill_price"),
+    **{spec.expression_token: (spec.namespace, spec.field) for spec in UNIT_FIELD_SPECS},
+    **{
+        spec.expression_token: (spec.namespace, spec.field)
+        for spec in POSITION_FIELD_SPECS
+        if spec.expression_token not in _LANGUAGE_POSITION_TOKENS
+    },
+    **{spec.expression_token: (spec.namespace, spec.field) for spec in TRADE_FIELD_SPECS},
+    **{spec.expression_token: (spec.namespace, spec.field) for spec in OPEN_ORDER_FIELD_SPECS},
+    **{spec.expression_token: (spec.namespace, spec.field) for spec in EVENT_FIELD_SPECS},
 }
 
 
@@ -472,19 +789,23 @@ def collect_available_fields(
                 continue
             incoming[edge.target_node_id].append((edge.source_node_id, edge.target_port_id))
 
-    memo: dict[str, tuple[bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]] = {}
+    memo: dict[
+        str, tuple[bool, bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]
+    ] = {}
     visiting: set[str] = set()
 
     def upstream_caps(
         nid: str, *, only_port: str | None = None
-    ) -> tuple[bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
+    ) -> tuple[bool, bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
+        """返回 (has_source, has_units, has_open_orders, has_watchlist, wl_ids, ranked, scored, has_order_event, computed_fields)。"""
         if only_port is None and nid in memo:
             return memo[nid]
         if nid in visiting:
-            return False, False, False, (), False, False, False, ()
+            return False, False, False, False, (), False, False, False, ()
         visiting.add(nid)
         has_source = False
-        has_holdings = False
+        has_units = False
+        has_open_orders = False
         has_watchlist = False
         wl_ids: list[str] = []
         ranked = False
@@ -499,9 +820,10 @@ def collect_available_fields(
             edges_in = [(src, tp) for src, tp in edges_in if tp == "minuend"]
         for src_id, _ in edges_in:
             src_node = nodes[src_id]
-            s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp = node_output_caps(src_node)
+            s_src, s_units, s_oo, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp = node_output_caps(src_node)
             has_source = has_source or s_src
-            has_holdings = has_holdings or s_hold
+            has_units = has_units or s_units
+            has_open_orders = has_open_orders or s_oo
             has_watchlist = has_watchlist or s_wl
             for wid in s_wl_ids:
                 if wid not in wl_ids:
@@ -513,7 +835,8 @@ def collect_available_fields(
         visiting.remove(nid)
         result = (
             has_source,
-            has_holdings,
+            has_units,
+            has_open_orders,
             has_watchlist,
             tuple(wl_ids),
             ranked,
@@ -527,39 +850,65 @@ def collect_available_fields(
 
     def node_output_caps(
         node: Node,
-    ) -> tuple[bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
+    ) -> tuple[bool, bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
         cfg = node.config
         if isinstance(cfg, TriggerNode):
             if isinstance(cfg.schedule, WatchlistEventSchedule):
                 wids = (cfg.schedule.watchlist_id,) if cfg.schedule.watchlist_id.strip() else ()
-                return False, False, True, wids, False, False, False, ()
+                return False, False, False, True, wids, False, False, False, ()
             if isinstance(cfg.schedule, OrderEventSchedule):
-                return False, True, False, (), False, False, True, ()
-            return False, False, False, (), False, False, False, ()
+                return False, True, False, False, (), False, False, True, ()
+            return False, False, False, False, (), False, False, False, ()
         if isinstance(cfg, SourceNode):
-            return True, False, False, (), False, False, False, ()
+            return True, False, False, False, (), False, False, False, ()
         if isinstance(cfg, WatchlistNode):
             wids = (cfg.watchlist_id,) if cfg.watchlist_id.strip() else ()
-            return False, False, True, wids, False, False, False, ()
+            return False, False, False, True, wids, False, False, False, ()
         if isinstance(cfg, PositionsNode):
-            return False, True, False, (), False, False, False, ()
-        s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp = upstream_caps(node.node_id)
+            return False, True, False, False, (), False, False, False, ()
+        if isinstance(cfg, OpenOrdersNode):
+            return False, True, True, False, (), False, False, False, ()
+        s_src, s_units, s_oo, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp = upstream_caps(node.node_id)
+        if isinstance(cfg, RouteNode):
+            return s_src, s_units or bool(cfg.unit_ids), s_oo, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp
         if isinstance(cfg, SetNode):
-            return s_src, s_hold, s_wl, s_wl_ids, False, False, s_oe, s_comp
+            return s_src, s_units, s_oo, s_wl, s_wl_ids, False, False, s_oe, s_comp
         if isinstance(cfg, SortNode):
-            return s_src, s_hold, s_wl, s_wl_ids, True, cfg.method != "lexicographic", s_oe, s_comp
+            return s_src, s_units, s_oo, s_wl, s_wl_ids, True, cfg.method != "lexicographic", s_oe, s_comp
         if isinstance(cfg, ComputeNode):
             local = compute_node_emitted_fields(node)
-            return s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_oe, deduplicate_computed_meta((*s_comp, *local))
-        return s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp
+            return (
+                s_src,
+                s_units,
+                s_oo,
+                s_wl,
+                s_wl_ids,
+                s_rank,
+                s_score,
+                s_oe,
+                deduplicate_computed_meta((*s_comp, *local)),
+            )
+        return s_src, s_units, s_oo, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp
 
-    has_source, has_holdings, has_watchlist, wl_ids, ranked, scored, has_order_event, upstream_computed = upstream_caps(
-        node_id, only_port=port_id
-    )
-    if (isinstance(target.config, RouteNode) and bool(target.config.unit_ids)) or (
-        isinstance(target.config, TradeNode) and target.config.unit_scope == "fixed" and bool(target.config.unit_ids)
+    (
+        has_source,
+        has_units,
+        has_open_orders,
+        has_watchlist,
+        wl_ids,
+        ranked,
+        scored,
+        has_order_event,
+        upstream_computed,
+    ) = upstream_caps(node_id, only_port=port_id)
+    if (
+        isinstance(target.config, RouteNode)
+        and target.config.unit_ids
+        or isinstance(target.config, (TradeNode, CancelNode))
+        and target.config.unit_scope == "fixed"
+        and target.config.unit_ids
     ):
-        has_holdings = True
+        has_units = True
     local_computed: tuple[ComputedFieldMeta, ...] = ()
     if isinstance(target.config, ComputeNode) and field_index is not None:
         local_computed = compute_node_emitted_fields(target, limit=field_index)
@@ -604,8 +953,13 @@ def collect_available_fields(
                             description=wf.description or f"入池快照命名字段「{wf.name}」",
                         )
                     )
-    if has_holdings:
+    if has_units:
+        fields.extend(_static_info(spec) for spec in UNIT_FIELD_SPECS)
         fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
+        fields.extend(_static_info(spec) for spec in TRADE_FIELD_SPECS)
+        fields.extend(_static_info(spec) for spec in OPEN_ORDER_SUMMARY_FIELD_SPECS)
+    if has_open_orders:
+        fields.extend(_static_info(spec) for spec in OPEN_ORDER_DETAIL_FIELD_SPECS)
     if ranked:
         fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
     if has_order_event:

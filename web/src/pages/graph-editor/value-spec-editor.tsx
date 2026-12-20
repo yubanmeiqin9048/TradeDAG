@@ -72,7 +72,10 @@ const CATEGORY_LABEL: Record<AvailableField["category"], string> = {
   market: "行情",
   source: "来源",
   watchlist: "股票池",
+  unit: "单元",
   position: "持仓",
+  trade: "交易",
+  open_order: "在途",
   sort: "排序",
   event: "委托事件",
 };
@@ -670,6 +673,7 @@ export function ValueSpecEditor({
   defaultUnit = "number",
   allowSignal = true,
   showFallback = true,
+  allowedKinds,
   onChange,
 }: {
   value: ValueSpec;
@@ -679,6 +683,7 @@ export function ValueSpecEditor({
   defaultUnit?: ValueUnit;
   allowSignal?: boolean;
   showFallback?: boolean;
+  allowedKinds?: readonly ValueSpec["kind"][];
   onChange: (next: ValueSpec) => void;
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
@@ -737,23 +742,29 @@ export function ValueSpecEditor({
     }
   };
 
+  const kindOptions: [ValueSpec["kind"], string][] = (
+    [
+      ["constant", "固定值"],
+      ["field", "引用字段"],
+      ["expression", "内联表达式"],
+      ["formula", "公式输出"],
+      ["set_stat", "集合统计"],
+    ] as [ValueSpec["kind"], string][]
+  ).filter(([k]) => !allowedKinds || allowedKinds.includes(k));
+
   return (
     <div className="flex flex-col gap-2">
-      <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-        值来源
-        <SimpleSelect
-          ariaLabel={`${prefix}值来源`}
-          value={value.kind}
-          options={[
-            ["constant", "固定值"],
-            ["field", "引用字段"],
-            ["expression", "内联表达式"],
-            ["formula", "公式输出"],
-            ["set_stat", "集合统计"],
-          ]}
-          onChange={switchKind}
-        />
-      </label>
+      {kindOptions.length > 1 && (
+        <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+          值来源
+          <SimpleSelect
+            ariaLabel={`${prefix}值来源`}
+            value={value.kind}
+            options={kindOptions}
+            onChange={switchKind}
+          />
+        </label>
+      )}
 
       {value.kind === "constant" && (
         <div className="grid grid-cols-[minmax(0,1fr)_108px] gap-2">

@@ -15,6 +15,7 @@ import {
   BookmarkPlus,
   Briefcase,
   Calculator,
+  Clock,
   Database,
   GitFork,
   GripVertical,
@@ -27,6 +28,7 @@ import {
   Plus,
   Scissors,
   Trash2,
+  XCircle,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -438,6 +440,7 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   source: { icon: Database, tone: ENTRY_TONE },
   watchlist: { icon: Bookmark, tone: ENTRY_TONE },
   positions: { icon: Briefcase, tone: ENTRY_TONE },
+  open_orders: { icon: Clock, tone: ENTRY_TONE },
   securities: { icon: List, tone: ENTRY_TONE },
   compute: { icon: Calculator, tone: NEUTRAL },
   route: { icon: GitFork, tone: NEUTRAL },
@@ -449,6 +452,7 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   sell: { icon: ArrowDownRight, tone: "bg-sell/10 text-sell-fg" },
   rebalance: { icon: ArrowLeftRight, tone: "bg-primary/10 text-primary" },
   trade: { icon: ArrowLeftRight, tone: NEUTRAL },
+  cancel: { icon: XCircle, tone: "bg-sell/10 text-sell-fg" },
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */

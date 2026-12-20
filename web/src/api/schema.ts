@@ -2242,7 +2242,7 @@ export interface components {
              * @description 业务分组
              * @enum {string}
              */
-            category: "market" | "source" | "watchlist" | "position" | "sort" | "event" | "computed";
+            category: "market" | "source" | "watchlist" | "unit" | "position" | "trade" | "open_order" | "sort" | "event" | "computed";
             /** @description 展示与输入单位提示 */
             unit: components["schemas"]["ValueUnit"];
             /**
@@ -2566,6 +2566,39 @@ export interface components {
         };
         /** @enum {string} */
         BuySizingMode: "fixed_shares" | "fixed_amount" | "available_cash_pct" | "total_assets_pct" | "equal_batch" | "remaining_quota";
+        /** @enum {string} */
+        CancelActionOutcome: "preview" | "requested" | "confirmed" | "already_requested" | "rejected" | "unknown";
+        /**
+         * CancelNode
+         * @description 按输入股票、交易单元、方向与工作流范围筛选在途委托并发起撤单；目标环境交易许可关闭时仅预览而不请求终端撤单。
+         */
+        CancelNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "cancel";
+            /**
+             * @description 交易单元范围：inherit（沿用输入归属，默认）或 fixed（指定单元）
+             * @default inherit
+             */
+            unit_scope: components["schemas"]["CancelUnitScope"];
+            /**
+             * Unit Ids
+             * @description unit_scope 为 fixed 时待撤单的交易单元标识列表
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 可选买卖方向筛选；为空表示双向全部 */
+            side?: components["schemas"]["Side"] | null;
+            /**
+             * @description 撤单归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）
+             * @default current_workflow
+             */
+            scope: components["schemas"]["OrderScope"];
+        };
+        /** @enum {string} */
+        CancelUnitScope: "inherit" | "fixed";
         /**
          * CapabilitySummaryView
          * @description 宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
@@ -4118,6 +4151,32 @@ export interface components {
              */
             deadline_reason?: string | null;
             /**
+             * Resolved Base Price
+             * @description 字段或公式定价在工作流节点求值得到的基础价格（元，偏移前）；盘口或行情基础定价为空
+             */
+            resolved_base_price?: string | null;
+            /**
+             * Pricing Input Ids
+             * @description 字段或公式定价求值使用的行情与输入依据身份
+             * @default []
+             */
+            pricing_input_ids: string[];
+            /**
+             * Pricing Realtime
+             * @description 字段或公式定价是否依赖实时行情；False 表示已固定的上游字段或静态口径
+             */
+            pricing_realtime?: boolean | null;
+            /**
+             * Pricing Observed At
+             * @description 字段或公式实时定价依据的采集时点；已固定上游字段为空
+             */
+            pricing_observed_at?: string | null;
+            /**
+             * Pricing Error
+             * @description 字段或公式定价求值失败原因；为空表示无错误
+             */
+            pricing_error?: string | null;
+            /**
              * Sizing Value
              * @description 节点阶段求值固定的数量、金额或比例实值；直接规划常量时可为空
              */
@@ -4341,6 +4400,85 @@ export interface components {
             watchlist_snapshot?: components["schemas"]["WatchlistMember"] | null;
             /** @description 来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段 */
             order_event?: components["schemas"]["OrderEventFacts"] | null;
+            /**
+             * Open Orders
+             * @description 该证券在各交易单元下的未终结在途委托快照，按原单身份去重
+             * @default []
+             */
+            open_orders: components["schemas"]["MemberOpenOrder"][];
+            /**
+             * Cancel Actions
+             * @description 撤单节点针对该证券产生的预览或撤单执行记录
+             * @default []
+             */
+            cancel_actions: components["schemas"]["MemberCancelAction"][];
+        };
+        /**
+         * MemberCancelAction
+         * @description 撤单节点针对单笔在途原单产生的预览或撤单执行记录；许可关闭时仅预览而不请求终端撤单。
+         */
+        MemberCancelAction: {
+            /**
+             * Order Id
+             * @description 目标本地原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 对应固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Workflow Id
+             * @description 原单所属工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 原单来源交易节点身份
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Order Price
+             * @description 委托限价（元/股）
+             */
+            order_price: string;
+            /**
+             * Order Shares
+             * @description 申报股数
+             */
+            order_shares: number;
+            /**
+             * Filled Shares
+             * @description 已成交股数
+             */
+            filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 发起撤单时的未成交余量股数
+             */
+            remaining_shares: number;
+            /**
+             * Wait Seconds
+             * @description 发起撤单时的等待秒数
+             */
+            wait_seconds: number;
+            /** @description 撤单处理结果：preview/requested/confirmed/already_requested/rejected/unknown */
+            outcome: components["schemas"]["CancelActionOutcome"];
+            /**
+             * Reason
+             * @description 预览、跳过或失败原因说明
+             */
+            reason?: string | null;
         };
         /**
          * MemberHolding
@@ -4367,6 +4505,77 @@ export interface components {
              * @description 当前含费持仓成本（元/股）
              */
             cost_price: string;
+        };
+        /**
+         * MemberOpenOrder
+         * @description 证券在单个交易单元下的未终结在途委托快照；保留原单身份、来源交易节点、方向、限价、数量明细、状态与等待时间。
+         */
+        MemberOpenOrder: {
+            /**
+             * Order Id
+             * @description 本地原单稳定身份
+             */
+            order_id: string;
+            /**
+             * Plan Id
+             * @description 对应固定计划身份
+             */
+            plan_id: string;
+            /**
+             * Workflow Id
+             * @description 来源工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Source Node Id
+             * @description 来源交易节点身份
+             */
+            source_node_id: string;
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /** @description 委托所属交易环境 */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Order Price
+             * @description 委托限价（元/股）
+             */
+            order_price: string;
+            /**
+             * Order Shares
+             * @description 申报股数
+             */
+            order_shares: number;
+            /**
+             * Filled Shares
+             * @description 已成交股数
+             */
+            filled_shares: number;
+            /**
+             * Remaining Shares
+             * @description 未成交余量股数
+             */
+            remaining_shares: number;
+            /**
+             * Status
+             * @description 委托当前状态
+             */
+            status: string;
+            /**
+             * Submitted At
+             * Format: date-time
+             * @description 委托提交或本地生效时刻
+             */
+            submitted_at: string;
+            /**
+             * Wait Seconds
+             * @description 截至本节点采集时刻的等待秒数
+             */
+            wait_seconds: number;
         };
         /**
          * MemberTrace
@@ -4573,8 +4782,8 @@ export interface components {
              */
             name: string;
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Input"] | components["schemas"]["CancelNode"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Output"] | components["schemas"]["CancelNode"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -4671,6 +4880,30 @@ export interface components {
              * @description 同一节点类型的创建预设标识；例如交易节点（trade）提供 buy、sell、rebalance 三个创建入口
              */
             preset?: string | null;
+        };
+        /**
+         * OpenOrdersNode
+         * @description 读取指定交易单元当前未终结的在途委托；即使股票已离池或尚无成交也能找到原单，并保留原单明细与归属单元。
+         */
+        OpenOrdersNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "open_orders";
+            /**
+             * Unit Ids
+             * @description 待读取在途委托的交易单元标识列表
+             * @default []
+             */
+            unit_ids: string[];
+            /** @description 可选买卖方向筛选；为空表示双向全部 */
+            side?: components["schemas"]["Side"] | null;
+            /**
+             * @description 委托归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）
+             * @default current_workflow
+             */
+            scope: components["schemas"]["OrderScope"];
         };
         /**
          * Order
@@ -4954,6 +5187,8 @@ export interface components {
              */
             resource_rejected: boolean;
         };
+        /** @enum {string} */
+        OrderScope: "current_workflow" | "unit_managed";
         /**
          * OrderSummary
          * @description 原单按核对状态与发送结果未知项聚合的计数摘要，避免前端为渲染标签角标并发发起多次分页查询。
@@ -6162,6 +6397,26 @@ export interface components {
              */
             source_actions: components["schemas"]["TradeAction"][];
             /**
+             * @description 限价依据性质：realtime（依赖实时盘口或实时行情）或 frozen（固定价、当日静态参考价或已固定上游字段）
+             * @default realtime
+             */
+            pricing_source_kind: components["schemas"]["PricingSourceKind"];
+            /**
+             * Pricing Observed At
+             * @description 实时定价依据的采集时点；frozen 定价为空
+             */
+            pricing_observed_at?: string | null;
+            /**
+             * Replaced By Plan Id
+             * @description 被同来源新目标替换后的替代计划身份；未被替换时为空
+             */
+            replaced_by_plan_id?: string | null;
+            /**
+             * Replaces Plan Id
+             * @description 本计划所替换的同来源旧计划身份；非替换计划时为空
+             */
+            replaces_plan_id?: string | null;
+            /**
              * Planned Budget
              * @description 规划阶段为本笔分配的含费预算（元）；按金额、资金比例或等权缩减时记录
              */
@@ -6707,46 +6962,74 @@ export interface components {
         };
         /**
          * Pricing
-         * @description 盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
-         *     参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
+         * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
          */
         "Pricing-Input": {
+            /** @description 定价方式 */
+            mode: components["schemas"]["PricingMode"];
             /**
-             * Mode
-             * @enum {string}
+             * Rank
+             * @description 盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档
              */
-            mode: "bid" | "ask" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit";
-            /** Rank */
             rank?: number | null;
-            /** Price */
-            price?: number | string | null;
             /**
-             * Offset Pct
+             * Price
+             * @description 固定限价（元）；仅 mode 为 fixed 时使用
+             */
+            price?: number | string | null;
+            /** @description 动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式 */
+            value?: components["schemas"]["ValueSpec-Input"] | null;
+            /**
+             * @description 价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）
+             * @default none
+             */
+            offset_mode: components["schemas"]["PricingOffsetMode"];
+            /**
+             * Offset Value
+             * @description 价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）
              * @default 0
              */
-            offset_pct: number | string;
+            offset_value: number | string;
         };
         /**
          * Pricing
-         * @description 盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
-         *     参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
+         * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
          */
         "Pricing-Output": {
+            /** @description 定价方式 */
+            mode: components["schemas"]["PricingMode"];
             /**
-             * Mode
-             * @enum {string}
+             * Rank
+             * @description 盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档
              */
-            mode: "bid" | "ask" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit";
-            /** Rank */
             rank?: number | null;
-            /** Price */
-            price?: string | null;
             /**
-             * Offset Pct
+             * Price
+             * @description 固定限价（元）；仅 mode 为 fixed 时使用
+             */
+            price?: string | null;
+            /** @description 动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式 */
+            value?: components["schemas"]["ValueSpec-Output"] | null;
+            /**
+             * @description 价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）
+             * @default none
+             */
+            offset_mode: components["schemas"]["PricingOffsetMode"];
+            /**
+             * Offset Value
+             * @description 价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）
              * @default 0
              */
-            offset_pct: string;
+            offset_value: string;
         };
+        /** @enum {string} */
+        PricingMode: "counterparty" | "same_side" | "bid" | "ask" | "last" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit" | "field" | "formula";
+        /** @enum {string} */
+        PricingOffsetMode: "none" | "amount" | "pct";
+        /** @enum {string} */
+        PricingSourceKind: "realtime" | "frozen";
         /**
          * Problem
          * @description HTTP 错误正文亦是此对象；可定位引用冲突、图校验及单对象计算错误。原因须脱敏。
@@ -8134,7 +8417,8 @@ export interface components {
              *       "priority": 0,
              *       "pricing": {
              *         "mode": "previous_close",
-             *         "offset_pct": "0"
+             *         "offset_mode": "none",
+             *         "offset_value": "0"
              *       },
              *       "confirmation": "manual",
              *       "shortage_policy": "best_effort",
@@ -8189,7 +8473,8 @@ export interface components {
              *       "priority": 0,
              *       "pricing": {
              *         "mode": "previous_close",
-             *         "offset_pct": "0"
+             *         "offset_mode": "none",
+             *         "offset_value": "0"
              *       },
              *       "confirmation": "manual",
              *       "shortage_policy": "best_effort",
@@ -8219,7 +8504,8 @@ export interface components {
             /**
              * @default {
              *       "mode": "previous_close",
-             *       "offset_pct": "0"
+             *       "offset_mode": "none",
+             *       "offset_value": "0"
              *     }
              */
             pricing: components["schemas"]["Pricing-Input"];
@@ -8264,7 +8550,8 @@ export interface components {
             /**
              * @default {
              *       "mode": "previous_close",
-             *       "offset_pct": "0"
+             *       "offset_mode": "none",
+             *       "offset_value": "0"
              *     }
              */
             pricing: components["schemas"]["Pricing-Output"];

@@ -115,14 +115,14 @@ def test_reference_offset_is_rounded_to_cent_tick_before_price_validation() -> N
     market = MarketService(clock, reader, source="offline_market")
     quote = market.quote(STOCK, END)
     facts = market.facts(STOCK, END)
-    price, _ = price_at(
+    res = price_at(
         STOCK,
-        TradeRule(1, Pricing("open", offset_pct=Decimal(1)), pre_submit=True),
+        TradeRule(1, Pricing("open", offset_mode="pct", offset_value=Decimal("0.01")), pre_submit=True),
         quote,
         facts,
         clock.now(),
     )
-    assert price == Decimal("8.16")
+    assert res.price == Decimal("8.16")
 
 
 @pytest.mark.parametrize("name", ["国华退", "退市熊猫", "天龙退"])

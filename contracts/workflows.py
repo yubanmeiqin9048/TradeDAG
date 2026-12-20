@@ -197,6 +197,27 @@ class PositionsNode:
     unit_ids: tuple[str, ...]
 
 
+type OrderScope = Literal["current_workflow", "unit_managed"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class OpenOrdersNode:
+    """
+    读取指定交易单元当前未终结的在途委托；即使股票已离池或尚无成交也能找到原单，并保留原单明细与归属单元。
+    """
+
+    kind: Literal["open_orders"]
+    unit_ids: Annotated[tuple[str, ...], Field(description="待读取在途委托的交易单元标识列表")] = ()
+    side: Annotated[Side | None, Field(description="可选买卖方向筛选；为空表示双向全部")] = None
+    scope: Annotated[
+        OrderScope,
+        Field(
+            description="委托归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）"
+        ),
+    ] = "current_workflow"
+
+
 @dataclass(frozen=True)
 class SecuritiesNode:
     """
@@ -432,17 +453,49 @@ class TakeNode:
     count: int
 
 
+type PricingMode = Literal[
+    "counterparty",
+    "same_side",
+    "bid",
+    "ask",
+    "last",
+    "fixed",
+    "previous_close",
+    "open",
+    "upper_limit",
+    "lower_limit",
+    "field",
+    "formula",
+]
+type PricingOffsetMode = Literal["none", "amount", "pct"]
+type PricingSourceKind = Literal["realtime", "frozen"]
+
+
 @dataclass(frozen=True)
 class Pricing:
     """
-    盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
-    参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
+    委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+    支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
     """
 
-    mode: Literal["bid", "ask", "fixed", "previous_close", "open", "upper_limit", "lower_limit"]
-    rank: int | None = None
-    price: Decimal | None = None
-    offset_pct: Decimal = Decimal(0)
+    mode: Annotated[PricingMode, Field(description="定价方式")]
+    rank: Annotated[
+        int | None,
+        Field(description="盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档"),
+    ] = None
+    price: Annotated[Decimal | None, Field(description="固定限价（元）；仅 mode 为 fixed 时使用")] = None
+    value: Annotated[
+        ValueSpec | None,
+        Field(description="动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式"),
+    ] = None
+    offset_mode: Annotated[
+        PricingOffsetMode,
+        Field(description="价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）"),
+    ] = "none"
+    offset_value: Annotated[
+        Decimal,
+        Field(description="价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）"),
+    ] = Decimal(0)
 
 
 type TradeAction = Literal["buy", "sell", "rebalance"]
@@ -472,6 +525,15 @@ type TradeSizingMode = BuySizingMode | SellSizingMode | RebalanceSizingMode
 type RebalanceDirection = Literal["both", "buy_only", "sell_only"]
 type MinDeltaUnit = Literal["shares", "amount", "weight_pct"]
 type ShortagePolicy = Literal["best_effort", "skip"]
+
+
+def default_trade_pricing(action: TradeAction) -> Pricing:
+    """
+    返回指定交易操作的默认定价规则；调仓默认对手一档，买入与卖出默认有效昨收。
+    """
+    if action == "rebalance":
+        return Pricing("counterparty", rank=1)
+    return Pricing("previous_close")
 
 
 @dataclass(frozen=True)
@@ -567,11 +629,40 @@ class TradeNode:
     ] = None
 
 
+type CancelUnitScope = Literal["inherit", "fixed"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class CancelNode:
+    """
+    按输入股票、交易单元、方向与工作流范围筛选在途委托并发起撤单；目标环境交易许可关闭时仅预览而不请求终端撤单。
+    """
+
+    kind: Literal["cancel"]
+    unit_scope: Annotated[
+        CancelUnitScope,
+        Field(description="交易单元范围：inherit（沿用输入归属，默认）或 fixed（指定单元）"),
+    ] = "inherit"
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="unit_scope 为 fixed 时待撤单的交易单元标识列表"),
+    ] = ()
+    side: Annotated[Side | None, Field(description="可选买卖方向筛选；为空表示双向全部")] = None
+    scope: Annotated[
+        OrderScope,
+        Field(
+            description="撤单归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）"
+        ),
+    ] = "current_workflow"
+
+
 type NodeConfig = (
     TriggerNode
     | SourceNode
     | WatchlistNode
     | PositionsNode
+    | OpenOrdersNode
     | SecuritiesNode
     | ComputeNode
     | RouteNode
@@ -580,6 +671,7 @@ type NodeConfig = (
     | TakeNode
     | WatchlistWriteNode
     | TradeNode
+    | CancelNode
 )
 
 _STOCKS_DATA_TYPES: tuple[PortDataType, ...] = ("stocks",)
@@ -600,7 +692,7 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
                 PortDescriptor("start", "out", "start", "启动", (), min_edges=0, max_edges=None),
             )
         return (PortDescriptor("start", "out", "start", "启动", (), min_edges=1, max_edges=None),)
-    if isinstance(config, (SourceNode, WatchlistNode, PositionsNode, SecuritiesNode)):
+    if isinstance(config, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)):
         return (
             PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
             PortDescriptor("out", "out", "data", "股票集合", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
@@ -1160,6 +1252,58 @@ class MemberHolding:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class MemberOpenOrder:
+    """
+    证券在单个交易单元下的未终结在途委托快照；保留原单身份、来源交易节点、方向、限价、数量明细、状态与等待时间。
+    """
+
+    order_id: Annotated[str, Field(description="本地原单稳定身份")]
+    plan_id: Annotated[str, Field(description="对应固定计划身份")]
+    workflow_id: Annotated[str, Field(description="来源工作流身份")]
+    source_node_id: Annotated[str, Field(description="来源交易节点身份")]
+    unit_id: Annotated[str, Field(description="所属交易单元标识")]
+    environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    order_price: Annotated[Decimal, Field(description="委托限价（元/股）")]
+    order_shares: Annotated[int, Field(ge=0, description="申报股数")]
+    filled_shares: Annotated[int, Field(ge=0, description="已成交股数")]
+    remaining_shares: Annotated[int, Field(ge=0, description="未成交余量股数")]
+    status: Annotated[str, Field(description="委托当前状态")]
+    submitted_at: Annotated[datetime, Field(description="委托提交或本地生效时刻")]
+    wait_seconds: Annotated[float, Field(ge=0, description="截至本节点采集时刻的等待秒数")]
+
+
+type CancelActionOutcome = Literal["preview", "requested", "confirmed", "already_requested", "rejected", "unknown"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class MemberCancelAction:
+    """
+    撤单节点针对单笔在途原单产生的预览或撤单执行记录；许可关闭时仅预览而不请求终端撤单。
+    """
+
+    order_id: Annotated[str, Field(description="目标本地原单稳定身份")]
+    plan_id: Annotated[str, Field(description="对应固定计划身份")]
+    workflow_id: Annotated[str, Field(description="原单所属工作流身份")]
+    source_node_id: Annotated[str, Field(description="原单来源交易节点身份")]
+    unit_id: Annotated[str, Field(description="所属交易单元标识")]
+    environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    order_price: Annotated[Decimal, Field(description="委托限价（元/股）")]
+    order_shares: Annotated[int, Field(ge=0, description="申报股数")]
+    filled_shares: Annotated[int, Field(ge=0, description="已成交股数")]
+    remaining_shares: Annotated[int, Field(ge=0, description="发起撤单时的未成交余量股数")]
+    wait_seconds: Annotated[float, Field(ge=0, description="发起撤单时的等待秒数")]
+    outcome: Annotated[
+        CancelActionOutcome,
+        Field(description="撤单处理结果：preview/requested/confirmed/already_requested/rejected/unknown"),
+    ]
+    reason: Annotated[str | None, Field(description="预览、跳过或失败原因说明")] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class ComputedValue:
     """
     上游计算节点固定下来的单个命名计算结果；同源按 (source_node_id, name) 去重，异源同名可区分。
@@ -1234,6 +1378,14 @@ class Member:
         OrderEventFacts | None,
         Field(description="来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段"),
     ] = None
+    open_orders: Annotated[
+        tuple[MemberOpenOrder, ...],
+        Field(description="该证券在各交易单元下的未终结在途委托快照，按原单身份去重"),
+    ] = ()
+    cancel_actions: Annotated[
+        tuple[MemberCancelAction, ...],
+        Field(description="撤单节点针对该证券产生的预览或撤单执行记录"),
+    ] = ()
 
     @property
     def security(self) -> Security:

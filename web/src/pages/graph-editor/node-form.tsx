@@ -63,6 +63,7 @@ import {
   constantOperand,
   defaultComparison,
   defaultConfirmation,
+  defaultPricing,
   defaultRule,
   defaultSizingForMode,
   defaultTradeSizing,
@@ -99,6 +100,7 @@ import {
 } from "@/lib/graph";
 import {
   fromUnitDisplayValue,
+  pricingOffsetLabel,
   TRADING_SESSIONS,
   sessionsText,
   toUnitDisplayValue,
@@ -166,13 +168,18 @@ const OPS: [Comparison["operator"], string][] = [
 ];
 
 const MODES: [Mode, string][] = [
+  ["counterparty", "对手盘口"],
+  ["same_side", "同侧盘口"],
+  ["bid", "买盘档位"],
+  ["ask", "卖盘档位"],
+  ["last", "最新价"],
   ["previous_close", "昨收价"],
   ["open", "开盘价"],
   ["upper_limit", "涨停价"],
   ["lower_limit", "跌停价"],
   ["fixed", "固定价格"],
-  ["bid", "买盘档位"],
-  ["ask", "卖盘档位"],
+  ["field", "引用字段"],
+  ["formula", "公式定价"],
 ];
 
 const PERIODS: [InputSpec["period"], string][] = [
@@ -1188,6 +1195,88 @@ export function NodeForm({
         </Section>
       );
     }
+    case "open_orders": {
+      const ids = c.unit_ids ?? [];
+      const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
+      const sideVal = c.side ?? "all";
+      const scopeVal = c.scope ?? "current_workflow";
+      return (
+        <>
+          <Section
+            title="在途委托单元"
+            aside={units.length ? `已选 ${ids.length} / ${units.length}` : undefined}
+          >
+            {units.length ? (
+              <CheckboxGroup
+                aria-label="在途委托单元"
+                className="flex flex-col gap-1.5"
+                value={ids}
+                onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
+              >
+                {units.map((u) => {
+                  const checked = ids.includes(u.unit_id);
+                  return (
+                    <Label
+                      key={u.unit_id}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
+                        checked
+                          ? "border-primary/35 bg-primary/[.07]"
+                          : "border-border-soft bg-card hover:border-input",
+                      )}
+                    >
+                      <Checkbox className="size-3.5" value={u.unit_id} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">{u.config.name}</span>
+                          <Badge tone={u.environment === "live" ? "live" : "mute"}>
+                            {u.environment === "live" ? "实盘" : "模拟"}
+                          </Badge>
+                        </span>
+                        <span className="block font-mono text-2xs text-faint">
+                          名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
+                        </span>
+                      </span>
+                      {u.archived && <Badge>已归档</Badge>}
+                    </Label>
+                  );
+                })}
+              </CheckboxGroup>
+            ) : (
+              <Empty>尚无交易单元</Empty>
+            )}
+          </Section>
+          <Section title="筛选条件">
+            <Field label="委托方向">
+              <Segmented
+                label="委托方向"
+                value={sideVal}
+                options={[
+                  ["all", "全部"],
+                  ["buy", "仅买单"],
+                  ["sell", "仅卖单"],
+                ]}
+                onChange={(v) => onChange({ ...c, side: v === "all" ? null : v })}
+              />
+            </Field>
+            <Field
+              label="委托归属范围"
+              hint="默认仅读取本工作流发出的在途委托；扩大范围后将包含指定单元内工作台管理的全部未终结委托。"
+            >
+              <Segmented
+                label="委托归属范围"
+                value={scopeVal}
+                options={[
+                  ["current_workflow", "仅本工作流"],
+                  ["unit_managed", "单元内受管委托"],
+                ]}
+                onChange={(scope) => onChange({ ...c, scope })}
+              />
+            </Field>
+          </Section>
+        </>
+      );
+    }
     case "securities": {
       return <SecuritiesForm c={c} onChange={onChange} />;
     }
@@ -1420,6 +1509,114 @@ export function NodeForm({
           onChange={onChange}
         />
       );
+    case "cancel": {
+      const unitScope = c.unit_scope ?? "inherit";
+      const ids = c.unit_ids ?? [];
+      const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
+      const sideVal = c.side ?? "all";
+      const orderScope = c.scope ?? "current_workflow";
+      return (
+        <>
+          <Section
+            title="撤单单元范围"
+            aside={unitScope === "fixed" && units.length ? `已选 ${ids.length} / ${units.length}` : undefined}
+          >
+            <Field label="单元范围">
+              <Segmented
+                label="撤单单元范围"
+                value={unitScope}
+                options={[
+                  ["inherit", "沿用输入归属"],
+                  ["fixed", "指定单元"],
+                ]}
+                onChange={(nextScope) =>
+                  onChange({
+                    ...c,
+                    unit_scope: nextScope,
+                    unit_ids: nextScope === "inherit" ? [] : ids,
+                  })
+                }
+              />
+            </Field>
+            {unitScope === "inherit" ? (
+              <p className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                <Layers aria-hidden className="size-3.5 text-faint" />
+                沿用上游股票集合携带的交易单元归属，按股票与单元匹配在途原单。
+              </p>
+            ) : units.length ? (
+              <CheckboxGroup
+                aria-label="撤单目标交易单元"
+                className="flex flex-col gap-1.5"
+                value={ids}
+                onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
+              >
+                {units.map((u) => {
+                  const checked = ids.includes(u.unit_id);
+                  return (
+                    <Label
+                      key={u.unit_id}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
+                        checked
+                          ? "border-primary/35 bg-primary/[.07]"
+                          : "border-border-soft bg-card hover:border-input",
+                      )}
+                    >
+                      <Checkbox className="size-3.5" value={u.unit_id} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">{u.config.name}</span>
+                          <Badge tone={u.environment === "live" ? "live" : "mute"}>
+                            {u.environment === "live" ? "实盘" : "模拟"}
+                          </Badge>
+                        </span>
+                        <span className="block font-mono text-2xs text-faint">
+                          名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
+                        </span>
+                      </span>
+                      {u.archived && <Badge>已归档</Badge>}
+                    </Label>
+                  );
+                })}
+              </CheckboxGroup>
+            ) : (
+              <Empty>尚无交易单元</Empty>
+            )}
+          </Section>
+          <Section title="撤单筛选与范围">
+            <Field label="撤单方向">
+              <Segmented
+                label="撤单方向"
+                value={sideVal}
+                options={[
+                  ["all", "全部"],
+                  ["buy", "仅买单"],
+                  ["sell", "仅卖单"],
+                ]}
+                onChange={(v) => onChange({ ...c, side: v === "all" ? null : v })}
+              />
+            </Field>
+            <Field
+              label="撤单归属范围"
+              hint="默认仅撤本工作流发出的在途委托；选择「单元内受管委托」可显式扩大至指定单元内工作台管理的其他工作流委托。"
+            >
+              <Segmented
+                label="撤单归属范围"
+                value={orderScope}
+                options={[
+                  ["current_workflow", "仅本工作流"],
+                  ["unit_managed", "单元内受管委托"],
+                ]}
+                onChange={(scope) => onChange({ ...c, scope })}
+              />
+            </Field>
+            <p className="rounded-md border border-border-soft bg-inset/60 px-2.5 py-2 text-2xs text-muted-foreground">
+              目标环境交易许可关闭时，撤单节点仅记录预览结果，不会向终端发起撤单；订单管理页的人工主动撤单独立于工作流许可。
+            </p>
+          </Section>
+        </>
+      );
+    }
   }
 }
 
@@ -1501,7 +1698,7 @@ function TradeForm({
   const ids = c.unit_ids ?? [];
   const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
   const sizing = c.sizing ?? defaultTradeSizing(c.action);
-  const rule = c.rule ?? defaultRule();
+  const rule = c.rule ?? defaultRule(c.action);
 
   const modeOptions =
     c.action === "buy"
@@ -1550,14 +1747,36 @@ function TradeForm({
               ["sell", "卖出"],
               ["rebalance", "调仓"],
             ]}
-            onChange={(nextAction) =>
+            onChange={(nextAction) => {
+              const isDefaultPreviousClose =
+                rule.pricing?.mode === "previous_close" &&
+                (rule.pricing.offset_mode ?? "none") === "none";
+              const isDefaultRebalanceCounterparty =
+                c.action === "rebalance" &&
+                rule.pricing?.mode === "counterparty" &&
+                (rule.pricing.rank ?? 1) === 1 &&
+                (rule.pricing.offset_mode ?? "none") === "none";
+              const nextRule =
+                nextAction === "rebalance" && isDefaultPreviousClose
+                  ? {
+                      ...rule,
+                      pricing: defaultPricing("rebalance"),
+                      ...BOOK_PRICING_DISABLED_SESSIONS,
+                    }
+                  : nextAction !== "rebalance" && isDefaultRebalanceCounterparty
+                    ? {
+                        ...rule,
+                        pricing: defaultPricing(nextAction),
+                      }
+                    : rule;
               onChange({
                 ...c,
                 action: nextAction,
                 sizing: defaultTradeSizing(nextAction, sizing),
                 max_buy_count: nextAction === "buy" ? (c.max_buy_count ?? null) : null,
-              })
-            }
+                rule: nextRule,
+              });
+            }}
           />
         </Field>
       </Section>
@@ -1751,6 +1970,8 @@ function TradeForm({
       <RuleForm
         rule={rule}
         action={c.action}
+        formulas={catalog.formulas}
+        editorContext={editorContext}
         maxBuyCount={c.max_buy_count ?? null}
         onMaxBuyCountChange={(max_buy_count) => onChange({ ...c, max_buy_count })}
         onChange={(nextRule) => onChange({ ...c, rule: nextRule })}
@@ -3818,7 +4039,8 @@ function FormulaPicker({
   );
 }
 
-const isBookPricingMode = (mode: Mode) => mode === "bid" || mode === "ask";
+const isBookPricingMode = (mode: Mode) =>
+  mode === "bid" || mode === "ask" || mode === "counterparty" || mode === "same_side";
 const BOOK_PRICING_DISABLED_SESSIONS = {
   opening_auction: false,
   closing_auction: false,
@@ -3827,54 +4049,101 @@ const BOOK_PRICING_DISABLED_SESSIONS = {
 
 function priceSummary(p: Pricing): string {
   const name = nameOf(MODES, p.mode);
-  if (p.mode === "bid" || p.mode === "ask") return `${name} 第 ${p.rank ?? 1} 档`;
-  if (p.mode === "fixed") return p.price ? `${p.price} 元` : "未填价格";
-  const o = Number(p.offset_pct ?? 0);
-  if (!o || Number.isNaN(o)) return name;
-  return `${name} ${o > 0 ? "+" : ""}${o}%`;
+  let base: string;
+  if (isBookPricingMode(p.mode)) base = `${name} 第 ${p.rank ?? 1} 档`;
+  else if (p.mode === "fixed") base = p.price ? `${p.price} 元` : "未填价格";
+  else if (p.mode === "field") base = p.value?.kind === "field" ? `字段 ${p.value.field}` : "未选字段";
+  else if (p.mode === "formula") {
+    base =
+      p.value?.kind === "formula"
+        ? `公式 ${p.value.output ?? p.value.use.formula_id}`
+        : p.value?.kind === "expression"
+          ? `表达式 ${p.value.text || "未填"}`
+          : "未选公式";
+  } else base = name;
+  const offset = pricingOffsetLabel(p);
+  return offset ? `${base} ${offset}` : base;
 }
 
 function RuleForm({
   rule,
   action,
+  formulas,
+  editorContext,
   maxBuyCount,
   onMaxBuyCountChange,
   onChange,
 }: {
   rule: TradeRule;
   action: TradeAction;
+  formulas: readonly Definition[];
+  editorContext?: EditorContext;
   maxBuyCount: number | null;
   onMaxBuyCountChange: (v: number | null) => void;
   onChange: (r: TradeRule) => void;
 }) {
   const p = rule.pricing ?? defaultRule().pricing!;
   const book = isBookPricingMode(p.mode);
+  const fields = useAvailableFields(editorContext);
+  const offsetMode = p.offset_mode ?? "none";
   const setMode = (mode: Mode) => {
     const toBook = isBookPricingMode(mode);
-    const pricing = toBook
-      ? { mode, rank: 1, price: null, offset_pct: "0" }
-      : mode === "fixed"
-        ? { mode, rank: null, price: "", offset_pct: "0" }
-        : {
-            mode,
-            rank: null,
-            price: null,
-            offset_pct:
-              book || p.mode === "fixed" ? "0" : (p.offset_pct ?? "0"),
-          };
+    const keepOffset = {
+      offset_mode: offsetMode,
+      offset_value: p.offset_value ?? "0",
+    };
+    let pricing: Pricing;
+    if (toBook) {
+      pricing = { mode, rank: p.rank ?? 1, price: null, value: null, ...keepOffset };
+    } else if (mode === "fixed") {
+      pricing = { mode, rank: null, price: p.price ?? "", value: null, ...keepOffset };
+    } else if (mode === "field") {
+      const nextVal: ValueSpec =
+        p.value?.kind === "field" ? p.value : fieldRefOperand("market", "last");
+      pricing = { mode, rank: null, price: null, value: nextVal, ...keepOffset };
+    } else if (mode === "formula") {
+      const firstDef = formulas.find((f) => !f.archived && f.outputs.some((o) => o.kind === "number"));
+      const firstNumOut = firstDef?.outputs.find((o) => o.kind === "number");
+      const defaultFormulaVal: ValueSpec =
+        p.value?.kind === "formula" || p.value?.kind === "expression"
+          ? p.value
+          : firstDef && firstNumOut
+            ? formulaOperand(
+                {
+                  ...emptyUse(),
+                  formula_id: firstDef.formula_id,
+                  outputs: [firstNumOut.name],
+                },
+                firstNumOut.name,
+              )
+            : expressionOperand("DYNAINFO(3)");
+      pricing = { mode, rank: null, price: null, value: defaultFormulaVal, ...keepOffset };
+    } else {
+      pricing = { mode, rank: null, price: null, value: null, ...keepOffset };
+    }
     onChange({
       ...rule,
       pricing,
       ...(toBook ? BOOK_PRICING_DISABLED_SESSIONS : {}),
     });
   };
+  const offsetSummary = pricingOffsetLabel(p);
   const nonDefaultMore: string[] = [];
   if (action === "buy" && maxBuyCount != null) nonDefaultMore.push(`限买 ${maxBuyCount} 只`);
+  if (offsetSummary) nonDefaultMore.push(`偏移 ${offsetSummary}`);
   if ((rule.priority ?? 0) !== 0) nonDefaultMore.push(`优先级 ${rule.priority}`);
   if (rule.shortage_policy === "skip") nonDefaultMore.push("不足跳过");
   if (rule.opening_auction) nonDefaultMore.push("开盘竞价");
   if (rule.closing_auction) nonDefaultMore.push("收盘竞价");
   if (rule.pre_submit) nonDefaultMore.push("提前提交");
+
+  const pctDisplayValue =
+    offsetMode === "pct"
+      ? (() => {
+          const n = Number(p.offset_value ?? "0");
+          return Number.isFinite(n) ? String(toUnitDisplayValue(n, "percent")) : String(p.offset_value ?? "0");
+        })()
+      : String(p.offset_value ?? "0");
 
   return (
     <>
@@ -3910,21 +4179,36 @@ function RuleForm({
             />
           </Field>
         )}
-        {!book && p.mode !== "fixed" && (
-          <Field label="偏移（%）" hint="正数上浮、负数下浮；5 即上浮 5%">
-            <div className="w-32">
-              <Input
-                className="font-mono"
-                inputMode="decimal"
-                value={String(p.offset_pct ?? "0")}
-                onChange={(e) =>
-                  onChange({
-                    ...rule,
-                    pricing: { ...p, offset_pct: e.target.value.trim() },
-                  })
-                }
-              />
-            </div>
+        {p.mode === "field" && (
+          <Field label="价格字段">
+            <ValueSpecEditor
+              value={p.value?.kind === "field" ? p.value : fieldRefOperand("market", "last")}
+              formulas={formulas}
+              fields={fields}
+              ariaPrefix="定价字段"
+              defaultUnit="yuan"
+              allowSignal={false}
+              allowedKinds={["field"]}
+              onChange={(nextVal) => onChange({ ...rule, pricing: { ...p, value: nextVal } })}
+            />
+          </Field>
+        )}
+        {p.mode === "formula" && (
+          <Field label="价格公式">
+            <ValueSpecEditor
+              value={
+                p.value?.kind === "formula" || p.value?.kind === "expression"
+                  ? p.value
+                  : expressionOperand("DYNAINFO(3)")
+              }
+              formulas={formulas}
+              fields={fields}
+              ariaPrefix="定价公式"
+              defaultUnit="yuan"
+              allowSignal={false}
+              allowedKinds={["formula", "expression"]}
+              onChange={(nextVal) => onChange({ ...rule, pricing: { ...p, value: nextVal } })}
+            />
           </Field>
         )}
       </Section>
@@ -3943,7 +4227,7 @@ function RuleForm({
         </Field>
         {rule.confirmation === "auto" && (
           <Banner tone="warn" variant="inline" className="items-start rounded-lg px-2.5 py-1.5">
-            触发本轮的入口允许提交时，本节点生成的计划会自动发送原单。
+            触发本轮的入口允许提交时，本节点生成的计划会自动发送原单；实时定价依据过期时自动放弃。
           </Banner>
         )}
       </Section>
@@ -3986,6 +4270,60 @@ function RuleForm({
               </div>
             </Field>
           )}
+
+          <Field label="价格偏移" hint="偏移后按 0.01 元四舍五入并复核涨跌停；比例输入百分数（如 2 表示 +2%）">
+            <div className="flex flex-col gap-2">
+              <Segmented
+                label="价格偏移方式"
+                value={offsetMode}
+                options={[
+                  ["none", "不偏移"],
+                  ["amount", "按金额（元）"],
+                  ["pct", "按比例（%）"],
+                ]}
+                onChange={(nextMode) =>
+                  onChange({
+                    ...rule,
+                    pricing: {
+                      ...p,
+                      offset_mode: nextMode,
+                      offset_value: nextMode === "none" ? "0" : (p.offset_value ?? "0"),
+                    },
+                  })
+                }
+              />
+              {offsetMode !== "none" && (
+                <div className="w-36">
+                  <Input
+                    aria-label={offsetMode === "amount" ? "金额偏移（元）" : "比例偏移（%）"}
+                    className="font-mono"
+                    inputMode="decimal"
+                    placeholder={offsetMode === "amount" ? "如 0.05" : "如 2"}
+                    value={pctDisplayValue}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      if (offsetMode === "pct") {
+                        const parsed = Number(raw);
+                        const ratio =
+                          raw !== "" && Number.isFinite(parsed)
+                            ? String(fromUnitDisplayValue(parsed, "percent"))
+                            : raw;
+                        onChange({
+                          ...rule,
+                          pricing: { ...p, offset_mode: "pct", offset_value: ratio },
+                        });
+                      } else {
+                        onChange({
+                          ...rule,
+                          pricing: { ...p, offset_mode: "amount", offset_value: raw },
+                        });
+                      }
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </Field>
 
           <Field label="优先级" hint="数字越小优先级越高；默认 0，同级冲突将跳过。">
             <div className="w-28">
