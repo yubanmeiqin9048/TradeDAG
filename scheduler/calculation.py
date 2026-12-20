@@ -43,8 +43,10 @@ from contracts.workflows import (
     RouteNode,
     RuleEvaluation,
     SortNode,
+    TradeNode,
     iter_conditions,
     sort_term_value,
+    trade_sizing_value,
 )
 from factors.engine import evaluate_expression
 from factors.holding import holding_peak
@@ -2285,3 +2287,123 @@ def calculate(
     evaluator.finalize_evidence(m.subject for m in valid)
     computed = rank(node_id, config, tuple(valid), snapshots, term_values=term_values)
     return computed + tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+
+
+def trade_member_units(config: TradeNode, member: Member) -> tuple[str, ...]:
+    """
+    确定交易节点针对单个输入成员的目标交易单元列表，供节点求值与意图展开共用。
+    """
+    if config.unit_scope == "fixed":
+        return tuple(uid for uid in config.unit_ids if uid in member.unit_ids) if member.unit_ids else config.unit_ids
+    if member.unit_ids:
+        return member.unit_ids
+    if member.holdings:
+        return tuple(dict.fromkeys(holding.unit_id for holding in member.holdings))
+    if isinstance(member.subject, PositionKey):
+        return (member.subject.unit_id,)
+    return ()
+
+
+def evaluate_trade_sizing(
+    service: WorkflowCommands,
+    node_id: str,
+    config: TradeNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]]:
+    """
+    在交易节点阶段求值数量、金额、比例及最小调整差额等 ValueSpec；单股失败留给规划层记录跳过原因，公共失败上抛。
+    """
+    val_spec = trade_sizing_value(config.sizing)
+    min_spec = config.sizing.min_delta
+    if val_spec is None and min_spec is None:
+        return {}
+
+    valid_rows = [m for m in rows if m.problem is None and not m.trade_restricted]
+    if not valid_rows:
+        return {}
+
+    expanded: list[Member] = []
+    seen_pairs: set[tuple[Security, str]] = set()
+    for m in valid_rows:
+        target_units = trade_member_units(config, m)
+        by_uid = {h.unit_id: h for h in m.holdings}
+        for uid in target_units:
+            pair = (m.security, uid)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            holding = by_uid.get(uid)
+            expanded.append(
+                replace(
+                    m,
+                    subject=PositionKey(uid, m.security),
+                    unit_ids=(uid,),
+                    holdings=(holding,) if holding is not None else (),
+                    shares=holding.shares if holding is not None else None,
+                )
+            )
+    if not expanded:
+        return {}
+
+    evaluator = _BatchEvaluator(service, node_id, tuple(expanded), cache, evidence, ttl, check)
+    active = [m for m in expanded if m.subject not in evaluator.skipped]
+    current_member = {m.subject: m for m in active}
+    sizing_vals: dict[Subject, Decimal | None] = {m.subject: None for m in active}
+    min_vals: dict[Subject, Decimal | None] = {m.subject: None for m in active}
+    problems: dict[Subject, str | None] = {m.subject: None for m in active}
+
+    if val_spec is not None and active:
+        evaluated = _evaluate_operand(
+            val_spec,
+            [current_member[m.subject] for m in active],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+        )
+        for m in active:
+            res = evaluated[m.subject]
+            current_member[m.subject] = res.member
+            if res.problem is not None or res.value is None or not math.isfinite(res.value):
+                problems[m.subject] = (
+                    res.problem.message if res.problem is not None else "交易数量或金额依据缺失或不可计算"
+                )
+            else:
+                sizing_vals[m.subject] = Decimal(str(res.value))
+
+    if min_spec is not None and active:
+        evaluated_min = _evaluate_operand(
+            min_spec,
+            [current_member[m.subject] for m in active],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+        )
+        for m in active:
+            res = evaluated_min[m.subject]
+            current_member[m.subject] = res.member
+            if problems[m.subject] is not None:
+                continue
+            if res.problem is not None or res.value is None or not math.isfinite(res.value):
+                problems[m.subject] = (
+                    res.problem.message if res.problem is not None else "调仓最小调整差额阈值依据缺失或不可计算"
+                )
+            else:
+                min_vals[m.subject] = Decimal(str(res.value))
+
+    evaluator.finalize_evidence(m.subject for m in active if problems[m.subject] is None)
+    results: dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]] = {}
+    for m in active:
+        assert isinstance(m.subject, PositionKey)
+        results[(m.subject.security, m.subject.unit_id)] = (
+            sizing_vals[m.subject],
+            min_vals[m.subject],
+            problems[m.subject],
+        )
+    return results

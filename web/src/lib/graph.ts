@@ -48,7 +48,7 @@ export type InputSpec = S["InputSpec"];
 export type TradeRule = S["TradeRule-Input"];
 export type TradeAction = S["TradeAction"];
 export type TradeUnitScope = S["TradeUnitScope"];
-export type TradeSizing = S["TradeSizing"];
+export type TradeSizing = S["TradeSizing-Input"];
 export type ShortagePolicy = S["ShortagePolicy"];
 export type TradeNodeConfig = Extract<NodeConfig, { kind: "trade" }>;
 
@@ -307,21 +307,132 @@ export function defaultRule(): TradeRule {
   };
 }
 
-export function defaultTradeSizing(action: TradeAction, previous?: TradeSizing): TradeSizing {
-  const prevShares = previous?.shares;
-  if (action === "buy") {
+export function tradeSizingValue(sizing: TradeSizing | undefined): ValueSpec | null {
+  if (!sizing) return null;
+  if (sizing.value != null) return sizing.value;
+  if (sizing.shares != null) return constantOperand(sizing.shares, "shares");
+  return null;
+}
+
+export function defaultSizingForMode(mode: TradeSizing["mode"], previous?: TradeSizing): TradeSizing {
+  const prevDir = previous?.direction ?? "both";
+  const prevMinDelta = previous?.min_delta ?? null;
+  const prevMinUnit = previous?.min_delta_unit ?? "amount";
+  const prevShares =
+    previous?.value?.kind === "constant" && previous.value.unit === "shares"
+      ? previous.value.value
+      : previous?.shares;
+
+  if (mode === "all" || mode === "remaining_quota") {
     return {
-      mode: "fixed_shares",
-      shares: typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares > 0 ? prevShares : 100,
+      mode,
+      shares: null,
+      value: null,
+      direction: "both",
+      min_delta: null,
+      min_delta_unit: "amount",
     };
   }
-  if (action === "sell") {
-    return { mode: "all", shares: null };
+  if (mode === "fixed_shares") {
+    const qty = typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares > 0 ? prevShares : 100;
+    return {
+      mode,
+      shares: qty,
+      value: constantOperand(qty, "shares"),
+      direction: "both",
+      min_delta: null,
+      min_delta_unit: "amount",
+    };
+  }
+  if (mode === "fixed_amount") {
+    return {
+      mode,
+      shares: null,
+      value: constantOperand(10000, "yuan"),
+      direction: "both",
+      min_delta: null,
+      min_delta_unit: "amount",
+    };
+  }
+  if (mode === "available_cash_pct" || mode === "total_assets_pct") {
+    return {
+      mode,
+      shares: null,
+      value: constantOperand(0.2, "percent"),
+      direction: "both",
+      min_delta: null,
+      min_delta_unit: "amount",
+    };
+  }
+  if (mode === "equal_batch") {
+    return {
+      mode,
+      shares: null,
+      value: constantOperand(0.8, "percent"),
+      direction: "both",
+      min_delta: null,
+      min_delta_unit: "amount",
+    };
+  }
+  if (mode === "position_pct" || mode === "sellable_pct") {
+    return {
+      mode,
+      shares: null,
+      value: constantOperand(0.5, "percent"),
+      direction: "both",
+      min_delta: null,
+      min_delta_unit: "amount",
+    };
+  }
+  if (mode === "target_shares") {
+    const qty = typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares >= 0 ? prevShares : 100;
+    return {
+      mode,
+      shares: qty,
+      value: constantOperand(qty, "shares"),
+      direction: prevDir,
+      min_delta: prevMinDelta,
+      min_delta_unit: prevMinUnit,
+    };
+  }
+  if (mode === "target_value") {
+    return {
+      mode,
+      shares: null,
+      value: constantOperand(10000, "yuan"),
+      direction: prevDir,
+      min_delta: prevMinDelta,
+      min_delta_unit: prevMinUnit,
+    };
+  }
+  if (mode === "target_weight_pct") {
+    return {
+      mode,
+      shares: null,
+      value: constantOperand(0.2, "percent"),
+      direction: prevDir,
+      min_delta: prevMinDelta,
+      min_delta_unit: prevMinUnit,
+    };
   }
   return {
-    mode: "target_shares",
-    shares: typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares >= 0 ? prevShares : 100,
+    mode: "equal_weight_batch",
+    shares: null,
+    value: constantOperand(0.6, "percent"),
+    direction: prevDir,
+    min_delta: prevMinDelta,
+    min_delta_unit: prevMinUnit,
   };
+}
+
+export function defaultTradeSizing(action: TradeAction, previous?: TradeSizing): TradeSizing {
+  if (action === "buy") {
+    return defaultSizingForMode("fixed_shares", previous);
+  }
+  if (action === "sell") {
+    return defaultSizingForMode("all", previous);
+  }
+  return defaultSizingForMode("target_shares", previous);
 }
 
 export const ENTRY_DURATIONS = [
@@ -374,6 +485,7 @@ export function defaultConfig(
         unit_scope: action === "sell" ? "inherit" : "fixed",
         unit_ids: [],
         sizing: defaultTradeSizing(action),
+        max_buy_count: null,
         rule: defaultRule(),
       };
     }
@@ -1804,26 +1916,91 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
       at("须明确选择不同的交易单元", "unit_ids");
     }
     const s = c.sizing;
-    if (c.action === "buy") {
-      if (!s || s.mode !== "fixed_shares" || s.shares == null || !Number.isInteger(s.shares) || s.shares <= 0) {
-        at("买入数量须为正整数股数", "sizing");
+    const tradePrev =
+      scope === "fixed" && ids.length > 0
+        ? { ...prev, hasHoldings: true, hasUnitScope: true }
+        : prev;
+    const BUY_MODES = new Set([
+      "fixed_shares",
+      "fixed_amount",
+      "available_cash_pct",
+      "total_assets_pct",
+      "equal_batch",
+      "remaining_quota",
+    ]);
+    const SELL_MODES = new Set(["all", "fixed_shares", "fixed_amount", "position_pct", "sellable_pct"]);
+    const REBALANCE_MODES = new Set(["target_shares", "target_value", "target_weight_pct", "equal_weight_batch"]);
+    if (!s) {
+      at("请设置交易数量方式", "sizing");
+    } else {
+      if (c.action === "buy" && !BUY_MODES.has(s.mode)) {
+        at("买入节点不支持当前数量方式", "sizing");
+      } else if (c.action === "sell" && !SELL_MODES.has(s.mode)) {
+        at("卖出节点不支持当前数量方式", "sizing");
+      } else if (c.action === "rebalance" && !REBALANCE_MODES.has(s.mode)) {
+        at("调仓节点不支持当前数量方式", "sizing");
       }
-    } else if (c.action === "sell") {
-      if (!s || (s.mode !== "all" && s.mode !== "fixed_shares")) {
-        at("卖出数量须为全部卖出或正整数股数", "sizing");
-      } else if (s.mode === "all" && s.shares != null) {
-        at("全部卖出不能同时填写固定股数", "sizing");
-      } else if (s.mode === "fixed_shares" && (s.shares == null || !Number.isInteger(s.shares) || s.shares <= 0)) {
-        at("卖出数量须为全部卖出或正整数股数", "sizing");
+      const valSpec = tradeSizingValue(s);
+      if (s.mode === "all" || s.mode === "remaining_quota") {
+        if (s.shares != null || s.value != null) {
+          at("全部卖出与按剩余名额分配无需填写数值", "sizing");
+        }
+      } else if (!valSpec) {
+        at("请填写交易数量、金额或比例", "sizing");
+      } else {
+        validateOperand(valSpec, "in", tradePrev, at, formulas, false);
+        if (valSpec.kind === "constant") {
+          const v = valSpec.value;
+          if (!Number.isFinite(v)) {
+            at("交易数量或比例须为有限数值", "sizing");
+          } else if (s.mode === "fixed_shares" && (!Number.isInteger(v) || v <= 0)) {
+            at("固定股数须为正整数", "sizing");
+          } else if (s.mode === "fixed_amount" && v <= 0) {
+            at("固定金额须大于 0", "sizing");
+          } else if (
+            (s.mode === "available_cash_pct" ||
+              s.mode === "total_assets_pct" ||
+              s.mode === "equal_batch" ||
+              s.mode === "position_pct" ||
+              s.mode === "sellable_pct" ||
+              s.mode === "equal_weight_batch") &&
+            (v <= 0 || v > 1)
+          ) {
+            at("比例须在 0% 到 100% 之间（不含 0%）", "sizing");
+          } else if (s.mode === "target_shares" && (!Number.isInteger(v) || v < 0)) {
+            at("调仓目标股数须为非负整数", "sizing");
+          } else if (s.mode === "target_value" && v < 0) {
+            at("调仓目标市值不能为负", "sizing");
+          } else if (s.mode === "target_weight_pct" && (v < 0 || v > 1)) {
+            at("目标仓位比例须在 0% 到 100% 之间", "sizing");
+          }
+        }
       }
-    } else if (
-      !s ||
-      s.mode !== "target_shares" ||
-      s.shares == null ||
-      !Number.isInteger(s.shares) ||
-      s.shares < 0
-    ) {
-      at("调仓目标股数须为非负整数", "sizing");
+      if (c.action !== "rebalance") {
+        if (s.direction && s.direction !== "both") {
+          at("仅调仓节点可限制调仓方向", "sizing");
+        }
+        if (s.min_delta != null) {
+          at("仅调仓节点可设置最小调整差额", "sizing");
+        }
+      } else if (s.min_delta != null) {
+        validateOperand(s.min_delta, "in", tradePrev, at, formulas, false);
+        if (s.min_delta.kind === "constant") {
+          const mv = s.min_delta.value;
+          if (!Number.isFinite(mv) || mv <= 0) {
+            at("最小调整差额阈值须大于 0", "sizing");
+          } else if ((s.min_delta_unit ?? "amount") === "weight_pct" && mv > 1) {
+            at("最小调整仓位比例须在 0% 到 100% 之间", "sizing");
+          }
+        }
+      }
+    }
+    if (c.max_buy_count != null) {
+      if (c.action !== "buy") {
+        at("仅买入节点可设置本次最多买入证券数", "max_buy_count");
+      } else if (!Number.isInteger(c.max_buy_count) || c.max_buy_count <= 0) {
+        at("本次最多买入证券数须为正整数", "max_buy_count");
+      }
     }
     const r = c.rule ?? defaultRule();
     const p = r.pricing ?? defaultRule().pricing!;
@@ -2817,7 +2994,15 @@ export function collectAvailableFieldsLocal(
   const targetNode = nodes.get(nodeId);
   const ins = incoming.get(nodeId) ?? [];
   const inStates = ins.map((e) => outOf(e.source_node_id));
-  const hasHoldings = inStates.some((s) => s.hasHoldings);
+  const hasHoldings =
+    inStates.some((s) => s.hasHoldings) ||
+    Boolean(targetNode && targetNode.config.kind === "route" && (targetNode.config.unit_ids?.length ?? 0) > 0) ||
+    Boolean(
+      targetNode &&
+        targetNode.config.kind === "trade" &&
+        (targetNode.config.unit_scope ?? "fixed") === "fixed" &&
+        (targetNode.config.unit_ids?.length ?? 0) > 0,
+    );
   const hasStrategyHitCount = inStates.some((s) => s.hasStrategyHitCount);
   const ranked = inStates.some((s) => s.ranked);
   const scored = inStates.some((s) => s.scored);
