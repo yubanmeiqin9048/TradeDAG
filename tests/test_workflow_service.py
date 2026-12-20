@@ -102,7 +102,7 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
     due = now + timedelta(seconds=1)
     manual = Node("manual", 0, 0, True, TriggerNode("trigger", "手动", ManualSchedule("manual")))
     scheduled = Node(
-        "scheduled", 0, 0, True, TriggerNode("trigger", "定时", DailySchedule("daily", due.strftime("%H:%M:%S")))
+        "scheduled", 0, 0, True, TriggerNode("trigger", "定时", DailySchedule("daily", (due.strftime("%H:%M:%S"),)))
     )
     blocked = Node("blocked", 0, 0, True, TriggerNode("trigger", "禁止", ManualSchedule("manual")))
     source = Node("source", 0, 0, True, SourceNode("source", "niulai", "a"))

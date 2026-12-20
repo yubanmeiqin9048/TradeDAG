@@ -21,7 +21,7 @@ def node(node_id, config):
             "plan_seconds": 60,
             **config,
         }
-    return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True}
+    return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True, "name": ""}
 
 
 def edge(a, b, kind, source_port=None, target_port=None, edge_id=None):
@@ -118,7 +118,6 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
         controls = s.call("GET", path + "/entries")["items"]
         assert {e["entry_id"] for e in controls} == {"slow", "fast"}
         assert all(e["paused"] and not e["live_authorized"] and not e["simulated_authorized"] for e in controls)
-        s.call("POST", path + "/resume")
         s.call("PUT", path + "/authorization", {"environment": "live", "authorized": True})
 
         def trigger(entry, key, revision):
@@ -127,8 +126,8 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
             )
 
         assert trigger("slow", "paused", rev).json()["code"] == "paused"
-        for entry in ("slow", "fast"):
-            s.call("POST", path + f"/entries/{entry}/resume")
+        s.call("POST", path + "/resume")
+        assert s.call("GET", path)["run_state"] == "running"
         assert s.call("GET", path + "/runs")["total"] == 0
         with ThreadPoolExecutor(max_workers=2) as workers:
             responses = list(workers.map(lambda k: trigger("slow", k, rev), ["one", "two"]))
@@ -605,7 +604,7 @@ def test_daily_entry_runs_at_its_beijing_second(tmp_path: Path):
         unit = s.setup_unit("观察", 6000)
         w = s.call("POST", "workflows", {"name": "每日检查"})
         path = f"workflows/{w['workflow_id']}"
-        schedule = {"mode": "daily", "at": "10:00:30"}
+        schedule = {"mode": "daily", "times": ["10:00:30"]}
         graph = {
             "nodes": [
                 node("entry", {"kind": "trigger", "name": "定时检查", "schedule": schedule}),
@@ -647,7 +646,9 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         }
         graph = {
             "nodes": [
-                node("buy", {"kind": "trigger", "name": "等待来源", "schedule": {"mode": "daily", "at": "10:00:05"}}),
+                node(
+                    "buy", {"kind": "trigger", "name": "等待来源", "schedule": {"mode": "daily", "times": ["10:00:05"]}}
+                ),
                 node("sell", {"kind": "trigger", "name": "检查持仓", "schedule": schedule}),
                 node("source", source("auction_long")),
                 node("positions", {"kind": "positions", "unit_ids": [unit]}),
@@ -712,17 +713,22 @@ def test_schedule_validation_and_calendar_coverage(tmp_path: Path):
         s.call("POST", path + "/resume")
         s.call("POST", path + "/entries/entry/resume")
         s.advance(start.replace(hour=11, minute=30))
-        assert s.call("GET", path + "/entries")["items"][0]["next_scheduled_at"] == start.replace(hour=13).isoformat()
+        (noon_run,) = s.call("GET", path + "/runs")["items"]
+        s.wait_run(noon_run["run_id"], advance_clock=False)
+        assert (
+            s.call("GET", path + "/entries")["items"][0]["next_scheduled_at"]
+            == start.replace(hour=11, minute=30, second=30).isoformat()
+        )
         saturday = start.replace(hour=11, minute=29, second=30) + timedelta(days=1)
         s.advance(saturday)
         (entry,) = s.call("GET", path + "/entries")["items"]
         assert entry["next_scheduled_at"] == (saturday + timedelta(days=2)).isoformat()
-        assert entry["latest_skip"] is None and s.call("GET", path + "/runs")["total"] == 0
+        assert entry["latest_skip"] is None and s.call("GET", path + "/runs")["total"] == 1
         s.advance(start.replace(year=2099, hour=11, minute=29, second=30))
         (entry,) = s.call("GET", path + "/entries")["items"]
         assert "交易日历" in entry["schedule_problem"] and entry["next_scheduled_at"] is None
         assert entry["latest_skip"]["reason"] == "calendar_unknown"
-        assert s.call("GET", path + "/runs")["total"] == 0
+        assert s.call("GET", path + "/runs")["total"] == 1
 
 
 def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(tmp_path: Path) -> None:

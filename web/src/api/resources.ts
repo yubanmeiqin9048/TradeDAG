@@ -60,6 +60,10 @@ export type AllocationInput = S["Allocation-Input"];
 export type AllocationView = S["AllocationView"];
 export type BookedFill = S["BookedFill"];
 export type NodeType = S["NodeType"];
+export type NodeCategory = NodeType["category"];
+export type WorkflowDraft = S["WorkflowDraft"];
+export type WorkflowDraftState = S["WorkflowDraftState"];
+export type SaveDraft = S["SaveDraft"];
 export type Definition = S["Definition"];
 export type Preset = S["Preset"];
 export type Reference = S["Reference"];
@@ -213,6 +217,17 @@ export const api = {
     write<Workflow>("PUT", `/workflows/${seg(id)}/authorization`, { environment, authorized }),
   revision: (wid: string, rid: string, signal?: AbortSignal) =>
     get<Revision>(`/workflows/${seg(wid)}/revisions/${seg(rid)}`, undefined, signal),
+  workflowDraft: (id: string, signal?: AbortSignal) =>
+    get<WorkflowDraftState>(`/workflows/${seg(id)}/draft`, undefined, signal),
+  saveWorkflowDraft: (id: string, body: SaveDraft) =>
+    write<WorkflowDraft>("PUT", `/workflows/${seg(id)}/draft`, body),
+  discardWorkflowDraft: (id: string, draftVersion?: number) =>
+    write<WorkflowDraftState>(
+      "DELETE",
+      draftVersion !== undefined
+        ? `/workflows/${seg(id)}/draft?draft_version=${draftVersion}`
+        : `/workflows/${seg(id)}/draft`,
+    ),
   validateGraph: (id: string, graph: GraphInput) =>
     write<S["Validation"]>("POST", `/workflows/${seg(id)}/validate`, graph),
   saveRevision: (id: string, body: SaveGraph) =>

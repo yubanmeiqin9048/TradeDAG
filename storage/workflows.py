@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from sqlite3 import Connection
 from typing import Any, Literal
 
@@ -13,7 +14,19 @@ from pydantic import ValidationError
 from contracts.common import PositionKey, Problem, Rejected, Subject
 from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
-from contracts.workflows import Member, NodeResult, PortResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
+from contracts.workflows import (
+    Graph,
+    Member,
+    NodeResult,
+    PortResult,
+    Revision,
+    Run,
+    ScheduleSkip,
+    TriggerNode,
+    Workflow,
+    WorkflowDraft,
+    WorkflowDraftState,
+)
 
 from ._codec import canonical_json as _dump
 from ._codec import load_json as _load
@@ -50,6 +63,17 @@ class RunMemberEntry:
 
 _WORKFLOW_SUMMARY_DATA = (
     "json_set(w.data, "
+    "'$.paused', json(CASE WHEN "
+    "json_extract(w.data, '$.archived')=1 OR NOT EXISTS "
+    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.paused=0) "
+    "THEN 'true' ELSE 'false' END), "
+    "'$.run_state', CASE "
+    "WHEN json_extract(w.data, '$.archived')=1 OR NOT EXISTS "
+    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.paused=0) THEN 'paused' "
+    "WHEN NOT EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.paused=1) THEN 'running' "
+    "ELSE 'partial' END, "
+    "'$.running_entries', CASE WHEN json_extract(w.data, '$.archived')=1 THEN 0 ELSE "
+    "(SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id AND e.paused=0) END, "
     "'$.live_authorized', json(CASE WHEN "
     "EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id) AND NOT EXISTS "
     "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.live_authorized=0) "
@@ -60,7 +84,8 @@ _WORKFLOW_SUMMARY_DATA = (
     "THEN 'true' ELSE 'false' END), "
     "'$.entry_count', (SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id), "
     "'$.live_authorized_entries', (SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id AND e.live_authorized=1), "
-    "'$.simulated_authorized_entries', (SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id AND e.simulated_authorized=1))"
+    "'$.simulated_authorized_entries', (SELECT COUNT(*) FROM wf_entries e WHERE e.workflow=w.id AND e.simulated_authorized=1), "
+    "'$.has_draft', json(CASE WHEN EXISTS (SELECT 1 FROM wf_drafts d WHERE d.workflow=w.id AND d.has_draft=1) THEN 'true' ELSE 'false' END))"
 )
 
 
@@ -113,6 +138,7 @@ def install_workflows_tables(conn: Connection) -> None:
     for sql in (
         "CREATE TABLE wf_workflows (id TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT NOT NULL)",
         "CREATE TABLE wf_revisions (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), data TEXT NOT NULL)",
+        "CREATE TABLE wf_drafts (workflow TEXT PRIMARY KEY REFERENCES wf_workflows(id), base_revision TEXT NOT NULL, draft_version INTEGER NOT NULL, has_draft INTEGER NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL)",
         "CREATE TABLE wf_entries (workflow TEXT REFERENCES wf_workflows(id), entry TEXT, name TEXT NOT NULL, paused INTEGER NOT NULL, live_authorized INTEGER NOT NULL, simulated_authorized INTEGER NOT NULL, config TEXT NOT NULL, PRIMARY KEY(workflow,entry))",
         "CREATE TABLE wf_schedule_checks (workflow TEXT NOT NULL REFERENCES wf_workflows(id), entry TEXT NOT NULL, scheduled TEXT NOT NULL, skipped INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(workflow,entry,scheduled))",
         "CREATE INDEX wf_skips ON wf_schedule_checks(workflow,entry,scheduled DESC) WHERE skipped=1",
@@ -131,6 +157,7 @@ WORKFLOWS_SCHEMA = SchemaComponent(
     tables=(
         "wf_workflows",
         "wf_revisions",
+        "wf_drafts",
         "wf_entries",
         "wf_schedule_checks",
         "wf_runs",
@@ -143,6 +170,7 @@ WORKFLOWS_SCHEMA = SchemaComponent(
     change_rules=(
         ChangeRule("wf_workflows", ("revision", "data"), ("workflows",)),
         ChangeRule("wf_revisions", ("workflow", "data"), ("workflows",)),
+        ChangeRule("wf_drafts", ("base_revision", "draft_version", "has_draft", "updated_at", "data"), ("workflows",)),
         ChangeRule(
             "wf_entries", ("name", "paused", "live_authorized", "simulated_authorized", "config"), ("workflows",)
         ),
@@ -224,6 +252,18 @@ class WorkflowStore:
         rows = _read_conn(tx).execute("SELECT data FROM wf_workflows ORDER BY rowid").fetchall()
         return tuple(_load(Workflow, row[0]) for row in rows)
 
+    def list_all_workflow_summaries(self, tx: ReadTx) -> tuple[Workflow, ...]:
+        """
+        读取全部工作流的入口汇总状态，用于统计活跃与运行中工作流数。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: 汇总后的工作流对象元组。
+        """
+        rows = (
+            _read_conn(tx).execute(f"SELECT {_WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid").fetchall()
+        )
+        return tuple(_load(Workflow, row[0]) for row in rows)
+
     def insert_workflow(self, tx: WriteTx, workflow: Workflow) -> None:
         """
         写入新建的工作流主记录。
@@ -281,6 +321,172 @@ class WorkflowStore:
         _write_conn(tx).execute(
             "INSERT INTO wf_revisions VALUES (?,?,?)",
             (revision.revision_id, revision.workflow_id, _dump(revision)),
+        )
+
+    def get_draft_state(self, tx: ReadTx, workflow_id: str) -> WorkflowDraftState:
+        """
+        读取指定工作流的草稿状态及服务端最新单调序号；无活动草稿时 `draft` 为空。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :return: 草稿状态对象。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT base_revision, draft_version, has_draft, updated_at, data FROM wf_drafts WHERE workflow=?",
+                (workflow_id,),
+            )
+            .fetchone()
+        )
+        if row is None:
+            return WorkflowDraftState(workflow_id, 0, None)
+        base_revision, draft_version, has_draft, updated_at_raw, data_raw = row
+        if not has_draft:
+            return WorkflowDraftState(workflow_id, int(draft_version), None)
+        draft = WorkflowDraft(
+            workflow_id=workflow_id,
+            base_revision_id=str(base_revision),
+            draft_version=int(draft_version),
+            updated_at=_load(datetime, updated_at_raw),
+            graph=_load(Graph, data_raw),
+        )
+        return WorkflowDraftState(workflow_id, int(draft_version), draft)
+
+    def save_draft(
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        base_revision_id: str,
+        draft_version: int,
+        updated_at: datetime,
+        graph: Graph,
+    ) -> WorkflowDraft:
+        """
+        以单调草稿序号暂存未完成画布；迟到或重复序号不得覆盖更新内容或复活已放弃草稿。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param base_revision_id: 编辑起始所依据的正式修订标识。
+        :param draft_version: 客户端递增暂存序号，必须严格大于当前服务端序号。
+        :param updated_at: 暂存时间。
+        :param graph: 待暂存的草稿图。
+        :return: 持久化后的草稿对象。
+        :raises Rejected: 暂存序号落后或等于服务端最新序号时抛出 `revision_conflict`。
+        """
+        conn = _write_conn(tx)
+        row = conn.execute("SELECT draft_version FROM wf_drafts WHERE workflow=?", (workflow_id,)).fetchone()
+        current_version = int(row[0]) if row is not None else 0
+        if draft_version <= current_version:
+            raise Rejected(
+                Problem(
+                    "revision_conflict",
+                    "草稿暂存序号已过时，未覆盖更新内容",
+                    workflow_id=workflow_id,
+                    current_draft_version=current_version,
+                )
+            )
+        conn.execute(
+            "INSERT INTO wf_drafts (workflow, base_revision, draft_version, has_draft, updated_at, data) "
+            "VALUES (?, ?, ?, 1, ?, ?) "
+            "ON CONFLICT(workflow) DO UPDATE SET "
+            "base_revision=excluded.base_revision, "
+            "draft_version=excluded.draft_version, "
+            "has_draft=1, "
+            "updated_at=excluded.updated_at, "
+            "data=excluded.data",
+            (workflow_id, base_revision_id, draft_version, _dump(updated_at), _dump(graph)),
+        )
+        return WorkflowDraft(workflow_id, base_revision_id, draft_version, updated_at, graph)
+
+    def discard_draft(
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        base_revision_id: str,
+        updated_at: datetime,
+        draft_version: int | None = None,
+    ) -> WorkflowDraftState:
+        """
+        放弃当前活动草稿并推进墓碑序号，防止在途迟到暂存复活已放弃内容。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param base_revision_id: 当前正式修订标识。
+        :param updated_at: 放弃时间。
+        :param draft_version: 可选的客户端放弃序号；若落后于更新的活动草稿则拒绝。
+        :return: 放弃后的空草稿状态及新序号。
+        :raises Rejected: 指定序号落后于更新的活动草稿时抛出 `revision_conflict`。
+        """
+        conn = _write_conn(tx)
+        row = conn.execute(
+            "SELECT draft_version, has_draft FROM wf_drafts WHERE workflow=?",
+            (workflow_id,),
+        ).fetchone()
+        current_version = int(row[0]) if row is not None else 0
+        has_active = bool(row[1]) if row is not None else False
+        if draft_version is not None and has_active and draft_version < current_version:
+            raise Rejected(
+                Problem(
+                    "revision_conflict",
+                    "存在更新的草稿编辑，放弃请求已过时",
+                    workflow_id=workflow_id,
+                    current_draft_version=current_version,
+                )
+            )
+        next_version = max(current_version + 1, draft_version) if draft_version is not None else current_version + 1
+        conn.execute(
+            "INSERT INTO wf_drafts (workflow, base_revision, draft_version, has_draft, updated_at, data) "
+            "VALUES (?, ?, ?, 0, ?, '{}') "
+            "ON CONFLICT(workflow) DO UPDATE SET "
+            "base_revision=excluded.base_revision, "
+            "draft_version=excluded.draft_version, "
+            "has_draft=0, "
+            "updated_at=excluded.updated_at, "
+            "data='{}'",
+            (workflow_id, base_revision_id, next_version, _dump(updated_at)),
+        )
+        return WorkflowDraftState(workflow_id, next_version, None)
+
+    def clear_draft_up_to(
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        new_revision_id: str,
+        draft_version: int,
+        updated_at: datetime,
+    ) -> None:
+        """
+        正式保存成功后，仅清理序号不高于 `draft_version` 的草稿并写入墓碑；若有更新草稿则保留。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param new_revision_id: 刚保存的新正式修订标识。
+        :param draft_version: 本次正式保存对应的草稿序号。
+        :param updated_at: 正式保存时间。
+        """
+        conn = _write_conn(tx)
+        row = conn.execute(
+            "SELECT draft_version, has_draft FROM wf_drafts WHERE workflow=?",
+            (workflow_id,),
+        ).fetchone()
+        if row is not None:
+            current_version, has_active = int(row[0]), bool(row[1])
+            if has_active and current_version > draft_version:
+                return
+            next_version = max(current_version, draft_version)
+        else:
+            next_version = draft_version
+        conn.execute(
+            "INSERT INTO wf_drafts (workflow, base_revision, draft_version, has_draft, updated_at, data) "
+            "VALUES (?, ?, ?, 0, ?, '{}') "
+            "ON CONFLICT(workflow) DO UPDATE SET "
+            "base_revision=excluded.base_revision, "
+            "draft_version=excluded.draft_version, "
+            "has_draft=0, "
+            "updated_at=excluded.updated_at, "
+            "data='{}'",
+            (workflow_id, new_revision_id, next_version, _dump(updated_at)),
         )
 
     def list_current_revisions(self, tx: ReadTx) -> tuple[tuple[Workflow, Revision], ...]:
@@ -413,6 +619,19 @@ class WorkflowStore:
             (int(authorized), workflow_id, entry_id),
         )
 
+    def set_workflow_entries_paused(self, tx: WriteTx, workflow_id: str, paused: bool) -> None:
+        """
+        批量设置指定工作流下所有入口的暂停状态，不改变实盘与模拟提交授权。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param paused: True 表示全部暂停，False 表示全部恢复运行。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_entries SET paused=? WHERE workflow=?",
+            (int(paused), workflow_id),
+        )
+
     def set_workflow_entries_authorized(
         self,
         tx: WriteTx,
@@ -453,17 +672,9 @@ class WorkflowStore:
             (workflow_id,),
         )
 
-    def clear_all_entries_authorized(self, tx: WriteTx) -> None:
-        """
-        重启恢复时撤销全部工作流入口的实盘与模拟提交授权，保留入口暂停控制。
-
-        :param tx: 调用方提供的活动可写短事务句柄。
-        """
-        _write_conn(tx).execute("UPDATE wf_entries SET live_authorized=0,simulated_authorized=0")
-
     def list_schedulable_entries(self, tx: ReadTx) -> tuple[SchedulableEntry, ...]:
         """
-        读取当前未暂停、所属工作流未暂停且未归档的非手动触发入口，按创建顺序返回。
+        读取当前未暂停且所属工作流未归档的非手动触发入口，按创建顺序返回。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :return: 可参与自动调度检查的入口元组。
@@ -473,7 +684,7 @@ class WorkflowStore:
             .execute(
                 "SELECT e.entry,e.config,e.live_authorized,e.simulated_authorized,w.data FROM wf_entries e "
                 "JOIN wf_workflows w ON w.id=e.workflow WHERE e.paused=0 "
-                "AND json_extract(e.config,'$.schedule.mode')!='manual' AND json_extract(w.data,'$.paused')=0 "
+                "AND json_extract(e.config,'$.schedule.mode')!='manual' "
                 "AND json_extract(w.data,'$.archived')=0 ORDER BY e.rowid"
             )
             .fetchall()

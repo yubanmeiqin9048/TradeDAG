@@ -342,7 +342,7 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
         source_before = list(scene.requests)
 
         reopened_entries = s.call("GET", f"{wf_path}/entries")["items"]
-        assert reopened_entries[0]["live_authorized"] is False and reopened_entries[0]["simulated_authorized"] is False
+        assert reopened_entries[0]["live_authorized"] is True and reopened_entries[0]["simulated_authorized"] is False
 
         orig_rev = s.call("GET", f"{revisions_path}/{rev1_id}")
         orig_tiers = next(n for n in orig_rev["graph"]["nodes"] if n["node_id"] == "tiers")

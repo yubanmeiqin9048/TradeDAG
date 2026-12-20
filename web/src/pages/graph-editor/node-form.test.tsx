@@ -1266,3 +1266,45 @@ it("指定股票表单支持添加、去重校验和移除，条件分流按上�
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   expect(screen.getAllByRole("option").map((el) => el.textContent ?? "")).toContain("来源策略命中数");
 });
+
+it("触发入口支持多时刻每日调度、默认收起执行期限并在纯选股路径隐藏计划有效期", async () => {
+  let latest: NodeConfig = {
+    kind: "trigger",
+    name: "早盘选股",
+    schedule: { mode: "manual" },
+    run_seconds: 300,
+    result_seconds: 60,
+    plan_seconds: 60,
+  };
+  function Harness({ hasTradePath }: { hasTradePath: boolean }) {
+    const [config, setConfig] = useState<NodeConfig>(latest);
+    latest = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} hasTradePath={hasTradePath} onChange={setConfig} />;
+  }
+
+  const { unmount } = render(<Harness hasTradePath={false} />);
+  // 执行期限默认收起且纯选股路径汇总不含计划期限
+  expect(screen.getByText("300s / 60s")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "最长轮次（秒）" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "展开或收起执行期限" }));
+  expect(screen.getByRole("textbox", { name: "最长轮次（秒）" })).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "实时结果有效期（秒）" })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "计划有效期（秒）" })).not.toBeInTheDocument();
+
+  // 切换到交易日指定时刻并添加多个时刻（含重复时刻提示）
+  await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
+  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:30:00"] } });
+  fireEvent.click(screen.getByRole("button", { name: "添加时刻" }));
+  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:30:00", "14:50:00"] } });
+  fireEvent.change(screen.getByLabelText("每日指定时刻 2"), { target: { value: "09:30:00" } });
+  expect(screen.getByText(/重复时刻按精确到秒去重/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "删除时刻 2" }));
+  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:30:00"] } });
+  unmount();
+
+  // 含交易节点路径展示计划有效期
+  render(<Harness hasTradePath={true} />);
+  expect(screen.getByText("300s / 60s / 60s")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "展开或收起执行期限" }));
+  expect(screen.getByRole("textbox", { name: "计划有效期（秒）" })).toBeInTheDocument();
+});

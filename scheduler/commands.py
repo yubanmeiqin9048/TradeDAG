@@ -35,6 +35,8 @@ from contracts.workflows import (
     SourceNode,
     TriggerNode,
     Workflow,
+    WorkflowDraft,
+    WorkflowDraftState,
 )
 from scheduler.diagnostics import diagnose_graph
 from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
@@ -215,9 +217,7 @@ class WorkflowCommands:
             entries: list[EntryOverview] = []
             for record in records:
                 schedule = record.config.schedule
-                due, reason = (
-                    (None, None) if w.paused or w.archived or record.paused else next_slot(schedule, now, self.market)
-                )
+                due, reason = (None, None) if w.archived or record.paused else next_slot(schedule, now, self.market)
                 active_run_id = self.store.find_active_run_id(tx, wid, record.entry_id)
                 skip_items, skip_total = self.store.list_skips_page(tx, wid, record.entry_id, offset=0, limit=1)
                 entries.append(
@@ -317,10 +317,64 @@ class WorkflowCommands:
         _expected(w, expected_revision_id)
         return w
 
-    def save(self, wid: str, expected_revision_id: str, graph: Graph) -> SavedRevision:
+    def get_draft(self, wid: str) -> WorkflowDraftState:
+        """
+        读取工作流未保存草稿状态；不存在工作流时拒绝。
+
+        :param wid: 工作流标识。
+        :return: 草稿状态（含最新单调序号与可选草稿）。
+        :raises Rejected: 工作流不存在时抛出 `not_found`。
+        """
+        with self.uow.read() as tx:
+            self._require_workflow(tx, wid)
+            return self.store.get_draft_state(tx, wid)
+
+    def save_draft(self, wid: str, base_revision_id: str, draft_version: int, graph: Graph) -> WorkflowDraft:
+        """
+        暂存未完成画布草稿；不校验整图完整性、不产生正式修订、不改变正在运行或下次正式运行的配置。
+
+        :param wid: 工作流标识。
+        :param base_revision_id: 草稿依据的底稿修订标识。
+        :param draft_version: 客户端单调递增的暂存序号。
+        :param graph: 待暂存的草稿图。
+        :return: 持久化后的草稿对象。
+        :raises Rejected: 工作流不存在、已归档或暂存序号落后时抛出。
+        """
+        if draft_version < 1:
+            raise Rejected(Problem("invalid", "草稿暂存序号须为正整数", workflow_id=wid, field="draft_version"))
+        with self.uow.write() as tx:
+            self._active(tx, wid)
+            return self.store.save_draft(tx, wid, base_revision_id, draft_version, self.clock.now(), graph)
+
+    def discard_draft(self, wid: str, draft_version: int | None = None) -> WorkflowDraftState:
+        """
+        放弃工作流当前未保存草稿并推进防复活序号。
+
+        :param wid: 工作流标识。
+        :param draft_version: 可选的客户端放弃序号。
+        :return: 放弃后的空草稿状态及新序号。
+        :raises Rejected: 工作流不存在或指定序号落后于更新的活动草稿时抛出。
+        """
+        if draft_version is not None and draft_version < 1:
+            raise Rejected(Problem("invalid", "草稿放弃序号须为正整数", workflow_id=wid, field="draft_version"))
+        with self.uow.write() as tx:
+            w = self._require_workflow(tx, wid)
+            return self.store.discard_draft(tx, wid, w.revision_id, self.clock.now(), draft_version)
+
+    def save(
+        self,
+        wid: str,
+        expected_revision_id: str,
+        graph: Graph,
+        *,
+        draft_version: int | None = None,
+    ) -> SavedRevision:
         """
         事务内检查预期修订、引用及完整图；保存不影响已开始的轮次。
+        失败时保留草稿；成功时若提供 `draft_version`，仅清理不晚于该序号的草稿。
         """
+        if draft_version is not None and draft_version < 1:
+            raise Rejected(Problem("invalid", "草稿序号须为正整数", workflow_id=wid, field="draft_version"))
         self._preflight_expected_revision(wid, expected_revision_id)
         self._validate_sources(wid, graph)
         with self.uow.write() as tx:
@@ -333,6 +387,8 @@ class WorkflowCommands:
             r = Revision(wid, identity(), graph)
             self.store.insert_revision(tx, r)
             self.store.update_workflow(tx, replace(w, revision_id=r.revision_id))
+            if draft_version is not None:
+                self.store.clear_draft_up_to(tx, wid, r.revision_id, draft_version, self.clock.now())
             return SavedRevision(wid, r.revision_id, graph, impact)
 
     def preview_impact(self, wid: str, expected_revision_id: str, graph: Graph) -> tuple[EntryImpact, ...]:
@@ -376,7 +432,7 @@ class WorkflowCommands:
 
     def control(self, wid: str, action: Literal["pause", "resume", "archive", "restore"]) -> Workflow:
         """
-        更改运行控制状态；暂停或归档的中断、许可撤回与未发计划失效在同一事务内。
+        批量控制入口启停或归档/恢复工作流；暂停与归档的中断、轮次撤回与未发计划失效在同一事务内。
         """
         with self.uow.write() as tx:
             w = self._require_workflow(tx, wid)
@@ -386,18 +442,24 @@ class WorkflowCommands:
                 self._validate(tx, wid, self._require_revision(tx, wid, w.revision_id).graph)
                 w = replace(w, archived=False, paused=True, live_authorized=False, simulated_authorized=False)
                 self.store.reset_workflow_entries_on_restore(tx, wid)
+                self.store.update_workflow(tx, w)
             elif action == "resume":
-                w = replace(self._active(tx, wid), paused=False)
-            else:
-                if action == "pause":
-                    w = replace(self._active(tx, wid), paused=True)
-                else:
-                    w = replace(w, paused=True, archived=True, live_authorized=False, simulated_authorized=False)
-                    self.store.set_workflow_entries_authorized(tx, wid, False)
-                self.execution.invalidate_unsent(tx, wid, {"archive": "归档", "pause": "暂停"}[action])
+                self._active(tx, wid)
+                self.store.set_workflow_entries_paused(tx, wid, False)
+            elif action == "pause":
+                self._active(tx, wid)
+                self.store.set_workflow_entries_paused(tx, wid, True)
+                self.execution.invalidate_unsent(tx, wid, "暂停")
                 self.store.revoke_workflow_runs(tx, wid)
                 self._interrupt(tx, wid)
-            self.store.update_workflow(tx, w)
+            else:
+                w = replace(w, paused=True, archived=True, live_authorized=False, simulated_authorized=False)
+                self.store.set_workflow_entries_paused(tx, wid, True)
+                self.store.set_workflow_entries_authorized(tx, wid, False)
+                self.execution.invalidate_unsent(tx, wid, "归档")
+                self.store.revoke_workflow_runs(tx, wid)
+                self._interrupt(tx, wid)
+                self.store.update_workflow(tx, w)
             return self._require_workflow_summary(tx, wid)
 
     def _invalidate_revoked_run_plans(
@@ -446,7 +508,13 @@ class WorkflowCommands:
                         else Problem("blocked", "轮次因其他节点异常终止", r.workflow_id, node_id=result.node_id)
                     )
                 updated_ports = tuple(replace(port, status=status, total=0, skipped_total=0) for port in result.ports)
-                self.store.update_result(tx, replace(result, status=status, problem=problem, ports=updated_ports))
+                deadline_reason = "本轮最长运行期限" if status == "timed_out" else result.deadline_reason
+                self.store.update_result(
+                    tx,
+                    replace(
+                        result, status=status, problem=problem, ports=updated_ports, deadline_reason=deadline_reason
+                    ),
+                )
         self.store.finish_run(tx, replace(r, status=status, ended_at=self.clock.now()))
 
     def get_workflow_in_tx(self, tx: ReadTx, wid: str) -> Workflow:
@@ -519,14 +587,14 @@ class WorkflowCommands:
 
     def workflow_activity_counts_in_tx(self, tx: ReadTx) -> tuple[int, int]:
         """
-        在已有只读事务内统计全部工作流中的未归档数与运行中（未归档且未暂停）数量。
+        在已有只读事务内统计全部工作流中的未归档数与运行中（至少有一个运行中入口）数量。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :return: `(未归档工作流数, 运行中工作流数)`。
         """
-        all_workflows = self.store.list_all_workflows(tx)
+        all_workflows = self.store.list_all_workflow_summaries(tx)
         active = [w for w in all_workflows if not w.archived]
-        running = sum(1 for w in active if not w.paused)
+        running = sum(1 for w in active if w.run_state != "paused")
         return len(active), running
 
     def run_environments_in_tx(

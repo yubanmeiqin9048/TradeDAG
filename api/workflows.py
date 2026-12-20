@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from api.forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
+from api.forms import Name, NodeType, Permission, SaveDraft, SaveGraph, Trigger, Validation
 from api.http import Key
 from contracts.common import EntryImpact, Page, PositionKey, Security
 from contracts.workflows import (
@@ -38,6 +38,8 @@ from contracts.workflows import (
     TradeRule,
     TriggerNode,
     Workflow,
+    WorkflowDraft,
+    WorkflowDraftState,
     node_ports,
 )
 from scheduler.service import WorkflowService
@@ -59,24 +61,30 @@ router = APIRouter(prefix="/api/workbench", tags=["P04"])
 def node_types() -> tuple[NodeType, ...]:
     stocks = ("stocks",)
     rule = TradeRule(1, Pricing("previous_close"))
-    samples: tuple[tuple[str, str, tuple[str, ...], NodeConfig], ...] = (
-        ("trigger", "触发入口", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
-        ("source", "选股来源", (), SourceNode("source", "", "")),
-        ("positions", "读取持仓", (), PositionsNode("positions", ())),
-        ("securities", "指定股票", (), SecuritiesNode("securities", ())),
+    samples: tuple[
+        tuple[str, str, Literal["trigger", "fetch", "process", "action"], tuple[str, ...], NodeConfig], ...
+    ] = (
+        ("trigger", "触发入口", "trigger", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
+        ("source", "选股来源", "fetch", (), SourceNode("source", "", "")),
+        ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ())),
+        ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ())),
         (
             "route",
             "条件分流",
+            "process",
             stocks,
             RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),), match_mode="exclusive"),
         ),
-        ("set", "集合运算", stocks, SetNode("set", "union")),
-        ("sort", "排序", stocks, SortNode("sort", "single", ())),
-        ("take", "截取", stocks, TakeNode("take", 5)),
-        ("buy", "买入", stocks, BuyNode("buy", (), rule)),
-        ("sell", "卖出", stocks, SellNode("sell", rule)),
+        ("set", "集合运算", "process", stocks, SetNode("set", "union")),
+        ("sort", "排序", "process", stocks, SortNode("sort", "single", ())),
+        ("take", "截取", "process", stocks, TakeNode("take", 5)),
+        ("buy", "买入", "action", stocks, BuyNode("buy", (), rule)),
+        ("sell", "卖出", "action", stocks, SellNode("sell", rule)),
     )
-    return tuple(NodeType(kind=k, name=n, input_types=ins, ports=node_ports(cfg)) for k, n, ins, cfg in samples)
+    return tuple(
+        NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg))
+        for k, n, cat, ins, cfg in samples
+    )
 
 
 @router.get("/workflows", operation_id="list_workflows")
@@ -125,9 +133,33 @@ def validate_graph(service: WorkflowsDep, workflow_id: str, body: Graph) -> Vali
     return Validation(valid=True, warnings=warnings)
 
 
+@router.get("/workflows/{workflow_id}/draft", operation_id="get_workflow_draft")
+def get_workflow_draft(service: WorkflowsDep, workflow_id: str) -> WorkflowDraftState:
+    return service.get_draft(workflow_id)
+
+
+@router.put("/workflows/{workflow_id}/draft", operation_id="save_workflow_draft")
+def save_workflow_draft(service: WorkflowsDep, workflow_id: str, body: SaveDraft) -> WorkflowDraft:
+    return service.save_draft(workflow_id, body.base_revision_id, body.draft_version, body.graph)
+
+
+@router.delete("/workflows/{workflow_id}/draft", operation_id="discard_workflow_draft")
+def discard_workflow_draft(
+    service: WorkflowsDep,
+    workflow_id: str,
+    draft_version: Annotated[int | None, Query(ge=1)] = None,
+) -> WorkflowDraftState:
+    return service.discard_draft(workflow_id, draft_version=draft_version)
+
+
 @router.post("/workflows/{workflow_id}/revisions", operation_id="save_revision")
 def save_revision(service: WorkflowsDep, workflow_id: str, body: SaveGraph) -> SavedRevision:
-    return service.save(workflow_id, body.expected_revision_id, body.graph)
+    return service.save(
+        workflow_id,
+        body.expected_revision_id,
+        body.graph,
+        draft_version=body.draft_version,
+    )
 
 
 @router.post("/workflows/{workflow_id}/revision-impact", operation_id="preview_revision_impact")

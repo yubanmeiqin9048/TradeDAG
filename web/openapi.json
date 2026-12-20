@@ -4374,6 +4374,335 @@
         }
       }
     },
+    "/api/workbench/workflows/{workflow_id}/draft": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Get Workflow Draft",
+        "operationId": "get_workflow_draft",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDraftState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Save Workflow Draft",
+        "operationId": "save_workflow_draft",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Discard Workflow Draft",
+        "operationId": "discard_workflow_draft",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "draft_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDraftState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/workflows/{workflow_id}/revisions": {
       "post": {
         "tags": [
@@ -13585,19 +13914,24 @@
             "title": "Mode",
             "description": "交易日指定时刻"
           },
-          "at": {
-            "$ref": "#/components/schemas/BeijingTime",
-            "description": "北京时间，格式为 HH:MM:SS"
+          "times": {
+            "items": {
+              "$ref": "#/components/schemas/BeijingTime"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Times",
+            "description": "北京时间列表，每项格式为 HH:MM:SS，重复时刻按精确到秒仅触发一次"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "mode",
-          "at"
+          "times"
         ],
         "title": "DailySchedule",
-        "description": "每个交易日在指定的北京时间整秒启动。"
+        "description": "每个交易日在指定的北京时间整秒启动；可配置多个时刻，重复时刻按精确到秒去重，仅触发一次。"
       },
       "Definition": {
         "properties": {
@@ -14779,6 +15113,18 @@
             "$ref": "#/components/schemas/TradingEnvironment",
             "description": "意图所属交易环境：实盘或模拟",
             "default": "live"
+          },
+          "deadline_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Reason",
+            "description": "意图继承截止时间的来源说明"
           }
         },
         "type": "object",
@@ -15542,6 +15888,12 @@
           },
           "config": {
             "$ref": "#/components/schemas/NodeConfig-Input"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "自定义节点显示名称；为空时按节点类型或配置展示",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -15554,7 +15906,7 @@
           "config"
         ],
         "title": "Node",
-        "description": "稳定节点标识、画布坐标及配置；坐标不决定优先级。"
+        "description": "稳定节点标识、画布坐标、可选自定义显示名称及配置；坐标与显示名称不决定连线语义或优先级。"
       },
       "Node-Output": {
         "properties": {
@@ -15576,6 +15928,12 @@
           },
           "config": {
             "$ref": "#/components/schemas/NodeConfig-Output"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "自定义节点显示名称；为空时按节点类型或配置展示",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -15588,7 +15946,7 @@
           "config"
         ],
         "title": "Node",
-        "description": "稳定节点标识、画布坐标及配置；坐标不决定优先级。"
+        "description": "稳定节点标识、画布坐标、可选自定义显示名称及配置；坐标与显示名称不决定连线语义或优先级。"
       },
       "NodeConfig-Input": {
         "anyOf": [
@@ -15740,6 +16098,18 @@
             "title": "Ports",
             "description": "本节点全部输出端口（含未连接出口）的原子交付结果，按端口声明顺序排列",
             "default": []
+          },
+          "deadline_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Reason",
+            "description": "当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）"
           }
         },
         "type": "object",
@@ -15769,6 +16139,17 @@
             "title": "Name",
             "description": "节点类型中文名"
           },
+          "category": {
+            "type": "string",
+            "enum": [
+              "trigger",
+              "fetch",
+              "process",
+              "action"
+            ],
+            "title": "Category",
+            "description": "画布菜单分类：trigger 触发、fetch 获取、process 处理、action 执行"
+          },
           "input_types": {
             "items": {
               "type": "string"
@@ -15791,11 +16172,12 @@
         "required": [
           "kind",
           "name",
+          "category",
           "input_types",
           "ports"
         ],
         "title": "NodeType",
-        "description": "节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
+        "description": "节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
       },
       "NumericOperand-Input": {
         "oneOf": [
@@ -18167,6 +18549,18 @@
             "$ref": "#/components/schemas/TradingEnvironment",
             "description": "固定计划所属交易环境：实盘或模拟",
             "default": "live"
+          },
+          "deadline_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Reason",
+            "description": "固定计划生效截止时间的来源说明"
           }
         },
         "additionalProperties": false,
@@ -18414,6 +18808,18 @@
             ],
             "title": "Port Id",
             "description": "发生问题的端口身份"
+          },
+          "current_draft_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Draft Version",
+            "description": "草稿暂存序号冲突时指向服务端最新草稿序号"
           },
           "order": {
             "anyOf": [
@@ -19545,6 +19951,18 @@
             ],
             "title": "Port Id",
             "description": "发生问题的端口身份"
+          },
+          "current_draft_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Draft Version",
+            "description": "草稿暂存序号冲突时指向服务端最新草稿序号"
           }
         },
         "type": "object",
@@ -20206,6 +20624,34 @@
         "title": "Run",
         "description": "同一手动触发身份重复请求返回原 run_id。"
       },
+      "SaveDraft": {
+        "properties": {
+          "base_revision_id": {
+            "type": "string",
+            "title": "Base Revision Id",
+            "description": "草稿编辑所依据的底稿修订身份"
+          },
+          "draft_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Draft Version",
+            "description": "客户端单调递增的暂存序号，迟到序号不会覆盖更新内容"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/Graph-Input",
+            "description": "待暂存的工作流草稿，允许未完成或未接全连线"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_revision_id",
+          "draft_version",
+          "graph"
+        ],
+        "title": "SaveDraft",
+        "description": "自动暂存中的未完成画布草稿与单调序号。"
+      },
       "SaveGraph": {
         "properties": {
           "expected_revision_id": {
@@ -20216,6 +20662,19 @@
           "graph": {
             "$ref": "#/components/schemas/Graph-Input",
             "description": "准备校验或保存的完整工作流草稿"
+          },
+          "draft_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Version",
+            "description": "本次正式保存对应的草稿序号；仅清理不晚于该序号的草稿"
           }
         },
         "additionalProperties": false,
@@ -20225,7 +20684,7 @@
           "graph"
         ],
         "title": "SaveGraph",
-        "description": "预期修订与整份草稿；保存时在同一事务校验修订身份。"
+        "description": "预期修订与整份草稿；保存时在同一事务校验修订身份，成功仅清理对应版本的草稿。"
       },
       "SavedFormula": {
         "properties": {
@@ -22061,7 +22520,8 @@
           },
           "paused": {
             "type": "boolean",
-            "title": "Paused"
+            "title": "Paused",
+            "description": "是否无运行中入口（全部入口暂停、无入口或已归档）；仅用于汇总"
           },
           "live_authorized": {
             "type": "boolean",
@@ -22094,6 +22554,23 @@
             "title": "Simulated Authorized Entries",
             "description": "允许模拟提交的触发入口数；仅用于汇总",
             "default": 0
+          },
+          "running_entries": {
+            "type": "integer",
+            "title": "Running Entries",
+            "description": "未暂停的触发入口数；仅用于汇总",
+            "default": 0
+          },
+          "run_state": {
+            "$ref": "#/components/schemas/WorkflowRunState",
+            "description": "按入口汇总的运行状态：全部运行为 running，部分运行为 partial，全部暂停或无入口为 paused",
+            "default": "paused"
+          },
+          "has_draft": {
+            "type": "boolean",
+            "title": "Has Draft",
+            "description": "是否存在尚未正式保存或放弃的工作流草稿；仅用于汇总",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -22108,7 +22585,86 @@
           "archived"
         ],
         "title": "Workflow",
-        "description": "当前保存身份及控制状态；整图实盘与模拟提交授权及入口计数均为入口状态汇总。"
+        "description": "当前保存身份及控制状态；整图运行状态、实盘与模拟提交授权及入口计数均为入口状态汇总。"
+      },
+      "WorkflowDraft": {
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "title": "Workflow Id",
+            "description": "所属工作流标识"
+          },
+          "base_revision_id": {
+            "type": "string",
+            "title": "Base Revision Id",
+            "description": "草稿对应的底稿修订标识"
+          },
+          "draft_version": {
+            "type": "integer",
+            "title": "Draft Version",
+            "description": "服务端已接受的单调草稿暂存序号"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近一次暂存时间"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/Graph-Output",
+            "description": "暂存中的完整画布草稿"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workflow_id",
+          "base_revision_id",
+          "draft_version",
+          "updated_at",
+          "graph"
+        ],
+        "title": "WorkflowDraft",
+        "description": "工作流未保存草稿；允许包含未完成节点与未接全连线，不参与正式调度与公式引用校验。"
+      },
+      "WorkflowDraftState": {
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "title": "Workflow Id",
+            "description": "所属工作流标识"
+          },
+          "draft_version": {
+            "type": "integer",
+            "title": "Draft Version",
+            "description": "服务端当前最高草稿序号（含放弃与保存清理推进）"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowDraft"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前未保存草稿；无草稿时为空"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workflow_id",
+          "draft_version"
+        ],
+        "title": "WorkflowDraftState",
+        "description": "工作流草稿查询与放弃响应；无活动草稿时返回最新单调序号，供新编辑继续递增并防迟到暂存复活旧草稿。"
+      },
+      "WorkflowRunState": {
+        "type": "string",
+        "enum": [
+          "running",
+          "partial",
+          "paused"
+        ]
       }
     }
   }

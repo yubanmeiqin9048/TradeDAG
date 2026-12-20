@@ -28,11 +28,26 @@ from contracts.workflows import Graph, GraphWarning, PortDescriptor, Run, Workfl
 
 class SaveGraph(Form):
     """
-    预期修订与整份草稿；保存时在同一事务校验修订身份。
+    预期修订与整份草稿；保存时在同一事务校验修订身份，成功仅清理对应版本的草稿。
     """
 
     expected_revision_id: str = Field(description="客户端编辑时依据的修订身份")
     graph: Graph = Field(description="准备校验或保存的完整工作流草稿")
+    draft_version: StrictInt | None = Field(
+        default=None,
+        ge=1,
+        description="本次正式保存对应的草稿序号；仅清理不晚于该序号的草稿",
+    )
+
+
+class SaveDraft(Form):
+    """
+    自动暂存中的未完成画布草稿与单调序号。
+    """
+
+    base_revision_id: str = Field(description="草稿编辑所依据的底稿修订身份")
+    draft_version: StrictInt = Field(ge=1, description="客户端单调递增的暂存序号，迟到序号不会覆盖更新内容")
+    graph: Graph = Field(description="待暂存的工作流草稿，允许未完成或未接全连线")
 
 
 class Name(Form):
@@ -62,11 +77,14 @@ class Trigger(Form):
 
 class NodeType(Form):
     """
-    节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
+    节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
     """
 
     kind: str = Field(description="节点类型，对应 Node.config.kind")
     name: str = Field(description="节点类型中文名")
+    category: Literal["trigger", "fetch", "process", "action"] = Field(
+        description="画布菜单分类：trigger 触发、fetch 获取、process 处理、action 执行"
+    )
     input_types: tuple[str, ...] = Field(description="允许的集合类型")
     ports: tuple[PortDescriptor, ...] = Field(description="节点默认声明的输入与输出端口契约")
 

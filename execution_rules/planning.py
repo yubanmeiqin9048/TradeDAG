@@ -171,10 +171,14 @@ class Planner:
             reason = PLANNED_REASON
             try:
                 fee = u.fee_rule or self.ledger.fee_rule(tx)
-                end = min(
-                    phase_end(now, main.rule),
-                    min(i.deadline for i in sources),
-                    deadline_after(now, batch.plan_seconds),
+                earliest_intent = min(sources, key=lambda i: i.deadline)
+                end, deadline_reason = min(
+                    (
+                        (deadline_after(now, batch.plan_seconds), "计划有效期"),
+                        (earliest_intent.deadline, earliest_intent.deadline_reason or "实时结果有效期"),
+                        (phase_end(now, main.rule), "当前交易时段截止"),
+                    ),
+                    key=lambda item: item[0],
                 )
                 data = inputs[sec]
                 if isinstance(data, Problem):
@@ -222,6 +226,7 @@ class Planner:
                     plan_reason,
                     cycle_id=u.cycle_id,
                     environment=u.environment,
+                    deadline_reason=deadline_reason,
                 )
                 self.store.save_plan(tx, plan)
                 plans.append(plan)

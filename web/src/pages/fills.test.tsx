@@ -46,6 +46,9 @@ const WF: Workflow = {
   entry_count: 1,
   live_authorized_entries: 1,
   simulated_authorized_entries: 1,
+  running_entries: 1,
+  run_state: "running",
+  has_draft: false,
 };
 
 const LIVE_FILL: FillRecord = {

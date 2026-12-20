@@ -115,6 +115,7 @@ def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member)
                 cfg.kind,
                 cfg.rule,
                 state.deadline,
+                deadline_reason=state.deadline_reason,
             )
             for uid in cfg.unit_ids
         )
@@ -142,6 +143,7 @@ def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member)
             cfg.kind,
             cfg.rule,
             state.deadline,
+            deadline_reason=state.deadline_reason,
         )
         for holding in member.holdings
     )
@@ -185,8 +187,7 @@ class _PublishedPlan:
         """
         沿用首次计算的输入及其原期限，排序名次仍归属本次发布的节点。
         """
-        evidence.deadline = min(evidence.deadline, self.evidence.deadline)
-        evidence.stamps.update(self.evidence.stamps)
+        evidence.merge(self.evidence)
         if not isinstance(step.node.config, SortNode):
             return self.outcome
         delivery = self.outcome.deliveries[0]
@@ -285,7 +286,7 @@ class Round:
     states: dict[str, NodeResult]
     stop: Event
     wake: Event = field(default_factory=Event)
-    source_deadlines: dict[str, datetime] = field(default_factory=dict)
+    source_deadlines: dict[str, tuple[datetime, str]] = field(default_factory=dict)
     _rank_backed: dict[tuple[str, str], bool] = field(default_factory=dict)
     _source_snapshots: dict[str, frozenset[Security]] = field(default_factory=dict)
 
@@ -338,9 +339,18 @@ class Round:
                         continue
                     if nid in next_read and now < next_read[nid]:
                         continue
+                    parent_bounds = [
+                        (r.deadline, "本轮最长运行期限"),
+                        *(
+                            (self.states[i].deadline, self.states[i].deadline_reason or "本轮最长运行期限")
+                            for i in step.parents
+                        ),
+                    ]
+                    initial_deadline, initial_reason = min(parent_bounds, key=lambda item: item[0])
                     evidence = Evidence(
-                        min([r.deadline] + [self.states[i].deadline for i in step.parents]),
+                        initial_deadline,
                         {s.input_id: s for i in step.parents for s in self.states[i].inputs},
+                        deadline_reason=initial_reason,
                     )
                     state = self.states[nid]
                     active_node = nid
@@ -375,11 +385,15 @@ class Round:
                         try:
                             state = replace(state, input_total=_input_total(step, rows))
                             self._check(evidence)
+                            running_deadline, running_reason = self.source_deadlines.get(
+                                nid, (evidence.deadline, evidence.deadline_reason)
+                            )
                             self._publish(
                                 replace(
                                     state,
                                     status="running",
-                                    deadline=self.source_deadlines.get(nid, evidence.deadline),
+                                    deadline=running_deadline,
+                                    deadline_reason=running_reason,
                                     inputs=tuple(evidence.stamps.values()),
                                     ports=_sync_ports(state, "running"),
                                 ),
@@ -394,7 +408,7 @@ class Round:
                                 with logger.bind(node_id=nid):
                                     outcome = self._execute_node(step, rows, cache, evidence)
                             if isinstance(outcome, SourceResult):
-                                wait_until = self.source_deadlines[nid]
+                                wait_until, wait_reason = self.source_deadlines[nid]
                                 next_read[nid] = _next_source_read_at(wait_until, outcome)
                                 phase = "来源等待状态写入"
                                 self._publish(
@@ -402,6 +416,7 @@ class Round:
                                         state,
                                         status="waiting",
                                         deadline=wait_until,
+                                        deadline_reason=wait_reason,
                                         problem=outcome.problem,
                                         ports=_sync_ports(state, "waiting"),
                                     ),
@@ -474,7 +489,12 @@ class Round:
                             )
                             member_batches = []
                             deliveries_by_port = None
-                    state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
+                    state = replace(
+                        state,
+                        deadline=evidence.deadline,
+                        deadline_reason=evidence.deadline_reason,
+                        inputs=tuple(evidence.stamps.values()),
+                    )
                     phase = "节点结果写入"
                     self._publish(state, tuple(member_batches))
                     report = logger.warning if state.problem else logger.info
@@ -563,8 +583,11 @@ class Round:
             if not isinstance(cfg, (BuyNode, SellNode)) or state.status not in ("succeeded", "partial"):
                 continue
             if svc.clock.now() >= state.deadline:
+                expired_msg = (
+                    f"收拢前结果已过期（{state.deadline_reason}）" if state.deadline_reason else "收拢前结果已过期"
+                )
                 self._publish(
-                    replace(state, status="expired", problem=Problem("expired", "收拢前结果已过期", node_id=n.node_id)),
+                    replace(state, status="expired", problem=Problem("expired", expired_msg, node_id=n.node_id)),
                     (),
                 )
                 continue
@@ -656,7 +679,7 @@ class Round:
         if self.stop.is_set():
             raise _Interrupted
         if self.service.clock.now() >= e.deadline:
-            raise Rejected(Problem("expired", "本轮输入已过原期限"))
+            raise Rejected(Problem("expired", f"本轮输入已超过{e.deadline_reason}"))
 
     def _output_rank_backed(self, step: Step) -> bool:
         c = step.node.config
@@ -783,10 +806,11 @@ class Round:
             skipped_total=len(skipped),
         )
 
-    def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> datetime:
-        result_deadline = evidence.deadline
-        evidence.deadline = self.source_deadlines.get(node_id, result_deadline)
-        return result_deadline
+    def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> tuple[datetime, str]:
+        result_bound = (evidence.deadline, evidence.deadline_reason)
+        if node_id in self.source_deadlines:
+            evidence.deadline, evidence.deadline_reason = self.source_deadlines[node_id]
+        return result_bound
 
     def _execute(
         self, s: Step, rows: dict[tuple[str, str], tuple[Member, ...]], cache: RoundCache, e: Evidence
@@ -811,15 +835,17 @@ class Round:
                 for sec in sorted(c.securities, key=order_key)
             )
         if isinstance(c, SourceNode):
-            result_deadline = self._apply_source_fetch_deadline(s.node.node_id, e)
+            result_deadline, result_reason = self._apply_source_fetch_deadline(s.node.node_id, e)
             if now >= e.deadline:
-                raise Rejected(Problem("timeout", "已到来源等待截止时间"))
+                raise Rejected(Problem("timeout", f"已到{e.deadline_reason}"))
             data = svc.sources.candidates(c.plugin_id, c.strategy_id, day, e.deadline)
-            e.deadline = min(e.deadline, data.deadline or e.deadline)
+            if data.deadline is not None and data.deadline < e.deadline:
+                e.deadline = data.deadline
+                e.deadline_reason = "来源发布截止"
             if svc.clock.now() >= e.deadline or data.received_at >= e.deadline:
-                raise Rejected(Problem("timeout", "来源响应晚于本轮等待窗口"))
+                raise Rejected(Problem("timeout", f"来源响应晚于{e.deadline_reason}"))
             if data.status == "pending":
-                self.source_deadlines[s.node.node_id] = e.deadline
+                self.source_deadlines[s.node.node_id] = (e.deadline, e.deadline_reason)
                 return data
             assert data.snapshot_id is not None
             logger.info(
@@ -830,6 +856,7 @@ class Round:
                 output_total=len(data.members),
             )
             e.deadline = result_deadline
+            e.deadline_reason = result_reason
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, data.plugin_id))
             source_ref = f"{data.plugin_id}/{c.strategy_id}"
             unique_members = tuple(sorted(set(data.members), key=order_key))

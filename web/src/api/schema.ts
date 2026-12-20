@@ -659,6 +659,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workflow Draft */
+        get: operations["get_workflow_draft"];
+        /** Save Workflow Draft */
+        put: operations["save_workflow_draft"];
+        post?: never;
+        /** Discard Workflow Draft */
+        delete: operations["discard_workflow_draft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/workflows/{workflow_id}/revisions": {
         parameters: {
             query?: never;
@@ -2581,7 +2600,7 @@ export interface components {
         };
         /**
          * DailySchedule
-         * @description 每个交易日在指定的北京时间整秒启动。
+         * @description 每个交易日在指定的北京时间整秒启动；可配置多个时刻，重复时刻按精确到秒去重，仅触发一次。
          */
         DailySchedule: {
             /**
@@ -2589,8 +2608,11 @@ export interface components {
              * @enum {string}
              */
             mode: "daily";
-            /** @description 北京时间，格式为 HH:MM:SS */
-            at: components["schemas"]["BeijingTime"];
+            /**
+             * Times
+             * @description 北京时间列表，每项格式为 HH:MM:SS，重复时刻按精确到秒仅触发一次
+             */
+            times: components["schemas"]["BeijingTime"][];
         };
         /**
          * Definition
@@ -3277,6 +3299,11 @@ export interface components {
              * @default live
              */
             environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Deadline Reason
+             * @description 意图继承截止时间的来源说明
+             */
+            deadline_reason?: string | null;
         };
         /**
          * IntervalSchedule
@@ -3650,7 +3677,7 @@ export interface components {
         };
         /**
          * Node
-         * @description 稳定节点标识、画布坐标及配置；坐标不决定优先级。
+         * @description 稳定节点标识、画布坐标、可选自定义显示名称及配置；坐标与显示名称不决定连线语义或优先级。
          */
         "Node-Input": {
             /** Node Id */
@@ -3662,10 +3689,16 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Input"];
+            /**
+             * Name
+             * @description 自定义节点显示名称；为空时按节点类型或配置展示
+             * @default
+             */
+            name: string;
         };
         /**
          * Node
-         * @description 稳定节点标识、画布坐标及配置；坐标不决定优先级。
+         * @description 稳定节点标识、画布坐标、可选自定义显示名称及配置；坐标与显示名称不决定连线语义或优先级。
          */
         "Node-Output": {
             /** Node Id */
@@ -3677,6 +3710,12 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Output"];
+            /**
+             * Name
+             * @description 自定义节点显示名称；为空时按节点类型或配置展示
+             * @default
+             */
+            name: string;
         };
         "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
         "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
@@ -3726,10 +3765,15 @@ export interface components {
              * @default []
              */
             ports: components["schemas"]["PortResult"][];
+            /**
+             * Deadline Reason
+             * @description 当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）
+             */
+            deadline_reason?: string | null;
         };
         /**
          * NodeType
-         * @description 节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
+         * @description 节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
          */
         NodeType: {
             /**
@@ -3742,6 +3786,12 @@ export interface components {
              * @description 节点类型中文名
              */
             name: string;
+            /**
+             * Category
+             * @description 画布菜单分类：trigger 触发、fetch 获取、process 处理、action 执行
+             * @enum {string}
+             */
+            category: "trigger" | "fetch" | "process" | "action";
             /**
              * Input Types
              * @description 允许的集合类型
@@ -5060,6 +5110,11 @@ export interface components {
              * @default live
              */
             environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Deadline Reason
+             * @description 固定计划生效截止时间的来源说明
+             */
+            deadline_reason?: string | null;
         };
         /**
          * PlanCancellationConflict
@@ -5118,6 +5173,11 @@ export interface components {
              * @description 发生问题的端口身份
              */
             port_id?: string | null;
+            /**
+             * Current Draft Version
+             * @description 草稿暂存序号冲突时指向服务端最新草稿序号
+             */
+            current_draft_version?: number | null;
             /** @description 已经取得发送资格的原单及当前核对进度 */
             order?: components["schemas"]["Order"] | null;
         };
@@ -5665,6 +5725,11 @@ export interface components {
              * @description 发生问题的端口身份
              */
             port_id?: string | null;
+            /**
+             * Current Draft Version
+             * @description 草稿暂存序号冲突时指向服务端最新草稿序号
+             */
+            current_draft_version?: number | null;
         };
         /**
          * ProjectedAccountHolding
@@ -6032,8 +6097,26 @@ export interface components {
             scheduled_at?: string | null;
         };
         /**
+         * SaveDraft
+         * @description 自动暂存中的未完成画布草稿与单调序号。
+         */
+        SaveDraft: {
+            /**
+             * Base Revision Id
+             * @description 草稿编辑所依据的底稿修订身份
+             */
+            base_revision_id: string;
+            /**
+             * Draft Version
+             * @description 客户端单调递增的暂存序号，迟到序号不会覆盖更新内容
+             */
+            draft_version: number;
+            /** @description 待暂存的工作流草稿，允许未完成或未接全连线 */
+            graph: components["schemas"]["Graph-Input"];
+        };
+        /**
          * SaveGraph
-         * @description 预期修订与整份草稿；保存时在同一事务校验修订身份。
+         * @description 预期修订与整份草稿；保存时在同一事务校验修订身份，成功仅清理对应版本的草稿。
          */
         SaveGraph: {
             /**
@@ -6043,6 +6126,11 @@ export interface components {
             expected_revision_id: string;
             /** @description 准备校验或保存的完整工作流草稿 */
             graph: components["schemas"]["Graph-Input"];
+            /**
+             * Draft Version
+             * @description 本次正式保存对应的草稿序号；仅清理不晚于该序号的草稿
+             */
+            draft_version?: number | null;
         };
         /**
          * SavedFormula
@@ -7086,7 +7174,7 @@ export interface components {
         };
         /**
          * Workflow
-         * @description 当前保存身份及控制状态；整图实盘与模拟提交授权及入口计数均为入口状态汇总。
+         * @description 当前保存身份及控制状态；整图运行状态、实盘与模拟提交授权及入口计数均为入口状态汇总。
          */
         Workflow: {
             /** Workflow Id */
@@ -7095,7 +7183,10 @@ export interface components {
             name: string;
             /** Revision Id */
             revision_id: string;
-            /** Paused */
+            /**
+             * Paused
+             * @description 是否无运行中入口（全部入口暂停、无入口或已归档）；仅用于汇总
+             */
             paused: boolean;
             /**
              * Live Authorized
@@ -7127,7 +7218,73 @@ export interface components {
              * @default 0
              */
             simulated_authorized_entries: number;
+            /**
+             * Running Entries
+             * @description 未暂停的触发入口数；仅用于汇总
+             * @default 0
+             */
+            running_entries: number;
+            /**
+             * @description 按入口汇总的运行状态：全部运行为 running，部分运行为 partial，全部暂停或无入口为 paused
+             * @default paused
+             */
+            run_state: components["schemas"]["WorkflowRunState"];
+            /**
+             * Has Draft
+             * @description 是否存在尚未正式保存或放弃的工作流草稿；仅用于汇总
+             * @default false
+             */
+            has_draft: boolean;
         };
+        /**
+         * WorkflowDraft
+         * @description 工作流未保存草稿；允许包含未完成节点与未接全连线，不参与正式调度与公式引用校验。
+         */
+        WorkflowDraft: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Base Revision Id
+             * @description 草稿对应的底稿修订标识
+             */
+            base_revision_id: string;
+            /**
+             * Draft Version
+             * @description 服务端已接受的单调草稿暂存序号
+             */
+            draft_version: number;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description 最近一次暂存时间
+             */
+            updated_at: string;
+            /** @description 暂存中的完整画布草稿 */
+            graph: components["schemas"]["Graph-Output"];
+        };
+        /**
+         * WorkflowDraftState
+         * @description 工作流草稿查询与放弃响应；无活动草稿时返回最新单调序号，供新编辑继续递增并防迟到暂存复活旧草稿。
+         */
+        WorkflowDraftState: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Draft Version
+             * @description 服务端当前最高草稿序号（含放弃与保存清理推进）
+             */
+            draft_version: number;
+            /** @description 当前未保存草稿；无草稿时为空 */
+            draft?: components["schemas"]["WorkflowDraft"] | null;
+        };
+        /** @enum {string} */
+        WorkflowRunState: "running" | "partial" | "paused";
     };
     responses: never;
     parameters: never;
@@ -10595,6 +10752,267 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Validation"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_workflow_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDraftState"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_workflow_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDraft"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    discard_workflow_draft: {
+        parameters: {
+            query?: {
+                draft_version?: number | null;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDraftState"];
                 };
             };
             /** @description 正文无法解析 */

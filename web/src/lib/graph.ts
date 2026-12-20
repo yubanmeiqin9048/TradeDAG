@@ -465,24 +465,38 @@ export function defaultOutputPort(config: NodeConfig): PortDescriptor | undefine
   return outputPorts(config)[0];
 }
 
+/** 返回目标节点上与指定输出端口兼容且仍有容量的全部输入端口；多于一个时代表输入角色有歧义。 */
+export function compatibleInputPorts(
+  g: Pick<Graph, "edges">,
+  targetNode: Pick<DraftNode, "node_id" | "config">,
+  sourcePort: PortDescriptor,
+): PortDescriptor[] {
+  const candidates = inputPorts(targetNode.config).filter((p) => {
+    if (p.edge_kind !== sourcePort.edge_kind) return false;
+    if (p.edge_kind === "data" && !p.data_types.some((t) => sourcePort.data_types.includes(t))) return false;
+    return true;
+  });
+  return candidates.filter((p) => {
+    const count = g.edges.filter(
+      (e) => e.target_node_id === targetNode.node_id && e.target_port_id === p.port_id,
+    ).length;
+    return p.max_edges == null || count < p.max_edges;
+  });
+}
+
 /** 为快捷追加或拖到节点主体时选取首个兼容且仍有容量的输入端口。 */
 export function defaultInputPort(
   g: Pick<Graph, "edges">,
   targetNode: Pick<DraftNode, "node_id" | "config">,
   sourcePort: PortDescriptor,
 ): PortDescriptor | undefined {
-  const candidates = inputPorts(targetNode.config).filter((p) => {
+  const available = compatibleInputPorts(g, targetNode, sourcePort);
+  if (available.length > 0) return available[0];
+  return inputPorts(targetNode.config).find((p) => {
     if (p.edge_kind !== sourcePort.edge_kind) return false;
     if (p.edge_kind === "data" && !p.data_types.some((t) => sourcePort.data_types.includes(t))) return false;
     return true;
   });
-  for (const p of candidates) {
-    const count = g.edges.filter(
-      (e) => e.target_node_id === targetNode.node_id && e.target_port_id === p.port_id,
-    ).length;
-    if (p.max_edges == null || count < p.max_edges) return p;
-  }
-  return candidates[0];
 }
 
 function inferNodeHoldings(g: Pick<Graph, "nodes" | "edges">): Map<string, boolean> {
@@ -783,6 +797,139 @@ export function removeEdge(g: Graph, edgeId: string): Graph {
   return {
     ...g,
     edges: g.edges.filter((x) => x.edge_id !== edgeId),
+  };
+}
+
+/** 计算可插入指定连线中间的节点类型列表（要求同时可接入上游起点与下游终点）。 */
+export function insertableKindsForEdge(
+  g: Graph,
+  edge: Edge,
+  candidateKinds: readonly NodeKind[],
+  formulas?: readonly FormulaCatalogEntry[],
+): NodeKind[] {
+  if (edge.kind !== "data") return [];
+  const src = g.nodes.find((n) => n.node_id === edge.source_node_id);
+  const tgt = g.nodes.find((n) => n.node_id === edge.target_node_id);
+  if (!src || !tgt) return [];
+  const srcPort = findPort(src.config, edge.source_port_id);
+  const tgtPort = findPort(tgt.config, edge.target_port_id);
+  if (!srcPort || !tgtPort) return [];
+  const withoutEdge: Graph = { ...g, edges: g.edges.filter((e) => e.edge_id !== edge.edge_id) };
+
+  const result: NodeKind[] = [];
+  for (const kind of candidateKinds) {
+    if (kind === "trigger" || isStart(kind) || isTerminal(kind)) continue;
+    const probeConfig = kind === "route" ? defaultConfig("route", "exclusive") : defaultConfig(kind);
+    const probeNode: DraftNode = {
+      node_id: "__probe_insert__",
+      x: (src.x + tgt.x) / 2,
+      y: (src.y + tgt.y) / 2,
+      enabled: true,
+      name: "",
+      config: probeConfig,
+    };
+    const inPorts = compatibleInputPorts(withoutEdge, probeNode, srcPort);
+    const outPort = defaultOutputPort(probeConfig);
+    if (!inPorts.length || !outPort) continue;
+    const withProbe: Graph = { ...withoutEdge, nodes: [...withoutEdge.nodes, probeNode] };
+    const firstLeg = canConnectPorts(
+      withProbe,
+      src.node_id,
+      srcPort.port_id,
+      probeNode.node_id,
+      inPorts[0]!.port_id,
+      formulas,
+    );
+    if (!firstLeg.ok) continue;
+    const withFirstEdge: Graph = {
+      ...withProbe,
+      edges: [
+        ...withProbe.edges,
+        {
+          kind: firstLeg.kind,
+          edge_id: "__probe_e1__",
+          source_node_id: src.node_id,
+          source_port_id: srcPort.port_id,
+          target_node_id: probeNode.node_id,
+          target_port_id: inPorts[0]!.port_id,
+        },
+      ],
+    };
+    const secondLeg = canConnectPorts(
+      withFirstEdge,
+      probeNode.node_id,
+      outPort.port_id,
+      tgt.node_id,
+      tgtPort.port_id,
+      formulas,
+    );
+    if (secondLeg.ok) result.push(kind);
+  }
+  return result;
+}
+
+/** 在既有连线上插入一个新节点，把原连线拆分为 上游→新节点 与 新节点→下游 两段。 */
+export function insertNodeOnEdge(
+  g: Graph,
+  edgeId: string,
+  config: NodeConfig,
+  opts?: { inputPortId?: string; outputPortId?: string; name?: string },
+): { graph: Graph; nodeId: string } | null {
+  const edge = g.edges.find((e) => e.edge_id === edgeId);
+  if (!edge) return null;
+  const src = g.nodes.find((n) => n.node_id === edge.source_node_id);
+  const tgt = g.nodes.find((n) => n.node_id === edge.target_node_id);
+  if (!src || !tgt) return null;
+  const srcPort = findPort(src.config, edge.source_port_id);
+  if (!srcPort) return null;
+
+  const remainingEdges = g.edges.filter((e) => e.edge_id !== edgeId);
+  const mid = placeNewNode(g.nodes, {
+    x: snapCoord((src.x + tgt.x) / 2),
+    y: snapCoord((src.y + tgt.y) / 2),
+  });
+  const nodeId = newId("n");
+  const created: DraftNode = {
+    node_id: nodeId,
+    x: mid.x,
+    y: mid.y,
+    enabled: true,
+    name: opts?.name ?? "",
+    config,
+  };
+  const inPort = opts?.inputPortId
+    ? findPort(config, opts.inputPortId)
+    : defaultInputPort({ edges: remainingEdges }, created, srcPort);
+  const outPort = opts?.outputPortId
+    ? findPort(config, opts.outputPortId)
+    : defaultOutputPort(config);
+  if (!inPort || !outPort) return null;
+
+  return {
+    nodeId,
+    graph: {
+      ...g,
+      nodes: [...g.nodes, created],
+      edges: [
+        ...remainingEdges,
+        {
+          kind: edge.kind,
+          edge_id: newId("e"),
+          source_node_id: edge.source_node_id,
+          source_port_id: edge.source_port_id,
+          target_node_id: nodeId,
+          target_port_id: inPort.port_id,
+        },
+        {
+          kind: edge.kind,
+          edge_id: newId("e"),
+          source_node_id: nodeId,
+          source_port_id: outPort.port_id,
+          target_node_id: edge.target_node_id,
+          target_port_id: edge.target_port_id,
+        },
+      ],
+    },
   };
 }
 
@@ -1382,19 +1529,14 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
   }
 }
 
-const LUNCH_START = 11 * 3600 + 30 * 60;
-const LUNCH_END = 13 * 3600;
+const BEIJING_CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 
-function clockSeconds(clock: string) {
-  const [hour, minute, second] = clock.split(":").map(Number);
-  return hour * 3600 + minute * 60 + second;
-}
-
-function hasTradingSlot(start: string, end: string, interval: number) {
-  const first = clockSeconds(start);
-  if (first < LUNCH_START || first >= LUNCH_END) return first < clockSeconds(end);
-  const afterLunch = first + Math.ceil((LUNCH_END - first) / interval) * interval;
-  return afterLunch < clockSeconds(end);
+/** 判断指定入口覆盖的路径是否包含交易执行节点；纯选股路径返回 false，以便隐藏计划期限。 */
+export function entryHasTradePath(g: Graph, entryId: string): boolean {
+  const covered = reachableNodes(g, [entryId]);
+  return g.nodes.some(
+    (n) => covered.has(n.node_id) && (n.config.kind === "buy" || n.config.kind === "sell"),
+  );
 }
 
 /** 返回全部问题；空数组表示本地校验通过。 */
@@ -1596,21 +1738,15 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       if (!n.enabled) at("请通过暂停控制停用入口", "enabled");
       const schedule = c.schedule;
       if (schedule.mode === "daily") {
-        const second = clockSeconds(schedule.at);
-        if (!schedule.at) at("请填写每日指定时刻", "schedule");
-        else if (second >= LUNCH_START && second < LUNCH_END) at("每日指定时刻不能在午休内", "schedule");
+        if (!schedule.times.length) at("至少填写一个每日指定时刻", "schedule");
+        else if (schedule.times.some((t) => !BEIJING_CLOCK_PATTERN.test(t))) {
+          at("请填写有效的北京时间时刻", "schedule");
+        }
       }
       if (schedule.mode === "interval") {
         if (!Number.isSafeInteger(schedule.seconds) || schedule.seconds < 1) at("间隔须为正整数秒", "schedule");
         const windows = [...schedule.windows].sort((a, b) => a.start.localeCompare(b.start));
         if (!windows.length) at("至少填写一个窗口", "schedule");
-        else if (
-          schedule.seconds > 0 &&
-          windows.every((w) => w.start && w.end > w.start) &&
-          !windows.some((w) => hasTradingSlot(w.start, w.end, schedule.seconds))
-        ) {
-          at("调度规则须有午休以外的预定时刻", "schedule");
-        }
         windows.forEach((w, i) => {
           if (!w.start || !w.end || w.end <= w.start) at("窗口结束时间须晚于开始时间", "schedule");
           if (i > 0 && w.start < windows[i - 1].end) at("同一入口的窗口不能重叠", "schedule");

@@ -3,11 +3,17 @@ import {
   autoLayoutGraph,
   blankGraph,
   canConnectPorts,
+  cloneSubgraph,
+  compatibleInputPorts,
   constantOperand,
   defaultConfig,
+  defaultOutputPort,
   emptyUse,
+  entryHasTradePath,
   extractRunBranches,
   formulaOperand,
+  insertNodeOnEdge,
+  insertableKindsForEdge,
   nodePorts,
   reachableNodes,
   removeEdge,
@@ -23,11 +29,12 @@ import {
 } from "./graph";
 import { unavailableScalarsInCondition, unavailableScalarsLabel } from "./route-rules";
 
-const node = (node_id: string, config: NodeConfig): DraftNode => ({
+const node = (node_id: string, config: NodeConfig, name = ""): DraftNode => ({
   node_id,
   x: 0,
   y: 0,
   enabled: true,
+  name,
   config,
 });
 const edge = (
@@ -435,26 +442,51 @@ it("入口只能连接起点，且须覆盖汇合所需的每个输入", () => {
   expect([...reachableNodes(g, ["entry"])]).toEqual(["entry"]);
 });
 
-it("入口调度须至少有一个午休外的实际格点", () => {
+it("入口调度支持多时刻每日调度且独立于交易时段（允许午休与盘前盘后时刻）", () => {
   const config = defaultConfig("trigger");
   if (config.kind !== "trigger") throw new Error("缺少入口配置");
   const interval = (start: string, end: string, seconds: number) => ({
-    mode: "interval" as const, seconds, windows: [{ start, end }],
+    mode: "interval" as const,
+    seconds,
+    windows: [{ start, end }],
   });
-  for (const [schedule, valid] of [
-    [{mode: "daily", at: "12:00:00"}, false],
-    [{mode: "daily", at: "11:30:00"}, false],
-    [{mode: "daily", at: "13:00:00"}, true],
-    [interval("12:30:00", "13:01:00", 3600), false],
-    [interval("12:30:00", "13:01:00", 1800), true],
-    [interval("11:29:59", "12:00:00", 3600), true],
-  ] as const) {
-    const graph = {nodes: [node("入口", {...config, schedule}), node("来源", {kind:"source", plugin_id:"niulai", strategy_id:"s"})],
-      edges: [edge("入口", "来源", "start")]};
+  const cases: Array<[Extract<NodeConfig, { kind: "trigger" }>["schedule"], boolean]> = [
+    [{ mode: "daily", times: ["12:00:00"] }, true],
+    [{ mode: "daily", times: ["09:30:00", "11:30:00", "14:50:00"] }, true],
+    [{ mode: "daily", times: ["09:30:00", "09:30:00"] }, true],
+    [{ mode: "daily", times: [] }, false],
+    [interval("12:30:00", "13:01:00", 3600), true],
+    [interval("11:30:00", "13:00:00", 60), true],
+    [interval("13:00:00", "12:00:00", 60), false],
+  ];
+  for (const [schedule, valid] of cases) {
+    const graph = {
+      nodes: [
+        node("入口", { ...config, schedule }),
+        node("来源", { kind: "source", plugin_id: "niulai", strategy_id: "s" }),
+      ],
+      edges: [edge("入口", "来源", "start")],
+    };
     const errors = validate(graph);
     if (valid) expect(errors).toEqual([]);
-    else expect(errors).toContainEqual(expect.objectContaining({node_id: "入口", field: "schedule", message: expect.stringContaining("午休")}));
+    else expect(errors).toContainEqual(expect.objectContaining({ node_id: "入口", field: "schedule" }));
   }
+
+  const pureSelectionGraph: Graph = {
+    nodes: [
+      node("入口", config),
+      node("来源", { kind: "source", plugin_id: "niulai", strategy_id: "s" }),
+      node("截取", { kind: "take", count: 5 }),
+    ],
+    edges: [edge("入口", "来源", "start"), edge("来源", "截取")],
+  };
+  expect(entryHasTradePath(pureSelectionGraph, "入口")).toBe(false);
+
+  const tradeGraph: Graph = {
+    nodes: [...pureSelectionGraph.nodes, node("买入", defaultConfig("buy"))],
+    edges: [...pureSelectionGraph.edges, edge("截取", "买入")],
+  };
+  expect(entryHasTradePath(tradeGraph, "入口")).toBe(true);
 });
 
 it("来源节点必须同时具备 plugin_id 与 strategy_id", () => {
@@ -1104,5 +1136,65 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     expect(validate(sellNoHolding, formulas)).toContainEqual(
       expect.objectContaining({ node_id: "sell", field: "edges" }),
     );
+  });
+
+  it("仅在存在多个可用输入角色时判定接线有歧义", () => {
+    const src = node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" });
+    const diff = node("diff", { kind: "set", operation: "difference" });
+    const union = node("union", { kind: "set", operation: "union" });
+    const outPort = defaultOutputPort(src.config)!;
+
+    const emptyGraph: Graph = { nodes: [src, diff, union], edges: [] };
+    expect(compatibleInputPorts(emptyGraph, union, outPort).map((p) => p.port_id)).toEqual(["in"]);
+    expect(compatibleInputPorts(emptyGraph, diff, outPort).map((p) => p.port_id)).toEqual(["minuend", "subtrahend"]);
+
+    const minuendTaken: Graph = {
+      nodes: [src, diff],
+      edges: [edge("src", "diff", "data", "out", "minuend")],
+    };
+    expect(compatibleInputPorts(minuendTaken, diff, outPort).map((p) => p.port_id)).toEqual(["subtrahend"]);
+  });
+
+  it("在线上插入节点会拆分为两段连线并保持原端口语义，克隆节点组保留自定义名称", () => {
+    const src = { ...node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }, "早盘来源"), x: 80, y: 120 };
+    const buy = { ...node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig, "主仓买入"), x: 520, y: 120 };
+    const e1 = edge("src", "buy", "data", "out", "in");
+    const g: Graph = { nodes: [src, buy], edges: [e1] };
+
+    const kinds = insertableKindsForEdge(
+      g,
+      e1,
+      ["trigger", "source", "positions", "securities", "route", "set", "sort", "take", "buy", "sell"],
+    );
+    expect(kinds).toEqual(["route", "set", "sort", "take"]);
+
+    const inserted = insertNodeOnEdge(g, e1.edge_id, defaultConfig("take"));
+    expect(inserted).not.toBeNull();
+    expect(inserted!.graph.nodes).toHaveLength(3);
+    expect(inserted!.graph.edges).toHaveLength(2);
+    expect(inserted!.graph.edges.some((e) => e.edge_id === e1.edge_id)).toBe(false);
+    expect(inserted!.graph.edges).toContainEqual(
+      expect.objectContaining({
+        source_node_id: "src",
+        source_port_id: "out",
+        target_node_id: inserted!.nodeId,
+        target_port_id: "in",
+        kind: "data",
+      }),
+    );
+    expect(inserted!.graph.edges).toContainEqual(
+      expect.objectContaining({
+        source_node_id: inserted!.nodeId,
+        source_port_id: "out",
+        target_node_id: "buy",
+        target_port_id: "in",
+        kind: "data",
+      }),
+    );
+
+    const cloned = cloneSubgraph(inserted!.graph, ["src", inserted!.nodeId], { dx: 0, dy: 160 });
+    expect(cloned.newIds).toHaveLength(2);
+    const clonedSrc = cloned.graph.nodes.find((n) => cloned.newIds.includes(n.node_id) && n.config.kind === "source");
+    expect(clonedSrc?.name).toBe("早盘来源");
   });
 });
