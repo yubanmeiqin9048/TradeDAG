@@ -322,7 +322,11 @@ def test_securities_multi_branch_holdings_dedup_and_upstream_public_failure_isol
                 _node(
                     "sell",
                     {
-                        "kind": "sell",
+                        "kind": "trade",
+                        "action": "sell",
+                        "unit_scope": "inherit",
+                        "unit_ids": [],
+                        "sizing": {"mode": "all", "shares": None},
                         "rule": {
                             "priority": 1,
                             "pricing": {"mode": "fixed", "price": "10"},

@@ -382,9 +382,7 @@ class Scene:
         }
         assert self.call("PUT", "account/fee-rule", fee_rule) == fee_rule
         assert self.call("GET", "account/fee-rule") == fee_rule
-        unit = self.call(
-            "POST", "units", {"environment": "live", "name": name, "max_holdings": 2, "allocation": "equal_batch"}
-        )["unit_id"]
+        unit = self.call("POST", "units", {"environment": "live", "name": name, "max_holdings": 2})["unit_id"]
         account = self.call("POST", "account/refresh")["snapshot"]
         aid = self.call(
             "POST",
@@ -485,12 +483,26 @@ def source(key, plugin_id="niulai"):
     return {"kind": "source", "plugin_id": plugin_id, "strategy_id": key}
 
 
-def trade(unit=None, priority=0, confirmation="manual"):
+def trade(unit=None, priority=0, confirmation="manual", *, shares=200):
     rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
     if not unit:
-        return {"kind": "sell", "rule": rule}
+        return {
+            "kind": "trade",
+            "action": "sell",
+            "unit_scope": "inherit",
+            "unit_ids": [],
+            "sizing": {"mode": "all", "shares": None},
+            "rule": rule,
+        }
     unit_ids = [unit] if isinstance(unit, str) else list(unit)
-    return {"kind": "buy", "unit_ids": unit_ids, "rule": rule}
+    return {
+        "kind": "trade",
+        "action": "buy",
+        "unit_scope": "fixed",
+        "unit_ids": unit_ids,
+        "sizing": {"mode": "fixed_shares", "shares": shares},
+        "rule": rule,
+    }
 
 
 def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path, monkeypatch) -> None:
@@ -538,9 +550,9 @@ def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path,
         )
         (batch,) = s.call("GET", f"batches?run_id={s.run(*mixed)}")["items"]
         skips = {v["intent_id"]: v for v in s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]}
-        by_side = {i["side"]: skips[i["intent_id"]] for i in batch["intents"]}
-        assert "本批" in by_side["buy"]["reason"] and by_side["buy"]["blocking_plan_id"] is None
-        assert by_side["sell"]["blocking_plan_id"] == original["plan_id"]
+        by_action = {i["action"]: skips[i["intent_id"]] for i in batch["intents"]}
+        assert by_action["buy"]["blocking_plan_id"] == original["plan_id"]
+        assert by_action["sell"]["blocking_plan_id"] == original["plan_id"]
         assert s.call("GET", "plans")["items"] == [original]
         assert s.call("GET", "reservations")["total"] == 0
         s.clock.at = datetime.fromisoformat(original["deadline"])
@@ -620,7 +632,7 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
     with scene.open() as s:
         unit = s.setup_unit("同一笔资金", 60060)
         for strategy in ("auction_long", "morning_star"):
-            s.run(*s.graph({"s": source(strategy), "b": trade(unit)}, [("s", "b")]))
+            s.run(*s.graph({"s": source(strategy), "b": trade(unit, shares=6000)}, [("s", "b")]))
         first, second = s.call("GET", "plans?status=pending")["items"]
         assert {p["position"]["security"]["code"] for p in (first, second)} == {"000001", "000002"}
         for plan in (first, second):
@@ -974,7 +986,7 @@ def test_buy_waits_while_sell_hands_off_successful_paths_before_observer(tmp_pat
         s.clock.at += timedelta(seconds=10)
         s.wait_run(buy)
         (other,) = s.call("GET", f"batches?run_id={buy}")["items"]
-        assert [i["side"] for i in other["intents"]] == ["buy"]
+        assert [i["action"] for i in other["intents"]] == ["buy"]
         plans = s.call("GET", "plans")["items"]
         assert {(p["side"], p["batch_id"]) for p in plans} == {("buy", other["batch_id"]), ("sell", batch["batch_id"])}
         s.clock.at += timedelta(seconds=301)
@@ -1130,8 +1142,8 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
                 "terms": [{"use": use, "direction": "descending", "weight": 1}],
             },
             "take": {"kind": "take", "count": 1},
-            "manual": trade(unit),
-            "auto": trade(unit, 2, "auto"),
+            "manual": trade(unit, shares=500),
+            "auto": trade(unit, 2, "auto", shares=500),
         }
         wid, rev = s.graph(
             nodes,
@@ -1152,7 +1164,9 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
         assert set(ranked[0]["source_ids"]) == {"niulai/auction_long", "niulai/morning_star"}
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
         (plan,) = s.call("GET", "plans?batch_id=" + batch["batch_id"])["items"]
-        assert plan["main_node_id"] == "manual" and len(plan["intent_ids"]) == 2
+        assert plan["main_node_id"] == "manual" and len(plan["intent_ids"]) == 1
+        (skip,) = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
+        assert "manual" in skip["conflicting_node_ids"]
         assert (plan["status"], Decimal(plan["limit_price"]), plan["shares"], Decimal(plan["estimated_fee"])) == (
             "pending",
             10,
@@ -1348,10 +1362,10 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         graph = s.graph(
             {
                 "slow_src": source("morning_star"),
-                "slow_buy": trade(unit),
+                "slow_buy": trade(unit, shares=500),
                 "fast_src": source("auction_long"),
                 "take": {"kind": "take", "count": 1},
-                "fast_buy": trade(unit),
+                "fast_buy": trade(unit, shares=500),
             },
             [("slow_src", "slow_buy"), ("fast_src", "take"), ("take", "fast_buy")],
             entries={"waiting": ["slow_src"], "ready": ["fast_src"]},

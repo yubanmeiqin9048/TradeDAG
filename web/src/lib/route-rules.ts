@@ -6,6 +6,7 @@
  */
 import type { Definition } from "@/api/resources";
 import {
+  defaultConfirmation,
   emptyConditionGroup,
   FIELD_LABEL_BY_KEY,
   isScalarFieldRef,
@@ -73,18 +74,66 @@ export function formulaText(use: FormulaUse, formulas: readonly Definition[]): s
   return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}${sec}`;
 }
 
+export const FIELD_LABELS: Record<string, string> = {
+  "market.last": "最新价",
+  "market.open": "开盘价",
+  "market.high": "最高价",
+  "market.low": "最低价",
+  "market.previous_close": "昨收价",
+  "market.change_pct": "涨跌幅",
+  "market.volume_shares": "成交量",
+  "market.amount": "成交额",
+  "market.upper_limit": "涨停价",
+  "market.lower_limit": "跌停价",
+  "market.main_net_inflow": "主力净流入",
+  "position.shares": "持仓股数",
+  "position.sellable_shares": "可卖股数",
+  "position.cost_price": "持仓成本",
+  "position.return_pct": "持仓收益率",
+  "position.held_days": "持有交易日数",
+  "position.holding_high": "买入以来最高价",
+  "source.strategy_hit_count": "来源策略命中数",
+  "sort.rank": "排序名次",
+  "sort.score": "排序得分",
+};
+
+export function fieldOperandText(op: Extract<NumericOperand, { kind: "field" }>): string {
+  const base =
+    op.namespace === "computed"
+      ? op.field || "未选计算字段"
+      : FIELD_LABELS[`${op.namespace}.${op.field}`] ??
+        FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ??
+        (op.field || "未选字段");
+  const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
+  if (op.namespace === "position" && op.unit_scope === "fixed" && op.unit_id) {
+    return `${sec}${base}(固定单元)`;
+  }
+  return `${sec}${base}`;
+}
+
+export function confirmationSummary(rule: RouteRule): string {
+  const parts: string[] = [];
+  const conf = rule.confirmation;
+  if (conf?.mode === "consecutive_count") {
+    parts.push(`连续 ${conf.count} 次`);
+  } else if (conf?.mode === "duration_seconds") {
+    parts.push(`持续 ${conf.seconds} 秒`);
+  }
+  if (rule.pass_mode === "first_match") {
+    parts.push("首次满足");
+  } else if (rule.pass_mode === "rising_edge") {
+    parts.push("由不满足转为满足");
+  }
+  return parts.join(" · ");
+}
+
 /** 单个统一值来源的可读摘要（常量、字段引用、内联表达式或公式输出）。 */
 export function operandText(op: NumericOperand, formulas: readonly Definition[] = []): string {
   if (op.kind === "constant") {
     return formatValueWithUnit(op.value, op.unit);
   }
   if (op.kind === "field") {
-    const base =
-      op.namespace === "computed"
-        ? op.field || "未选计算字段"
-        : FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ?? (op.field || "未选字段");
-    const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
-    return `${sec}${base}`;
+    return fieldOperandText(op);
   }
   if (op.kind === "expression") {
     const body = op.text.trim() || "未填表达式";
@@ -247,6 +296,8 @@ export function addRouteRule(
     name,
     condition: emptyConditionGroup("all"),
     custom_name: false,
+    confirmation: defaultConfirmation(),
+    pass_mode: "every_match",
   };
   return {
     config: {
@@ -275,6 +326,8 @@ export function duplicateRouteRule(
     name,
     custom_name: orig.custom_name,
     condition: structuredClone(orig.condition),
+    confirmation: orig.confirmation ? { ...orig.confirmation } : defaultConfirmation(),
+    pass_mode: orig.pass_mode ?? "every_match",
   };
   const nextRules = [...config.rules];
   nextRules.splice(index + 1, 0, cloned);
@@ -381,7 +434,7 @@ export function isRouteOtherHidden(
   nodeId: string,
   edges: readonly Edge[],
 ): boolean {
-  if (config.show_other !== false) return false;
+  if (config.show_other) return false;
   return !edges.some(
     (e) => e.source_node_id === nodeId && e.source_port_id === ROUTE_OTHER_PORT_ID,
   );

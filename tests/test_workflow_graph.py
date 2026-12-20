@@ -9,7 +9,6 @@ from contracts.common import Rejected
 from contracts.data import InputSpec
 from contracts.formulas import FieldRefValue, FormulaUse
 from contracts.workflows import (
-    BuyNode,
     CompareCondition,
     Comparison,
     ConditionGroup,
@@ -26,13 +25,14 @@ from contracts.workflows import (
     Pricing,
     RouteNode,
     RouteRule,
-    SellNode,
     SetNode,
     SortNode,
     SortTerm,
     SourceNode,
     TakeNode,
+    TradeNode,
     TradeRule,
+    TradeSizing,
     TriggerNode,
     Workflow,
     node_ports,
@@ -89,10 +89,10 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
     route_type = next(item for item in palette if item.kind == "route")
     assert route_type.name == "条件分流"
     assert [port.port_id for port in route_type.ports] == ["in", "rule-1", "other", "incomputable"]
-    assert node_ports(BuyNode("buy", ("unit",), RULE)) == (
+    assert node_ports(TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE)) == (
         PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),
     )
-    assert node_ports(SellNode("sell", RULE)) == (
+    assert node_ports(TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)) == (
         PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),
     )
 
@@ -100,8 +100,13 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
 @pytest.mark.parametrize(
     ("configs", "connections", "node", "edge"),
     [
-        ((SRC, SellNode("sell", RULE)), ((0, "out", 1, "in"),), "1", "e0"),
-        ((SRC, BuyNode("buy", ("unit",), RULE), KEEP), ((0, "out", 1, "in"), (1, "out", 2, "in")), "1", "e1"),
+        ((SRC, TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)), ((0, "out", 1, "in"),), "1", "e0"),
+        (
+            (SRC, TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE), KEEP),
+            ((0, "out", 1, "in"), (1, "out", 2, "in")),
+            "1",
+            "e1",
+        ),
         ((KEEP, KEEP), ((0, "out", 1, "in"), (1, "out", 0, "in")), "0", None),
         ((SRC, KEEP), ((0, "out", 1, "in"), (0, "out", 1, "in")), None, "e1"),
         ((SRC, KEEP), ((0, "out", 2, "in"),), None, "e0"),
@@ -580,10 +585,13 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
         show_incomputable=True,
     )
     const_route = RouteNode(
-        "route", (RouteRule("rule-1", "纯常量", ConditionGroup("all", (const_cond,))),), match_mode="exclusive"
+        "route",
+        (RouteRule("rule-1", "纯常量", ConditionGroup("all", (const_cond,))),),
+        match_mode="exclusive",
+        show_other=True,
     )
-    sell = SellNode("sell", RULE)
-    buy = BuyNode("buy", ("unit",), RULE)
+    sell = TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)
+    buy = TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE)
     const_sort = SortNode("sort", "single", (SortTerm(const_use, "descending", 1),))
 
     for start_node, trade_node in ((POS, sell), (SRC, buy)):
@@ -722,7 +730,10 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
             combine,
         )
         r2 = RouteNode(
-            "route", (RouteRule("rule-1", "多输出", ConditionGroup("all", (cond,))),), match_mode="exclusive"
+            "route",
+            (RouteRule("rule-1", "多输出", ConditionGroup("all", (cond,))),),
+            match_mode="exclusive",
+            show_other=True,
         )
         return Graph(
             (
@@ -762,9 +773,12 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
         show_incomputable=True,
     )
     alt_route = RouteNode(
-        "route", (RouteRule("rule-1", "替代", ConditionGroup("all", (real_cond,))),), match_mode="exclusive"
+        "route",
+        (RouteRule("rule-1", "替代", ConditionGroup("all", (real_cond,))),),
+        match_mode="exclusive",
+        show_other=True,
     )
-    sell = SellNode("sell", RULE)
+    sell = TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)
 
     for port_id in ("rule-1", "other"):
         g = Graph(
@@ -1011,8 +1025,9 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
             ),
         ),
         match_mode="exclusive",
+        show_other=True,
     )
-    sell = SellNode("sell", RULE)
+    sell = TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)
     for port_id in ("r1", "other"):
         blocked = Graph(
             (
@@ -1164,7 +1179,7 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
             (
                 Node("src", 0, 0, True, SRC),
                 Node("s1", 0, 0, True, SortNode("sort", "single", (term,))),
-                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive")),
+                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive", show_other=True)),
                 Node("set1", 0, 0, True, SetNode("set", op)),
                 Node("t1", 0, 0, True, TakeNode("take", 2)),
                 Node("r_after", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive")),
@@ -1190,7 +1205,7 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
             (
                 Node("src", 0, 0, True, SRC),
                 Node("s1", 0, 0, True, SortNode("sort", "single", (term,))),
-                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive")),
+                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive", show_other=True)),
                 Node("set1", 0, 0, True, SetNode("set", op)),
                 Node("s2", 0, 0, True, SortNode("sort", "single", (term,))),
                 Node("r_after", 0, 0, True, RouteNode("route", (rank_rule, score_rule), match_mode="exclusive")),
@@ -1712,7 +1727,7 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
             match_mode="exclusive",
         ),
     )
-    buy = Node("b", 640, 80, True, BuyNode("buy", ("u1",), RULE))
+    buy = Node("b", 640, 80, True, TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), RULE))
 
     valid_graph = Graph(
         (Node("t", -160, 80, True, TRG), sec_node, src1, src2, pos, union, diff, hits_route, buy),
@@ -1749,7 +1764,11 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
 
     # sell node requires holding attribution (field-based wiring validation)
     sell_no_holdings = Graph(
-        (Node("t", -160, 0, True, TRG), src1, Node("sell", 160, 0, True, SellNode("sell", RULE))),
+        (
+            Node("t", -160, 0, True, TRG),
+            src1,
+            Node("sell", 160, 0, True, TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)),
+        ),
         (
             Edge("ts1", "t", "start", "s1", "start", "start"),
             Edge("ss", "s1", "out", "sell", "in", "data"),
@@ -1761,7 +1780,13 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
 
     # difference(minuend=positions, subtrahend=source) -> sell is valid because minuend carries holdings
     sell_diff_ok = Graph(
-        (Node("t", -160, 0, True, TRG), pos, src1, diff, Node("sell", 480, 0, True, SellNode("sell", RULE))),
+        (
+            Node("t", -160, 0, True, TRG),
+            pos,
+            src1,
+            diff,
+            Node("sell", 480, 0, True, TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)),
+        ),
         (
             Edge("tsp", "t", "start", "pos", "start", "start"),
             Edge("ts1", "t", "start", "s1", "start", "start"),
@@ -1782,3 +1807,156 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
         with pytest.raises(Rejected) as bad_exc:
             analyze(bad_graph)
         assert bad_exc.value.problem.node_id == "bad" and bad_exc.value.problem.field == "securities"
+
+
+def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
+    from contracts.common import Security
+    from scheduler.graph import unit_ids
+
+    default_rule = RouteRule(
+        "r1",
+        "满足",
+        ConditionGroup(
+            "all",
+            (CompareCondition(wf_contracts.FieldOperand("market", "last"), Comparison("gt", ConstantOperand(10))),),
+        ),
+    )
+    assert default_rule.confirmation == wf_contracts.ConfirmationRule()
+    assert default_rule.pass_mode == "every_match"
+
+    default_route = RouteNode("route", (default_rule,))
+    assert default_route.match_mode == "exclusive"
+    assert default_route.show_other is False
+    assert default_route.show_incomputable is False
+    assert default_route.unit_ids == ()
+
+    # Invalid confirmation parameters rejected
+    bad_count_rule = RouteRule(
+        "r1",
+        "连续0次",
+        default_rule.condition,
+        confirmation=wf_contracts.ConfirmationRule("consecutive_count", count=0),
+    )
+    bad_dur_rule = RouteRule(
+        "r1",
+        "持续0秒",
+        default_rule.condition,
+        confirmation=wf_contracts.ConfirmationRule("duration_seconds", seconds=0),
+    )
+    sec_node = Node("secs", 0, 0, True, wf_contracts.SecuritiesNode("securities", (Security("SZ", "000001"),)))
+    for bad_rule in (bad_count_rule, bad_dur_rule):
+        bad_graph = Graph(
+            (Node("t", -160, 0, True, TRG), sec_node, Node("r", 160, 0, True, RouteNode("route", (bad_rule,)))),
+            (Edge("ts", "t", "start", "secs", "start", "start"), Edge("sr", "secs", "out", "r", "in", "data")),
+        )
+        with pytest.raises(Rejected) as exc:
+            analyze(bad_graph)
+        assert exc.value.problem.node_id == "r" and exc.value.problem.port_id == "r1"
+
+    # Current-unit position field rejected on plain stock list without RouteNode.unit_ids
+    flat_cond = ConditionGroup(
+        "all",
+        (CompareCondition(wf_contracts.FieldOperand("position", "shares"), Comparison("eq", ConstantOperand(0))),),
+    )
+    no_unit_route = Node("r", 160, 0, True, RouteNode("route", (RouteRule("flat", "空仓", flat_cond),)))
+    with pytest.raises(Rejected) as no_unit_exc:
+        analyze(
+            Graph(
+                (Node("t", -160, 0, True, TRG), sec_node, no_unit_route),
+                (Edge("ts", "t", "start", "secs", "start", "start"), Edge("sr", "secs", "out", "r", "in", "data")),
+            )
+        )
+    assert no_unit_exc.value.problem.node_id == "r"
+
+    # Accepted with explicit RouteNode.unit_ids and exposes units via unit_ids(config)
+    scoped_route = RouteNode("route", (RouteRule("flat", "空仓", flat_cond),), unit_ids=("u1", "u2"))
+    steps = analyze(
+        Graph(
+            (Node("t", -160, 0, True, TRG), sec_node, Node("r", 160, 0, True, scoped_route)),
+            (Edge("ts", "t", "start", "secs", "start", "start"), Edge("sr", "secs", "out", "r", "in", "data")),
+        )
+    )
+    route_step = next(s for s in steps if s.node.node_id == "r")
+    assert route_step.context == "position"
+    assert route_step.output_port("flat").holding_unit_ids == frozenset({"u1", "u2"})
+    assert wf_contracts.node_ports(scoped_route)[1].port_id == "flat"
+    assert set(unit_ids(scoped_route)) == {"u1", "u2"}
+
+    # Fixed unit reference works on plain stock list without RouteNode.unit_ids
+    fixed_cond = ConditionGroup(
+        "all",
+        (
+            CompareCondition(
+                wf_contracts.FieldOperand("position", "shares", unit_scope="fixed", unit_id="u1"),
+                Comparison("eq", ConstantOperand(0)),
+            ),
+        ),
+    )
+    fixed_route = RouteNode("route", (RouteRule("fixed_flat", "甲空仓", fixed_cond),))
+    fixed_steps = analyze(
+        Graph(
+            (Node("t", -160, 0, True, TRG), sec_node, Node("r", 160, 0, True, fixed_route)),
+            (Edge("ts", "t", "start", "secs", "start", "start"), Edge("sr", "secs", "out", "r", "in", "data")),
+        )
+    )
+    assert (
+        next(s for s in fixed_steps if s.node.node_id == "r").output_port("fixed_flat").holding_unit_ids == frozenset()
+    )
+    assert unit_ids(fixed_route) == ("u1",)
+
+    # FieldOperand lifts incomputable trade restriction, whereas pure constant cannot
+    inc_route = RouteNode("route", (default_rule,), show_incomputable=True)
+    const_rule = RouteRule(
+        "c",
+        "常量",
+        ConditionGroup("all", (CompareCondition(ConstantOperand(1), Comparison("eq", ConstantOperand(1))),)),
+    )
+    lift_rule = RouteRule(
+        "ok",
+        "行情重判",
+        ConditionGroup(
+            "all",
+            (CompareCondition(wf_contracts.FieldOperand("market", "last"), Comparison("gt", ConstantOperand(5))),),
+        ),
+    )
+    buy_node = Node(
+        "buy", 480, 0, True, TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), RULE)
+    )
+
+    with pytest.raises(Rejected) as const_exc:
+        analyze(
+            Graph(
+                (
+                    Node("t", -160, 0, True, TRG),
+                    sec_node,
+                    Node("r1", 160, 0, True, inc_route),
+                    Node("r2", 320, 0, True, RouteNode("route", (const_rule,))),
+                    buy_node,
+                ),
+                (
+                    Edge("ts", "t", "start", "secs", "start", "start"),
+                    Edge("sr", "secs", "out", "r1", "in", "data"),
+                    Edge("inc", "r1", "incomputable", "r2", "in", "data"),
+                    Edge("rb", "r2", "c", "buy", "in", "data"),
+                ),
+            )
+        )
+    assert const_exc.value.problem.node_id == "buy"
+
+    analyze(
+        Graph(
+            (
+                Node("t", -160, 0, True, TRG),
+                sec_node,
+                Node("r1", 160, 0, True, inc_route),
+                Node("r2", 320, 0, True, RouteNode("route", (lift_rule,))),
+                buy_node,
+            ),
+            (
+                Edge("ts", "t", "start", "secs", "start", "start"),
+                Edge("sr", "secs", "out", "r1", "in", "data"),
+                Edge("inc", "r1", "incomputable", "r2", "in", "data"),
+                Edge("rb", "r2", "ok", "buy", "in", "data"),
+            ),
+        )
+    )

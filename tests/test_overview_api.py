@@ -247,7 +247,7 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
         live_uid = s.call(
             "POST",
             "units",
-            {"environment": "live", "name": "实盘过滤仓", "max_holdings": 3, "allocation": "equal_batch"},
+            {"environment": "live", "name": "实盘过滤仓", "max_holdings": 3},
         )["unit_id"]
 
         w_sim, rev_sim = _make_buy_workflow(s, "模拟买入", [sim_uid], price="10.00")

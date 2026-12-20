@@ -100,15 +100,15 @@ class FieldRefValue:
 
     namespace: Annotated[FieldNamespace, Field(description="字段命名空间")]
     field: Annotated[str, Field(description="字段标识或命名计算字段名")]
-    source_node_id: Annotated[
-        str | None,
-        Field(description="异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"),
-    ] = None
     unit_scope: Annotated[
         Literal["current", "fixed"],
         Field(description="持仓或单元字段作用域：当前归属单元或固定指定单元"),
     ] = "current"
     unit_id: Annotated[str | None, Field(description="固定交易单元标识；仅 unit_scope=fixed 时有效")] = None
+    source_node_id: Annotated[
+        str | None,
+        Field(description="异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"),
+    ] = None
     security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示当前股票")] = None
     input_spec: Annotated[InputSpec | None, Field(description="历史行情字段使用的 K 线口径")] = None
     fallback: Annotated[

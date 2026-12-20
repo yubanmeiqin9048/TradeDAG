@@ -34,7 +34,7 @@ from tests.test_ledger import (
 
 NOW = datetime(2026, 11, 23, 10, tzinfo=timezone(timedelta(hours=8)))
 STOCK = Security("SH", "600000")
-CONFIG = UnitConfig("测试单元", 2, "equal_batch")
+CONFIG = UnitConfig("测试单元", 2)
 RULE = FeeRule(D("0.002"), D(5), D(0), D("0.001"))
 EXPECTED_PORTFOLIO_TABLES = (
     "wb_unit",

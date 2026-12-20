@@ -319,6 +319,7 @@ class WorkflowService(WorkflowCommands):
                 self._interrupt(tx, w.workflow_id)
                 self.execution.invalidate_unsent(tx, w.workflow_id, "重启")
             self.store.clear_all_runs_permitted(tx)
+            self.store.interrupt_condition_streaks(tx)
             self._last_tick = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
 
     def close(self) -> None:

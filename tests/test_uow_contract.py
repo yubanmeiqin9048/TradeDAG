@@ -133,7 +133,7 @@ def test_tx_hides_raw_connection_and_rejects_readonly_write(uow_pair: tuple[str,
         with pytest.raises(TransactionError):
             bump_resource_revision(cast(WriteTx, rtx))
         with pytest.raises(TransactionError):
-            portfolio.create_unit(cast(WriteTx, rtx), "u1", UnitConfig("甲", 2, "equal_batch"))
+            portfolio.create_unit(cast(WriteTx, rtx), "u1", UnitConfig("甲", 2))
         with pytest.raises(TransactionError):
             _write_conn(cast(WriteTx, rtx))
         with pytest.raises(sqlite3.OperationalError):
@@ -151,7 +151,7 @@ def test_participant_cannot_commit_or_rollback_outer_transaction(uow_pair: tuple
     _, uow = uow_pair
     portfolio = PortfolioStore()
     with uow.write() as tx:
-        portfolio.create_unit(tx, "u1", UnitConfig("甲", 2, "equal_batch"))
+        portfolio.create_unit(tx, "u1", UnitConfig("甲", 2))
         conn = _write_conn(tx)
         for attempt in (
             conn.commit,
@@ -162,7 +162,7 @@ def test_participant_cannot_commit_or_rollback_outer_transaction(uow_pair: tuple
         ):
             with pytest.raises(sqlite3.DatabaseError):
                 attempt()
-        portfolio.create_unit(tx, "u2", UnitConfig("乙", 2, "equal_batch"))
+        portfolio.create_unit(tx, "u2", UnitConfig("乙", 2))
 
     with uow.read() as tx:
         ids = sorted(unit.unit_id for unit in portfolio.list_units(tx))
@@ -231,7 +231,7 @@ def test_concurrent_threads_and_asyncio_tasks_do_not_trigger_false_nesting(uow_p
     def write_worker(unit_id: str) -> None:
         barrier.wait(timeout=5)
         with uow.write() as tx:
-            portfolio.create_unit(tx, unit_id, UnitConfig(unit_id, 2, "equal_batch"))
+            portfolio.create_unit(tx, unit_id, UnitConfig(unit_id, 2))
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(write_worker, f"t-{i}") for i in range(2)]
@@ -290,7 +290,7 @@ def test_exception_rolls_back_data_resource_revision_and_notifications(kind: str
     portfolio = PortfolioStore()
     try:
         with pytest.raises(RuntimeError), uow.write() as tx:
-            portfolio.create_unit(tx, "u1", UnitConfig("甲", 2, "equal_batch"))
+            portfolio.create_unit(tx, "u1", UnitConfig("甲", 2))
             bump_resource_revision(tx)
             raise RuntimeError("boom")
         assert published == []
@@ -316,7 +316,7 @@ def test_savepoint_partial_rollback_reverts_data_revision_and_notifications(kind
                 pass
             exec_store.save_plan(tx, _sample_plan("p1"))
             with pytest.raises(ValueError), tx.savepoint("revert_account_and_formula"):
-                portfolio.create_unit(tx, "u-reverted", UnitConfig("撤回单元", 2, "equal_batch"))
+                portfolio.create_unit(tx, "u-reverted", UnitConfig("撤回单元", 2))
                 formulas.save_definition(tx, _sample_formula("f-reverted"))
                 account.record_collection_reason(tx, "reverted")
                 bump_resource_revision(tx)
@@ -366,7 +366,7 @@ def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit
 
     uow, close = _make_uow(kind, tmp_path, on_change=on_change)
     uow_ref.append(uow)
-    unit_cfg = UnitConfig("甲", 2, "equal_batch")
+    unit_cfg = UnitConfig("甲", 2)
     plan = _sample_plan("p1")
     order = _sample_order("o1", "p1")
     batch = Batch("b1", "w1", "r1", ())

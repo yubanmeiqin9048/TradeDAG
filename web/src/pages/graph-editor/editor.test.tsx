@@ -14,7 +14,7 @@ const NOW = "2026-12-05T01:00:00Z";
 const NODE_TYPES: NodeType[] = [
   { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
   { kind: "source", name: "选股来源", category: "fetch", input_types: ["start"], ports: [] },
-  { kind: "buy", name: "买入", category: "action", input_types: ["candidate"], ports: [] },
+  { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
 ];
 
 const WF: Workflow = {
@@ -181,8 +181,8 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
-            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [] }, custom_name: false }],
+            show_incomputable: false, unit_ids: [],
+            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [] }, custom_name: false, pass_mode: "every_match" as const }],
           },
         },
         { node_id: "n-take", x: 540, y: 100, enabled: true, name: "", config: { kind: "take", count: 2 } },
@@ -269,8 +269,8 @@ it("自动排版保留重复分支及其连线", async () => {
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
-            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false }],
+            show_incomputable: false, unit_ids: [],
+            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false, pass_mode: "every_match" as const }],
           },
         },
         {
@@ -283,8 +283,8 @@ it("自动排版保留重复分支及其连线", async () => {
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
-            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false }],
+            show_incomputable: false, unit_ids: [],
+            rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false, pass_mode: "every_match" as const }],
           },
         },
         { node_id: "n-t1", x: 540, y: 100, enabled: true, name: "", config: { kind: "take", count: 2 } },
@@ -325,8 +325,8 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "set", name: "集合运算", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "sell", name: "卖出", category: "action", input_types: ["position"], ports: [] },
+    { kind: "set", name: "集合运算", category: "process", input_types: ["stocks"], ports: [] },
+    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
   ];
   const rev: Revision = {
     workflow_id: "wf-1",
@@ -358,11 +358,16 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
           enabled: true,
           name: "",
           config: {
-            kind: "sell",
+            kind: "trade",
+            action: "sell",
+            unit_scope: "inherit",
+            unit_ids: [],
+            sizing: { mode: "all", shares: null },
             rule: {
-              priority: 1,
+              priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "0" },
               confirmation: "manual",
+              shortage_policy: "best_effort",
               opening_auction: false,
               closing_auction: false,
               pre_submit: false,
@@ -483,25 +488,23 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
 
   fireEvent.click(within(addMenu).getByRole("menuitem", { name: "条件分流" }));
   expect(screen.queryByRole("menu", { name: "添加节点" })).not.toBeInTheDocument();
-  const dialog = screen.getByRole("dialog", { name: "选择匹配模式" });
-  expect(within(dialog).getByRole("button", { name: "互斥匹配" })).toBeInTheDocument();
-  expect(container.querySelectorAll("[data-canvas-node]")).toHaveLength(4);
-  fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
-  expect(container.querySelectorAll("[data-canvas-node]")).toHaveLength(4);
-  fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "条件分流" }));
-  fireEvent.click(screen.getByRole("button", { name: "独立匹配" }));
+  // Single-rule creation does NOT prompt for match mode, and hides "other" & "incomputable" exits by default
+  expect(screen.queryByRole("dialog", { name: "选择匹配模式" })).not.toBeInTheDocument();
+  expect(container.querySelectorAll("[data-canvas-node]")).toHaveLength(5);
   const routeNodeEl = [...container.querySelectorAll("[data-canvas-node]")].find(
     (el) => !["n-trg", "n-src", "n-take-hit", "n-take-other"].includes(el.getAttribute("data-canvas-node") ?? ""),
   ) as HTMLElement;
   const routeId = routeNodeEl.getAttribute("data-canvas-node")!;
-  const routeModeBadge = routeNodeEl.querySelector("[data-route-mode]") as HTMLElement;
-  expect(routeModeBadge).toHaveTextContent("独立");
-  expect(routeModeBadge).toHaveAttribute("data-route-summary", "独立匹配 · 1 路");
+  expect(routeNodeEl.querySelector("[data-route-mode]")).toBeNull();
   const routeIn = container.querySelector(`[data-port-node='${routeId}'][data-port-id='in']`) as HTMLElement;
   const routeRule = container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`) as HTMLElement;
-  const routeOther = container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`) as HTMLElement;
   expect(routeRule).toHaveAttribute("aria-label", "输出端口 满足");
+  expect(container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeNull();
+  expect(container.querySelector(`[data-port-node='${routeId}'][data-port-id='incomputable']`)).toBeNull();
+
+  // Expand "other" exit in inspector so it becomes visible on canvas
+  fireEvent.click(screen.getByRole("switch", { name: "在画布显示「其他」出口" }));
+  const routeOther = container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`) as HTMLElement;
   expect(routeOther).toHaveAttribute("aria-label", "输出端口 其他");
 
   const srcOut = container.querySelector("[data-port-node='n-src'][data-port-id='out']") as HTMLElement;
@@ -514,8 +517,10 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   fireEvent.pointerDown(routeOther, { button: 0, clientX: 492, clientY: 130 });
   fireEvent.pointerUp(otherIn, { button: 0, clientX: 560, clientY: 208 });
 
+  // Configure rule 1 condition & verify connected "other" exit switch is locked on
   fireEvent.pointerDown(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
   fireEvent.pointerUp(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
+  expect(screen.getByRole("switch", { name: "在画布显示「其他」出口" })).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   const combo = screen.getByRole("combobox", { name: "公式" });
   fireEvent.mouseDown(combo);
@@ -523,6 +528,30 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   const opt = await screen.findByRole("option", { name: "涨幅指标" });
   fireEvent.pointerDown(opt);
   fireEvent.click(opt);
+
+  // Adding a 2nd ordinary rule prompts for match mode!
+  const inspector = screen.getByRole("complementary");
+  fireEvent.click(within(inspector).getByRole("button", { name: "添加分流规则" }));
+  const dialog = screen.getByRole("dialog", { name: "选择匹配模式" });
+  expect(within(dialog).getByRole("button", { name: "互斥匹配" })).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "独立匹配" }));
+  const routeModeBadge = routeNodeEl.querySelector("[data-route-mode]") as HTMLElement;
+  expect(routeModeBadge).toHaveTextContent("独立");
+  expect(routeModeBadge).toHaveAttribute("data-route-summary", "独立匹配 · 2 路");
+
+  // Configure rule 2 condition so graph validates cleanly, then test switching mode preserves edges & port_ids
+  fireEvent.click(within(inspector).getByRole("button", { name: /条件 1/ }));
+  const combo2 = within(inspector).getByRole("combobox", { name: "公式" });
+  fireEvent.mouseDown(combo2);
+  fireEvent.click(combo2);
+  const opt2 = await screen.findByRole("option", { name: "涨幅指标" });
+  fireEvent.pointerDown(opt2);
+  fireEvent.click(opt2);
+
+  fireEvent.click(within(inspector).getByRole("radio", { name: "互斥匹配" }));
+  expect(routeNodeEl.querySelector("[data-route-mode]")).toHaveAttribute("data-route-summary", "互斥匹配 · 2 路");
+  fireEvent.click(within(inspector).getByRole("radio", { name: "独立匹配" }));
+  expect(routeNodeEl.querySelector("[data-route-mode]")).toHaveAttribute("data-route-summary", "独立匹配 · 2 路");
 
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
@@ -542,7 +571,7 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   );
   expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`)).toBeInTheDocument();
   expect(reopened.container.querySelector(`[data-canvas-node='${routeId}'] [data-route-mode]`)).toHaveTextContent("独立");
-  expect(reopened.container.querySelector(`[data-canvas-node='${routeId}'] [data-route-mode]`)).toHaveAttribute("data-route-summary", "独立匹配 · 1 路");
+  expect(reopened.container.querySelector(`[data-canvas-node='${routeId}'] [data-route-mode]`)).toHaveAttribute("data-route-summary", "独立匹配 · 2 路");
   expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeInTheDocument();
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
 });
@@ -599,12 +628,12 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
+            show_incomputable: false, unit_ids: [],
             rules: [
               {
                 port_id: "tier-20",
                 name: "收益率 ≥ 20%",
-                custom_name: false,
+                custom_name: false, pass_mode: "every_match" as const,
                 condition: {
                   kind: "group",
                   combine: "all",
@@ -626,7 +655,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
               {
                 port_id: "tier-10",
                 name: "收益率 ≥ 10%",
-                custom_name: false,
+                custom_name: false, pass_mode: "every_match" as const,
                 condition: {
                   kind: "group",
                   combine: "all",
@@ -740,8 +769,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
     </TooltipProvider>,
   );
   expect(reopened.container.querySelector("[data-port-node='n-route'][data-port-id='tier-10']")).toBeTruthy();
-  expect(reopened.container.querySelector("[data-canvas-node='n-route'] [data-route-mode]")).toHaveTextContent("独立");
-  expect(reopened.container.querySelector("[data-canvas-node='n-route'] [data-route-mode]")).toHaveAttribute("data-route-summary", "独立匹配 · 1 路");
+  expect(reopened.container.querySelector("[data-canvas-node='n-route'] [data-route-mode]")).toBeNull();
   expect(reopened.container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
 });
 
@@ -752,7 +780,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
     items: [
       {
         unit_id: "u1",
-        config: { name: "主单元", max_holdings: 10, allocation: "equal_batch" },
+        config: { name: "主单元", max_holdings: 10, max_single_position_pct: null },
         archived: false,
         cash: "50000",
         reserved_cash: "0",
@@ -803,7 +831,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
     { kind: "positions", name: "读取持仓", category: "fetch", input_types: ["start"], ports: [] },
     { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "sell", name: "卖出", category: "action", input_types: ["position"], ports: [] },
+    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
   ];
 
   const baseRev: Revision = {
@@ -823,12 +851,12 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
+            show_incomputable: false, unit_ids: [],
             rules: [
               {
                 port_id: "rule-1",
                 name: "均线",
-                custom_name: false,
+                custom_name: false, pass_mode: "every_match" as const,
                 condition: {
                   kind: "group",
                   combine: "all",
@@ -883,12 +911,12 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
+            show_incomputable: false, unit_ids: [],
             rules: [
               {
                 port_id: "rule-1",
                 name: "持有满5日",
-                custom_name: false,
+                custom_name: false, pass_mode: "every_match" as const,
                 condition: {
                   kind: "group",
                   combine: "all",
@@ -917,11 +945,16 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
           enabled: true,
           name: "",
           config: {
-            kind: "sell",
+            kind: "trade",
+            action: "sell",
+            unit_scope: "inherit",
+            unit_ids: [],
+            sizing: { mode: "all", shares: null },
             rule: {
-              priority: 1,
+              priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, offset_pct: "0" },
               confirmation: "manual",
+              shortage_policy: "best_effort",
               opening_auction: false,
               closing_auction: false,
               pre_submit: false,
@@ -994,7 +1027,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   expect(savedRevision?.graph.nodes.find((n) => n.node_id === "n-r1")?.config).toMatchObject({
     kind: "route",
     match_mode: "exclusive",
-    show_incomputable: true,
+    show_incomputable: true, unit_ids: [],
   });
   expect(savedRevision?.graph.edges).toEqual(
     expect.arrayContaining([
@@ -1039,7 +1072,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
     items: [
       {
         unit_id: "u1",
-        config: { name: "主单元", max_holdings: 10, allocation: "equal_batch" },
+        config: { name: "主单元", max_holdings: 10, max_single_position_pct: null },
         archived: false,
         cash: "100000",
         reserved_cash: "0",
@@ -1072,7 +1105,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
   const makeRule = (port_id: string, name: string, threshold: number) => ({
     port_id,
     name,
-    custom_name: false,
+    custom_name: false, pass_mode: "every_match" as const,
     condition: {
       kind: "group" as const,
       combine: "all" as const,
@@ -1123,7 +1156,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
+            show_incomputable: false, unit_ids: [],
             rules: [makeRule("tier-20", "高档", 20), makeRule("tier-10", "中档", 10)],
           },
         },
@@ -1137,7 +1170,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
+            show_incomputable: false, unit_ids: [],
             rules: [makeRule("sub-hit", "细分", 30)],
           },
         },
@@ -1300,12 +1333,12 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
+            show_incomputable: false, unit_ids: [],
             rules: [
               {
                 port_id: "rule-rank",
                 name: "原名次前二",
-                custom_name: true,
+                custom_name: true, pass_mode: "every_match" as const,
                 condition: {
                   kind: "group",
                   combine: "all",
@@ -1321,7 +1354,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
               {
                 port_id: "rule-score",
                 name: "高评分档",
-                custom_name: true,
+                custom_name: true, pass_mode: "every_match" as const,
                 condition: {
                   kind: "group",
                   combine: "all",
@@ -1469,7 +1502,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
   const makeRule = (port_id: string, name: string, threshold: number) => ({
     port_id,
     name,
-    custom_name: true,
+    custom_name: true, pass_mode: "every_match" as const,
     condition: {
       kind: "group" as const,
       combine: "all" as const,
@@ -1520,7 +1553,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
             kind: "route",
             match_mode: "exclusive",
             show_other: true,
-            show_incomputable: false,
+            show_incomputable: false, unit_ids: [],
             rules: [makeRule("r10", "至少10%", 10), makeRule("r20", "至少20%", 20)],
           },
         },
@@ -1658,7 +1691,7 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
       {
         unit_id: "u-live",
         environment: "live",
-        config: { name: "主仓", max_holdings: 5, allocation: "equal_batch" },
+        config: { name: "主仓", max_holdings: 5, max_single_position_pct: null },
         archived: false,
         cash: "100000",
         reserved_cash: "0",
@@ -1688,8 +1721,9 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
     { kind: "set", name: "集合运算", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "take", name: "截取", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "buy", name: "买入", category: "action", input_types: ["candidate"], ports: [] },
-    { kind: "sell", name: "卖出", category: "action", input_types: ["position"], ports: [] },
+    { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
+    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
+    { kind: "trade", name: "调仓", category: "action", input_types: ["stocks"], ports: [], preset: "rebalance" },
   ];
 
   const rev: Revision = {
@@ -1748,16 +1782,19 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
     </TooltipProvider>,
   );
 
-  // 1. 四类菜单：触发、获取、处理、执行
+  // 1. 四类菜单：触发、获取、处理、执行（含买入、卖出、调仓三个交易入口）
   await user.click(screen.getByRole("button", { name: "添加节点" }));
   const addMenu = await screen.findByRole("menu", { name: "添加节点" });
   expect(within(addMenu).getByText("触发")).toBeInTheDocument();
   expect(within(addMenu).getByText("获取")).toBeInTheDocument();
   expect(within(addMenu).getByText("处理")).toBeInTheDocument();
   expect(within(addMenu).getByText("执行")).toBeInTheDocument();
+  expect(within(addMenu).getByRole("menuitem", { name: "买入" })).toBeInTheDocument();
+  expect(within(addMenu).getByRole("menuitem", { name: "卖出" })).toBeInTheDocument();
+  expect(within(addMenu).getByRole("menuitem", { name: "调仓" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
 
-  // 2. 从来源出口点击「＋」添加买入节点：自动连接并打开配置面板
+  // 2. 从来源出口点击「＋」添加买入节点：自动连接并打开配置面板，原地切换调仓/卖出保留节点身份与连线
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
   const srcPlus = within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加下游节点" });
   await user.click(srcPlus);
@@ -1765,6 +1802,16 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   await user.click(within(quickMenu).getByRole("menuitem", { name: "买入" }));
   expect(screen.getByLabelText("检查器")).toBeInTheDocument();
   expect(screen.getByText(/4 节点 · 2 连线/)).toBeInTheDocument();
+  const initialEdge = [...container.querySelectorAll("[data-edge-id]")].find(
+    (el) => el.getAttribute("data-source-node") === "n-src",
+  ) as SVGGElement;
+  const tradeNodeId = initialEdge.getAttribute("data-target-node")!;
+  await user.click(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "调仓" }));
+  expect(screen.getByText(/4 节点 · 2 连线/)).toBeInTheDocument();
+  expect(
+    container.querySelector(`[data-edge-id='${initialEdge.getAttribute("data-edge-id")}'][data-target-node='${tradeNodeId}']`),
+  ).not.toBeNull();
+  await user.click(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "买入" }));
 
   // 3. 编辑自定义名称 + 展开更多设置修改优先级与开盘竞价，验证画布展示自定义名称与非默认摘要
   const nameInput = screen.getByRole("textbox", { name: "节点名称" });
@@ -1883,7 +1930,7 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
   const types: NodeType[] = [
     { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
     { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
-    { kind: "buy", name: "买入", category: "action", input_types: ["candidate"], ports: [] },
+    { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
   ];
 
   const { container, unmount } = render(

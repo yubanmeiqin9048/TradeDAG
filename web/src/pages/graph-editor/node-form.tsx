@@ -38,6 +38,7 @@ import {
   ComboboxList,
   ComboboxTrigger,
 } from "@/components/ui/combobox";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
@@ -61,11 +62,15 @@ import {
   ROUTE_OTHER_PORT_ID,
   constantOperand,
   defaultComparison,
+  defaultConfirmation,
+  defaultRule,
+  defaultTradeSizing,
   emptyCompareCondition,
   emptyCondition,
   emptyConditionGroup,
   emptyUse,
   expressionOperand,
+  fieldOperand,
   fieldRefOperand,
   formulaOperand,
   isScalarFieldRef,
@@ -77,10 +82,12 @@ import {
   signalComparisonValue,
   sortTermValue,
   type Comparison,
+  type ConfirmationRule,
   type FormulaUse,
   type InputSpec,
   type NodeConfig,
   type NumericOperand,
+  type PassMode,
   type TradeRule,
   type ValueSpec,
   type ValueUnit,
@@ -1022,6 +1029,7 @@ export function NodeForm({
           c={c}
           onChange={onChange}
           formulas={catalog.formulas}
+          units={catalog.units}
           incomputableConnected={
             (routeContext?.outgoingCountByPort?.get(ROUTE_INCOMPUTABLE_PORT_ID) ?? 0) > 0 ||
             (connectedOutputPorts?.has(ROUTE_INCOMPUTABLE_PORT_ID) ?? false)
@@ -1108,25 +1116,70 @@ export function NodeForm({
           </Field>
         </Section>
       );
-    case "buy": {
-      const units = catalog.units.filter(
-        (u) => !u.archived || c.unit_ids.includes(u.unit_id),
-      );
+    case "trade": {
+      const scope = c.unit_scope ?? "fixed";
+      const ids = c.unit_ids ?? [];
+      const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
+      const sizing = c.sizing ?? defaultTradeSizing(c.action);
+      const rule = c.rule ?? defaultRule();
       return (
         <>
+          <Section title="交易操作">
+            <Field label="操作类型" hint="切换买入、卖出或调仓保留节点身份与现有连线">
+              <Segmented
+                label="操作类型"
+                value={c.action}
+                options={[
+                  ["buy", "买入"],
+                  ["sell", "卖出"],
+                  ["rebalance", "调仓"],
+                ]}
+                onChange={(nextAction) =>
+                  onChange({
+                    ...c,
+                    action: nextAction,
+                    sizing: defaultTradeSizing(nextAction, sizing),
+                  })
+                }
+              />
+            </Field>
+          </Section>
+
           <Section
-            title="买入目标单元"
-            aside={units.length ? `已选 ${c.unit_ids.length} / ${units.length}` : undefined}
+            title="交易单元"
+            aside={scope === "fixed" && units.length ? `已选 ${ids.length} / ${units.length}` : undefined}
           >
-            {units.length ? (
+            <Field label="单元范围">
+              <Segmented
+                label="单元范围"
+                value={scope}
+                options={[
+                  ["fixed", "指定单元"],
+                  ["inherit", "沿用输入归属"],
+                ]}
+                onChange={(nextScope) =>
+                  onChange({
+                    ...c,
+                    unit_scope: nextScope,
+                    unit_ids: nextScope === "inherit" ? [] : ids,
+                  })
+                }
+              />
+            </Field>
+            {scope === "inherit" ? (
+              <p className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                <Layers aria-hidden className="size-3.5 text-faint" />
+                沿用上游股票集合携带的交易单元归属，各单元独立规划。
+              </p>
+            ) : units.length ? (
               <CheckboxGroup
-                aria-label="买入计入"
+                aria-label="目标交易单元"
                 className="flex flex-col gap-1.5"
-                value={c.unit_ids}
+                value={ids}
                 onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
               >
                 {units.map((u) => {
-                  const checked = c.unit_ids.includes(u.unit_id);
+                  const checked = ids.includes(u.unit_id);
                   return (
                     <Label
                       key={u.unit_id}
@@ -1158,28 +1211,73 @@ export function NodeForm({
               <Empty>尚无交易单元</Empty>
             )}
           </Section>
-          <RuleForm
-            rule={c.rule}
-            onChange={(rule) => onChange({ ...c, rule })}
-          />
+
+          <Section title="交易数量">
+            {c.action === "buy" && (
+              <Field label="固定股数（股）" hint="在当前持仓基础上增量买入，允许给已有持仓加仓">
+                <div className="w-36">
+                  <NumberInput
+                    aria-label="买入股数"
+                    integer
+                    value={sizing.shares ?? 100}
+                    onChange={(shares) => onChange({ ...c, sizing: { mode: "fixed_shares", shares } })}
+                  />
+                </div>
+              </Field>
+            )}
+            {c.action === "sell" && (
+              <>
+                <Field label="卖出方式">
+                  <Segmented
+                    label="卖出方式"
+                    value={sizing.mode === "fixed_shares" ? "fixed_shares" : "all"}
+                    options={[
+                      ["all", "全部卖出"],
+                      ["fixed_shares", "固定股数"],
+                    ]}
+                    onChange={(mode) =>
+                      onChange({
+                        ...c,
+                        sizing:
+                          mode === "all"
+                            ? { mode: "all", shares: null }
+                            : { mode: "fixed_shares", shares: sizing.shares && sizing.shares > 0 ? sizing.shares : 100 },
+                      })
+                    }
+                  />
+                </Field>
+                {sizing.mode === "fixed_shares" && (
+                  <Field label="卖出股数（股）" hint="在当前持仓基础上减持，受 T+1 可卖量与申报步长约束">
+                    <div className="w-36">
+                      <NumberInput
+                        aria-label="卖出股数"
+                        integer
+                        value={sizing.shares ?? 100}
+                        onChange={(shares) => onChange({ ...c, sizing: { mode: "fixed_shares", shares } })}
+                      />
+                    </div>
+                  </Field>
+                )}
+              </>
+            )}
+            {c.action === "rebalance" && (
+              <Field label="目标股数（股）" hint="本次期望达到的总持仓股数；填 0 表示目标清仓">
+                <div className="w-36">
+                  <NumberInput
+                    aria-label="目标股数"
+                    integer
+                    value={sizing.shares ?? 0}
+                    onChange={(shares) => onChange({ ...c, sizing: { mode: "target_shares", shares } })}
+                  />
+                </div>
+              </Field>
+            )}
+          </Section>
+
+          <RuleForm rule={rule} onChange={(nextRule) => onChange({ ...c, rule: nextRule })} />
         </>
       );
     }
-    case "sell":
-      return (
-        <>
-          <Section title="交易单元">
-            <p className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-              <Layers aria-hidden className="size-3.5 text-faint" />
-              卖出意图沿用持仓的原交易单元。
-            </p>
-          </Section>
-          <RuleForm
-            rule={c.rule}
-            onChange={(rule) => onChange({ ...c, rule })}
-          />
-        </>
-      );
   }
 }
 
@@ -1602,6 +1700,7 @@ function RouteForm({
   c,
   onChange,
   formulas,
+  units = [],
   incomputableConnected = false,
   routeContext,
   editorContext,
@@ -1609,6 +1708,7 @@ function RouteForm({
   c: Of<"route">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
+  units?: Unit[];
   incomputableConnected?: boolean;
   routeContext?: RouteEditorContext;
   editorContext?: EditorContext;
@@ -1617,6 +1717,9 @@ function RouteForm({
     () => routeContext?.focusedPortId ?? c.rules[0]?.port_id ?? "",
   );
   const [inlineRename, setInlineRename] = useState<{ portId: string; draft: string; error?: string } | null>(null);
+  const [pendingModeAction, setPendingModeAction] = useState<
+    { kind: "add" } | { kind: "duplicate"; index: number } | null
+  >(null);
   const draggingIdxRef = useRef<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const ruleRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -1666,14 +1769,33 @@ function RouteForm({
   };
 
   const handleAddRule = () => {
+    if (c.rules.length === 1) {
+      setPendingModeAction({ kind: "add" });
+      return;
+    }
     const { config: next, portId } = addRouteRule(c, formulas);
     onChange(next);
     focusPort(portId);
   };
 
   const handleDuplicateRule = (idx: number) => {
+    if (c.rules.length === 1) {
+      setPendingModeAction({ kind: "duplicate", index: idx });
+      return;
+    }
     const { config: next, portId } = duplicateRouteRule(c, idx);
     onChange(next);
+    focusPort(portId);
+  };
+
+  const confirmSecondRuleMode = (match_mode: "exclusive" | "independent") => {
+    if (!pendingModeAction) return;
+    const { config: next, portId } =
+      pendingModeAction.kind === "add"
+        ? addRouteRule({ ...c, match_mode }, formulas)
+        : duplicateRouteRule({ ...c, match_mode }, pendingModeAction.index);
+    setPendingModeAction(null);
+    onChange({ ...next, match_mode });
     focusPort(portId);
   };
 
@@ -1740,16 +1862,20 @@ function RouteForm({
         title="分流规则"
         aside={`${c.rules.length} 路`}
       >
-        <Segmented<"exclusive" | "independent">
-          label="匹配模式"
-          value={c.match_mode}
-          options={ROUTE_MODES.map(({ value, label }) => [value, label])}
-          onChange={(match_mode) => onChange({ ...c, match_mode })}
-        />
-        <p className="text-2xs leading-relaxed text-muted-foreground">
-          {ROUTE_MODES.find((mode) => mode.value === c.match_mode)!.description}
-          拖动或上下键调序，双击名称重命名，原连线随出口保留。
-        </p>
+        {c.rules.length >= 2 && (
+          <>
+            <Segmented<"exclusive" | "independent">
+              label="匹配模式"
+              value={c.match_mode}
+              options={ROUTE_MODES.map(({ value, label }) => [value, label])}
+              onChange={(match_mode) => onChange({ ...c, match_mode })}
+            />
+            <p className="text-2xs leading-relaxed text-muted-foreground">
+              {ROUTE_MODES.find((mode) => mode.value === c.match_mode)!.description}
+              拖动或上下键调序，双击名称重命名，原连线随出口保留。
+            </p>
+          </>
+        )}
         <div className="flex flex-col gap-1.5">
           {c.rules.map((rule, idx) => {
             const isFocused =
@@ -1979,6 +2105,101 @@ function RouteForm({
         editorContext={editorContext}
         actionsStickyAtPanelBottom={false}
       />
+
+      <Section
+        title="确认与放行"
+        aside={
+          (activeRule.confirmation?.mode ?? "immediate") === "immediate" &&
+          (activeRule.pass_mode ?? "every_match") === "every_match"
+            ? "默认立即 · 每次"
+            : "已启用门控"
+        }
+      >
+        <Segmented<ConfirmationRule["mode"]>
+          label="确认方式"
+          value={activeRule.confirmation?.mode ?? "immediate"}
+          options={[
+            ["immediate", "立即确认"],
+            ["consecutive_count", "连续次数"],
+            ["duration_seconds", "持续秒数"],
+          ]}
+          onChange={(mode) => {
+            const prev = activeRule.confirmation ?? defaultConfirmation();
+            updateRule(activeIdx, {
+              ...activeRule,
+              confirmation: {
+                mode,
+                count: mode === "consecutive_count" ? Math.max(1, prev.count || 3) : 1,
+                seconds: mode === "duration_seconds" ? Math.max(1, prev.seconds || 30) : 0,
+              },
+            });
+          }}
+        />
+        {activeRule.confirmation?.mode === "consecutive_count" && (
+          <Field label="连续满足次数">
+            <NumberInput
+              aria-label="连续满足次数"
+              integer
+              value={activeRule.confirmation.count}
+              onChange={(count) =>
+                updateRule(activeIdx, {
+                  ...activeRule,
+                  confirmation: { ...activeRule.confirmation!, count: Math.max(1, Math.trunc(count)) },
+                })
+              }
+            />
+          </Field>
+        )}
+        {activeRule.confirmation?.mode === "duration_seconds" && (
+          <Field label="持续满足秒数">
+            <NumberInput
+              aria-label="持续满足秒数"
+              integer
+              value={activeRule.confirmation.seconds}
+              onChange={(seconds) =>
+                updateRule(activeIdx, {
+                  ...activeRule,
+                  confirmation: { ...activeRule.confirmation!, seconds: Math.max(1, Math.trunc(seconds)) },
+                })
+              }
+            />
+          </Field>
+        )}
+        <Segmented<PassMode>
+          label="放行方式"
+          value={activeRule.pass_mode ?? "every_match"}
+          options={[
+            ["every_match", "每次满足"],
+            ["first_match", "首次满足"],
+            ["rising_edge", "由不满足转为满足"],
+          ]}
+          onChange={(pass_mode) => updateRule(activeIdx, { ...activeRule, pass_mode })}
+        />
+      </Section>
+
+      {units.length > 0 && (
+        <Section
+          title="逐单元判断（可选）"
+          aside={(c.unit_ids?.length ?? 0) > 0 ? `已选 ${c.unit_ids.length} 个` : "不限定"}
+        >
+          <p className="text-2xs text-muted-foreground">
+            对普通股票名单按所选单元的持仓或空仓分别判断，仅把通过的单元交给下游。
+          </p>
+          <CheckboxGroup
+            value={c.unit_ids ?? []}
+            onValueChange={(next) => onChange({ ...c, unit_ids: next })}
+            className="grid gap-1.5"
+          >
+            {units.filter((u) => !u.archived).map((u) => (
+              <Label key={u.unit_id} className="flex cursor-pointer items-center gap-2 text-xs font-normal">
+                <Checkbox value={u.unit_id} />
+                <span>{u.config.name}</span>
+              </Label>
+            ))}
+          </CheckboxGroup>
+        </Section>
+      )}
+
       <div
         ref={specialOtherRef}
         data-panel-special-port={ROUTE_OTHER_PORT_ID}
@@ -2005,7 +2226,7 @@ function RouteForm({
             </div>
             <Switch
               aria-label="在画布显示「其他」出口"
-              checked={c.show_other !== false || otherCount > 0}
+              checked={Boolean(c.show_other) || otherCount > 0}
               disabled={otherCount > 0}
               onCheckedChange={(checked) => {
                 if (!checked && otherCount > 0) return;
@@ -2047,6 +2268,31 @@ function RouteForm({
           </div>
         </Section>
       </div>
+      <Dialog open={!!pendingModeAction} onOpenChange={(open) => !open && setPendingModeAction(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>选择匹配模式</DialogTitle>
+            <DialogDescription>添加第二路普通规则前请选择匹配方式，之后可随时切换且保留规则与连线。</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            {ROUTE_MODES.map(({ value, label, description }) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={label}
+                aria-describedby={`route-mode-choice-${value}`}
+                className="grid cursor-pointer gap-1 rounded-lg border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => confirmSecondRuleMode(value)}
+              >
+                <span className="text-sm font-medium">{label}</span>
+                <span id={`route-mode-choice-${value}`} className="text-xs text-muted-foreground">
+                  {description}
+                </span>
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
@@ -2112,7 +2358,7 @@ function OperandEditor({
           ? fieldRefOperand(first.namespace, first.field, {
               source_node_id: first.namespace === "computed" ? first.source_node_id ?? null : null,
             })
-          : fieldRefOperand("market", "last"),
+          : fieldOperand("market", "last"),
       );
     } else if (nextKind === "expression") {
       onChange(expressionOperand(""));
@@ -3071,7 +3317,7 @@ function RuleForm({
   rule: TradeRule;
   onChange: (r: TradeRule) => void;
 }) {
-  const p = rule.pricing;
+  const p = rule.pricing ?? defaultRule().pricing!;
   const book = isBookPricingMode(p.mode);
   const setMode = (mode: Mode) => {
     const toBook = isBookPricingMode(mode);
@@ -3093,7 +3339,8 @@ function RuleForm({
     });
   };
   const nonDefaultMore: string[] = [];
-  if (rule.priority !== 1) nonDefaultMore.push(`优先级 ${rule.priority}`);
+  if ((rule.priority ?? 0) !== 0) nonDefaultMore.push(`优先级 ${rule.priority}`);
+  if (rule.shortage_policy === "skip") nonDefaultMore.push("不足跳过");
   if (rule.opening_auction) nonDefaultMore.push("开盘竞价");
   if (rule.closing_auction) nonDefaultMore.push("收盘竞价");
   if (rule.pre_submit) nonDefaultMore.push("提前提交");
@@ -3181,15 +3428,27 @@ function RuleForm({
           </span>
         </CollapsibleTrigger>
         <CollapsibleContent className="flex flex-col gap-3 border-t border-border-soft bg-card p-3">
-          <Field label="优先级" hint="优先级数字小的意图先提交。">
+          <Field label="优先级" hint="数字越小优先级越高；默认 0，同级冲突将跳过。">
             <div className="w-28">
               <NumberInput
                 aria-label="优先级"
                 integer
-                value={rule.priority}
+                value={rule.priority ?? 0}
                 onChange={(priority) => onChange({ ...rule, priority })}
               />
             </div>
+          </Field>
+
+          <Field label="数量不足处理" hint="资金、单股上限或可卖量不足时的处理方式">
+            <Segmented
+              label="数量不足处理"
+              value={rule.shortage_policy ?? "best_effort"}
+              options={[
+                ["best_effort", "尽量执行"],
+                ["skip", "整笔跳过"],
+              ]}
+              onChange={(shortage_policy) => onChange({ ...rule, shortage_policy })}
+            />
           </Field>
 
           <Field label="下单时段" hint={sessionsText(rule)}>

@@ -277,7 +277,7 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         assert refreshed["complete"]
         reads_after_refresh = len(terminal_account_reads)
 
-        wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit, shares=300)}, [("source", "buy")])
         s.run(wid, rev)
         (plan,) = s.call("GET", "plans?status=pending")["items"]
         plan_id = plan["plan_id"]
@@ -409,7 +409,7 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
                 created_unit = s.call(
                     "POST",
                     "units",
-                    {"environment": "live", "name": "通知单元", "max_holdings": 1, "allocation": "equal_batch"},
+                    {"environment": "live", "name": "通知单元", "max_holdings": 1},
                 )
                 await _wait_sse_topics(stream, {"account"})
                 assert any(u["unit_id"] == created_unit["unit_id"] for u in s.call("GET", "units")["items"])

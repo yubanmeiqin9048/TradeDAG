@@ -739,8 +739,7 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         node_types = {item["kind"]: item for item in s.call("GET", "node-types")}
         assert [p["port_id"] for p in node_types["trigger"]["ports"]] == ["start"]
         assert [p["port_id"] for p in node_types["source"]["ports"]] == ["start", "out"]
-        assert [p["port_id"] for p in node_types["buy"]["ports"]] == ["in"]
-        assert [p["port_id"] for p in node_types["sell"]["ports"]] == ["in"]
+        assert [p["port_id"] for p in node_types["trade"]["ports"]] == ["in"]
 
         unit = s.setup_unit(
             "端口测试单元",
@@ -871,7 +870,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
         unit = s.call(
             "POST",
             "units",
-            {"environment": "live", "name": "重判单元", "max_holdings": 10, "allocation": "equal_batch"},
+            {"environment": "live", "name": "重判单元", "max_holdings": 10},
         )["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
@@ -1130,6 +1129,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                                     "custom_name": False,
                                 }
                             ],
+                            "show_other": True,
                             "show_incomputable": False,
                         },
                     ),
@@ -1152,7 +1152,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                 node("entry", {"kind": "trigger", "name": "盘中"}),
                 node("pos", {"kind": "positions", "unit_ids": [unit]}),
                 node("r_ma60", route_cfg(ma60_use, "gt", 0, show_incomputable=True)),
-                node("r_held", route_cfg(held_use, "ge", 5, show_incomputable=False)),
+                node("r_held", {**route_cfg(held_use, "ge", 5, show_incomputable=False), "show_other": True}),
                 node("sell_match", trade()),
                 node("sell_other", trade()),
             ],
@@ -1230,9 +1230,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
                 "stamp_tax_rate": "0.001",
             },
         )
-        unit = s.call(
-            "POST", "units", {"environment": "live", "name": "汇合单元", "max_holdings": 3, "allocation": "equal_batch"}
-        )["unit_id"]
+        unit = s.call("POST", "units", {"environment": "live", "name": "汇合单元", "max_holdings": 3})["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
             "POST",
@@ -1471,24 +1469,24 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
         buy_000002_nodes = {
             intent["node_id"]
             for intent in batch["intents"]
-            if intent["side"] == "buy" and intent["position"]["security"]["code"] == "000002"
+            if intent["action"] == "buy" and intent["position"]["security"]["code"] == "000002"
         }
         assert buy_000002_nodes == {"buy_mixed", "buy_dup"}
         plans = s.call("GET", "plans")["items"]
         assert sorted((p["side"], p["position"]["security"]["code"]) for p in plans) == [
             ("buy", "000002"),
-            ("sell", "000001"),
+            ("buy", "600000"),
         ]
         skips = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
         skip_reasons = {
             (
                 intents_by_id[sk["intent_id"]]["position"]["security"]["code"],
-                intents_by_id[sk["intent_id"]]["side"],
+                intents_by_id[sk["intent_id"]]["action"],
             ): sk["reason"]
             for sk in skips
         }
-        assert skip_reasons["000001", "buy"] == "本批含同证券卖出意图"
-        assert skip_reasons["600000", "buy"] == "交易单元已持有该证券"
+        assert "冲突" in skip_reasons["000001", "buy"]
+        assert "冲突" in skip_reasons["000001", "sell"]
 
 
 def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_journey(
@@ -1522,7 +1520,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         unit = s.call(
             "POST",
             "units",
-            {"environment": "live", "name": "名次测试单元", "max_holdings": 1, "allocation": "equal_batch"},
+            {"environment": "live", "name": "名次测试单元", "max_holdings": 1},
         )["unit_id"]
         account = s.call("POST", "account/refresh")["snapshot"]
         aid = s.call(
@@ -1663,6 +1661,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         {
                             "kind": "route",
                             "match_mode": "exclusive",
+                            "show_other": True,
                             "rules": [
                                 {"port_id": "r_odd", "name": "奇档", "condition": odd_ranks_group, "custom_name": True}
                             ],
@@ -1717,6 +1716,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                     {
                         "kind": "route",
                         "match_mode": "exclusive",
+                        "show_other": True,
                         "rules": [
                             {"port_id": "odd", "name": "一三五档", "condition": odd_ranks_group, "custom_name": True}
                         ],

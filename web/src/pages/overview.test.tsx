@@ -422,6 +422,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
       priority: 1,
       pricing: { mode: "fixed", price: "10.00", offset_pct: "0" },
       confirmation: "manual",
+      shortage_policy: "best_effort",
       opening_auction: false,
       pre_submit: false,
       closing_auction: false,
@@ -430,6 +431,12 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     reason: null,
     environment: "live",
     cycle_id: null,
+    action: "buy",
+    current_shares: 0,
+    target_shares: 100,
+    delta_shares: 100,
+    source_node_ids: ["buy-1"],
+    source_actions: ["buy"],
   };
   const unknownOrder: Order = {
     order_id: "ord-u1",
@@ -512,7 +519,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
         config: {
           name: "实盘主仓",
           max_holdings: 3,
-          allocation: "equal_batch",
+          max_single_position_pct: null,
         },
         cash: "54995.00",
         reserved_cash: "0.00",

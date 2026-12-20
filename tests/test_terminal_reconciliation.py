@@ -202,7 +202,7 @@ def original(tmp_path):
     collection = AccountCollection(ex, ledger, terminal, account, readiness=readiness)
     orchestrator = WorkbenchOrchestrator(scene.db, scene.clock, account, ex, collection)
     register_fixture_orchestrator(account, orchestrator)
-    unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
+    unit = ledger.create_unit(UnitConfig("测试", 1))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)))
     snapshot = collection.reconcile().snapshot
     assert snapshot is not None

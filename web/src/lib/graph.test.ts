@@ -63,8 +63,8 @@ const route = (
   kind: "route",
   match_mode: "exclusive",
   show_other: true,
-  show_incomputable,
-  rules: [{ port_id, name, condition: { kind: "group", combine, items }, custom_name: false }],
+  show_incomputable, unit_ids: [],
+  rules: [{ port_id, name, condition: { kind: "group", combine, items }, custom_name: false, pass_mode: "every_match" as const }],
 });
 
 function chain(): Graph {
@@ -79,7 +79,7 @@ function chain(): Graph {
       }),
       node("flt", route([{ kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } }])),
       node("take", { kind: "take", count: 2 }),
-      node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig),
+      node("buy", { ...defaultConfig("trade", "buy"), unit_ids: ["u1"] } as NodeConfig),
     ],
     edges: [
       edge("src", "sort"),
@@ -138,7 +138,7 @@ describe("图本地校验", () => {
       ["incomputable", "不可计算", "out"],
     ]);
     const g = chain();
-    g.nodes[2] = node("flt", { kind: "route", match_mode: "exclusive", show_other: true, show_incomputable: false, rules: [] });
+    g.nodes[2] = node("flt", { kind: "route", match_mode: "exclusive", show_other: true, show_incomputable: false, unit_ids: [], rules: [] });
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
     g.nodes[2] = node("flt", route([{ kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));
@@ -197,7 +197,7 @@ describe("图本地校验", () => {
       combine: "all" as const,
     });
     const pos = node("pos", { kind: "positions", unit_ids: ["u1"] });
-    const sell = node("sell", defaultConfig("sell"));
+    const sell = node("sell", defaultConfig("trade", "sell"));
     const sortNode = node("sort", {
       kind: "sort",
       method: "single",
@@ -377,7 +377,7 @@ describe("图本地校验", () => {
         node("pos", { kind: "positions", unit_ids: ["u1"] }),
         node("diff", { kind: "set", operation: "difference" }),
         node("take", { kind: "take", count: 2 }),
-        node("sell", defaultConfig("sell")),
+        node("sell", defaultConfig("trade", "sell")),
       ],
       edges: [
         edge("src", "diff", "data", "out", "minuend"),
@@ -390,7 +390,7 @@ describe("图本地校验", () => {
     expect(canConnectPorts(g, "src", "out", "take", "out").ok).toBe(false);
     const sellCheck = canConnectPorts(g, "src", "out", "sell", "in");
     expect(sellCheck.ok).toBe(false);
-    if (!sellCheck.ok) expect(sellCheck.reason).toContain("持仓归属");
+    if (!sellCheck.ok) expect(sellCheck.reason).toContain("单元归属");
     expect(canConnectPorts(g, "pos", "out", "diff", "subtrahend")).toEqual({ ok: true, kind: "data" });
     expect(canConnectPorts(g, "take", "out", "diff", "subtrahend").ok).toBe(false);
     expect(canConnectPorts(g, "src", "out", "diff", "minuend").ok).toBe(false);
@@ -399,7 +399,7 @@ describe("图本地校验", () => {
 
   it("盘口定价不得与集合竞价并用，未选公式提示", () => {
     const g = chain();
-    const buy = defaultConfig("buy") as Extract<NodeConfig, { kind: "buy" }>;
+    const buy = defaultConfig("trade", "buy") as Extract<NodeConfig, { kind: "trade" }>;
     buy.unit_ids = ["u1"];
     buy.rule = {
       ...buy.rule,
@@ -483,7 +483,7 @@ it("入口调度支持多时刻每日调度且独立于交易时段（允许午�
   expect(entryHasTradePath(pureSelectionGraph, "入口")).toBe(false);
 
   const tradeGraph: Graph = {
-    nodes: [...pureSelectionGraph.nodes, node("买入", defaultConfig("buy"))],
+    nodes: [...pureSelectionGraph.nodes, node("买入", defaultConfig("trade", "buy"))],
     edges: [...pureSelectionGraph.edges, edge("截取", "买入")],
   };
   expect(entryHasTradePath(tradeGraph, "入口")).toBe(true);
@@ -505,7 +505,7 @@ it("来源节点必须同时具备 plugin_id 与 strategy_id", () => {
 it("autoLayoutGraph 按拓扑数据流分层排列节点并对齐 8px 网格", () => {
   const messy: Graph = {
     nodes: [
-      { ...node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig), x: 10, y: 300 },
+      { ...node("buy", { ...defaultConfig("trade", "buy"), unit_ids: ["u1"] } as NodeConfig), x: 10, y: 300 },
       { ...node("flt", defaultConfig("route", "exclusive")), x: 500, y: 15 },
       { ...node("src1", { kind: "source", plugin_id: "g", strategy_id: "s1" }), x: 400, y: 200 },
       { ...node("src2", { kind: "source", plugin_id: "g", strategy_id: "s2" }), x: 400, y: 50 },
@@ -545,7 +545,7 @@ it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链
       { ...node("a2", defaultConfig("sort")), x: 300, y: 0 },
       { ...node("a3", defaultConfig("take")), x: 400, y: 0 },
       { ...node("a4", defaultConfig("route", "exclusive")), x: 500, y: 0 },
-      { ...node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig), x: 600, y: 0 },
+      { ...node("buy", { ...defaultConfig("trade", "buy"), unit_ids: ["u1"] } as NodeConfig), x: 600, y: 0 },
       { ...node("b1", defaultConfig("sort")), x: 200, y: 120 },
       { ...node("b2", defaultConfig("take")), x: 300, y: 120 },
       { ...node("c1", defaultConfig("route", "exclusive")), x: 200, y: 240 },
@@ -555,7 +555,7 @@ it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链
       { ...node("sell-trg", defaultConfig("trigger")), x: 0, y: 400 },
       { ...node("pos", { kind: "positions", unit_ids: ["u1"] }), x: 100, y: 400 },
       { ...node("s1", defaultConfig("route", "exclusive")), x: 200, y: 400 },
-      { ...node("sell", defaultConfig("sell")), x: 300, y: 400 },
+      { ...node("sell", defaultConfig("trade", "sell")), x: 300, y: 400 },
     ],
     edges: [
       edge("buy-trg", "src", "start"),
@@ -600,7 +600,7 @@ it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链
     node("var-sort", defaultConfig("sort")),
     node("var-take", defaultConfig("take")),
     node("main-flt", defaultConfig("route", "exclusive")),
-    node("main-buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig),
+    node("main-buy", { ...defaultConfig("trade", "buy"), unit_ids: ["u1"] } as NodeConfig),
   ];
   const edges = [
     edge("src", "var-sort"),
@@ -628,7 +628,7 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
   const rule = (port_id: string, name: string, threshold: number) => ({
     port_id,
     name,
-    custom_name: false,
+    custom_name: false, pass_mode: "every_match" as const,
     condition: {
       kind: "group" as const,
       combine: "all" as const,
@@ -656,14 +656,14 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
         match_mode: "exclusive",
         rules: [rule("tier-20", "高档", 20), rule("tier-10", "中档", 10)],
         show_other: true,
-        show_incomputable: true,
+        show_incomputable: true, unit_ids: [],
       }),
-      node("r2", { kind: "route", match_mode: "exclusive", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false }),
+      node("r2", { kind: "route", match_mode: "exclusive", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false, unit_ids: [] }),
       node("u", { kind: "set", operation: "union" }),
       node("inter", { kind: "set", operation: "intersection" }),
       node("diff", { kind: "set", operation: "difference" }),
       node("u_mixed", { kind: "set", operation: "union" }),
-      node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig),
+      node("buy", { ...defaultConfig("trade", "buy"), unit_ids: ["u1"] } as NodeConfig),
     ],
     edges: [
       edge("trg", "src", "start"),
@@ -775,7 +775,7 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
             },
           ]),
         ),
-        node("sell", defaultConfig("sell")),
+        node("sell", defaultConfig("trade", "sell")),
       ],
       edges: [
         edge("pos", "r1"),
@@ -831,7 +831,7 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
             },
           ]),
         ),
-        node("sell", defaultConfig("sell")),
+        node("sell", defaultConfig("trade", "sell")),
       ],
       edges: [
         edge("pos", "r1"),
@@ -1044,7 +1044,7 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
   it("买入节点校验多选单元：拒绝空列表、空项或重复单元，允许同时选择实盘与模拟单元", () => {
     const withUnits = (unit_ids: string[]): Graph => {
       const g = chain();
-      g.nodes[4] = node("buy", { ...defaultConfig("buy"), unit_ids } as NodeConfig);
+      g.nodes[4] = node("buy", { ...defaultConfig("trade", "buy"), unit_ids } as NodeConfig);
       return g;
     };
     const formulas = [{ formula_id: "f", outputs: [{ name: "值", kind: "number" as const }] }];
@@ -1076,7 +1076,7 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
         node("uni", { kind: "set", operation: "union" }),
         node("diff", { kind: "set", operation: "difference" }),
         node("rt_hit", route([hitCond])),
-        node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig),
+        node("buy", { ...defaultConfig("trade", "buy"), unit_ids: ["u1"] } as NodeConfig),
       ],
       edges: [
         edge("src", "uni", "data", "out", "in"),
@@ -1129,7 +1129,7 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       ...blankGraph(),
       nodes: [
         node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
-        node("sell", defaultConfig("sell")),
+        node("sell", defaultConfig("trade", "sell")),
       ],
       edges: [edge("src", "sell")],
     };
@@ -1157,14 +1157,14 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
 
   it("在线上插入节点会拆分为两段连线并保持原端口语义，克隆节点组保留自定义名称", () => {
     const src = { ...node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }, "早盘来源"), x: 80, y: 120 };
-    const buy = { ...node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig, "主仓买入"), x: 520, y: 120 };
+    const buy = { ...node("buy", { ...defaultConfig("trade", "buy"), unit_ids: ["u1"] } as NodeConfig, "主仓买入"), x: 520, y: 120 };
     const e1 = edge("src", "buy", "data", "out", "in");
     const g: Graph = { nodes: [src, buy], edges: [e1] };
 
     const kinds = insertableKindsForEdge(
       g,
       e1,
-      ["trigger", "source", "positions", "securities", "route", "set", "sort", "take", "buy", "sell"],
+      ["trigger", "source", "positions", "securities", "route", "set", "sort", "take", "trade"],
     );
     expect(kinds).toEqual(["route", "set", "sort", "take"]);
 

@@ -7766,7 +7766,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UnitConfig"
+                "$ref": "#/components/schemas/UnitConfig-Input"
               }
             }
           }
@@ -13845,64 +13845,6 @@
         "title": "BookedFill",
         "description": "已入账成交：fill_id 为稳定本地复合身份；broker_fill_id 保留原始券商编号。"
       },
-      "BuyNode-Input": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "buy",
-            "title": "Kind"
-          },
-          "unit_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Unit Ids",
-            "description": "待独立规划买入的交易单元标识列表，支持实盘与虚拟混选"
-          },
-          "rule": {
-            "$ref": "#/components/schemas/TradeRule-Input"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "unit_ids",
-          "rule"
-        ],
-        "title": "BuyNode",
-        "description": "终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。"
-      },
-      "BuyNode-Output": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "buy",
-            "title": "Kind"
-          },
-          "unit_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Unit Ids",
-            "description": "待独立规划买入的交易单元标识列表，支持实盘与虚拟混选"
-          },
-          "rule": {
-            "$ref": "#/components/schemas/TradeRule-Output"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "unit_ids",
-          "rule"
-        ],
-        "title": "BuyNode",
-        "description": "终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。"
-      },
       "CapabilitySummaryView": {
         "properties": {
           "capability_id": {
@@ -14773,6 +14715,39 @@
           "not_evaluated"
         ]
       },
+      "ConfirmationMode": {
+        "type": "string",
+        "enum": [
+          "immediate",
+          "consecutive_count",
+          "duration_seconds"
+        ]
+      },
+      "ConfirmationRule": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/ConfirmationMode",
+            "description": "确认方式：立即、连续满足次数或持续满足秒数",
+            "default": "immediate"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "连续满足次数；仅 mode 为 consecutive_count 时生效，须 ≥ 1",
+            "default": 1
+          },
+          "seconds": {
+            "type": "integer",
+            "title": "Seconds",
+            "description": "持续满足秒数；仅 mode 为 duration_seconds 时生效，须 > 0",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ConfirmationRule",
+        "description": "单条条件分流规则的确认要求：立即确认、连续满足指定次数或持续满足指定秒数。"
+      },
       "ConstantValue": {
         "properties": {
           "value": {
@@ -14872,14 +14847,22 @@
             "title": "Max Holdings",
             "description": "最大持股数"
           },
-          "allocation": {
-            "type": "string",
-            "enum": [
-              "equal_batch",
-              "remaining_holding_quota"
+          "max_single_position_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Allocation",
-            "description": "资金分配规则"
+            "title": "Max Single Position Pct",
+            "description": "可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限"
           }
         },
         "additionalProperties": false,
@@ -14887,11 +14870,10 @@
         "required": [
           "name",
           "environment",
-          "max_holdings",
-          "allocation"
+          "max_holdings"
         ],
         "title": "CreateUnit",
-        "description": "新建单元时指定持股和分配规则。"
+        "description": "新建单元时指定最大持股数与可选单股最大仓位上限。"
       },
       "CurrentCycle": {
         "properties": {
@@ -15587,18 +15569,6 @@
             "title": "Field",
             "description": "字段标识或命名计算字段名"
           },
-          "source_node_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Node Id",
-            "description": "异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"
-          },
           "unit_scope": {
             "type": "string",
             "enum": [
@@ -15620,6 +15590,18 @@
             ],
             "title": "Unit Id",
             "description": "固定交易单元标识；仅 unit_scope=fixed 时有效"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id",
+            "description": "异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"
           },
           "security": {
             "anyOf": [
@@ -15685,18 +15667,6 @@
             "title": "Field",
             "description": "字段标识或命名计算字段名"
           },
-          "source_node_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Node Id",
-            "description": "异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"
-          },
           "unit_scope": {
             "type": "string",
             "enum": [
@@ -15718,6 +15688,18 @@
             ],
             "title": "Unit Id",
             "description": "固定交易单元标识；仅 unit_scope=fixed 时有效"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id",
+            "description": "异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"
           },
           "security": {
             "anyOf": [
@@ -16493,8 +16475,13 @@
           "position": {
             "$ref": "#/components/schemas/PositionKey-Output"
           },
-          "side": {
-            "$ref": "#/components/schemas/Side"
+          "action": {
+            "$ref": "#/components/schemas/TradeAction",
+            "description": "交易节点原始操作：buy（买入）、sell（卖出）、rebalance（调仓）"
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/TradeSizing",
+            "description": "交易节点原始数量表达"
           },
           "rule": {
             "$ref": "#/components/schemas/TradeRule-Output"
@@ -16529,12 +16516,13 @@
           "node_id",
           "sequence",
           "position",
-          "side",
+          "action",
+          "sizing",
           "rule",
           "deadline"
         ],
         "title": "Intent",
-        "description": "同轮成功路径的有序意图；源节点、原结果与最早期限随意图传递。"
+        "description": "同轮成功路径的有序交易意图；保留原操作、数量表达、源节点、原结果与最早期限。"
       },
       "IntervalSchedule": {
         "properties": {
@@ -16939,6 +16927,15 @@
             "type": "array",
             "title": "Computed Fields",
             "description": "上游计算节点固定下来的命名字段结果，按 (source_node_id, name) 去重保留",
+            "default": []
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "本成员归属或分单元筛选通过的交易单元标识；空元组表示未限定单元",
             "default": []
           }
         },
@@ -17367,10 +17364,10 @@
             "$ref": "#/components/schemas/SecuritiesNode-Input"
           },
           {
-            "$ref": "#/components/schemas/RouteNode-Input"
+            "$ref": "#/components/schemas/ComputeNode-Input"
           },
           {
-            "$ref": "#/components/schemas/ComputeNode-Input"
+            "$ref": "#/components/schemas/RouteNode-Input"
           },
           {
             "$ref": "#/components/schemas/SetNode"
@@ -17382,10 +17379,7 @@
             "$ref": "#/components/schemas/TakeNode"
           },
           {
-            "$ref": "#/components/schemas/BuyNode-Input"
-          },
-          {
-            "$ref": "#/components/schemas/SellNode-Input"
+            "$ref": "#/components/schemas/TradeNode-Input"
           }
         ]
       },
@@ -17404,10 +17398,10 @@
             "$ref": "#/components/schemas/SecuritiesNode-Output"
           },
           {
-            "$ref": "#/components/schemas/RouteNode-Output"
+            "$ref": "#/components/schemas/ComputeNode-Output"
           },
           {
-            "$ref": "#/components/schemas/ComputeNode-Output"
+            "$ref": "#/components/schemas/RouteNode-Output"
           },
           {
             "$ref": "#/components/schemas/SetNode"
@@ -17419,10 +17413,7 @@
             "$ref": "#/components/schemas/TakeNode"
           },
           {
-            "$ref": "#/components/schemas/BuyNode-Output"
-          },
-          {
-            "$ref": "#/components/schemas/SellNode-Output"
+            "$ref": "#/components/schemas/TradeNode-Output"
           }
         ]
       },
@@ -17575,6 +17566,18 @@
             "type": "array",
             "title": "Ports",
             "description": "节点默认声明的输入与输出端口契约"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset",
+            "description": "同一节点类型的创建预设标识；例如交易节点（trade）提供 buy、sell、rebalance 三个创建入口"
           }
         },
         "additionalProperties": false,
@@ -17587,7 +17590,7 @@
           "ports"
         ],
         "title": "NodeType",
-        "description": "节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
+        "description": "节点目录；声明节点类型、所属四类菜单、创建预设及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
       },
       "Order": {
         "properties": {
@@ -19584,6 +19587,14 @@
         "title": "Parameter",
         "description": "参数默认值及闭区间；整数参数不得用非整数代替。"
       },
+      "PassMode": {
+        "type": "string",
+        "enum": [
+          "every_match",
+          "first_match",
+          "rising_edge"
+        ]
+      },
       "PendingCounts": {
         "properties": {
           "pending_plans": {
@@ -19929,6 +19940,47 @@
             ],
             "title": "Deadline Reason",
             "description": "固定计划生效截止时间的来源说明"
+          },
+          "action": {
+            "$ref": "#/components/schemas/TradeAction",
+            "description": "主来源原始交易操作：buy、sell 或 rebalance",
+            "default": "buy"
+          },
+          "current_shares": {
+            "type": "integer",
+            "title": "Current Shares",
+            "description": "规划时本单元该证券当前持仓股数",
+            "default": 0
+          },
+          "target_shares": {
+            "type": "integer",
+            "title": "Target Shares",
+            "description": "规划时换算得到的目标持仓股数",
+            "default": 0
+          },
+          "delta_shares": {
+            "type": "integer",
+            "title": "Delta Shares",
+            "description": "目标与当前持仓之差（正为买入，负为卖出）",
+            "default": 0
+          },
+          "source_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Source Node Ids",
+            "description": "合并归入本计划的全部来源交易节点标识",
+            "default": []
+          },
+          "source_actions": {
+            "items": {
+              "$ref": "#/components/schemas/TradeAction"
+            },
+            "type": "array",
+            "title": "Source Actions",
+            "description": "与 intent_ids 一一对应的原始交易操作列表",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -20329,6 +20381,24 @@
             ],
             "title": "Blocking Order Id",
             "description": "阻挡本意图的未决原单身份"
+          },
+          "conflicting_intent_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicting Intent Ids",
+            "description": "同批冲突或更高优先级裁决中涉及的来源意图身份列表",
+            "default": []
+          },
+          "conflicting_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicting Node Ids",
+            "description": "同批冲突或更高优先级裁决中涉及的来源交易节点身份列表",
+            "default": []
           }
         },
         "type": "object",
@@ -20339,7 +20409,7 @@
           "blocking_order_id"
         ],
         "title": "PlanningSkip",
-        "description": "本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。"
+        "description": "本批一项命中意图未生成计划的原因。阻挡或冲突来源身份固定到裁决时的计划、原单或同批意图。"
       },
       "PluginCapabilityView": {
         "properties": {
@@ -21706,27 +21776,36 @@
               "independent"
             ],
             "title": "Match Mode",
-            "description": "必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
+            "description": "匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则",
+            "default": "exclusive"
           },
           "show_other": {
             "type": "boolean",
             "title": "Show Other",
             "description": "是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏",
-            "default": true
+            "default": false
           },
           "show_incomputable": {
             "type": "boolean",
             "title": "Show Incomputable",
             "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
             "default": false
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断",
+            "default": []
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "kind",
-          "rules",
-          "match_mode"
+          "rules"
         ],
         "title": "RouteNode",
         "description": "逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
@@ -21753,27 +21832,36 @@
               "independent"
             ],
             "title": "Match Mode",
-            "description": "必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
+            "description": "匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则",
+            "default": "exclusive"
           },
           "show_other": {
             "type": "boolean",
             "title": "Show Other",
             "description": "是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏",
-            "default": true
+            "default": false
           },
           "show_incomputable": {
             "type": "boolean",
             "title": "Show Incomputable",
             "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
             "default": false
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断",
+            "default": []
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "kind",
-          "rules",
-          "match_mode"
+          "rules"
         ],
         "title": "RouteNode",
         "description": "逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
@@ -21799,6 +21887,15 @@
             "title": "Custom Name",
             "description": "是否为手动自定义名称；为 True 时不随条件变更自动重写",
             "default": false
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/ConfirmationRule",
+            "description": "确认要求，默认立即确认"
+          },
+          "pass_mode": {
+            "$ref": "#/components/schemas/PassMode",
+            "description": "确认后的放行方式，默认每次满足均放行",
+            "default": "every_match"
           }
         },
         "additionalProperties": false,
@@ -21832,6 +21929,15 @@
             "title": "Custom Name",
             "description": "是否为手动自定义名称；为 True 时不随条件变更自动重写",
             "default": false
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/ConfirmationRule",
+            "description": "确认要求，默认立即确认"
+          },
+          "pass_mode": {
+            "$ref": "#/components/schemas/PassMode",
+            "description": "确认后的放行方式，默认每次满足均放行",
+            "default": "every_match"
           }
         },
         "additionalProperties": false,
@@ -21866,6 +21972,54 @@
           "condition": {
             "$ref": "#/components/schemas/ConditionEvaluation",
             "description": "本规则根条件组的完整求值树"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed",
+            "description": "命中后是否通过确认与放行方式；未命中、不可计算或未求值时为空"
+          },
+          "streak_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Streak Count",
+            "description": "本轮更新后的连续满足次数"
+          },
+          "elapsed_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Seconds",
+            "description": "本轮更新后的持续满足秒数"
+          },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Reason",
+            "description": "命中但未放行的原因说明"
           }
         },
         "additionalProperties": false,
@@ -22303,46 +22457,6 @@
         "title": "Security",
         "description": "候选按市场和六位代码区分，不使用名称或来源作为身份。"
       },
-      "SellNode-Input": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "sell",
-            "title": "Kind"
-          },
-          "rule": {
-            "$ref": "#/components/schemas/TradeRule-Input"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "rule"
-        ],
-        "title": "SellNode",
-        "description": "终止持仓路径，意图沿用原单元。"
-      },
-      "SellNode-Output": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "sell",
-            "title": "Kind"
-          },
-          "rule": {
-            "$ref": "#/components/schemas/TradeRule-Output"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "rule"
-        ],
-        "title": "SellNode",
-        "description": "终止持仓路径，意图沿用原单元。"
-      },
       "ServiceStatus": {
         "properties": {
           "service": {
@@ -22453,6 +22567,13 @@
         ],
         "title": "SetNode",
         "description": "集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。"
+      },
+      "ShortagePolicy": {
+        "type": "string",
+        "enum": [
+          "best_effort",
+          "skip"
+        ]
       },
       "Side": {
         "type": "string",
@@ -23328,14 +23449,144 @@
         "title": "TerminalRuntimeView",
         "description": "终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。"
       },
+      "TradeAction": {
+        "type": "string",
+        "enum": [
+          "buy",
+          "sell",
+          "rebalance"
+        ]
+      },
+      "TradeNode-Input": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "trade",
+            "title": "Kind"
+          },
+          "action": {
+            "$ref": "#/components/schemas/TradeAction",
+            "description": "交易操作：buy（买入）、sell（卖出）、rebalance（调仓）"
+          },
+          "unit_scope": {
+            "$ref": "#/components/schemas/TradeUnitScope",
+            "description": "交易单元范围：fixed（指定单元）或 inherit（沿用输入归属）",
+            "default": "fixed"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选",
+            "default": []
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/TradeSizing",
+            "description": "交易数量设置",
+            "default": {
+              "mode": "fixed_shares",
+              "shares": 100
+            }
+          },
+          "rule": {
+            "$ref": "#/components/schemas/TradeRule-Input",
+            "default": {
+              "priority": 0,
+              "pricing": {
+                "mode": "previous_close",
+                "offset_pct": "0"
+              },
+              "confirmation": "manual",
+              "shortage_policy": "best_effort",
+              "opening_auction": false,
+              "closing_auction": false,
+              "pre_submit": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "action"
+        ],
+        "title": "TradeNode",
+        "description": "统一交易节点；支持买入、卖出与调仓三种操作，可原地切换并保留连线。\nunit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。"
+      },
+      "TradeNode-Output": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "trade",
+            "title": "Kind"
+          },
+          "action": {
+            "$ref": "#/components/schemas/TradeAction",
+            "description": "交易操作：buy（买入）、sell（卖出）、rebalance（调仓）"
+          },
+          "unit_scope": {
+            "$ref": "#/components/schemas/TradeUnitScope",
+            "description": "交易单元范围：fixed（指定单元）或 inherit（沿用输入归属）",
+            "default": "fixed"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选",
+            "default": []
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/TradeSizing",
+            "description": "交易数量设置",
+            "default": {
+              "mode": "fixed_shares",
+              "shares": 100
+            }
+          },
+          "rule": {
+            "$ref": "#/components/schemas/TradeRule-Output",
+            "default": {
+              "priority": 0,
+              "pricing": {
+                "mode": "previous_close",
+                "offset_pct": "0"
+              },
+              "confirmation": "manual",
+              "shortage_policy": "best_effort",
+              "opening_auction": false,
+              "closing_auction": false,
+              "pre_submit": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "action"
+        ],
+        "title": "TradeNode",
+        "description": "统一交易节点；支持买入、卖出与调仓三种操作，可原地切换并保留连线。\nunit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。"
+      },
       "TradeRule-Input": {
         "properties": {
           "priority": {
             "type": "integer",
-            "title": "Priority"
+            "title": "Priority",
+            "description": "仲裁优先级，数字越小优先级越高，默认 0（同级）",
+            "default": 0
           },
           "pricing": {
-            "$ref": "#/components/schemas/Pricing-Input"
+            "$ref": "#/components/schemas/Pricing-Input",
+            "default": {
+              "mode": "previous_close",
+              "offset_pct": "0"
+            }
           },
           "confirmation": {
             "type": "string",
@@ -23345,6 +23596,11 @@
             ],
             "title": "Confirmation",
             "default": "manual"
+          },
+          "shortage_policy": {
+            "$ref": "#/components/schemas/ShortagePolicy",
+            "description": "资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）",
+            "default": "best_effort"
           },
           "opening_auction": {
             "type": "boolean",
@@ -23364,21 +23620,23 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "priority",
-          "pricing"
-        ],
         "title": "TradeRule",
-        "description": "主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。"
+        "description": "交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。"
       },
       "TradeRule-Output": {
         "properties": {
           "priority": {
             "type": "integer",
-            "title": "Priority"
+            "title": "Priority",
+            "description": "仲裁优先级，数字越小优先级越高，默认 0（同级）",
+            "default": 0
           },
           "pricing": {
-            "$ref": "#/components/schemas/Pricing-Output"
+            "$ref": "#/components/schemas/Pricing-Output",
+            "default": {
+              "mode": "previous_close",
+              "offset_pct": "0"
+            }
           },
           "confirmation": {
             "type": "string",
@@ -23388,6 +23646,11 @@
             ],
             "title": "Confirmation",
             "default": "manual"
+          },
+          "shortage_policy": {
+            "$ref": "#/components/schemas/ShortagePolicy",
+            "description": "资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）",
+            "default": "best_effort"
           },
           "opening_auction": {
             "type": "boolean",
@@ -23407,12 +23670,50 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "priority",
-          "pricing"
-        ],
         "title": "TradeRule",
-        "description": "主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。"
+        "description": "交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。"
+      },
+      "TradeSizing": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/TradeSizingMode",
+            "description": "数量方式：fixed_shares（固定股数）、all（全部卖出）、target_shares（目标股数）"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares",
+            "description": "固定股数或目标股数；mode 为 all 时为空，target_shares 允许为 0 表示目标清仓"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "TradeSizing",
+        "description": "交易节点的数量表达；买入支持 fixed_shares，卖出支持 all 或 fixed_shares，调仓支持 target_shares。"
+      },
+      "TradeSizingMode": {
+        "type": "string",
+        "enum": [
+          "fixed_shares",
+          "all",
+          "target_shares"
+        ]
+      },
+      "TradeUnitScope": {
+        "type": "string",
+        "enum": [
+          "inherit",
+          "fixed"
+        ]
       },
       "TradingEnvironment": {
         "type": "string",
@@ -23616,7 +23917,7 @@
             "title": "Unit Id"
           },
           "config": {
-            "$ref": "#/components/schemas/UnitConfig"
+            "$ref": "#/components/schemas/UnitConfig-Output"
           },
           "archived": {
             "type": "boolean",
@@ -23725,7 +24026,7 @@
         "title": "UnitBlocker",
         "description": "账户核对得到的单元差异；准入按 code 判断，message 只供展示。"
       },
-      "UnitConfig": {
+      "UnitConfig-Input": {
         "properties": {
           "name": {
             "type": "string",
@@ -23735,24 +24036,62 @@
             "type": "integer",
             "title": "Max Holdings"
           },
-          "allocation": {
-            "type": "string",
-            "enum": [
-              "equal_batch",
-              "remaining_holding_quota"
+          "max_single_position_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Allocation"
+            "title": "Max Single Position Pct",
+            "description": "可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "name",
-          "max_holdings",
-          "allocation"
+          "max_holdings"
         ],
         "title": "UnitConfig",
-        "description": "持股名额按不同证券计，分配仅针对本批新目标。"
+        "description": "持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。"
+      },
+      "UnitConfig-Output": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "max_holdings": {
+            "type": "integer",
+            "title": "Max Holdings"
+          },
+          "max_single_position_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Single Position Pct",
+            "description": "可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "max_holdings"
+        ],
+        "title": "UnitConfig",
+        "description": "持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。"
       },
       "Validation": {
         "properties": {

@@ -794,3 +794,71 @@ def test_workflow_summary_reports_partial_and_full_entry_authorization_counts(wo
 
     copied = svc.copy(wid, "复制计数图")
     assert (copied.entry_count, copied.live_authorized_entries, copied.simulated_authorized_entries) == (2, 0, 0)
+
+
+def test_condition_history_store_crud_interrupt_and_schema_registration() -> None:
+    from datetime import date
+
+    from contracts.workflows import ConditionHistoryRecord
+
+    assert "wf_condition_history" in WORKFLOWS_SCHEMA.tables
+    uow = MemoryUnitOfWork()
+    store = WorkflowStore()
+    day = date(2026, 6, 1)
+    t1 = datetime(2026, 6, 1, 10, 0, 0, tzinfo=BEIJING)
+    t2 = datetime(2026, 6, 1, 10, 1, 0, tzinfo=BEIJING)
+    sec_a = Security("SZ", "000001", "平安银行")
+    sec_b = Security("SH", "600519", "贵州茅台")
+
+    with uow.write() as tx:
+        store.insert_workflow(tx, Workflow("wf-1", "条件历史图", "rev-1", True, False, False, False))
+        rec_a = ConditionHistoryRecord(
+            "wf-1",
+            "r1",
+            "p1",
+            "fp-1",
+            "",
+            sec_a,
+            day,
+            streak_count=2,
+            streak_started_at=t1,
+            last_observed_at=t2,
+            last_status="matched",
+            passed_in_streak=True,
+            seen_not_matched=True,
+        )
+        rec_b = ConditionHistoryRecord(
+            "wf-1",
+            "r1",
+            "p1",
+            "fp-1",
+            "u1",
+            sec_b,
+            day,
+            streak_count=1,
+            streak_started_at=t2,
+            last_observed_at=t2,
+            last_status="matched",
+            passed_in_streak=False,
+            seen_not_matched=False,
+        )
+        store.upsert_condition_history(tx, (rec_a, rec_b))
+
+    with uow.read() as tx:
+        loaded = store.list_condition_history(tx, "wf-1", "r1", "p1", "fp-1", day)
+        assert loaded == {("", sec_a): rec_a, ("u1", sec_b): rec_b}
+        assert store.list_condition_history(tx, "wf-1", "r1", "p1", "fp-other", day) == {}
+        assert store.list_condition_history(tx, "wf-1", "r1", "p1", "fp-1", date(2026, 6, 2)) == {}
+
+    with uow.write() as tx:
+        store.interrupt_condition_streaks(tx, workflow_id="wf-1")
+
+    with uow.read() as tx:
+        interrupted = store.list_condition_history(tx, "wf-1", "r1", "p1", "fp-1", day)
+        assert interrupted[("", sec_a)].streak_count == 0
+        assert interrupted[("", sec_a)].streak_started_at is None
+        assert interrupted[("", sec_a)].passed_in_streak is True
+        assert interrupted[("", sec_a)].seen_not_matched is True
+        assert interrupted[("", sec_a)].last_status == "interrupted"
+        assert interrupted[("u1", sec_b)].streak_count == 0
+        assert interrupted[("u1", sec_b)].passed_in_streak is False

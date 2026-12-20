@@ -36,7 +36,7 @@ from tests.memory_uow import MemoryUnitOfWork
 
 NOW = datetime(2026, 11, 23, 10, tzinfo=timezone(timedelta(hours=8)))
 STOCK = Security("SH", "600000")
-CONFIG = UnitConfig("长线", 2, "equal_batch")
+CONFIG = UnitConfig("长线", 2)
 
 
 class Evidence:
@@ -507,7 +507,7 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
     app.include_router(account_router)
     with TestClient(app) as client:
         prefix = "/api/workbench"
-        config = {"environment": "live", "name": "甲", "max_holdings": 1, "allocation": "remaining_holding_quota"}
+        config = {"environment": "live", "name": "甲", "max_holdings": 1}
         created = client.post(prefix + "/units", json=config).json()
         uid = created["unit_id"]
         assert client.get(prefix + "/units/" + uid).json() == created

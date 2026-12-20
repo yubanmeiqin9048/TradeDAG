@@ -268,7 +268,7 @@ it("拖线连接时在不可接端口展示字段缺失与容量提示，且允�
       { node_id: "src", name: "", x: 40, y: 40, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
       { node_id: "pos", name: "", x: 40, y: 160, enabled: true, config: { kind: "positions", unit_ids: ["u1"] } },
       { node_id: "diff", name: "", x: 260, y: 80, enabled: true, config: { kind: "set", operation: "difference" } },
-      { node_id: "sell", name: "", x: 480, y: 80, enabled: true, config: defaultConfig("sell") },
+      { node_id: "sell", name: "", x: 480, y: 80, enabled: true, config: defaultConfig("trade", "sell") },
     ],
     edges: [
       {
@@ -300,8 +300,8 @@ it("拖线连接时在不可接端口展示字段缺失与容量提示，且允�
   const sellIn = container.querySelector("[data-port-node='sell'][data-port-id='in']") as HTMLElement;
 
   fireEvent.pointerDown(srcOut, { button: 0, clientX: 160, clientY: 60 });
-  expect(sellIn.getAttribute("data-port-hint")).toContain("当前输入缺少持仓归属，不能直接连接卖出节点");
-  expect(sellIn.getAttribute("title")).toContain("当前输入缺少持仓归属，不能直接连接卖出节点");
+  expect(sellIn.getAttribute("data-port-hint")).toContain("当前输入缺少交易单元归属");
+  expect(sellIn.getAttribute("title")).toContain("当前输入缺少交易单元归属");
   expect(minuendIn.getAttribute("data-port-hint")).toContain("同一对端口不能重复连线");
   expect(subtrahendIn.getAttribute("data-port-hint")).toBeNull();
   fireEvent.pointerUp(window, { button: 0, clientX: 480, clientY: 100 });
@@ -332,12 +332,12 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
           kind: "route",
           match_mode: "exclusive",
           show_other: true,
-          show_incomputable: false,
+          show_incomputable: false, unit_ids: [],
           rules: [
             {
               port_id: "tier-20",
               name: "高收益",
-              custom_name: true,
+              custom_name: true, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -349,7 +349,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
             {
               port_id: "tier-10",
               name: "次级档",
-              custom_name: false,
+              custom_name: false, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -431,13 +431,13 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
           kind: "route",
           match_mode: "exclusive",
           show_other: true,
-          show_incomputable: false,
+          show_incomputable: false, unit_ids: [],
           rules: [
             ...(twoRulesGraph.nodes[0]!.config.kind === "route" ? twoRulesGraph.nodes[0]!.config.rules : []),
             {
               port_id: "tier-5",
               name: "兜底前",
-              custom_name: false,
+              custom_name: false, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -538,12 +538,12 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
           kind: "route",
           match_mode: "exclusive",
           show_other: true,
-          show_incomputable: false,
+          show_incomputable: false, unit_ids: [],
           rules: [
             {
               port_id: "tier-20",
               name: "高档",
-              custom_name: false,
+              custom_name: false, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -553,7 +553,7 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
             {
               port_id: "tier-10",
               name: "中档",
-              custom_name: false,
+              custom_name: false, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -621,12 +621,12 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
           kind: "route",
           match_mode: "exclusive",
           show_other: true,
-          show_incomputable: false,
+          show_incomputable: false, unit_ids: [],
           rules: [
             {
               port_id: "r1",
               name: "高档",
-              custom_name: true,
+              custom_name: true, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -636,7 +636,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
             {
               port_id: "r_zero",
               name: "零命中档",
-              custom_name: true,
+              custom_name: true, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -646,7 +646,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
             {
               port_id: "r_unconn",
               name: "未连档",
-              custom_name: true,
+              custom_name: true, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -666,12 +666,12 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
           kind: "route",
           match_mode: "exclusive",
           show_other: true,
-          show_incomputable: false,
+          show_incomputable: false, unit_ids: [],
           rules: [
             {
               port_id: "e1",
               name: "空输入规则",
-              custom_name: true,
+              custom_name: true, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -798,12 +798,12 @@ it("普通节点与单规则条件分流共享统一高度与主端口基线，�
           kind: "route",
           match_mode: "exclusive",
           show_other: false,
-          show_incomputable: false,
+          show_incomputable: false, unit_ids: [],
           rules: [
             {
               port_id: "r1",
               name: "筛选通过",
-              custom_name: false,
+              custom_name: false, pass_mode: "every_match" as const,
               condition: {
                 kind: "group",
                 combine: "all",
@@ -934,12 +934,12 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
       kind: "route",
       match_mode: "exclusive",
       show_other: false,
-      show_incomputable: false,
+      show_incomputable: false, unit_ids: [],
       rules: [
         {
           port_id: "r1",
           name: "板块排除",
-          custom_name: false,
+          custom_name: false, pass_mode: "every_match" as const,
           condition: {
             kind: "group",
             combine: "all",
@@ -954,7 +954,7 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
     nodes: [
       { node_id: "tk1", x: 200, y: 100, enabled: true, name: "", config: { kind: "take", count: 2 } },
       mkRoute("rt1", 420, 100),
-      { node_id: "buy1", x: 650, y: 100, enabled: true, name: "", config: { kind: "buy", unit_id: "u1" } } as unknown as Graph["nodes"][number],
+      { node_id: "buy1", x: 650, y: 100, enabled: true, name: "", config: defaultConfig("trade", "buy") },
       { node_id: "tk2", x: 200, y: 200, enabled: true, name: "", config: { kind: "take", count: 2 } },
       mkRoute("rt2", 420, 200),
       { node_id: "tk3", x: 200, y: 300, enabled: true, name: "", config: { kind: "take", count: 2 } },
@@ -1016,12 +1016,12 @@ it("多出口分流节点的每个可见出口均提供独立「＋」按钮并�
           kind: "route",
           match_mode: "exclusive",
           show_other: true,
-          show_incomputable: false,
+          show_incomputable: false, unit_ids: [],
           rules: [
             {
               port_id: "r1",
               name: "强势股",
-              custom_name: true,
+              custom_name: true, pass_mode: "every_match" as const,
               condition: { kind: "group", combine: "all", items: [] },
             },
           ],

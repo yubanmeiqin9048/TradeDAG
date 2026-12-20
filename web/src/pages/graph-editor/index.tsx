@@ -85,7 +85,9 @@ import {
   type NodeConfig,
   type NodeKind,
   type PortDescriptor,
+  type TradeAction,
 } from "@/lib/graph";
+import { TRADE_ACTION_LABEL } from "@/lib/labels";
 import { nodeDisplayTitle, nodeSummary } from "@/lib/node-summary";
 import {
   ROUTE_MODES,
@@ -279,15 +281,18 @@ export function GraphEditor({
   const canvasRef = useRef<CanvasHandle>(null);
   const clipboardRef = useRef<{ nodes: DraftNode[]; edges: Edge[]; pasteCount: number } | null>(null);
   const [sel, setSel] = useState<Selection>();
-  const [pendingRoute, setPendingRoute] = useState<{
-    pos: { x: number; y: number };
-    opts?: { connectFrom?: string; sourcePortId?: string; avoidOverlap?: boolean; insertEdgeId?: string };
-  } | null>(null);
+  type InsertNodeOpts = {
+    connectFrom?: string;
+    sourcePortId?: string;
+    avoidOverlap?: boolean;
+    insertEdgeId?: string;
+  };
   const [pendingPortChoice, setPendingPortChoice] = useState<{
     targetLabel: string;
     ports: PortDescriptor[];
     onPick: (portId: string) => void;
   } | null>(null);
+  const [pendingSecondRuleNodeId, setPendingSecondRuleNodeId] = useState<string | null>(null);
   const [menu, setMenu] = useState<
     | CanvasContextMenuEvent
     | {
@@ -522,10 +527,21 @@ export function GraphEditor({
   const createNodeAt = (
     kind: NodeKind,
     pos: { x: number; y: number },
-    opts?: NonNullable<typeof pendingRoute>["opts"],
+    opts?: InsertNodeOpts,
+    preset?: string | null,
   ) => {
-    if (kind === "route") {
-      setPendingRoute({ pos, opts });
+    if (kind === "trade") {
+      const action: TradeAction =
+        preset === "sell" || preset === "rebalance" || preset === "buy" ? preset : "buy";
+      let config = defaultConfig("trade", action);
+      if (action === "sell" && opts?.connectFrom && config.kind === "trade") {
+        const src = graphRef.current.nodes.find((n) => n.node_id === opts.connectFrom);
+        const srcHasHoldings = src?.config.kind === "positions";
+        if (!srcHasHoldings) {
+          config = { ...config, unit_scope: "fixed", unit_ids: [] };
+        }
+      }
+      insertNode(config, pos, opts);
       return;
     }
     insertNode(defaultConfig(kind), pos, opts);
@@ -534,7 +550,7 @@ export function GraphEditor({
   const insertNode = (
     config: NodeConfig,
     pos: { x: number; y: number },
-    opts?: NonNullable<typeof pendingRoute>["opts"],
+    opts?: InsertNodeOpts,
   ) => {
     const current = graphRef.current;
     if (opts?.insertEdgeId) {
@@ -630,17 +646,17 @@ export function GraphEditor({
   };
 
   /** 面板点击添加：若当前单选节点与新类型兼容，放在其右侧并自动连线；否则落在当前视口中心并避让重叠。 */
-  const addNode = (kind: NodeKind) => {
+  const addNode = (kind: NodeKind, preset?: string | null) => {
     const current = graphRef.current;
     const activeId = sel && "node" in sel ? sel.node : undefined;
     const activeNode = activeId ? current.nodes.find((n) => n.node_id === activeId) : undefined;
     if (activeNode && connectionKind(activeNode.config.kind, kind)) {
       const pos = placeBranchChild(current, activeNode.node_id);
-      createNodeAt(kind, pos, { connectFrom: activeNode.node_id, avoidOverlap: false });
+      createNodeAt(kind, pos, { connectFrom: activeNode.node_id, avoidOverlap: false }, preset);
       return;
     }
     const center = canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
-    createNodeAt(kind, center);
+    createNodeAt(kind, center, undefined, preset);
   };
 
   const copyEntry = (node: DraftNode) => {
@@ -883,8 +899,23 @@ export function GraphEditor({
   const handleAddRouteRule = (nodeId: string) => {
     const target = graph.nodes.find((n) => n.node_id === nodeId);
     if (!target || target.config.kind !== "route") return;
+    if (target.config.rules.length === 1) {
+      setPendingSecondRuleNodeId(nodeId);
+      return;
+    }
     const { config: nextConfig, portId } = addRouteRule(target.config, catalog.formulas);
     putNode(nodeId, { config: nextConfig });
+    setSel({ node: nodeId, portId });
+  };
+
+  const confirmCanvasSecondRuleMode = (match_mode: "exclusive" | "independent") => {
+    if (!pendingSecondRuleNodeId) return;
+    const nodeId = pendingSecondRuleNodeId;
+    setPendingSecondRuleNodeId(null);
+    const target = graphRef.current.nodes.find((n) => n.node_id === nodeId);
+    if (!target || target.config.kind !== "route") return;
+    const { config: nextConfig, portId } = addRouteRule({ ...target.config, match_mode }, catalog.formulas);
+    putNode(nodeId, { config: { ...nextConfig, match_mode } });
     setSel({ node: nodeId, portId });
   };
 
@@ -988,7 +1019,7 @@ export function GraphEditor({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (pendingRoute || menu || e.defaultPrevented) return;
+      if (menu || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       const inField = Boolean(
         t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable),
@@ -1324,9 +1355,9 @@ export function GraphEditor({
                 clientY: screenPos.y,
               });
             }}
-            onDropNodeKind={(kind, worldPos) => {
+            onDropNodeKind={(kind, worldPos, preset) => {
               setMenu(null);
-              createNodeAt(kind, worldPos, { avoidOverlap: false });
+              createNodeAt(kind, worldPos, { avoidOverlap: false }, preset);
             }}
             onContextMenu={setMenu}
           />
@@ -1401,17 +1432,17 @@ export function GraphEditor({
                   <DropdownMenuLabel>{group}</DropdownMenuLabel>
                   {types.map((t) => (
                     <DropdownMenuItem
-                      key={t.kind}
+                      key={t.preset ? `${t.kind}:${t.preset}` : t.kind}
                       draggable
                       onDragStart={(e) => {
-                        e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
+                        e.dataTransfer.setData(NODE_DRAG_MIME, t.preset ? `${t.kind}:${t.preset}` : t.kind);
                         e.dataTransfer.effectAllowed = "copy";
                       }}
                       onDragEnd={() => setMenu(null)}
-                      onClick={() => addNode(t.kind as NodeKind)}
+                      onClick={() => addNode(t.kind as NodeKind, t.preset)}
                       className="h-8 rounded-lg px-2"
                     >
-                      <KindIcon kind={t.kind} className="size-5" />
+                      <KindIcon kind={t.kind} action={t.preset} className="size-5" />
                       <span className="min-w-0 flex-1 truncate">{t.name}</span>
                     </DropdownMenuItem>
                   ))}
@@ -1427,14 +1458,21 @@ export function GraphEditor({
             className="flex w-[384px] flex-none flex-col overflow-hidden border-l border-border-soft bg-background"
           >
             <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset px-4 py-3">
-              <KindIcon kind={node.config.kind} className="size-8 rounded-lg" />
+              <KindIcon
+                kind={node.config.kind}
+                action={node.config.kind === "trade" ? node.config.action : undefined}
+                className="size-8 rounded-lg"
+              />
               <div className="min-w-0 flex-1">
                 <h3 className="truncate text-sm font-semibold whitespace-nowrap">
-                  {node.name?.trim() || kindName(node.config.kind)}
+                  {node.name?.trim() ||
+                    (node.config.kind === "trade" ? TRADE_ACTION_LABEL[node.config.action] : kindName(node.config.kind))}
                 </h3>
                 <Tip content={`节点标识：${node.node_id}`}>
                   <p className="mt-0.5 truncate font-mono text-2xs text-faint">
-                    {node.name?.trim() ? `${kindName(node.config.kind)} · ` : ""}
+                    {node.name?.trim()
+                      ? `${node.config.kind === "trade" ? TRADE_ACTION_LABEL[node.config.action] : kindName(node.config.kind)} · `
+                      : ""}
                     {shortId(node.node_id.replace(/^n_/, ""), "n-")}
                     {node.config.kind !== "trigger" && ` · ${node.enabled ? "已启用" : "已停用"}`}
                   </p>
@@ -1670,24 +1708,29 @@ export function GraphEditor({
           <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
             {quickAddTypes.map((t) => (
               <DropdownMenuItem
-                key={t.kind}
+                key={t.preset ? `${t.kind}:${t.preset}` : t.kind}
                 className="h-8 shrink-0 rounded-lg px-2"
                 onClick={() => {
                   const kind = t.kind as NodeKind;
                   if (quickAdd.sourceId) {
                     const pos = quickAdd.worldPos ?? placeBranchChild(graphRef.current, quickAdd.sourceId);
-                    createNodeAt(kind, pos, {
-                      connectFrom: quickAdd.sourceId,
-                      sourcePortId: quickAdd.sourcePortId,
-                      avoidOverlap: false,
-                    });
+                    createNodeAt(
+                      kind,
+                      pos,
+                      {
+                        connectFrom: quickAdd.sourceId,
+                        sourcePortId: quickAdd.sourcePortId,
+                        avoidOverlap: false,
+                      },
+                      t.preset,
+                    );
                   } else {
                     const pos = quickAdd.worldPos ?? canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
-                    createNodeAt(kind, pos, { avoidOverlap: false });
+                    createNodeAt(kind, pos, { avoidOverlap: false }, t.preset);
                   }
                 }}
               >
-                <KindIcon kind={t.kind} className="size-5" />
+                <KindIcon kind={t.kind} action={t.preset} className="size-5" />
                 <span className="truncate">{t.name}</span>
               </DropdownMenuItem>
             ))}
@@ -1909,11 +1952,11 @@ export function GraphEditor({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!pendingRoute} onOpenChange={(open) => !open && setPendingRoute(null)}>
+      <Dialog open={!!pendingSecondRuleNodeId} onOpenChange={(open) => !open && setPendingSecondRuleNodeId(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>选择匹配模式</DialogTitle>
-            <DialogDescription>选择后添加条件分流节点，之后可在检查器中切换模式。</DialogDescription>
+            <DialogDescription>添加第二路普通规则前请选择匹配方式，之后可随时切换且保留规则与连线。</DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
             {ROUTE_MODES.map(({ value, label, description }) => (
@@ -1921,16 +1964,14 @@ export function GraphEditor({
                 key={value}
                 type="button"
                 aria-label={label}
-                aria-describedby={`mode-${value}`}
+                aria-describedby={`canvas-route-mode-${value}`}
                 className="grid cursor-pointer gap-1 rounded-lg border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => {
-                  if (!pendingRoute) return;
-                  insertNode(defaultConfig("route", value), pendingRoute.pos, pendingRoute.opts);
-                  setPendingRoute(null);
-                }}
+                onClick={() => confirmCanvasSecondRuleMode(value)}
               >
                 <span className="text-sm font-medium">{label}</span>
-                <span id={`mode-${value}`} className="text-xs leading-relaxed text-muted-foreground">{description}</span>
+                <span id={`canvas-route-mode-${value}`} className="text-xs leading-relaxed text-muted-foreground">
+                  {description}
+                </span>
               </button>
             ))}
           </div>

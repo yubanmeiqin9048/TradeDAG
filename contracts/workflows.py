@@ -4,7 +4,7 @@ P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关�
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 
@@ -14,6 +14,7 @@ from .common import EntryImpact, PositionKey, Problem, Security, Subject
 from .data import Stamp
 from .formulas import (
     ConstantValue,
+    FieldRefValue,
     FormulaOutputValue,
     FormulaUse,
     ValueSpec,
@@ -140,8 +141,10 @@ class SecuritiesNode:
     securities: Annotated[tuple[Security, ...], Field(description="手动指定的普通 A 股列表")]
 
 
+type UnitScope = Literal["current", "fixed"]
 ConstantOperand = ConstantValue
 FormulaOperand = FormulaOutputValue
+FieldOperand = FieldRefValue
 NumericOperand = ValueSpec
 
 
@@ -229,6 +232,22 @@ ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
 ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
 
 
+type ConfirmationMode = Literal["immediate", "consecutive_count", "duration_seconds"]
+type PassMode = Literal["every_match", "first_match", "rising_edge"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConfirmationRule:
+    """
+    单条条件分流规则的确认要求：立即确认、连续满足指定次数或持续满足指定秒数。
+    """
+
+    mode: Annotated[ConfirmationMode, Field(description="确认方式：立即、连续满足次数或持续满足秒数")] = "immediate"
+    count: Annotated[int, Field(description="连续满足次数；仅 mode 为 consecutive_count 时生效，须 ≥ 1")] = 1
+    seconds: Annotated[int, Field(description="持续满足秒数；仅 mode 为 duration_seconds 时生效，须 > 0")] = 0
+
+
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class RouteRule:
@@ -240,6 +259,10 @@ class RouteRule:
     name: Annotated[str, Field(description="面向用户的规则展示名称，不承担端口身份")]
     condition: Annotated[ConditionGroup, Field(description="本规则的根条件组，支持嵌套全部或任一子条件组")]
     custom_name: Annotated[bool, Field(description="是否为手动自定义名称；为 True 时不随条件变更自动重写")] = False
+    confirmation: Annotated[ConfirmationRule, Field(description="确认要求，默认立即确认")] = field(
+        default_factory=ConfirmationRule
+    )
+    pass_mode: Annotated[PassMode, Field(description="确认后的放行方式，默认每次满足均放行")] = "every_match"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -254,16 +277,20 @@ class RouteNode:
     rules: Annotated[tuple[RouteRule, ...], Field(description="普通规则，至少一条，顺序仅在互斥匹配时决定优先级")]
     match_mode: Annotated[
         Literal["exclusive", "independent"],
-        Field(description="必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"),
-    ]
+        Field(description="匹配模式：互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"),
+    ] = "exclusive"
     show_other: Annotated[
         bool,
         Field(description="是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏"),
-    ] = True
+    ] = False
     show_incomputable: Annotated[
         bool,
         Field(description="是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏"),
     ] = False
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断"),
+    ] = ()
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -387,39 +414,65 @@ class Pricing:
     offset_pct: Decimal = Decimal(0)
 
 
+type TradeAction = Literal["buy", "sell", "rebalance"]
+type TradeUnitScope = Literal["inherit", "fixed"]
+type TradeSizingMode = Literal["fixed_shares", "all", "target_shares"]
+type ShortagePolicy = Literal["best_effort", "skip"]
+
+
+@dataclass(frozen=True)
+class TradeSizing:
+    """
+    交易节点的数量表达；买入支持 fixed_shares，卖出支持 all 或 fixed_shares，调仓支持 target_shares。
+    """
+
+    mode: Annotated[
+        TradeSizingMode,
+        Field(description="数量方式：fixed_shares（固定股数）、all（全部卖出）、target_shares（目标股数）"),
+    ]
+    shares: Annotated[
+        int | None,
+        Field(description="固定股数或目标股数；mode 为 all 时为空，target_shares 允许为 0 表示目标清仓"),
+    ] = None
+
+
 @dataclass(frozen=True)
 class TradeRule:
     """
-    主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。
+    交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。
     """
 
-    priority: int
-    pricing: Pricing
+    priority: Annotated[int, Field(description="仲裁优先级，数字越小优先级越高，默认 0（同级）")] = 0
+    pricing: Pricing = Pricing("previous_close")
     confirmation: Literal["manual", "auto"] = "manual"
+    shortage_policy: Annotated[
+        ShortagePolicy,
+        Field(description="资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）"),
+    ] = "best_effort"
     opening_auction: bool = False
     closing_auction: bool = False
     pre_submit: bool = False
 
 
 @dataclass(frozen=True)
-class BuyNode:
+class TradeNode:
     """
-    终止候选路径，多选实盘或虚拟交易单元，各单元按同一有序候选独立规划。
-    """
-
-    kind: Literal["buy"]
-    unit_ids: Annotated[tuple[str, ...], Field(description="待独立规划买入的交易单元标识列表，支持实盘与虚拟混选")]
-    rule: TradeRule
-
-
-@dataclass(frozen=True)
-class SellNode:
-    """
-    终止持仓路径，意图沿用原单元。
+    统一交易节点；支持买入、卖出与调仓三种操作，可原地切换并保留连线。
+    unit_scope 为 fixed 时使用 unit_ids 指定的交易单元；为 inherit 时沿用上游成员携带的单元归属。
     """
 
-    kind: Literal["sell"]
-    rule: TradeRule
+    kind: Literal["trade"]
+    action: Annotated[TradeAction, Field(description="交易操作：buy（买入）、sell（卖出）、rebalance（调仓）")]
+    unit_scope: Annotated[
+        TradeUnitScope,
+        Field(description="交易单元范围：fixed（指定单元）或 inherit（沿用输入归属）"),
+    ] = "fixed"
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选"),
+    ] = ()
+    sizing: Annotated[TradeSizing, Field(description="交易数量设置")] = TradeSizing("fixed_shares", 100)
+    rule: TradeRule = TradeRule()
 
 
 type NodeConfig = (
@@ -427,13 +480,12 @@ type NodeConfig = (
     | SourceNode
     | PositionsNode
     | SecuritiesNode
-    | RouteNode
     | ComputeNode
+    | RouteNode
     | SetNode
     | SortNode
     | TakeNode
-    | BuyNode
-    | SellNode
+    | TradeNode
 )
 
 _STOCKS_DATA_TYPES: tuple[PortDataType, ...] = ("stocks",)
@@ -507,8 +559,6 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
-    if isinstance(config, BuyNode):
-        return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
     return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
 
 
@@ -851,6 +901,37 @@ class RuleEvaluation:
         Field(description="本规则整体求值状态：matched/not_matched/not_computable/not_evaluated"),
     ]
     condition: Annotated[ConditionEvaluation, Field(description="本规则根条件组的完整求值树")]
+    passed: Annotated[
+        bool | None, Field(description="命中后是否通过确认与放行方式；未命中、不可计算或未求值时为空")
+    ] = None
+    streak_count: Annotated[int | None, Field(description="本轮更新后的连续满足次数")] = None
+    elapsed_seconds: Annotated[float | None, Field(description="本轮更新后的持续满足秒数")] = None
+    hold_reason: Annotated[str | None, Field(description="命中但未放行的原因说明")] = None
+
+
+type ConditionHistoryStatus = Literal["matched", "not_matched", "not_computable", "absent", "interrupted"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ConditionHistoryRecord:
+    """
+    单条筛选规则在同一工作流、同一指纹与交易日下针对单个证券（及可选单元）的正式条件历史。
+    """
+
+    workflow_id: str
+    node_id: str
+    port_id: str
+    fingerprint: str
+    unit_id: str
+    security: Security
+    trading_date: date
+    streak_count: int = 0
+    streak_started_at: datetime | None = None
+    last_observed_at: datetime | None = None
+    last_status: ConditionHistoryStatus | None = None
+    passed_in_streak: bool = False
+    seen_not_matched: bool = False
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -926,6 +1007,10 @@ class Member:
     computed_fields: Annotated[
         tuple[ComputedValue, ...],
         Field(description="上游计算节点固定下来的命名字段结果，按 (source_node_id, name) 去重保留"),
+    ] = ()
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="本成员归属或分单元筛选通过的交易单元标识；空元组表示未限定单元"),
     ] = ()
 
     @property

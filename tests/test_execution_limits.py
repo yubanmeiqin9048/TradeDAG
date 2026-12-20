@@ -39,8 +39,8 @@ def test_legal_limit_quantities_without_splitting(
 
 def test_odd_lot_sell_priority_across_units_and_batches(tmp_path: Path, monkeypatch):
     s = Scene(tmp_path / "db")
-    sell = s.intent("600001", "sell", 2, side="sell")
-    buy = replace(s.intent("600001", "buy", 1), position=replace(sell.position, unit_id="other"))
+    sell = s.intent("600001", "sell", 1, side="sell")
+    buy = replace(s.intent("600001", "buy", 2), position=replace(sell.position, unit_id="other"))
     main = s.books.units
 
     def units(tx, ids):

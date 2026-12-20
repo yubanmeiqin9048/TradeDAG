@@ -23,6 +23,7 @@ from contracts.formulas import (
     PositionContext,
     ValueSpec,
 )
+from contracts.ledger import Position
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
@@ -38,9 +39,11 @@ from contracts.workflows import (
     ConditionStatus,
     FormulaCondition,
     Member,
+    MemberHolding,
     RouteNode,
     RuleEvaluation,
     SortNode,
+    iter_conditions,
     sort_term_value,
 )
 from factors.engine import evaluate_expression
@@ -49,6 +52,7 @@ from factors.validation import compile_expression
 from market.calendar import closed_session_cutoff
 from scheduler.collections import compare_value, not_evaluated_tree, rank
 from scheduler.commands import WorkflowCommands
+from scheduler.condition_history import RawRouteDecision, RouteGatingInput
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
     MARKET_FIELDS_BY_NAME,
@@ -82,11 +86,14 @@ class RoundCache:
     limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
     closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = field(default_factory=dict)
     boards: dict[date, DragonBoard] = field(default_factory=dict)
+    unit_positions: dict[str, tuple[dict[Security, Position], Stamp]] = field(default_factory=dict)
 
 
 def _position_subject(member: Member) -> PositionKey | None:
     if isinstance(member.subject, PositionKey):
         return member.subject
+    if len(member.unit_ids) == 1:
+        return PositionKey(member.unit_ids[0], member.security)
     if len(member.holdings) == 1:
         return PositionKey(member.holdings[0].unit_id, member.security)
     return None
@@ -94,7 +101,7 @@ def _position_subject(member: Member) -> PositionKey | None:
 
 def _value_spec_uses_position(spec: ValueSpec) -> bool:
     if isinstance(spec, FieldRefValue):
-        if spec.namespace == "position":
+        if spec.namespace == "position" and spec.unit_scope == "current":
             return True
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
             return _value_spec_uses_position(spec.fallback)
@@ -125,8 +132,6 @@ def _value_spec_uses_position(spec: ValueSpec) -> bool:
 def _route_uses_position_fields(
     service: WorkflowCommands, config: RouteNode, snapshots: dict[str, FormulaSnapshot]
 ) -> bool:
-    from contracts.workflows import iter_conditions
-
     for rule in config.rules:
         for cond in iter_conditions(rule.condition):
             if isinstance(cond, CompareCondition):
@@ -157,11 +162,12 @@ def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
     collapsed: list[Member] = []
     for sec, items in grouped.items():
         first = items[0]
-        by_unit = {}
+        passing_units = tuple(sorted({uid for item in items for uid in item.unit_ids}))
+        by_unit: dict[str, MemberHolding] = {}
         for item in items:
             for holding in item.holdings:
                 by_unit.setdefault(holding.unit_id, holding)
-        holdings = tuple(by_unit[uid] for uid in sorted(by_unit))
+        holdings = tuple(by_unit[uid] for uid in sorted(by_unit) if not passing_units or uid in passing_units)
         by_comp: dict[tuple[str, str], ComputedValue] = {}
         for item in items:
             for cv in item.computed_fields:
@@ -173,6 +179,7 @@ def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
                 subject=replace(sec, name=next((item.security.name for item in items if item.security.name), sec.name)),
                 holdings=holdings,
                 computed_fields=computed_fields,
+                unit_ids=passing_units,
                 shares=sum(h.shares for h in holdings) if holdings else None,
                 source_ids=tuple(sorted({s for item in items for s in item.source_ids})),
                 outputs={k: v for item in items for k, v in item.outputs.items()},
@@ -238,6 +245,7 @@ class RouteCalculation:
     incomputable: tuple[Member, ...]
     upstream_skipped: tuple[Member, ...]
     skipped_by_port: dict[str, tuple[Member, ...]]
+    gating: RouteGatingInput | None = None
 
 
 @dataclass(frozen=True)
@@ -410,6 +418,20 @@ class _BatchEvaluator:
         ctx, ctx_stamp = self.round_cache.contexts[ck]
         proof.add(ctx_stamp)
         return ctx
+
+    def _get_unit_positions(self, unit_id: str, proof: Evidence) -> dict[Security, Position]:
+        if unit_id not in self.round_cache.unit_positions:
+            self.check()
+            try:
+                with self.service.uow.read() as tx:
+                    positions = self.service.ledger.positions(tx, (unit_id,))
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.positions")
+            self.round_cache.unit_positions[unit_id] = ({p.position.security: p for p in positions}, stamp)
+        by_sec, stamp = self.round_cache.unit_positions[unit_id]
+        proof.add(stamp, self.ttl)
+        return by_sec
 
     def _classify_input_error(
         self, snap: FormulaSnapshot, member: Member, exc: Rejected, output: str | None = None
@@ -1297,24 +1319,34 @@ def _evaluate_field_ref(
                     ),
                 )
                 continue
-            holding = next((h for h in m.holdings if h.unit_id == pos_key.unit_id), None)
-            if op.field in ("shares", "sellable_shares"):
-                if holding is None:
-                    out[m.subject] = _OperandResult(
-                        updated,
-                        problem=Problem(
-                            "missing_input",
-                            "当前单元无该股持仓",
-                            node_id=evaluator.node_id,
-                            subject=m.subject,
-                            field=op.field,
-                        ),
-                    )
-                else:
-                    val = float(holding.shares if op.field == "shares" else holding.sellable_shares)
-                    out[m.subject] = _OperandResult(updated, value=val, data_backed=True)
-                continue
             proof = evaluator.member_evidence[m.subject]
+            unit_positions = evaluator._get_unit_positions(pos_key.unit_id, proof)
+            pos = unit_positions.get(m.security)
+            if op.field == "shares":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(pos.shares if pos is not None else 0), data_backed=True
+                )
+                continue
+            if op.field == "sellable_shares":
+                out[m.subject] = _OperandResult(
+                    updated, value=float(pos.sellable_shares if pos is not None else 0), data_backed=True
+                )
+                continue
+            if pos is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        f"交易单元 {pos_key.unit_id} 当前空仓，{op.field} 不可计算",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            if op.field == "cost_price":
+                out[m.subject] = _OperandResult(updated, value=float(pos.cost_price), data_backed=True)
+                continue
             last_price: Decimal | None = None
             if op.field == "return_pct":
                 q = evaluator._lookup_quote(m.security, frozenset(("last",)))
@@ -1323,7 +1355,7 @@ def _evaluate_field_ref(
                         raise Rejected(replace(q, node_id=evaluator.node_id, subject=m.subject, field="last"))
                     out[m.subject] = _OperandResult(updated, problem=q)
                     continue
-                if q is None or q.last is None:
+                if q is None or q.last is None or not q.last.is_finite() or q.last <= 0 or pos.cost_price <= 0:
                     out[m.subject] = _OperandResult(
                         updated,
                         problem=Problem(
@@ -1332,7 +1364,8 @@ def _evaluate_field_ref(
                     )
                     continue
                 proof.add(q.stamp, evaluator.ttl)
-                last_price = q.last
+                out[m.subject] = _OperandResult(updated, value=float(q.last / pos.cost_price - 1), data_backed=True)
+                continue
             try:
                 ctx = evaluator._get_context(pos_key, last_price, op.field == "held_days", proof)
                 if op.field == "holding_high":
@@ -1341,8 +1374,8 @@ def _evaluate_field_ref(
                     )
                     proof.add(peak_stamp, evaluator.ttl)
             except Rejected as exc:
-                if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
-                    raise
+                if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES and exc.problem.code != "expired":
+                    raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc
                 out[m.subject] = _OperandResult(
                     updated, problem=replace(exc.problem, node_id=evaluator.node_id, subject=m.subject, field=op.field)
                 )
@@ -1890,18 +1923,47 @@ def calculate_route(
     :param rank_data_backed: 上游携带的排序名次或评分是否基于非纯常量数据因子。
     :return: 各出口的确定和未知归属，以及本节点与上游的不可计算清单。
     """
-    per_unit = _route_uses_position_fields(service, config, snapshots) and any(
-        m.problem is None and len(m.holdings) > 1 for m in rows
+    uses_current_pos = _route_uses_position_fields(service, config, snapshots)
+    per_unit = bool(config.unit_ids) or (
+        uses_current_pos
+        and any(
+            m.problem is None
+            and (
+                len(m.unit_ids) > 1
+                or len(m.holdings) > 1
+                or (len(m.unit_ids) == 1 and not isinstance(m.subject, PositionKey))
+            )
+            for m in rows
+        )
     )
     eval_rows: tuple[Member, ...]
     if per_unit:
         expanded: list[Member] = []
         for m in rows:
-            if m.problem is None and len(m.holdings) > 1:
-                expanded.extend(
-                    replace(m, subject=PositionKey(h.unit_id, m.security), holdings=(h,), shares=h.shares)
-                    for h in m.holdings
+            if m.problem is not None:
+                expanded.append(m)
+                continue
+            if config.unit_ids:
+                target_units = config.unit_ids
+            else:
+                target_units = (
+                    m.unit_ids
+                    or tuple(h.unit_id for h in m.holdings)
+                    or ((m.subject.unit_id,) if isinstance(m.subject, PositionKey) else ())
                 )
+            if target_units:
+                by_uid = {h.unit_id: h for h in m.holdings}
+                for uid in target_units:
+                    holding = by_uid.get(uid)
+                    expanded.append(
+                        replace(
+                            m,
+                            subject=PositionKey(uid, m.security),
+                            unit_ids=(uid,),
+                            holdings=(holding,) if holding is not None else (),
+                            shares=holding.shares if holding is not None else None,
+                        )
+                    )
             else:
                 expanded.append(m)
         eval_rows = tuple(expanded)
@@ -1958,6 +2020,7 @@ def calculate_route(
                 next_undecided.append(out.member)
         undecided = next_undecided
 
+    raw_decisions: dict[Subject, RawRouteDecision] = {}
     routed: dict[str, list[Member]] = {rule.port_id: [] for rule in config.rules}
     routed[ROUTE_OTHER_PORT_ID] = []
     skipped_list: list[Member] = []
@@ -1974,7 +2037,15 @@ def calculate_route(
         decision = decisions[sub]
         if independent:
             decision.evaluations.sort(key=lambda evaluation: evaluation_order[evaluation.port_id])
-        cur = replace(evaluator.resolved_member(decision.member), evaluations=tuple(decision.evaluations))
+        resolved = evaluator.resolved_member(decision.member)
+        raw_decisions[sub] = RawRouteDecision(
+            member=resolved,
+            evaluations=tuple(decision.evaluations),
+            matched_data_backed=dict(decision.matched_data_backed),
+            unknowns=dict(decision.unknowns),
+            fallback_data_backed=decision.fallback_data_backed,
+        )
+        cur = replace(resolved, evaluations=tuple(decision.evaluations))
         if decision.unknowns:
             final_m = replace(
                 cur,
@@ -2013,6 +2084,12 @@ def calculate_route(
             and (proof := decision.matched_evidence or decision.fallback_evidence) is not None
         }
     evaluator.finalize_evidence(sub for sub, decision in decisions.items() if decision.matched_data_backed)
+    gating_input = RouteGatingInput(
+        eval_rows=eval_rows,
+        decisions=raw_decisions,
+        upstream_skipped=upstream_skipped,
+        per_unit=per_unit,
+    )
     if per_unit:
         return RouteCalculation(
             by_port={port_id: _collapse_by_security(members) for port_id, members in routed.items()},
@@ -2020,6 +2097,7 @@ def calculate_route(
             incomputable=_collapse_by_security(incomputable_list),
             upstream_skipped=_collapse_by_security(upstream_skipped.values()),
             skipped_by_port={port_id: _collapse_by_security(items) for port_id, items in skipped_by_port.items()},
+            gating=gating_input,
         )
     return RouteCalculation(
         by_port={port_id: tuple(members) for port_id, members in routed.items()},
@@ -2027,6 +2105,7 @@ def calculate_route(
         incomputable=tuple(incomputable_list),
         upstream_skipped=tuple(upstream_skipped.values()),
         skipped_by_port={port_id: tuple(items) for port_id, items in skipped_by_port.items()},
+        gating=gating_input,
     )
 
 
