@@ -212,11 +212,18 @@ class WorkflowService(WorkflowCommands):
             self._wake_interrupted()
         return result
 
-    def save(self, wid: str, expected_revision_id: str, graph: Graph) -> SavedRevision:
+    def save(
+        self,
+        wid: str,
+        expected_revision_id: str,
+        graph: Graph,
+        *,
+        draft_version: int | None = None,
+    ) -> SavedRevision:
         """
-        保存新修订，唤醒因入口删除而中断的等待轮次。
+        保存新修订，唤醒因入口删除而中断的等待轮次；仅在保存成功时清理不晚于 `draft_version` 的草稿。
         """
-        result = super().save(wid, expected_revision_id, graph)
+        result = super().save(wid, expected_revision_id, graph, draft_version=draft_version)
         self._wake_interrupted()
         return result
 

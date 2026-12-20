@@ -33,6 +33,8 @@ from contracts.workflows import (
     SourceNode,
     TriggerNode,
     Workflow,
+    WorkflowDraft,
+    WorkflowDraftState,
 )
 from scheduler.diagnostics import diagnose_graph
 from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
@@ -305,10 +307,64 @@ class WorkflowCommands:
         _expected(w, expected_revision_id)
         return w
 
-    def save(self, wid: str, expected_revision_id: str, graph: Graph) -> SavedRevision:
+    def get_draft(self, wid: str) -> WorkflowDraftState:
+        """
+        读取工作流未保存草稿状态；不存在工作流时拒绝。
+
+        :param wid: 工作流标识。
+        :return: 草稿状态（含最新单调序号与可选草稿）。
+        :raises Rejected: 工作流不存在时抛出 `not_found`。
+        """
+        with self.uow.read() as tx:
+            self._require_workflow(tx, wid)
+            return self.store.get_draft_state(tx, wid)
+
+    def save_draft(self, wid: str, base_revision_id: str, draft_version: int, graph: Graph) -> WorkflowDraft:
+        """
+        暂存未完成画布草稿；不校验整图完整性、不产生正式修订、不改变正在运行或下次正式运行的配置。
+
+        :param wid: 工作流标识。
+        :param base_revision_id: 草稿依据的底稿修订标识。
+        :param draft_version: 客户端单调递增的暂存序号。
+        :param graph: 待暂存的草稿图。
+        :return: 持久化后的草稿对象。
+        :raises Rejected: 工作流不存在、已归档或暂存序号落后时抛出。
+        """
+        if draft_version < 1:
+            raise Rejected(Problem("invalid", "草稿暂存序号须为正整数", workflow_id=wid, field="draft_version"))
+        with self.uow.write() as tx:
+            self._active(tx, wid)
+            return self.store.save_draft(tx, wid, base_revision_id, draft_version, self.clock.now(), graph)
+
+    def discard_draft(self, wid: str, draft_version: int | None = None) -> WorkflowDraftState:
+        """
+        放弃工作流当前未保存草稿并推进防复活序号。
+
+        :param wid: 工作流标识。
+        :param draft_version: 可选的客户端放弃序号。
+        :return: 放弃后的空草稿状态及新序号。
+        :raises Rejected: 工作流不存在或指定序号落后于更新的活动草稿时抛出。
+        """
+        if draft_version is not None and draft_version < 1:
+            raise Rejected(Problem("invalid", "草稿放弃序号须为正整数", workflow_id=wid, field="draft_version"))
+        with self.uow.write() as tx:
+            w = self._require_workflow(tx, wid)
+            return self.store.discard_draft(tx, wid, w.revision_id, self.clock.now(), draft_version)
+
+    def save(
+        self,
+        wid: str,
+        expected_revision_id: str,
+        graph: Graph,
+        *,
+        draft_version: int | None = None,
+    ) -> SavedRevision:
         """
         事务内检查预期修订、引用及完整图；保存不影响已开始的轮次。
+        失败时保留草稿；成功时若提供 `draft_version`，仅清理不晚于该序号的草稿。
         """
+        if draft_version is not None and draft_version < 1:
+            raise Rejected(Problem("invalid", "草稿序号须为正整数", workflow_id=wid, field="draft_version"))
         self._preflight_expected_revision(wid, expected_revision_id)
         self._validate_sources(wid, graph)
         with self.uow.write() as tx:
@@ -321,6 +377,8 @@ class WorkflowCommands:
             r = Revision(wid, identity(), graph)
             self.store.insert_revision(tx, r)
             self.store.update_workflow(tx, replace(w, revision_id=r.revision_id))
+            if draft_version is not None:
+                self.store.clear_draft_up_to(tx, wid, r.revision_id, draft_version, self.clock.now())
             return SavedRevision(wid, r.revision_id, graph, impact)
 
     def preview_impact(self, wid: str, expected_revision_id: str, graph: Graph) -> tuple[EntryImpact, ...]:

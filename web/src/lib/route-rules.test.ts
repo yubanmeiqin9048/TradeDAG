@@ -183,10 +183,10 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     const g: Graph = {
       ...blankGraph(),
       nodes: [
-        { node_id: "src", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "p", strategy_id: "s" } },
-        { node_id: "rt", x: 200, y: 0, enabled: true, config: tierConfig() },
-        { node_id: "t1", x: 460, y: 0, enabled: true, config: { kind: "take", count: 3 } },
-        { node_id: "t2", x: 460, y: 120, enabled: true, config: { kind: "take", count: 5 } },
+        { node_id: "src", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "p", strategy_id: "s" } },
+        { node_id: "rt", x: 200, y: 0, enabled: true, name: "", config: tierConfig() },
+        { node_id: "t1", x: 460, y: 0, enabled: true, name: "", config: { kind: "take", count: 3 } },
+        { node_id: "t2", x: 460, y: 120, enabled: true, name: "", config: { kind: "take", count: 5 } },
       ],
       edges: [
         { kind: "data", edge_id: "e0", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
@@ -241,9 +241,9 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     const g: Graph = {
       ...blankGraph(),
       nodes: [
-        { node_id: "src", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "p", strategy_id: "s" } },
-        { node_id: "rt", x: 200, y: 0, enabled: true, config: hiddenCfg },
-        { node_id: "t1", x: 460, y: 0, enabled: true, config: { kind: "take", count: 3 } },
+        { node_id: "src", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "p", strategy_id: "s" } },
+        { node_id: "rt", x: 200, y: 0, enabled: true, name: "", config: hiddenCfg },
+        { node_id: "t1", x: 460, y: 0, enabled: true, name: "", config: { kind: "take", count: 3 } },
       ],
       edges: connectedEdges,
     };

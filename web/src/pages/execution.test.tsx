@@ -610,6 +610,7 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
         entry_count: 1,
         live_authorized_entries: 0,
         simulated_authorized_entries: 1,
+        has_draft: false,
       },
     ],
     total: 1,

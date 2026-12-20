@@ -12,8 +12,8 @@ afterEach(() => {
 
 const GRAPH = {
   nodes: [
-    { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
-    { node_id: "b", x: 1200, y: 0, enabled: true, config: { kind: "take", count: 2 } },
+    { node_id: "a", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
+    { node_id: "b", x: 1200, y: 0, enabled: true, name: "", config: { kind: "take", count: 2 } },
   ],
   edges: [],
 } as unknown as Graph;
@@ -56,7 +56,7 @@ it("编辑画布允许将节点拖入居中偏移后的上半区，且仅在松�
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   const onMove = vi.fn();
   const single = {
-    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } }],
+    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } }],
     edges: [],
   } as unknown as Graph;
 
@@ -88,7 +88,7 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   const single = {
-    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } }],
+    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } }],
     edges: [],
   } as unknown as Graph;
 
@@ -148,8 +148,8 @@ it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线�
 
   const pair = {
     nodes: [
-      { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
-      { node_id: "b", x: 240, y: 0, enabled: true, config: { kind: "take", count: 2 } },
+      { node_id: "a", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
+      { node_id: "b", x: 240, y: 0, enabled: true, name: "", config: { kind: "take", count: 2 } },
     ],
     edges: [
       {
@@ -221,9 +221,9 @@ it("差集节点渲染被减数与减数独立输入端口，并按具体端口�
 
   const g: Graph = {
     nodes: [
-      { node_id: "src-a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "a" } },
-      { node_id: "src-b", x: 0, y: 120, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "b" } },
-      { node_id: "diff", x: 260, y: 40, enabled: true, config: { kind: "set", operation: "difference" } },
+      { node_id: "src-a", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "a" } },
+      { node_id: "src-b", x: 0, y: 120, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "b" } },
+      { node_id: "diff", x: 260, y: 40, enabled: true, name: "", config: { kind: "set", operation: "difference" } },
     ],
     edges: [],
   };
@@ -270,6 +270,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
         x: 120,
         y: 80,
         enabled: true,
+        name: "",
         config: {
           kind: "route",
           match_mode: "exclusive",
@@ -439,7 +440,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
     ...hiddenUnconnected,
     nodes: [
       ...hiddenUnconnected.nodes,
-      { node_id: "tk", x: 420, y: 120, enabled: true, config: { kind: "take", count: 3 } },
+      { node_id: "tk", x: 420, y: 120, enabled: true, name: "", config: { kind: "take", count: 3 } },
     ],
     edges: [
       {
@@ -475,6 +476,7 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
         x: 120,
         y: 100,
         enabled: true,
+        name: "",
         config: {
           kind: "route",
           match_mode: "exclusive",
@@ -504,8 +506,8 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
           ],
         },
       },
-      { node_id: "u", x: 420, y: 80, enabled: true, config: { kind: "set", operation: "union" } },
-      { node_id: "diff", x: 420, y: 200, enabled: true, config: { kind: "set", operation: "difference" } },
+      { node_id: "u", x: 420, y: 80, enabled: true, name: "", config: { kind: "set", operation: "union" } },
+      { node_id: "diff", x: 420, y: 200, enabled: true, name: "", config: { kind: "set", operation: "difference" } },
     ],
     edges: [
       { kind: "data", edge_id: "e-u1", source_node_id: "rt", source_port_id: "tier-20", target_node_id: "u", target_port_id: "in" },
@@ -551,12 +553,13 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
   const onSelect = vi.fn();
   const graph: Graph = {
     nodes: [
-      { node_id: "src", x: 0, y: 120, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
+      { node_id: "src", x: 0, y: 120, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
       {
         node_id: "rt",
         x: 240,
         y: 60,
         enabled: true,
+        name: "",
         config: {
           kind: "route",
           match_mode: "exclusive",
@@ -601,6 +604,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
         x: 240,
         y: 340,
         enabled: true,
+        name: "",
         config: {
           kind: "route",
           match_mode: "exclusive",
@@ -620,7 +624,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
           ],
         },
       },
-      { node_id: "t1", x: 540, y: 80, enabled: true, config: { kind: "take", count: 5 } },
+      { node_id: "t1", x: 540, y: 80, enabled: true, name: "", config: { kind: "take", count: 5 } },
     ],
     edges: [
       { kind: "data", edge_id: "e-src-rt", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
@@ -726,12 +730,13 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
 it("普通节点与单规则条件分流共享统一高度与主端口基线，同行主链路连线保持水平笔直且短间距不倒折", () => {
   const graph: Graph = {
     nodes: [
-      { node_id: "src", x: 0, y: 100, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
+      { node_id: "src", x: 0, y: 100, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
       {
         node_id: "rt",
         x: 224,
         y: 100,
         enabled: true,
+        name: "",
         config: {
           kind: "route",
           match_mode: "exclusive",
@@ -751,7 +756,7 @@ it("普通节点与单规则条件分流共享统一高度与主端口基线，�
           ],
         },
       },
-      { node_id: "tk", x: 448, y: 100, enabled: true, config: { kind: "take", count: 2 } },
+      { node_id: "tk", x: 448, y: 100, enabled: true, name: "", config: { kind: "take", count: 2 } },
     ],
     edges: [
       { kind: "data", edge_id: "e1", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
@@ -794,8 +799,8 @@ it("编辑画布悬停或选中连线在中点展示快捷删除按钮并支持�
   const onContextMenu = vi.fn();
   const graph: Graph = {
     nodes: [
-      { node_id: "a", x: 0, y: 100, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
-      { node_id: "b", x: 320, y: 100, enabled: true, config: { kind: "take", count: 2 } },
+      { node_id: "a", x: 0, y: 100, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
+      { node_id: "b", x: 320, y: 100, enabled: true, name: "", config: { kind: "take", count: 2 } },
     ],
     edges: [
       { kind: "data", edge_id: "e1", source_node_id: "a", source_port_id: "out", target_node_id: "b", target_port_id: "in" },
@@ -867,6 +872,7 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
     x,
     y,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
@@ -889,12 +895,12 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
 
   const graph: Graph = {
     nodes: [
-      { node_id: "tk1", x: 200, y: 100, enabled: true, config: { kind: "take", count: 2 } },
+      { node_id: "tk1", x: 200, y: 100, enabled: true, name: "", config: { kind: "take", count: 2 } },
       mkRoute("rt1", 420, 100),
-      { node_id: "buy1", x: 650, y: 100, enabled: true, config: { kind: "buy", unit_id: "u1" } } as unknown as Graph["nodes"][number],
-      { node_id: "tk2", x: 200, y: 200, enabled: true, config: { kind: "take", count: 2 } },
+      { node_id: "buy1", x: 650, y: 100, enabled: true, name: "", config: { kind: "buy", unit_id: "u1" } } as unknown as Graph["nodes"][number],
+      { node_id: "tk2", x: 200, y: 200, enabled: true, name: "", config: { kind: "take", count: 2 } },
       mkRoute("rt2", 420, 200),
-      { node_id: "tk3", x: 200, y: 300, enabled: true, config: { kind: "take", count: 2 } },
+      { node_id: "tk3", x: 200, y: 300, enabled: true, name: "", config: { kind: "take", count: 2 } },
       mkRoute("rt3", 420, 300),
     ],
     edges: [
@@ -937,5 +943,60 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
   expect(tk3.y).toBe(rt3.y);
   expect(buy1.x).toBeGreaterThanOrEqual(rt1.x + rtRunW + 36);
   expect(buy1.y).toBe(rt1.y);
+});
+
+it("多出口分流节点的每个可见出口均提供独立「＋」按钮并传回对应端口身份", () => {
+  const onQuickAddFrom = vi.fn();
+  const graph: Graph = {
+    nodes: [
+      {
+        node_id: "rt",
+        x: 120,
+        y: 80,
+        enabled: true,
+        name: "涨幅分流",
+        config: {
+          kind: "route",
+          match_mode: "exclusive",
+          show_other: true,
+          show_incomputable: false,
+          rules: [
+            {
+              port_id: "r1",
+              name: "强势股",
+              custom_name: true,
+              condition: { kind: "group", combine: "all", items: [] },
+            },
+          ],
+        },
+      },
+    ],
+    edges: [],
+  };
+  const { container } = render(
+    <Canvas
+      graph={graph}
+      kindName={(k) => k}
+      summary={() => ""}
+      selection={{ node: "rt" }}
+      onSelect={() => {}}
+      onConnect={() => {}}
+      onQuickAddFrom={onQuickAddFrom}
+    />,
+  );
+
+  expect(screen.getByText("涨幅分流")).toBeInTheDocument();
+  const r1Add = container.querySelector("[data-port-add='r1']") as HTMLButtonElement;
+  const otherAdd = container.querySelector("[data-port-add='other']") as HTMLButtonElement;
+  expect(r1Add).not.toBeNull();
+  expect(otherAdd).not.toBeNull();
+
+  fireEvent.click(r1Add);
+  fireEvent.click(otherAdd);
+  expect(onQuickAddFrom).toHaveBeenCalledTimes(2);
+  expect(onQuickAddFrom.mock.calls[0]![0]).toBe("rt");
+  expect(onQuickAddFrom.mock.calls[0]![2]).toBe("r1");
+  expect(onQuickAddFrom.mock.calls[1]![0]).toBe("rt");
+  expect(onQuickAddFrom.mock.calls[1]![2]).toBe("other");
 });
 

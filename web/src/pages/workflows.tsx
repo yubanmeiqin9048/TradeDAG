@@ -2040,6 +2040,13 @@ function CurrentGraph({
         </span>
         <span className="h-3 w-px flex-none bg-border" aria-hidden />
         <span className="flex-none text-2xs text-muted-foreground">{graph.nodes.length} 个节点 · {graph.edges.length} 条连线</span>
+        {wf.has_draft && (
+          <Tip content="立即运行采用已保存正式修订；点击编辑图可恢复或放弃未保存草稿">
+            <Badge tone="warn" dot>
+              有未保存草稿
+            </Badge>
+          </Tip>
+        )}
         {latestRun ? (
           latestRun.revision_id !== wf.revision_id ? (
             <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">

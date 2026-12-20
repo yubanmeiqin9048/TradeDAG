@@ -143,6 +143,7 @@ class Problem:
     current_run_id: Annotated[str | None, Field(description="入口繁忙时指向正在运行的轮次")] = None
     revision_id: Annotated[str | None, Field(description="读取失败或不存在的工作流修订身份")] = None
     port_id: Annotated[str | None, Field(description="发生问题的端口身份")] = None
+    current_draft_version: Annotated[int | None, Field(description="草稿暂存序号冲突时指向服务端最新草稿序号")] = None
 
 
 class Rejected(Exception):

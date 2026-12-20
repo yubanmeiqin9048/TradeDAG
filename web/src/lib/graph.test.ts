@@ -3,11 +3,16 @@ import {
   autoLayoutGraph,
   blankGraph,
   canConnectPorts,
+  cloneSubgraph,
+  compatibleInputPorts,
   constantOperand,
   defaultConfig,
+  defaultOutputPort,
   emptyUse,
   extractRunBranches,
   formulaOperand,
+  insertNodeOnEdge,
+  insertableKindsForEdge,
   nodePorts,
   reachableNodes,
   removeEdge,
@@ -23,11 +28,12 @@ import {
 } from "./graph";
 import { unavailableScalarsInCondition, unavailableScalarsLabel } from "./route-rules";
 
-const node = (node_id: string, config: NodeConfig): DraftNode => ({
+const node = (node_id: string, config: NodeConfig, name = ""): DraftNode => ({
   node_id,
   x: 0,
   y: 0,
   enabled: true,
+  name,
   config,
 });
 const edge = (
@@ -1024,5 +1030,65 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     expect(validate(withUnits(["  "]), formulas)).toContainEqual(
       expect.objectContaining({ node_id: "buy", field: "unit_ids" }),
     );
+  });
+
+  it("仅在存在多个可用输入角色时判定接线有歧义", () => {
+    const src = node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" });
+    const diff = node("diff", { kind: "set", operation: "difference" });
+    const union = node("union", { kind: "set", operation: "union" });
+    const outPort = defaultOutputPort(src.config)!;
+
+    const emptyGraph: Graph = { nodes: [src, diff, union], edges: [] };
+    expect(compatibleInputPorts(emptyGraph, union, outPort).map((p) => p.port_id)).toEqual(["in"]);
+    expect(compatibleInputPorts(emptyGraph, diff, outPort).map((p) => p.port_id)).toEqual(["minuend", "subtrahend"]);
+
+    const minuendTaken: Graph = {
+      nodes: [src, diff],
+      edges: [edge("src", "diff", "data", "out", "minuend")],
+    };
+    expect(compatibleInputPorts(minuendTaken, diff, outPort).map((p) => p.port_id)).toEqual(["subtrahend"]);
+  });
+
+  it("在线上插入节点会拆分为两段连线并保持原端口语义，克隆节点组保留自定义名称", () => {
+    const src = { ...node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }, "早盘来源"), x: 80, y: 120 };
+    const buy = { ...node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig, "主仓买入"), x: 520, y: 120 };
+    const e1 = edge("src", "buy", "data", "out", "in");
+    const g: Graph = { nodes: [src, buy], edges: [e1] };
+
+    const kinds = insertableKindsForEdge(
+      g,
+      e1,
+      ["trigger", "source", "positions", "route", "set", "sort", "take", "strategy_hits", "buy", "sell"],
+    );
+    expect(kinds).toEqual(["route", "set", "sort", "take", "strategy_hits"]);
+
+    const inserted = insertNodeOnEdge(g, e1.edge_id, defaultConfig("take"));
+    expect(inserted).not.toBeNull();
+    expect(inserted!.graph.nodes).toHaveLength(3);
+    expect(inserted!.graph.edges).toHaveLength(2);
+    expect(inserted!.graph.edges.some((e) => e.edge_id === e1.edge_id)).toBe(false);
+    expect(inserted!.graph.edges).toContainEqual(
+      expect.objectContaining({
+        source_node_id: "src",
+        source_port_id: "out",
+        target_node_id: inserted!.nodeId,
+        target_port_id: "in",
+        kind: "data",
+      }),
+    );
+    expect(inserted!.graph.edges).toContainEqual(
+      expect.objectContaining({
+        source_node_id: inserted!.nodeId,
+        source_port_id: "out",
+        target_node_id: "buy",
+        target_port_id: "in",
+        kind: "data",
+      }),
+    );
+
+    const cloned = cloneSubgraph(inserted!.graph, ["src", inserted!.nodeId], { dx: 0, dy: 160 });
+    expect(cloned.newIds).toHaveLength(2);
+    const clonedSrc = cloned.graph.nodes.find((n) => cloned.newIds.includes(n.node_id) && n.config.kind === "source");
+    expect(clonedSrc?.name).toBe("早盘来源");
   });
 });

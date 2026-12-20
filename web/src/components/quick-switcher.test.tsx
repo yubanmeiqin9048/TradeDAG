@@ -27,6 +27,7 @@ function wf(
     entry_count: 2,
     live_authorized_entries: 0,
     simulated_authorized_entries: 0,
+    has_draft: false,
     ...opts,
   };
 }

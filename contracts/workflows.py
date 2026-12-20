@@ -485,7 +485,7 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
 @dataclass(frozen=True)
 class Node:
     """
-    稳定节点标识、画布坐标及配置；坐标不决定优先级。
+    稳定节点标识、画布坐标、可选自定义显示名称及配置；坐标与显示名称不决定连线语义或优先级。
     """
 
     node_id: str
@@ -493,6 +493,7 @@ class Node:
     y: float
     enabled: bool
     config: NodeConfig
+    name: Annotated[str, Field(description="自定义节点显示名称；为空时按节点类型或配置展示")] = ""
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -560,6 +561,31 @@ class Workflow:
     entry_count: Annotated[int, Field(description="当前修订的触发入口总数；仅用于汇总")] = 0
     live_authorized_entries: Annotated[int, Field(description="允许实盘提交的触发入口数；仅用于汇总")] = 0
     simulated_authorized_entries: Annotated[int, Field(description="允许模拟提交的触发入口数；仅用于汇总")] = 0
+    has_draft: Annotated[bool, Field(description="是否存在尚未正式保存或放弃的工作流草稿；仅用于汇总")] = False
+
+
+@dataclass(frozen=True)
+class WorkflowDraft:
+    """
+    工作流未保存草稿；允许包含未完成节点与未接全连线，不参与正式调度与公式引用校验。
+    """
+
+    workflow_id: Annotated[str, Field(description="所属工作流标识")]
+    base_revision_id: Annotated[str, Field(description="草稿对应的底稿修订标识")]
+    draft_version: Annotated[int, Field(description="服务端已接受的单调草稿暂存序号")]
+    updated_at: Annotated[datetime, Field(description="最近一次暂存时间")]
+    graph: Annotated[Graph, Field(description="暂存中的完整画布草稿")]
+
+
+@dataclass(frozen=True)
+class WorkflowDraftState:
+    """
+    工作流草稿查询与放弃响应；无活动草稿时返回最新单调序号，供新编辑继续递增并防迟到暂存复活旧草稿。
+    """
+
+    workflow_id: Annotated[str, Field(description="所属工作流标识")]
+    draft_version: Annotated[int, Field(description="服务端当前最高草稿序号（含放弃与保存清理推进）")]
+    draft: Annotated[WorkflowDraft | None, Field(description="当前未保存草稿；无草稿时为空")] = None
 
 
 @dataclass(frozen=True)

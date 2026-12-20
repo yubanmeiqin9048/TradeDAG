@@ -2661,53 +2661,14 @@ function RuleForm({
       ...(toBook ? BOOK_PRICING_DISABLED_SESSIONS : {}),
     });
   };
+  const nonDefaultMore: string[] = [];
+  if (rule.priority !== 1) nonDefaultMore.push(`优先级 ${rule.priority}`);
+  if (rule.opening_auction) nonDefaultMore.push("开盘竞价");
+  if (rule.closing_auction) nonDefaultMore.push("收盘竞价");
+  if (rule.pre_submit) nonDefaultMore.push("提前提交");
+
   return (
     <>
-      <Section title="下单时段" aside={sessionsText(rule)}>
-        <div className="flex flex-col gap-1.5">
-          {TRADING_SESSIONS.map((item) => {
-            const checked = item.id === "continuous" || !!rule[item.id];
-            const disabled = item.id === "continuous" || book;
-            return (
-              <Label
-                key={item.id}
-                className={cn(
-                  "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
-                  checked
-                    ? "border-primary/30 bg-primary/[.05]"
-                    : "border-border-soft bg-card hover:border-input",
-                  disabled && "cursor-default opacity-75",
-                )}
-              >
-                <Checkbox
-                  aria-label={item.label}
-                  className="mt-0.5 size-3.5"
-                  checked={checked}
-                  disabled={disabled}
-                  onCheckedChange={(v) => {
-                    if (item.id !== "continuous") {
-                      onChange({ ...rule, [item.id]: v });
-                    }
-                  }}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline justify-between gap-2">
-                    <span className="font-medium text-foreground">{item.label}</span>
-                    <span className="font-mono text-2xs text-faint">{item.window}</span>
-                  </span>
-                  <span className="mt-0.5 block text-2xs text-faint">{item.note}</span>
-                </span>
-              </Label>
-            );
-          })}
-        </div>
-        {book && (
-          <p className="text-2xs text-faint">
-            盘口档位只在连续竞价时段有效，不能用于集合竞价或预埋。
-          </p>
-        )}
-      </Section>
-
       <Section title="定价规则" aside={priceSummary(p)}>
         <Field label="价格基准">
           <Select ariaLabel="价格基准" value={p.mode} options={MODES} onChange={setMode} />
@@ -2760,34 +2721,92 @@ function RuleForm({
       </Section>
 
       <Section title="执行方式">
-        <div className="grid grid-cols-[minmax(0,1fr)_92px] gap-2">
-          <Field label="确认方式">
-            <Segmented
-              label="确认方式"
-              value={rule.confirmation ?? "manual"}
-              options={[
-                ["manual", "人工确认"],
-                ["auto", "自动确认"],
-              ]}
-              onChange={(confirmation) => onChange({ ...rule, confirmation })}
-            />
-          </Field>
-          <Field label="优先级">
-            <NumberInput
-              aria-label="优先级"
-              integer
-              value={rule.priority}
-              onChange={(priority) => onChange({ ...rule, priority })}
-            />
-          </Field>
-        </div>
-        <p className="-mt-1 text-2xs text-faint">优先级数字小的意图先提交。</p>
+        <Field label="确认方式">
+          <Segmented
+            label="确认方式"
+            value={rule.confirmation ?? "manual"}
+            options={[
+              ["manual", "人工确认"],
+              ["auto", "自动确认"],
+            ]}
+            onChange={(confirmation) => onChange({ ...rule, confirmation })}
+          />
+        </Field>
         {rule.confirmation === "auto" && (
           <Banner tone="warn" variant="inline" className="items-start rounded-lg px-2.5 py-1.5">
             触发本轮的入口允许提交时，本节点生成的计划会自动发送原单。
           </Banner>
         )}
       </Section>
+
+      <Collapsible className="group overflow-hidden rounded-xl border border-border-soft bg-inset/35">
+        <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-medium text-foreground transition-colors select-none hover:bg-overlay/[.03]">
+          <span className="flex items-center gap-1.5">
+            <ChevronRight className="size-3.5 text-faint transition-transform group-data-open:rotate-90" />
+            <span>更多设置</span>
+          </span>
+          <span className="truncate font-mono text-2xs font-normal text-muted-foreground">
+            {nonDefaultMore.length ? nonDefaultMore.join(" · ") : "默认"}
+          </span>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="flex flex-col gap-3 border-t border-border-soft bg-card p-3">
+          <Field label="优先级" hint="优先级数字小的意图先提交。">
+            <div className="w-28">
+              <NumberInput
+                aria-label="优先级"
+                integer
+                value={rule.priority}
+                onChange={(priority) => onChange({ ...rule, priority })}
+              />
+            </div>
+          </Field>
+
+          <Field label="下单时段" hint={sessionsText(rule)}>
+            <div className="flex flex-col gap-1.5">
+              {TRADING_SESSIONS.map((item) => {
+                const checked = item.id === "continuous" || !!rule[item.id];
+                const disabled = item.id === "continuous" || book;
+                return (
+                  <Label
+                    key={item.id}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
+                      checked
+                        ? "border-primary/30 bg-primary/[.05]"
+                        : "border-border-soft bg-card hover:border-input",
+                      disabled && "cursor-default opacity-75",
+                    )}
+                  >
+                    <Checkbox
+                      aria-label={item.label}
+                      className="mt-0.5 size-3.5"
+                      checked={checked}
+                      disabled={disabled}
+                      onCheckedChange={(v) => {
+                        if (item.id !== "continuous") {
+                          onChange({ ...rule, [item.id]: v });
+                        }
+                      }}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className="font-medium text-foreground">{item.label}</span>
+                        <span className="font-mono text-2xs text-faint">{item.window}</span>
+                      </span>
+                      <span className="mt-0.5 block text-2xs text-faint">{item.note}</span>
+                    </span>
+                  </Label>
+                );
+              })}
+            </div>
+            {book && (
+              <p className="mt-1 text-2xs text-faint">
+                盘口档位只在连续竞价时段有效，不能用于集合竞价或预埋。
+              </p>
+            )}
+          </Field>
+        </CollapsibleContent>
+      </Collapsible>
     </>
   );
 }

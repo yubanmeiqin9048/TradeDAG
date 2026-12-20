@@ -77,6 +77,7 @@ const FILTER_NODE: GraphNode = {
   x: 0,
   y: 0,
   enabled: true,
+  name: "",
   config: {
     kind: "route",
     match_mode: "exclusive",
@@ -114,6 +115,7 @@ const SORT_NODE: GraphNode = {
   x: 100,
   y: 0,
   enabled: true,
+  name: "",
   config: {
     kind: "sort",
     method: "weighted",
@@ -159,10 +161,12 @@ function historyPage() {
     x: 280,
     y: 40,
     enabled: true,
+    name: "",
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" },
   };
   const entry = (id: string, name: string, y: number): GraphNode => ({
     node_id: id, x: 16, y, enabled: true,
+    name: "",
     config: { kind: "trigger", name, schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
   });
   const start = (id: string) => ({
@@ -185,6 +189,7 @@ function historyPage() {
     workflow_id: old.workflow_id, name: "两轮历史", revision_id: current.revision_id,
     paused: true, live_authorized: false, simulated_authorized: false, archived: false,
     entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    has_draft: false,
   }]));
   const revision = vi.spyOn(api, "revision").mockImplementation(async (_, id) => id === old.revision_id ? original : current);
   vi.spyOn(api, "workflowRuns").mockResolvedValue(page([recent, old]));
@@ -194,8 +199,8 @@ function historyPage() {
   vi.spyOn(api, "units").mockResolvedValue(page([]));
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
-    { kind: "source", name: "选股来源", input_types: [], ports: [] },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
+    { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
   ]);
   vi.spyOn(api, "runResults").mockImplementation(async id => page([{
     run_id: id, result_id: id + "-result", node_id: "shared", status: "succeeded",
@@ -246,6 +251,7 @@ it("按环境批量允许需确认，两种批量操作都会立即同步入口�
     workflow_id: "wf-1", name: "两轮历史", revision_id: "rev-2", paused: false, archived: false,
     live_authorized: false, simulated_authorized: false,
     entry_count: 2, live_authorized_entries: 1, simulated_authorized_entries: 0,
+    has_draft: false,
   };
   vi.mocked(api.workflows).mockImplementation(async () => ({ items: [workflow], total: 1, refreshed_at: NOW }));
   vi.mocked(api.entries).mockImplementation(async () => ({ items, total: items.length, refreshed_at: NOW }));
@@ -308,6 +314,7 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
     items: [{
       workflow_id: "wf-1", name: "买卖", paused: false, live_authorized: false, simulated_authorized: false,
       archived: false, revision_id: revision, entry_count: 2, live_authorized_entries: 0, simulated_authorized_entries: 0,
+      has_draft: false,
     }],
     total: 1, refreshed_at: NOW,
   }));
@@ -653,7 +660,7 @@ const RULE: Plan["rule"] = {
 
 it("轮次详情按实际截止显示来源超时原因和本轮固定期限", async () => {
   const node: GraphNode = {
-    node_id: "source", x: 0, y: 0, enabled: true, config: {kind: "source", plugin_id: "niulai", strategy_id: "auction_long"},
+    node_id: "source", x: 0, y: 0, enabled: true, name: "", config: {kind: "source", plugin_id: "niulai", strategy_id: "auction_long"},
   };
   const run: Run = {...RUN, status: "failed", run_seconds: 180, result_seconds: 41, plan_seconds: 19,
     started_at: "2026-11-29T01:29:00Z", deadline: "2026-11-29T01:32:00Z", node_ids: [node.node_id]};
@@ -682,7 +689,7 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
 
 it("未授权时买入节点显示没有提交及其原因", async () => {
   const node: GraphNode = {
-    node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE },
+    node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "buy", unit_ids: ["u1"], rule: RULE },
   };
   vi.spyOn(api, "runResults").mockResolvedValue({
     items: [{
@@ -711,9 +718,9 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
 
 it("买卖节点区分计算和执行，合并计划也显示在参与节点上", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
-    { node_id: "buy-merged", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
-    { node_id: "sell", x: 0, y: 0, enabled: true, config: { kind: "sell", rule: RULE } },
+    { node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
+    { node_id: "buy-merged", x: 0, y: 0, enabled: true, name: "", config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
+    { node_id: "sell", x: 0, y: 0, enabled: true, name: "", config: { kind: "sell", rule: RULE } },
   ];
   const results: NodeResult[] = nodes.map(({ node_id }) => ({
     result_id: `res-${node_id}`,
@@ -809,8 +816,9 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const wf = {
     workflow_id: "graph", name: "同图检查", revision_id: "r1", paused: false, live_authorized: false,
     simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    has_draft: false,
   };
-  const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",plugin_id:"niulai",strategy_id:"auction_long"}};
+  const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, name: "", config:{kind:"source",plugin_id:"niulai",strategy_id:"auction_long"}};
   const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
   let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
   let control: EntryOverview[] = [];
@@ -824,8 +832,8 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   vi.spyOn(api,"formulas").mockResolvedValue(page([]));
   vi.spyOn(api,"runResults").mockResolvedValue(page([]));
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
-    { kind: "source", name: "选股来源", input_types: [], ports: [] },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
+    { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
   ]);
   const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_wid,body)=>{
     const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
@@ -946,10 +954,13 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   const wf = {
     workflow_id: "w", name: "盘中", revision_id: "r", paused: false, live_authorized: true,
     simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 1, simulated_authorized_entries: 0,
+    has_draft: false,
   };
   const source: GraphNode = { node_id: "src", x: 240, y: 0, enabled: true,
+    name: "",
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } };
   const entry: GraphNode = { node_id: "original", x: 0, y: 0, enabled: true,
+    name: "",
     config: { kind: "trigger", name: "观察", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 } };
   const edge = {
     edge_id: "start",
@@ -1070,12 +1081,12 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
 
 it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动容器 top-0 吸顶不压住首行", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
+    { node_id: "n-source", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     { ...FILTER_NODE, node_id: "n-filter-1" },
     { ...SORT_NODE, node_id: "n-sort" },
-    { node_id: "n-take", x: 200, y: 0, enabled: true, config: { kind: "take", count: 2 } },
+    { node_id: "n-take", x: 200, y: 0, enabled: true, name: "", config: { kind: "take", count: 2 } },
     { ...FILTER_NODE, node_id: "n-filter-2" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
     { ...FILTER_NODE, node_id: "n-filter-pending" },
   ];
   const counts = [8, 8, 8, 2, 2, 2, 0];
@@ -1167,11 +1178,11 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
 
 it("多分支运行结果按分支链路展示步骤条，并支持在底栏与抽屉中切换分支", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
+    { node_id: "n-source", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     { ...FILTER_NODE, node_id: "n-main-flt" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "buy", unit_ids: ["u1"], rule: RULE } },
     { ...SORT_NODE, node_id: "n-var-sort" },
-    { node_id: "n-var-take", x: 300, y: 120, enabled: true, config: { kind: "take", count: 2 } },
+    { node_id: "n-var-take", x: 300, y: 120, enabled: true, name: "", config: { kind: "take", count: 2 } },
   ];
   const edges = [
     { edge_id: "e1", kind: "data" as const, source_node_id: "n-source", source_port_id: "out", target_node_id: "n-main-flt", target_port_id: "in" },
@@ -1244,12 +1255,13 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
 
 it("多出口条件分流泳道按出口命名分支、展示对应出口计数，并与抽屉端口切页双向联动且去除重复出口堆叠", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "src", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
+    { node_id: "src", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     {
       node_id: "rt",
       x: 224,
       y: 0,
       enabled: true,
+      name: "",
       config: {
         kind: "route",
         match_mode: "independent",
@@ -1279,8 +1291,8 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
         ],
       },
     },
-    { node_id: "tk1", x: 480, y: 0, enabled: true, config: { kind: "take", count: 2 } },
-    { node_id: "tk2", x: 480, y: 120, enabled: true, config: { kind: "take", count: 1 } },
+    { node_id: "tk1", x: 480, y: 0, enabled: true, name: "", config: { kind: "take", count: 2 } },
+    { node_id: "tk2", x: 480, y: 120, enabled: true, name: "", config: { kind: "take", count: 1 } },
   ];
   const edges = [
     { kind: "data" as const, edge_id: "e1", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
@@ -1365,6 +1377,7 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
   const wf = {
     workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, live_authorized: false,
     simulated_authorized: false, archived: false, entry_count: 0, live_authorized_entries: 0, simulated_authorized_entries: 0,
+    has_draft: false,
   };
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
   const empty = { items: [], total: 0, refreshed_at: NOW };
@@ -1378,7 +1391,7 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
     <GraphEditor
       wf={wf}
       revision={revision}
-      nodeTypes={[{ kind: "trigger", name: "触发入口", input_types: [], ports: [] }]}
+      nodeTypes={[{ kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] }]}
       onSaved={() => {}}
       onClose={onClose}
     />,
@@ -1410,6 +1423,7 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
     entry_count: 3,
     live_authorized_entries: 0,
     simulated_authorized_entries: 0,
+    has_draft: false,
   };
   const makeEntry = (idx: number): EntryOverview => ({
     entry_id: `e-${idx}`,
@@ -1472,6 +1486,7 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     entry_count: 6,
     live_authorized_entries: 1,
     simulated_authorized_entries: 0,
+    has_draft: false,
   };
   const entriesList: EntryOverview[] = Array.from({ length: 6 }, (_, idx) => ({
     entry_id: `e-${idx + 1}`,
@@ -1587,6 +1602,7 @@ it("旧修订轮次上下文条采用可换行自适应布局，避免期限说�
     x: 0,
     y: 0,
     enabled: true,
+    name: "",
     config: { kind: "trigger", name: "卖出入口", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
   };
   const runResultsSpy = vi.spyOn(api, "runResults").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -1642,6 +1658,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     x: 0,
     y: 0,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
@@ -1676,6 +1693,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     x: 200,
     y: 0,
     enabled: true,
+    name: "",
     config: { kind: "buy", unit_ids: ["u1"], rule: RULE },
   };
   const results: NodeResult[] = [
@@ -1868,7 +1886,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
 });
 
 it("多出口结果展示全部出口（含零命中与未连接）并按出口查询成员", async () => {
-  const targetTake: GraphNode = { node_id: "n-take", x: 300, y: 0, enabled: true, config: { kind: "take", count: 5 } };
+  const targetTake: GraphNode = { node_id: "n-take", x: 300, y: 0, enabled: true, name: "", config: { kind: "take", count: 5 } };
   const multiResult: NodeResult = {
     result_id: "res-multi",
     run_id: RUN.run_id,
@@ -2105,6 +2123,7 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
     x: 200,
     y: 0,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
@@ -2249,6 +2268,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 0,
     y: 80,
     enabled: true,
+    name: "",
     config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" },
   };
   const routeNode: GraphNode = {
@@ -2256,6 +2276,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 240,
     y: 40,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
@@ -2306,6 +2327,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 560,
     y: 60,
     enabled: true,
+    name: "",
     config: { kind: "take", count: 5 },
   };
   const emptyRoute: GraphNode = {
@@ -2313,6 +2335,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 240,
     y: 280,
     enabled: true,
+    name: "",
     config: {
       kind: "route",
       match_mode: "exclusive",
@@ -2343,6 +2366,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     x: 560,
     y: 280,
     enabled: true,
+    name: "",
     config: { kind: "sort", method: "single", terms: [{ use: priceUse, direction: "descending", weight: 1 }] },
   };
   const edges = [
@@ -2633,6 +2657,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     x: 240,
     y: 40,
     enabled: true,
+    name: "",
     config: origRouteConfig,
   };
   const newRoute: GraphNode = {
@@ -2651,6 +2676,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     x: 0,
     y: 40,
     enabled: true,
+    name: "",
     config: {
       kind: "trigger",
       name: "主入口",
@@ -2669,6 +2695,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     page([{
       workflow_id: "wf-1", name: "历史复盘", revision_id: "rev-new", paused: false, live_authorized: false,
       simulated_authorized: false, archived: false, entry_count: 1, live_authorized_entries: 0, simulated_authorized_entries: 0,
+      has_draft: false,
     }]),
   );
   vi.spyOn(api, "entries").mockResolvedValue(page([]));
@@ -2679,8 +2706,8 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "units").mockResolvedValue(page(CATALOG.units));
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
-    { kind: "route", name: "条件分流", input_types: [], ports: [] },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
+    { kind: "route", name: "条件分流", category: "process", input_types: [], ports: [] },
   ]);
   vi.spyOn(api, "runResults").mockResolvedValue(
     page([
@@ -2881,6 +2908,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     x: 0,
     y: 0,
     enabled: true,
+    name: "",
     config: { kind: "buy", unit_ids: ["u-live", "u-sim"], rule: RULE },
   };
   const result: NodeResult = {
@@ -3001,6 +3029,7 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
     entry_count: 2,
     live_authorized_entries: 1,
     simulated_authorized_entries: 0,
+    has_draft: false,
   };
   const nextIso = "2099-05-06T09:26:00+08:00";
   const entriesList: EntryOverview[] = [
@@ -3034,7 +3063,7 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
-    { kind: "trigger", name: "触发入口", input_types: [], ports: [] },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
   ]);
   vi.spyOn(api, "units").mockResolvedValue(empty);
   vi.spyOn(api, "strategies").mockResolvedValue([]);
@@ -3055,6 +3084,7 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
           x: 0,
           y: 0,
           enabled: true,
+          name: "",
           config: {
             kind: "trigger",
             name: "买入入口",
@@ -3069,6 +3099,7 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
           x: 0,
           y: 160,
           enabled: true,
+          name: "",
           config: {
             kind: "trigger",
             name: "T+1 卖出",

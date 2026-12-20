@@ -5,7 +5,7 @@
  */
 import type { GraphNode, StrategyGroup, Unit } from "@/api/resources";
 import { shortId } from "@/lib/format";
-import type { NodeConfig } from "@/lib/graph";
+import type { DraftNode, NodeConfig, TradeRule } from "@/lib/graph";
 import { ENVIRONMENT_LABEL } from "@/lib/labels";
 import { formatSourceIdLabel, formatSourceRefLabel, type SourceRef } from "@/lib/source-catalog";
 
@@ -68,14 +68,75 @@ function countConditionLeaves(
   return { leaves, nested };
 }
 
+const PRICE_MODE_SHORT: Record<string, string> = {
+  previous_close: "昨收",
+  open: "开盘",
+  bid: "买",
+  ask: "卖",
+  upper_limit: "涨停",
+  lower_limit: "跌停",
+  fixed: "固定",
+};
+
+function pricingShortLabel(p: TradeRule["pricing"]): string {
+  const mode = PRICE_MODE_SHORT[p.mode] ?? p.mode;
+  if (p.mode === "bid" || p.mode === "ask") return `${mode} ${p.rank ?? 1} 档`;
+  if (p.mode === "fixed") return p.price ? `固定 ${p.price} 元` : "固定未填";
+  const o = Number(p.offset_pct ?? 0);
+  if (!o || Number.isNaN(o)) return `${mode}价`;
+  return `${mode} ${o > 0 ? "+" : ""}${o}%`;
+}
+
+function tradeRuleSummaryParts(rule: TradeRule): string[] {
+  const parts: string[] = [
+    pricingShortLabel(rule.pricing),
+    rule.confirmation === "auto" ? "自动提交" : "人工确认",
+  ];
+  if (rule.priority !== 1) parts.push(`优先级 ${rule.priority}`);
+  if (rule.opening_auction) parts.push("开盘竞价");
+  if (rule.closing_auction) parts.push("收盘竞价");
+  if (rule.pre_submit) parts.push("提前提交");
+  return parts;
+}
+
+function scheduleShortLabel(
+  schedule: Extract<NodeConfig | GraphNode["config"], { kind: "trigger" }>["schedule"],
+): string {
+  if (schedule.mode === "manual") return "手动触发";
+  if (schedule.mode === "daily") return `每日 ${schedule.at.slice(0, 5)}`;
+  const win = schedule.windows?.length ? `（${schedule.windows.length} 时段）` : "";
+  return `每 ${schedule.seconds}s${win}`;
+}
+
+/**
+ * 节点主标题：优先展示用户自定义名称，触发节点次之回退入口名称，最后回退节点类型名。
+ */
+export function nodeDisplayTitle(
+  node: Pick<DraftNode | GraphNode, "name" | "config">,
+  kindName: (kind: string) => string,
+): string {
+  const custom = (node.name ?? "").trim();
+  if (custom) return custom;
+  if (node.config.kind === "trigger" && node.config.name.trim()) {
+    return node.config.name.trim();
+  }
+  return kindName(node.config.kind);
+}
+
 /**
  * 节点摘要，接受已保存修订的节点配置或编辑中的草稿配置。
+ * 自动反映关键参数以及非默认的折叠设置。
  */
 export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: SummaryCatalog): string {
   const c = config;
   switch (c.kind) {
-    case "trigger":
-      return c.name || "未命名入口";
+    case "trigger": {
+      const parts = [scheduleShortLabel(c.schedule)];
+      if (c.run_seconds !== 300 || c.result_seconds !== 60 || c.plan_seconds !== 60) {
+        parts.push(`期限 ${c.run_seconds}/${c.result_seconds}/${c.plan_seconds}s`);
+      }
+      return parts.join(" · ");
+    }
     case "source":
       return strategyLabel({ plugin_id: c.plugin_id, strategy_id: c.strategy_id }, catalog);
     case "positions":
@@ -86,13 +147,18 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
     case "strategy_hits":
       return `至少命中 ${c.minimum_hits ?? 1} 个策略`;
     case "route": {
-      if (c.rules.length === 1) {
-        const rule = c.rules[0]!;
-        const { leaves, nested } = countConditionLeaves(rule.condition);
-        return `${leaves} 个条件${nested ? "（含子组）" : ""} · ${rule.condition.combine === "all" ? "全部满足" : "任一满足"}`;
-      }
-      const modeLabel = c.match_mode === "independent" ? "独立匹配" : "互斥匹配";
-      return `${modeLabel} · ${c.rules.length} 路`;
+      const base =
+        c.rules.length === 1
+          ? (() => {
+              const rule = c.rules[0]!;
+              const { leaves, nested } = countConditionLeaves(rule.condition);
+              return `${leaves} 个条件${nested ? "（含子组）" : ""} · ${rule.condition.combine === "all" ? "全部满足" : "任一满足"}`;
+            })()
+          : `${c.match_mode === "independent" ? "独立匹配" : "互斥匹配"} · ${c.rules.length} 路`;
+      const extras: string[] = [];
+      if (c.show_incomputable) extras.push("显不可计算");
+      if (c.show_other === false) extras.push("隐其他");
+      return extras.length ? `${base} · ${extras.join(" · ")}` : base;
     }
     case "set":
       return SET_LABEL[c.operation] ?? c.operation;
@@ -100,12 +166,15 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       return `${SORT_LABEL[c.method]} · ${c.terms.length} 项`;
     case "take":
       return `取前 ${c.count} 只`;
-    case "buy":
-      if (!c.unit_ids.length) return "未选单元";
-      return c.unit_ids.length <= 2
-        ? `买入到 ${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")}`
-        : `买入到 ${c.unit_ids.length} 个单元`;
+    case "buy": {
+      const target = !c.unit_ids.length
+        ? "未选单元"
+        : c.unit_ids.length <= 2
+          ? `买入到 ${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")}`
+          : `买入到 ${c.unit_ids.length} 个单元`;
+      return [target, ...tradeRuleSummaryParts(c.rule)].join(" · ");
+    }
     case "sell":
-      return "卖出原单元持仓";
+      return ["卖出持仓", ...tradeRuleSummaryParts(c.rule)].join(" · ");
   }
 }

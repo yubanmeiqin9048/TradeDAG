@@ -21,7 +21,7 @@ def node(node_id, config):
             "plan_seconds": 60,
             **config,
         }
-    return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True}
+    return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True, "name": ""}
 
 
 def edge(a, b, kind, source_port=None, target_port=None, edge_id=None):
