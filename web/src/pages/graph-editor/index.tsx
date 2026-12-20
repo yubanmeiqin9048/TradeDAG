@@ -1545,6 +1545,11 @@ export function GraphEditor({
                   )
                 }
                 hasTradePath={node.config.kind === "trigger" ? entryHasTradePath(graph, node.node_id) : true}
+                editorContext={{
+                  workflowId: wf.workflow_id,
+                  nodeId: node.node_id,
+                  graph,
+                }}
                 onChange={(config) => putNode(node.node_id, { config })}
                 routeContext={
                   node.config.kind === "route"

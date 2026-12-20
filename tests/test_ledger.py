@@ -368,7 +368,7 @@ def test_fifo_after_partial_sale_uses_only_mature_lots_of_original_unit(desk):
             D("12.08"),
             date(2026, 11, 20),
             1,
-            D(10),
+            D("0.1"),
         )
         assert [(x.remaining_shares, x.remaining_fee) for x in ledger.lots(tx, (a,))] == [(75, D(6)), (50, D(4))]
         assert ledger.positions(tx, (a,))[0].sellable_shares == 75
@@ -579,7 +579,7 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
 
     assert trial("成本") == 10
     market.quote.assert_not_called()
-    assert trial("收益") == 10
+    assert trial("收益") == pytest.approx(0.1)
     with pytest.raises(Rejected, match="日历未知"):
         trial("日数")
 

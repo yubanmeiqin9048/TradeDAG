@@ -207,10 +207,10 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                         "show_incomputable": False,
                         "rules": [
                             _route_rule(
-                                "r_20", "至少20%", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(20))]
+                                "r_20", "至少20%", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(0.2))]
                             ),
                             _route_rule(
-                                "r_10", "至少10%", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(10))]
+                                "r_10", "至少10%", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(0.1))]
                             ),
                         ],
                     },
@@ -322,10 +322,10 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                         "show_incomputable": False,
                         "rules": [
                             _route_rule(
-                                "r_10", "改名十档", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(10))]
+                                "r_10", "改名十档", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(0.1))]
                             ),
                             _route_rule(
-                                "r_20", "改名二十档", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(20))]
+                                "r_20", "改名二十档", [_compare_item(_formula_op(ret_use, "收益率"), "ge", _const(0.2))]
                             ),
                         ],
                     },
@@ -373,12 +373,12 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
         hop_b = next(h for h in trace_b["hops"] if h["node_id"] == "tiers")
         assert (hop_a["port_id"], hop_a["stop_reason"]) == ("r_20", "matched_rule")
         assert [ev["status"] for ev in hop_a["evaluations"]] == ["matched", "not_evaluated"]
-        assert hop_a["evaluations"][0]["condition"]["items"][0]["measurement"]["left_value"] == 25.0
+        assert hop_a["evaluations"][0]["condition"]["items"][0]["measurement"]["left_value"] == pytest.approx(0.25)
         assert hop_a["evaluations"][1]["condition"]["items"][0]["measurement"] is None
 
         assert (hop_b["port_id"], hop_b["stop_reason"]) == ("other", "fallback_other")
         assert [ev["status"] for ev in hop_b["evaluations"]] == ["not_matched", "not_matched"]
-        assert hop_b["evaluations"][0]["condition"]["items"][0]["measurement"]["left_value"] == 5.0
+        assert hop_b["evaluations"][0]["condition"]["items"][0]["measurement"]["left_value"] == pytest.approx(0.05)
 
         trace_inc = s.call("GET", f"runs/{run_id}/member-trace?market=SH&code=600003&unit_id={unit_a}")
         hop_inc = next(h for h in trace_inc["hops"] if h["node_id"] == "tiers")

@@ -8,7 +8,15 @@ import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Subject
 from contracts.data import Bar, History, InputSpec, Quote, SecurityFacts, Stamp
-from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
+from contracts.formulas import (
+    Definition,
+    Dependencies,
+    FieldRefValue,
+    FormulaSnapshot,
+    FormulaUse,
+    Output,
+    PositionContext,
+)
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.sources import SourceResult
 from contracts.workflows import (
@@ -29,7 +37,6 @@ from contracts.workflows import (
     Pricing,
     RouteNode,
     RouteRule,
-    ScalarOperand,
     SellNode,
     SetNode,
     SortNode,
@@ -2421,7 +2428,9 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
             RouteRule(
                 "top2",
                 "原名次前二",
-                ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(2))),)
+                ),
             ),
         ),
         match_mode="exclusive",
@@ -2433,7 +2442,7 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
                 "high_score",
                 "高评分",
                 ConditionGroup(
-                    "all", (CompareCondition(ScalarOperand("score"), Comparison("ge", ConstantOperand(30))),)
+                    "all", (CompareCondition(FieldRefValue("sort", "score"), Comparison("ge", ConstantOperand(30))),)
                 ),
             ),
         ),
@@ -2663,7 +2672,9 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
             RouteRule(
                 "top2",
                 "前二",
-                ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(2))),)
+                ),
             ),
         ),
         match_mode="exclusive",

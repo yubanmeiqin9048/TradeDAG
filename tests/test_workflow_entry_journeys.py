@@ -1565,12 +1565,12 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
 
         rank_le_2 = {
             "kind": "compare",
-            "left": {"kind": "scalar", "value": "rank"},
+            "left": {"kind": "field", "namespace": "sort", "field": "rank"},
             "comparison": {"operator": "le", "threshold": {"kind": "constant", "value": 2}, "upper": None},
         }
         score_ge_12 = {
             "kind": "compare",
-            "left": {"kind": "scalar", "value": "score"},
+            "left": {"kind": "field", "namespace": "sort", "field": "score"},
             "comparison": {"operator": "ge", "threshold": {"kind": "constant", "value": 12}, "upper": None},
         }
         odd_ranks_group = {

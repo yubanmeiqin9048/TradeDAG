@@ -8,10 +8,10 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
-from contracts.common import Subject
+from contracts.common import PositionKey, Problem, Security, Subject
 from contracts.data import Stamp
 from contracts.execution import Order, Plan
-from contracts.formulas import Definition, FormulaUse
+from contracts.formulas import Definition, ExpressionValue, FieldNamespace, FormulaUse, ValueSpec, ValueUnit
 from contracts.ledger import TradingEnvironment, Unit
 from contracts.workbench import (
     Form,
@@ -120,6 +120,105 @@ class TrialValue(Form):
     use: FormulaUse = Field(description="本次实际输入规范及参数")
     inputs: tuple[Stamp, ...] = Field(description="已固定输入的采集依据")
     matched: bool | None = Field(default=None, description="仅筛选公式是否通过；命名输出试算不适用")
+
+
+class AvailableFieldsRequest(Form):
+    """
+    查询草稿图指定节点和端口处可用业务字段的请求。
+    """
+
+    graph: Graph = Field(description="当前编辑器中的工作流草稿图，允许未搭建完整")
+    node_id: str = Field(min_length=1, description="目标节点身份")
+    port_id: str | None = Field(default=None, description="可选输入端口身份")
+    query: str = Field(default="", description="按中文名称、字段标识或来源模糊搜索关键词")
+    field_index: int | None = Field(
+        default=None,
+        ge=0,
+        description="编辑计算节点第 field_index 项时，仅包含此前已定义的同节点计算字段",
+    )
+
+
+class AvailableField(Form):
+    """
+    面向用户展示与插入的单个可用字段描述；仅在异源同名冲突时标明来源节点。
+    """
+
+    namespace: FieldNamespace = Field(description="字段命名空间")
+    field: str = Field(description="字段标识或命名计算字段名")
+    label: str = Field(description="字段业务名称（无冲突时不带来源前缀）")
+    display_label: str = Field(description="展示名称；存在异源同名冲突时附加来源节点名称")
+    category: Literal["market", "source", "position", "sort", "computed"] = Field(description="业务分组")
+    unit: ValueUnit = Field(description="展示与输入单位提示")
+    expression_token: str = Field(description="可直接插入内联表达式的标识文本")
+    source_node_id: str | None = Field(default=None, description="来源计算节点身份")
+    source_label: str | None = Field(default=None, description="仅异源同名冲突时提供的来源名称")
+    disambiguate_source: bool = Field(default=False, description="是否存在异源同名冲突")
+    supports_security_override: bool = Field(default=False, description="是否支持指定参考证券或指数")
+    description: str = Field(default="", description="字段业务口径说明")
+
+
+class AvailableFieldsResponse(Form):
+    """
+    指定节点处经搜索过滤后的可用业务字段列表。
+    """
+
+    node_id: str = Field(description="目标节点身份")
+    fields: tuple[AvailableField, ...] = Field(description="可用字段列表")
+
+
+class BatchTrialRequest(Form):
+    """
+    单股、单份持仓或工作流当前输入集合的公式/表达式批量试算请求；不写数据库、不建轮次或计划。
+    """
+
+    mode: Literal["security", "holding", "collection"] = Field(
+        description="试算范围：security 单股、holding 单份持仓、collection 当前集合"
+    )
+    security: Security | None = Field(default=None, description="单股试算目标证券或参考指数")
+    position: PositionKey | None = Field(default=None, description="单份持仓试算目标（交易单元 + 证券）")
+    securities: tuple[Security, ...] = Field(default=(), description="集合试算显式指定的证券列表")
+    positions: tuple[PositionKey, ...] = Field(default=(), description="集合试算显式指定的持仓列表")
+    workflow_id: str | None = Field(default=None, description="可选草稿所属工作流身份")
+    graph: Graph | None = Field(default=None, description="可选工作流草稿图，用于按只读方式提取节点当前输入集合")
+    node_id: str | None = Field(default=None, description="草稿中待试算的目标节点身份")
+    field_index: int | None = Field(default=None, ge=0, description="若目标为计算节点，仅先求值此前字段供试算引用")
+    definition: Definition | None = Field(default=None, description="待试算的公式定义（可为未保存草稿）")
+    use: FormulaUse | None = Field(default=None, description="公式引用（输出、参数绑定、K 线口径与参考证券）")
+    expression: ExpressionValue | None = Field(default=None, description="待试算的内联通达信表达式")
+    value_spec: ValueSpec | None = Field(default=None, description="待试算的统一 ValueSpec")
+
+
+class BatchTrialItem(Form):
+    """
+    单只证券或单份持仓的试算输入、输出、匹配结果与定位错误。
+    """
+
+    subject: Subject = Field(description="试算证券或持仓身份")
+    security_name: str | None = Field(default=None, description="证券名称（若可读）")
+    status: Literal["ok", "matched", "not_matched", "not_computable"] = Field(
+        description="试算状态：ok 数值有效、matched 条件满足、not_matched 明确不满足、not_computable 不可计算"
+    )
+    inputs: dict[str, float | None] = Field(default_factory=dict, description="本次参与计算的输入字段与参数实测值快照")
+    outputs: dict[str, float] = Field(default_factory=dict, description="命名输出或单表达式计算结果")
+    matched: bool | None = Field(default=None, description="信号或条件公式的布尔判定；数值输出为空")
+    problem: Problem | None = Field(
+        default=None,
+        description="单对象不可计算原因及行列/字段定位（明确区分 warmup_short、history_short、missing_input 等）",
+    )
+
+
+class BatchTrialResponse(Form):
+    """
+    单股、单份持仓或集合批量试算汇总结果与行情采集依据。
+    """
+
+    evaluated_at: datetime = Field(description="本次试算实际取数时刻")
+    reference_security: Security | None = Field(default=None, description="指定了参考证券或指数时返回其身份")
+    total: int = Field(description="参与试算的对象总数")
+    succeeded: int = Field(description="得到明确结果的对象数")
+    not_computable: int = Field(description="单对象不可计算数量")
+    items: tuple[BatchTrialItem, ...] = Field(description="逐对象试算输入、输出与错误明细")
+    stamps: tuple[Stamp, ...] = Field(default=(), description="本次试算使用的行情采集依据")
 
 
 class CopyUnit(Name):

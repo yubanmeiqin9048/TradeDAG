@@ -7,6 +7,8 @@
 import type { Definition } from "@/api/resources";
 import {
   emptyConditionGroup,
+  FIELD_LABEL_BY_KEY,
+  isScalarFieldRef,
   isSignalOperand,
   isSignalOutput,
   newId,
@@ -28,6 +30,7 @@ import {
   type RouteDiagnosticKind,
   type RouteRule,
 } from "./graph";
+import { formatValueWithUnit } from "./labels";
 
 export type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
 export type RouteCondition = ConditionNode;
@@ -55,26 +58,43 @@ const OP_SIGN: Record<Comparison["operator"], string> = {
   between: "∈",
 };
 
-/** 公式引用的一行摘要，如「N 周期涨幅(10)」；多输出时附 `.输出名`。 */
+/** 公式引用的一行摘要，如「N 周期涨幅(10)」；多输出时附 `.输出名`，指定参考证券时附 `@SH.000300`。 */
 export function formulaText(use: FormulaUse, formulas: readonly Definition[]): string {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
   if (!def) return use.formula_id || "未选公式";
   const name = def.name.split(" · ").pop() || def.name;
-  const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
+  const args = def.parameters.map((p) => {
+    const val = use.parameters[p.name] ?? p.default;
+    return typeof val === "number" ? String(val) : operandText(val, formulas);
+  });
   const output = use.outputs.join("、");
   const out = def.outputs.length > 1 && output ? `.${output}` : "";
-  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
+  const sec = use.security ? `@${use.security.market}.${use.security.code}` : "";
+  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}${sec}`;
 }
 
-/** 单个数值操作数的可读摘要（常量、公式输出或排序名次/得分）。 */
+/** 单个统一值来源的可读摘要（常量、字段引用、内联表达式或公式输出）。 */
 export function operandText(op: NumericOperand, formulas: readonly Definition[] = []): string {
-  if (op.kind === "constant") return String(op.value);
-  if (op.kind === "scalar") {
-    if (op.value === "strategy_hit_count") return "来源策略命中数";
-    return op.value === "score" ? "排序得分" : "排序名次";
+  if (op.kind === "constant") {
+    return formatValueWithUnit(op.value, op.unit);
+  }
+  if (op.kind === "field") {
+    const base =
+      op.namespace === "computed"
+        ? op.field || "未选计算字段"
+        : FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ?? (op.field || "未选字段");
+    const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
+    return `${sec}${base}`;
+  }
+  if (op.kind === "expression") {
+    const body = op.text.trim() || "未填表达式";
+    const sec = op.security ? `@${op.security.market}.${op.security.code}` : "";
+    return `${body}${sec}`;
   }
   if (!op.use.formula_id) return "未选公式";
-  return formulaText(op.use, formulas);
+  const base = formulaText(op.use, formulas);
+  const sec = op.security && !op.use.security ? `@${op.security.market}.${op.security.code}` : "";
+  return `${base}${sec}`;
 }
 
 /** 比较运算符与右操作数（或闭区间）摘要；信号输出优先以 `= 是` / `= 否` 表达。 */
@@ -129,7 +149,10 @@ export function ruleSummary(
 }
 
 function isOperandConfigured(op: NumericOperand): boolean {
-  return op.kind === "formula" ? Boolean(op.use.formula_id.trim()) : true;
+  if (op.kind === "formula") return Boolean(op.use.formula_id.trim());
+  if (op.kind === "expression") return Boolean(op.text.trim());
+  if (op.kind === "field") return Boolean(op.field.trim());
+  return true;
 }
 
 function isGroupConfigured(group: ConditionGroup): boolean {
@@ -546,7 +569,7 @@ function intervalsFromConstantComparison(
 
 function canonicalFormulaOperandKey(use: FormulaUse, output: string): string {
   const params = Object.entries(use.parameters ?? {})
-    .map(([k, v]) => [k, normNum(Number(v))] as const)
+    .map(([k, v]) => [k, typeof v === "number" ? normNum(v) : v] as const)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const inputs = [
     use.inputs.period,
@@ -554,7 +577,8 @@ function canonicalFormulaOperandKey(use: FormulaUse, output: string): string {
     Boolean(use.inputs.include_in_progress),
     Math.trunc(Number(use.inputs.window)),
   ];
-  return JSON.stringify(["formula", use.formula_id, output, params, inputs]);
+  const sec = use.security ? `${use.security.market}.${use.security.code}` : null;
+  return JSON.stringify(["formula", use.formula_id, output, params, inputs, sec]);
 }
 
 function canonicalOperandKey(op: NumericOperand): string | null {
@@ -562,11 +586,18 @@ function canonicalOperandKey(op: NumericOperand): string | null {
     if (!Number.isFinite(op.value)) return null;
     return JSON.stringify(["const", normNum(op.value)]);
   }
-  if (op.kind === "scalar") {
-    return JSON.stringify(["scalar", op.value]);
+  if (op.kind === "field") {
+    if (!op.field.trim()) return null;
+    const sec = op.security ? `${op.security.market}.${op.security.code}` : null;
+    return JSON.stringify(["field", op.namespace, op.field, op.source_node_id ?? null, op.unit_scope, op.unit_id ?? null, sec]);
   }
-  if (!op.use.formula_id.trim() || !op.output.trim()) return null;
-  return canonicalFormulaOperandKey(op.use, op.output);
+  if (op.kind === "expression") {
+    if (!op.text.trim()) return null;
+    const sec = op.security ? `${op.security.market}.${op.security.code}` : null;
+    return JSON.stringify(["expression", op.text.trim(), sec, op.input_spec ?? null]);
+  }
+  if (!op.use.formula_id.trim()) return null;
+  return canonicalFormulaOperandKey(op.use, op.output ?? "");
 }
 
 type FormulaOutputsRef = Pick<Definition, "formula_id" | "outputs">;
@@ -884,10 +915,11 @@ export function unavailableScalarsInCondition(
 ): ("rank" | "score" | "strategy_hit_count")[] {
   const missing = new Set<"rank" | "score" | "strategy_hit_count">();
   const checkOp = (op: NumericOperand | null | undefined) => {
-    if (!op || op.kind !== "scalar") return;
-    if (op.value === "rank" && !ranked) missing.add("rank");
-    if (op.value === "score" && !scored) missing.add("score");
-    if (op.value === "strategy_hit_count" && !hasStrategyHitCount) missing.add("strategy_hit_count");
+    const scalar = isScalarFieldRef(op);
+    if (!scalar) return;
+    if (scalar === "rank" && !ranked) missing.add("rank");
+    if (scalar === "score" && !scored) missing.add("score");
+    if (scalar === "strategy_hit_count" && !hasStrategyHitCount) missing.add("strategy_hit_count");
   };
   const checkComparison = (cmp: Comparison) => {
     checkOp(cmp.threshold);

@@ -2211,6 +2211,107 @@
         }
       }
     },
+    "/api/workbench/formulas/trial-batch": {
+      "post": {
+        "tags": [
+          "P03"
+        ],
+        "summary": "Trial Batch",
+        "operationId": "trial_formula_batch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchTrialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchTrialResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/formulas/{formula_id}": {
       "get": {
         "tags": [
@@ -4297,6 +4398,118 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Validation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/fields": {
+      "post": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "List Available Fields",
+        "operationId": "list_available_fields",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvailableFieldsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailableFieldsResponse"
                 }
               }
             }
@@ -12957,6 +13170,183 @@
           "close"
         ]
       },
+      "AvailableField": {
+        "properties": {
+          "namespace": {
+            "$ref": "#/components/schemas/FieldNamespace",
+            "description": "字段命名空间"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "字段标识或命名计算字段名"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "字段业务名称（无冲突时不带来源前缀）"
+          },
+          "display_label": {
+            "type": "string",
+            "title": "Display Label",
+            "description": "展示名称；存在异源同名冲突时附加来源节点名称"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "market",
+              "source",
+              "position",
+              "sort",
+              "computed"
+            ],
+            "title": "Category",
+            "description": "业务分组"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ValueUnit",
+            "description": "展示与输入单位提示"
+          },
+          "expression_token": {
+            "type": "string",
+            "title": "Expression Token",
+            "description": "可直接插入内联表达式的标识文本"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id",
+            "description": "来源计算节点身份"
+          },
+          "source_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Label",
+            "description": "仅异源同名冲突时提供的来源名称"
+          },
+          "disambiguate_source": {
+            "type": "boolean",
+            "title": "Disambiguate Source",
+            "description": "是否存在异源同名冲突",
+            "default": false
+          },
+          "supports_security_override": {
+            "type": "boolean",
+            "title": "Supports Security Override",
+            "description": "是否支持指定参考证券或指数",
+            "default": false
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "字段业务口径说明",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "namespace",
+          "field",
+          "label",
+          "display_label",
+          "category",
+          "unit",
+          "expression_token"
+        ],
+        "title": "AvailableField",
+        "description": "面向用户展示与插入的单个可用字段描述；仅在异源同名冲突时标明来源节点。"
+      },
+      "AvailableFieldsRequest": {
+        "properties": {
+          "graph": {
+            "$ref": "#/components/schemas/Graph-Input",
+            "description": "当前编辑器中的工作流草稿图，允许未搭建完整"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id",
+            "description": "目标节点身份"
+          },
+          "port_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Id",
+            "description": "可选输入端口身份"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query",
+            "description": "按中文名称、字段标识或来源模糊搜索关键词",
+            "default": ""
+          },
+          "field_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Index",
+            "description": "编辑计算节点第 field_index 项时，仅包含此前已定义的同节点计算字段"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "graph",
+          "node_id"
+        ],
+        "title": "AvailableFieldsRequest",
+        "description": "查询草稿图指定节点和端口处可用业务字段的请求。"
+      },
+      "AvailableFieldsResponse": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "目标节点身份"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/AvailableField"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "可用字段列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "fields"
+        ],
+        "title": "AvailableFieldsResponse",
+        "description": "指定节点处经搜索过滤后的可用业务字段列表。"
+      },
       "Backup": {
         "properties": {
           "backup_id": {
@@ -13077,6 +13467,308 @@
         ],
         "title": "Batch",
         "description": "一图一轮的全部成功交易路径，在收拢完成后一次进入账户规划。\nplan_seconds 从计划生成时起算，不能延长意图传入的绝对截止时点。"
+      },
+      "BatchTrialItem": {
+        "properties": {
+          "subject": {
+            "$ref": "#/components/schemas/Subject-Output",
+            "description": "试算证券或持仓身份"
+          },
+          "security_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security Name",
+            "description": "证券名称（若可读）"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "matched",
+              "not_matched",
+              "not_computable"
+            ],
+            "title": "Status",
+            "description": "试算状态：ok 数值有效、matched 条件满足、not_matched 明确不满足、not_computable 不可计算"
+          },
+          "inputs": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Inputs",
+            "description": "本次参与计算的输入字段与参数实测值快照"
+          },
+          "outputs": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Outputs",
+            "description": "命名输出或单表达式计算结果"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched",
+            "description": "信号或条件公式的布尔判定；数值输出为空"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单对象不可计算原因及行列/字段定位（明确区分 warmup_short、history_short、missing_input 等）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "subject",
+          "status"
+        ],
+        "title": "BatchTrialItem",
+        "description": "单只证券或单份持仓的试算输入、输出、匹配结果与定位错误。"
+      },
+      "BatchTrialRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "security",
+              "holding",
+              "collection"
+            ],
+            "title": "Mode",
+            "description": "试算范围：security 单股、holding 单份持仓、collection 当前集合"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单股试算目标证券或参考指数"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionKey-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单份持仓试算目标（交易单元 + 证券）"
+          },
+          "securities": {
+            "items": {
+              "$ref": "#/components/schemas/Security-Input"
+            },
+            "type": "array",
+            "title": "Securities",
+            "description": "集合试算显式指定的证券列表",
+            "default": []
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PositionKey-Input"
+            },
+            "type": "array",
+            "title": "Positions",
+            "description": "集合试算显式指定的持仓列表",
+            "default": []
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "可选草稿所属工作流身份"
+          },
+          "graph": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Graph-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选工作流草稿图，用于按只读方式提取节点当前输入集合"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id",
+            "description": "草稿中待试算的目标节点身份"
+          },
+          "field_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Index",
+            "description": "若目标为计算节点，仅先求值此前字段供试算引用"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Definition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "待试算的公式定义（可为未保存草稿）"
+          },
+          "use": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulaUse-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "公式引用（输出、参数绑定、K 线口径与参考证券）"
+          },
+          "expression": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpressionValue-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "待试算的内联通达信表达式"
+          },
+          "value_spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "待试算的统一 ValueSpec"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "BatchTrialRequest",
+        "description": "单股、单份持仓或工作流当前输入集合的公式/表达式批量试算请求；不写数据库、不建轮次或计划。"
+      },
+      "BatchTrialResponse": {
+        "properties": {
+          "evaluated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Evaluated At",
+            "description": "本次试算实际取数时刻"
+          },
+          "reference_security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "指定了参考证券或指数时返回其身份"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "参与试算的对象总数"
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded",
+            "description": "得到明确结果的对象数"
+          },
+          "not_computable": {
+            "type": "integer",
+            "title": "Not Computable",
+            "description": "单对象不可计算数量"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BatchTrialItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "逐对象试算输入、输出与错误明细"
+          },
+          "stamps": {
+            "items": {
+              "$ref": "#/components/schemas/Stamp"
+            },
+            "type": "array",
+            "title": "Stamps",
+            "description": "本次试算使用的行情采集依据",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "evaluated_at",
+          "total",
+          "succeeded",
+          "not_computable",
+          "items"
+        ],
+        "title": "BatchTrialResponse",
+        "description": "单股、单份持仓或集合批量试算汇总结果与行情采集依据。"
       },
       "BeijingTime": {
         "type": "string",
@@ -13401,7 +14093,7 @@
       "CompareCondition-Input": {
         "properties": {
           "left": {
-            "$ref": "#/components/schemas/NumericOperand-Input",
+            "$ref": "#/components/schemas/ValueSpec-Input",
             "description": "左侧数值操作数"
           },
           "comparison": {
@@ -13422,12 +14114,12 @@
           "comparison"
         ],
         "title": "CompareCondition",
-        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。"
+        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。"
       },
       "CompareCondition-Output": {
         "properties": {
           "left": {
-            "$ref": "#/components/schemas/NumericOperand-Output",
+            "$ref": "#/components/schemas/ValueSpec-Output",
             "description": "左侧数值操作数"
           },
           "comparison": {
@@ -13448,7 +14140,7 @@
           "comparison"
         ],
         "title": "CompareCondition",
-        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。"
+        "description": "统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。"
       },
       "Comparison-Input": {
         "properties": {
@@ -13467,13 +14159,13 @@
             "description": "比较运算符"
           },
           "threshold": {
-            "$ref": "#/components/schemas/NumericOperand-Input",
-            "description": "右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"
+            "$ref": "#/components/schemas/ValueSpec-Input",
+            "description": "右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出）"
           },
           "upper": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/NumericOperand-Input"
+                "$ref": "#/components/schemas/ValueSpec-Input"
               },
               {
                 "type": "null"
@@ -13508,13 +14200,13 @@
             "description": "比较运算符"
           },
           "threshold": {
-            "$ref": "#/components/schemas/NumericOperand-Output",
-            "description": "右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"
+            "$ref": "#/components/schemas/ValueSpec-Output",
+            "description": "右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出）"
           },
           "upper": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/NumericOperand-Output"
+                "$ref": "#/components/schemas/ValueSpec-Output"
               },
               {
                 "type": "null"
@@ -13575,6 +14267,313 @@
         "type": "object",
         "title": "ComparisonMeasurement",
         "description": "单次数值比较在轮次求值时观测到的两侧实测值快照，供历史复盘核对。"
+      },
+      "ComputeFieldSpec-Input": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ComputedField-Input"
+          },
+          {
+            "$ref": "#/components/schemas/ComputedFormulaOutputs-Input"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "field": "#/components/schemas/ComputedField-Input",
+            "formula_outputs": "#/components/schemas/ComputedFormulaOutputs-Input"
+          }
+        }
+      },
+      "ComputeFieldSpec-Output": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ComputedField-Output"
+          },
+          {
+            "$ref": "#/components/schemas/ComputedFormulaOutputs-Output"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "field": "#/components/schemas/ComputedField-Output",
+            "formula_outputs": "#/components/schemas/ComputedFormulaOutputs-Output"
+          }
+        }
+      },
+      "ComputeNode-Input": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "compute",
+            "title": "Kind"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ComputeFieldSpec-Input"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "按顺序求值的命名字段与多输出公式列表，至少一项"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "fields"
+        ],
+        "title": "ComputeNode",
+        "description": "顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。"
+      },
+      "ComputeNode-Output": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "compute",
+            "title": "Kind"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ComputeFieldSpec-Output"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "按顺序求值的命名字段与多输出公式列表，至少一项"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "fields"
+        ],
+        "title": "ComputeNode",
+        "description": "顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。"
+      },
+      "ComputedField-Input": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "本节点内唯一的命名字段名称"
+          },
+          "value": {
+            "$ref": "#/components/schemas/ValueSpec-Input",
+            "description": "字段计算来源：常量、字段引用、内联表达式或公式输出"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ValueUnit",
+            "description": "展示单位提示，不改变底层数值口径",
+            "default": "number"
+          },
+          "kind": {
+            "type": "string",
+            "const": "field",
+            "title": "Kind",
+            "default": "field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "ComputedField",
+        "description": "计算节点中按顺序定义的单个命名计算字段；可引用上游字段或本节点先前已定义的字段。"
+      },
+      "ComputedField-Output": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "本节点内唯一的命名字段名称"
+          },
+          "value": {
+            "$ref": "#/components/schemas/ValueSpec-Output",
+            "description": "字段计算来源：常量、字段引用、内联表达式或公式输出"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ValueUnit",
+            "description": "展示单位提示，不改变底层数值口径",
+            "default": "number"
+          },
+          "kind": {
+            "type": "string",
+            "const": "field",
+            "title": "Kind",
+            "default": "field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "ComputedField",
+        "description": "计算节点中按顺序定义的单个命名计算字段；可引用上游字段或本节点先前已定义的字段。"
+      },
+      "ComputedFormulaOutputs-Input": {
+        "properties": {
+          "use": {
+            "$ref": "#/components/schemas/FormulaUse-Input",
+            "description": "公式引用（含选定的多个输出、参数绑定、行情口径与可选基准证券）"
+          },
+          "aliases": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Aliases",
+            "description": "可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
+          },
+          "kind": {
+            "type": "string",
+            "const": "formula_outputs",
+            "title": "Kind",
+            "default": "formula_outputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "use"
+        ],
+        "title": "ComputedFormulaOutputs",
+        "description": "在计算节点中一次绑定公式并导出其多个命名输出；共享同一组参数、行情口径与计算时点。"
+      },
+      "ComputedFormulaOutputs-Output": {
+        "properties": {
+          "use": {
+            "$ref": "#/components/schemas/FormulaUse-Output",
+            "description": "公式引用（含选定的多个输出、参数绑定、行情口径与可选基准证券）"
+          },
+          "aliases": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Aliases",
+            "description": "可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
+          },
+          "kind": {
+            "type": "string",
+            "const": "formula_outputs",
+            "title": "Kind",
+            "default": "formula_outputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "use"
+        ],
+        "title": "ComputedFormulaOutputs",
+        "description": "在计算节点中一次绑定公式并导出其多个命名输出；共享同一组参数、行情口径与计算时点。"
+      },
+      "ComputedValue": {
+        "properties": {
+          "source_node_id": {
+            "type": "string",
+            "title": "Source Node Id",
+            "description": "产生该字段的计算节点身份"
+          },
+          "source_node_name": {
+            "type": "string",
+            "title": "Source Node Name",
+            "description": "计算时的节点展示名"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "命名字段名称"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "固定下来的有限数值；单股不可计算时为空"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ValueUnit",
+            "description": "展示单位提示",
+            "default": "number"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At",
+            "description": "固定该结果的实际计算时刻"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单股字段不可计算原因；成功时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_node_id",
+          "source_node_name",
+          "name"
+        ],
+        "title": "ComputedValue",
+        "description": "上游计算节点固定下来的单个命名计算结果；同源按 (source_node_id, name) 去重，异源同名可区分。"
       },
       "ConditionEvaluation": {
         "properties": {
@@ -13774,12 +14773,17 @@
           "not_evaluated"
         ]
       },
-      "ConstantOperand": {
+      "ConstantValue": {
         "properties": {
           "value": {
             "type": "number",
             "title": "Value",
-            "description": "有限常量数值"
+            "description": "有限常量数值；百分比以比例口径存储"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ValueUnit",
+            "description": "界面展示与输入换算单位提示",
+            "default": "number"
           },
           "kind": {
             "type": "string",
@@ -13793,8 +14797,8 @@
         "required": [
           "value"
         ],
-        "title": "ConstantOperand",
-        "description": "固定数值常量操作数。"
+        "title": "ConstantValue",
+        "description": "固定数值常量；百分比字段与比率阈值以比例存储（如 0.2 表示 20%）。"
       },
       "CopyUnit": {
         "properties": {
@@ -14244,6 +15248,126 @@
           }
         }
       },
+      "ExpressionValue-Input": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text",
+            "description": "通达信子集表达式文本"
+          },
+          "input_spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InputSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "涉及历史 K 线时使用的周期、复权、进行中 K 线及窗口口径"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的基准证券或指数；为空表示当前股票"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
+          },
+          "kind": {
+            "type": "string",
+            "const": "expression",
+            "title": "Kind",
+            "default": "expression"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "ExpressionValue",
+        "description": "与公式库共用通达信子集的内联表达式；支持百分号字面量、字段、历史末值混算及 COALESCE 缺失回退。"
+      },
+      "ExpressionValue-Output": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text",
+            "description": "通达信子集表达式文本"
+          },
+          "input_spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InputSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "涉及历史 K 线时使用的周期、复权、进行中 K 线及窗口口径"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的基准证券或指数；为空表示当前股票"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
+          },
+          "kind": {
+            "type": "string",
+            "const": "expression",
+            "title": "Kind",
+            "default": "expression"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "ExpressionValue",
+        "description": "与公式库共用通达信子集的内联表达式；支持百分号字面量、字段、历史末值混算及 COALESCE 缺失回退。"
+      },
       "ExternalAllocation": {
         "properties": {
           "unit_id": {
@@ -14435,6 +15559,218 @@
         ],
         "title": "FeeRule",
         "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
+      },
+      "FieldNamespace": {
+        "type": "string",
+        "enum": [
+          "market",
+          "source",
+          "watchlist",
+          "watchlist_field",
+          "unit",
+          "position",
+          "trade",
+          "open_order",
+          "event",
+          "computed",
+          "sort"
+        ]
+      },
+      "FieldRefValue-Input": {
+        "properties": {
+          "namespace": {
+            "$ref": "#/components/schemas/FieldNamespace",
+            "description": "字段命名空间"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "字段标识或命名计算字段名"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id",
+            "description": "异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"
+          },
+          "unit_scope": {
+            "type": "string",
+            "enum": [
+              "current",
+              "fixed"
+            ],
+            "title": "Unit Scope",
+            "description": "持仓或单元字段作用域：当前归属单元或固定指定单元",
+            "default": "current"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id",
+            "description": "固定交易单元标识；仅 unit_scope=fixed 时有效"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的基准证券或指数；为空表示当前股票"
+          },
+          "input_spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InputSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "历史行情字段使用的 K 线口径"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "单股该字段缺失时的显式替代值；不得掩盖公共行情故障"
+          },
+          "kind": {
+            "type": "string",
+            "const": "field",
+            "title": "Kind",
+            "default": "field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "namespace",
+          "field"
+        ],
+        "title": "FieldRefValue",
+        "description": "直接引用行情、持仓、来源、排序或上游命名计算字段；行情字段可指定其他证券或指数。"
+      },
+      "FieldRefValue-Output": {
+        "properties": {
+          "namespace": {
+            "$ref": "#/components/schemas/FieldNamespace",
+            "description": "字段命名空间"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "字段标识或命名计算字段名"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id",
+            "description": "异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"
+          },
+          "unit_scope": {
+            "type": "string",
+            "enum": [
+              "current",
+              "fixed"
+            ],
+            "title": "Unit Scope",
+            "description": "持仓或单元字段作用域：当前归属单元或固定指定单元",
+            "default": "current"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id",
+            "description": "固定交易单元标识；仅 unit_scope=fixed 时有效"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的基准证券或指数；为空表示当前股票"
+          },
+          "input_spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InputSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "历史行情字段使用的 K 线口径"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "单股该字段缺失时的显式替代值；不得掩盖公共行情故障"
+          },
+          "kind": {
+            "type": "string",
+            "const": "field",
+            "title": "Kind",
+            "default": "field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "namespace",
+          "field"
+        ],
+        "title": "FieldRefValue",
+        "description": "直接引用行情、持仓、来源、排序或上游命名计算字段；行情字段可指定其他证券或指数。"
       },
       "Fill-Input": {
         "properties": {
@@ -14737,16 +16073,49 @@
         "title": "FormulaCondition",
         "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
       },
-      "FormulaOperand-Input": {
+      "FormulaOutputValue-Input": {
         "properties": {
           "use": {
             "$ref": "#/components/schemas/FormulaUse-Input",
-            "description": "包含唯一所选输出、参数与输入的公式引用"
+            "description": "包含所选输出、参数绑定与行情口径的公式引用"
           },
           "output": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Output",
-            "description": "所选命名输出名称，必须与 use.outputs 中唯一输出一致"
+            "description": "所选命名输出名称；为空时使用末尾未命名信号"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的基准证券或指数（优先于 use.security）；为空表示当前股票"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
             "type": "string",
@@ -14758,22 +16127,54 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "use",
-          "output"
+          "use"
         ],
-        "title": "FormulaOperand",
-        "description": "单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。"
+        "title": "FormulaOutputValue",
+        "description": "引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。"
       },
-      "FormulaOperand-Output": {
+      "FormulaOutputValue-Output": {
         "properties": {
           "use": {
             "$ref": "#/components/schemas/FormulaUse-Output",
-            "description": "包含唯一所选输出、参数与输入的公式引用"
+            "description": "包含所选输出、参数绑定与行情口径的公式引用"
           },
           "output": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Output",
-            "description": "所选命名输出名称，必须与 use.outputs 中唯一输出一致"
+            "description": "所选命名输出名称；为空时使用末尾未命名信号"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的基准证券或指数（优先于 use.security）；为空表示当前股票"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback",
+            "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
             "type": "string",
@@ -14785,11 +16186,10 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "use",
-          "output"
+          "use"
         ],
-        "title": "FormulaOperand",
-        "description": "单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。"
+        "title": "FormulaOutputValue",
+        "description": "引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。"
       },
       "FormulaSnapshot": {
         "properties": {
@@ -14831,19 +16231,37 @@
             },
             "type": "array",
             "title": "Outputs",
-            "description": "不重复的选定输出名称；仅筛选公式为空"
+            "description": "不重复的选定输出名称；为空时使用末尾未命名信号"
           },
           "parameters": {
             "additionalProperties": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "$ref": "#/components/schemas/ValueSpec-Input"
+                }
+              ]
             },
             "type": "object",
             "title": "Parameters",
-            "description": "所有输出共用的显式实际参数"
+            "description": "所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec"
           },
           "inputs": {
-            "$ref": "#/components/schemas/InputSpec-Input",
+            "$ref": "#/components/schemas/InputSpec",
             "description": "所有输出共用的行情输入规范"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的基准证券或指数；为空表示针对当前股票"
           }
         },
         "additionalProperties": false,
@@ -14855,7 +16273,7 @@
           "inputs"
         ],
         "title": "FormulaUse",
-        "description": "一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。"
+        "description": "一次公式引用共用实际参数、输入规范和可选基准证券；outputs 为空时使用末尾未命名信号。"
       },
       "FormulaUse-Output": {
         "properties": {
@@ -14870,21 +16288,40 @@
             },
             "type": "array",
             "title": "Outputs",
-            "description": "不重复的选定输出名称；仅筛选公式为空"
+            "description": "不重复的选定输出名称；为空时使用末尾未命名信号"
           },
           "parameters": {
             "additionalProperties": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "$ref": "#/components/schemas/ValueSpec-Output"
+                }
+              ]
             },
             "type": "object",
             "title": "Parameters",
-            "description": "所有输出共用的显式实际参数"
+            "description": "所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec"
           },
           "inputs": {
-            "$ref": "#/components/schemas/InputSpec-Output",
+            "$ref": "#/components/schemas/InputSpec",
             "description": "所有输出共用的行情输入规范"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的基准证券或指数；为空表示针对当前股票"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "formula_id",
@@ -14893,7 +16330,7 @@
           "inputs"
         ],
         "title": "FormulaUse",
-        "description": "一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。"
+        "description": "一次公式引用共用实际参数、输入规范和可选基准证券；outputs 为空时使用末尾未命名信号。"
       },
       "Graph-Input": {
         "properties": {
@@ -14992,7 +16429,7 @@
         "title": "GraphWarning",
         "description": "工作流草稿的非阻断诊断警告；不阻止校验通过或保存，用于定位重复规则、简单区间矛盾与确定遮蔽。"
       },
-      "InputSpec-Input": {
+      "InputSpec": {
         "properties": {
           "period": {
             "type": "string",
@@ -15025,48 +16462,6 @@
           }
         },
         "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "period",
-          "adjustment",
-          "include_in_progress",
-          "window"
-        ],
-        "title": "InputSpec",
-        "description": "实际 K 线选择；window 为根数，递推时含显式固定的 W。"
-      },
-      "InputSpec-Output": {
-        "properties": {
-          "period": {
-            "type": "string",
-            "enum": [
-              "day",
-              "1m",
-              "5m",
-              "15m",
-              "30m",
-              "60m"
-            ],
-            "title": "Period"
-          },
-          "adjustment": {
-            "type": "string",
-            "enum": [
-              "none",
-              "forward",
-              "backward"
-            ],
-            "title": "Adjustment"
-          },
-          "include_in_progress": {
-            "type": "boolean",
-            "title": "Include In Progress"
-          },
-          "window": {
-            "type": "integer",
-            "title": "Window"
-          }
-        },
         "type": "object",
         "required": [
           "period",
@@ -15536,6 +16931,15 @@
             "title": "Holdings",
             "description": "该证券在各交易单元下的持仓快照，按交易单元标识有序且不重复",
             "default": []
+          },
+          "computed_fields": {
+            "items": {
+              "$ref": "#/components/schemas/ComputedValue"
+            },
+            "type": "array",
+            "title": "Computed Fields",
+            "description": "上游计算节点固定下来的命名字段结果，按 (source_node_id, name) 去重保留",
+            "default": []
           }
         },
         "type": "object",
@@ -15966,6 +17370,9 @@
             "$ref": "#/components/schemas/RouteNode-Input"
           },
           {
+            "$ref": "#/components/schemas/ComputeNode-Input"
+          },
+          {
             "$ref": "#/components/schemas/SetNode"
           },
           {
@@ -15998,6 +17405,9 @@
           },
           {
             "$ref": "#/components/schemas/RouteNode-Output"
+          },
+          {
+            "$ref": "#/components/schemas/ComputeNode-Output"
           },
           {
             "$ref": "#/components/schemas/SetNode"
@@ -16178,48 +17588,6 @@
         ],
         "title": "NodeType",
         "description": "节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
-      },
-      "NumericOperand-Input": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/ConstantOperand"
-          },
-          {
-            "$ref": "#/components/schemas/FormulaOperand-Input"
-          },
-          {
-            "$ref": "#/components/schemas/ScalarOperand"
-          }
-        ],
-        "discriminator": {
-          "propertyName": "kind",
-          "mapping": {
-            "constant": "#/components/schemas/ConstantOperand",
-            "formula": "#/components/schemas/FormulaOperand-Input",
-            "scalar": "#/components/schemas/ScalarOperand"
-          }
-        }
-      },
-      "NumericOperand-Output": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/ConstantOperand"
-          },
-          {
-            "$ref": "#/components/schemas/FormulaOperand-Output"
-          },
-          {
-            "$ref": "#/components/schemas/ScalarOperand"
-          }
-        ],
-        "discriminator": {
-          "propertyName": "kind",
-          "mapping": {
-            "constant": "#/components/schemas/ConstantOperand",
-            "formula": "#/components/schemas/FormulaOperand-Output",
-            "scalar": "#/components/schemas/ScalarOperand"
-          }
-        }
       },
       "Order": {
         "properties": {
@@ -20741,33 +22109,6 @@
         "title": "SavedRevision",
         "description": "保存命令的回执，记录相对预期修订发生变化的入口。"
       },
-      "ScalarOperand": {
-        "properties": {
-          "value": {
-            "type": "string",
-            "enum": [
-              "score",
-              "rank",
-              "strategy_hit_count"
-            ],
-            "title": "Value",
-            "description": "本路径可用的标量字段：排序得分、排序名次或来源策略命中数"
-          },
-          "kind": {
-            "type": "string",
-            "const": "scalar",
-            "title": "Kind",
-            "default": "scalar"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "value"
-        ],
-        "title": "ScalarOperand",
-        "description": "本路径上游生成的标量字段操作数（排序得分、排序名次或来源策略命中数）。"
-      },
       "ScheduleSkip": {
         "properties": {
           "revision_id": {
@@ -21586,7 +22927,14 @@
       "SortTerm-Input": {
         "properties": {
           "use": {
-            "$ref": "#/components/schemas/FormulaUse-Input"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulaUse-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "direction": {
             "type": "string",
@@ -21594,27 +22942,42 @@
               "ascending",
               "descending"
             ],
-            "title": "Direction"
+            "title": "Direction",
+            "default": "descending"
           },
           "weight": {
             "type": "number",
-            "title": "Weight"
+            "title": "Weight",
+            "default": 1.0
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "排序依据（字段、内联表达式、计算结果或公式输出）"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "use",
-          "direction",
-          "weight"
-        ],
         "title": "SortTerm",
-        "description": "排序因子、方向和非负权重；权重为零不触发计算。"
+        "description": "排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。"
       },
       "SortTerm-Output": {
         "properties": {
           "use": {
-            "$ref": "#/components/schemas/FormulaUse-Output"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulaUse-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "direction": {
             "type": "string",
@@ -21622,22 +22985,30 @@
               "ascending",
               "descending"
             ],
-            "title": "Direction"
+            "title": "Direction",
+            "default": "descending"
           },
           "weight": {
             "type": "number",
-            "title": "Weight"
+            "title": "Weight",
+            "default": 1.0
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "排序依据（字段、内联表达式、计算结果或公式输出）"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "use",
-          "direction",
-          "weight"
-        ],
         "title": "SortTerm",
-        "description": "排序因子、方向和非负权重；权重为零不触发计算。"
+        "description": "排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。"
       },
       "SourceNode": {
         "properties": {
@@ -22408,6 +23779,67 @@
         ],
         "title": "Validation",
         "description": "校验通过的结果；不通过返回带定位的 Problem。"
+      },
+      "ValueSpec-Input": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ConstantValue"
+          },
+          {
+            "$ref": "#/components/schemas/FieldRefValue-Input"
+          },
+          {
+            "$ref": "#/components/schemas/ExpressionValue-Input"
+          },
+          {
+            "$ref": "#/components/schemas/FormulaOutputValue-Input"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "constant": "#/components/schemas/ConstantValue",
+            "expression": "#/components/schemas/ExpressionValue-Input",
+            "field": "#/components/schemas/FieldRefValue-Input",
+            "formula": "#/components/schemas/FormulaOutputValue-Input"
+          }
+        }
+      },
+      "ValueSpec-Output": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ConstantValue"
+          },
+          {
+            "$ref": "#/components/schemas/FieldRefValue-Output"
+          },
+          {
+            "$ref": "#/components/schemas/ExpressionValue-Output"
+          },
+          {
+            "$ref": "#/components/schemas/FormulaOutputValue-Output"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "constant": "#/components/schemas/ConstantValue",
+            "expression": "#/components/schemas/ExpressionValue-Output",
+            "field": "#/components/schemas/FieldRefValue-Output",
+            "formula": "#/components/schemas/FormulaOutputValue-Output"
+          }
+        }
+      },
+      "ValueUnit": {
+        "type": "string",
+        "enum": [
+          "number",
+          "percent",
+          "yuan",
+          "shares",
+          "days",
+          "seconds"
+        ]
       },
       "WorkbenchOverview": {
         "properties": {

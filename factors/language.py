@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from contracts.common import Problem, Rejected
 from contracts.formulas import Definition
 
 IDENT = r"[^\W\d]\w*"
-NUMBER = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+NUMBER = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?"
 STRING = r"'[^'\r\n]*'|\"[^\"\r\n]*\""
 TOKEN = re.compile(rf"\s+|\{{[^{{}}]*\}}|{STRING}|{NUMBER}|{IDENT}|:=|<>|>=|<=|.", re.DOTALL)
 HISTORY = {
@@ -32,6 +34,16 @@ CURRENT = {
     "竞价最终价": "auction_price",
     "竞价成交额": "auction_amount",
     "当日主力净流入": "main_net_inflow",
+    "最新价": "last",
+    "开盘价": "open",
+    "最高价": "high",
+    "最低价": "low",
+    "昨收价": "previous_close",
+    "涨跌幅": "change_pct",
+    "成交股数": "volume_shares",
+    "成交额": "amount",
+    "涨停价": "upper_limit",
+    "跌停价": "lower_limit",
     "DYNAINFO(3)": "previous_close",
     "DYNAINFO(4)": "open",
     "DYNAINFO(5)": "high",
@@ -45,6 +57,8 @@ CURRENT = {
 FACTS = {
     "CAPITAL": "circulating_shares",
     "TOTALCAPITAL": "total_shares",
+    "流通股本": "circulating_shares",
+    "总股本": "total_shares",
     "上市自然日数": "listing_date",
 }
 TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE", "INBLOCK"}
@@ -76,11 +90,14 @@ ARITY = {
     "BARSLASTCOUNT": 1,
     "DYNAINFO": 1,
     "STD": 2,
+    "COALESCE": 2,
+    "IFNULL": 2,
     "CODELIKE": 1,
     "NAMELIKE": 1,
     "NAMEINCLUDE": 1,
     "INBLOCK": 1,
 }
+VARIADIC_MIN_ARITY = {"COALESCE": 2}
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
 RESERVED = set(HISTORY | EVENT_FIELDS | CURRENT | FACTS | POSITION | ARITY | PRIORITY) | TEXT_FUNCTIONS | {"NOT"}
 
@@ -124,9 +141,23 @@ def _tokens(text: str) -> list[Token]:
 
 
 class _Parser:
-    def __init__(self, definition: Definition, parameters: dict[str, float]):
+    def __init__(
+        self,
+        definition: Definition,
+        parameters: Mapping[str, float | None],
+        *,
+        external_variables: AbstractSet[str] = frozenset(),
+    ):
         self.definition = definition
-        self.parameters = {name.upper(): value for name, value in parameters.items()}
+        self.parameters: dict[str, float] = {}
+        self.dynamic_parameters: dict[str, str] = {}
+        for name, value in parameters.items():
+            upper = name.upper()
+            if value is None:
+                self.dynamic_parameters[upper] = name
+            else:
+                self.parameters[upper] = value
+        self.external_variables: dict[str, str] = {name.upper(): name for name in external_variables}
         self.tokens = _tokens(definition.text)
         self.index = 0
         self.names: dict[str, Expr] = {}
@@ -164,7 +195,7 @@ class _Parser:
         token = self.take()
         word = token.text
         if re.fullmatch(NUMBER, word):
-            val = float(word)
+            val = float(word[:-1]) / 100.0 if word.endswith("%") else float(word)
             if not math.isfinite(val):
                 raise self.fail(token, "常量不是有限数值")
             node = Expr(token, "constant", value=val)
@@ -194,7 +225,11 @@ class _Parser:
                     self.take()
                     args.append(self.expression())
             self.expect(")")
-            if len(args) != ARITY[word]:
+            min_variadic = VARIADIC_MIN_ARITY.get(word)
+            if min_variadic is not None:
+                if len(args) < min_variadic:
+                    raise self.fail(token, f"{word} 至少需要 {min_variadic} 个参数")
+            elif len(args) != ARITY[word]:
                 raise self.fail(token, f"{word} 需要 {ARITY[word]} 个参数")
             if word == "DYNAINFO":
                 code = args[0].value
@@ -210,6 +245,10 @@ class _Parser:
             node = self.names[word]
         elif word in self.parameters:
             node = Expr(token, "constant", value=self.parameters[word])
+        elif word in self.dynamic_parameters:
+            node = Expr(token, f"PARAM:{self.dynamic_parameters[word]}")
+        elif word in self.external_variables:
+            node = Expr(token, f"VAR:{self.external_variables[word]}")
         elif word in HISTORY or word in EVENT_FIELDS or word in CURRENT or word in FACTS or word in POSITION:
             node = Expr(token, word)
         else:
@@ -232,12 +271,15 @@ class _Parser:
                     not re.fullmatch(IDENT, name.text)
                     or name.text in self.names
                     or name.text in self.parameters
+                    or name.text in self.dynamic_parameters
                     or name.text in RESERVED
                 ):
                     raise self.fail(name, "变量名重复或与保留名冲突")
                 self.output = declared.get(name.text) if is_output else None
             elif len(declared) <= 1 and not self.outputs:
                 self.output = next(iter(declared.values()), None)
+            elif None not in self.outputs:
+                self.output = None
             else:
                 raise self.fail(name, "末尾表达式必须单独声明一个输出")
             value = self.expression()
@@ -251,8 +293,9 @@ class _Parser:
                 self.expect(";")
             if not named and self.current.text:
                 raise self.fail(self.current, "单表达式只能位于公式末尾")
+        named_outputs = {key for key in self.outputs if key is not None}
         if not declared and None not in self.outputs:
             raise self.fail(self.current, "仅筛选公式须以未命名表达式结尾")
-        if declared and set(self.outputs) != set(declared.values()):
+        if declared and named_outputs != set(declared.values()):
             raise self.fail(self.current, "输出与声明不一致")
         return self.outputs

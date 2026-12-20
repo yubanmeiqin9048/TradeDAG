@@ -7,7 +7,7 @@ import contracts.workflows as wf_contracts
 from api.workflows import node_types
 from contracts.common import Rejected
 from contracts.data import InputSpec
-from contracts.formulas import FormulaUse
+from contracts.formulas import FieldRefValue, FormulaUse
 from contracts.workflows import (
     BuyNode,
     CompareCondition,
@@ -26,7 +26,6 @@ from contracts.workflows import (
     Pricing,
     RouteNode,
     RouteRule,
-    ScalarOperand,
     SellNode,
     SetNode,
     SortNode,
@@ -124,7 +123,11 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
                             "满足",
                             ConditionGroup(
                                 "all",
-                                (CompareCondition(ScalarOperand("score"), Comparison("gt", ConstantOperand(0))),),
+                                (
+                                    CompareCondition(
+                                        FieldRefValue("sort", "score"), Comparison("gt", ConstantOperand(0))
+                                    ),
+                                ),
                             ),
                         ),
                     ),
@@ -467,7 +470,11 @@ def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order
 
     bad_scalar = ConditionGroup(
         "all",
-        (ConditionGroup("any", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(5))),)),),
+        (
+            ConditionGroup(
+                "any", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(5))),)
+            ),
+        ),
     )
     with pytest.raises(Rejected) as caught_scalar:
         analyze(
@@ -676,7 +683,9 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
             RouteRule(
                 "rule-1",
                 "前3",
-                ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(3))),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(3))),)
+                ),
             ),
         ),
         match_mode="exclusive",
@@ -798,7 +807,9 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
             RouteRule(
                 "rule-1",
                 "前3",
-                ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(3))),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(3))),)
+                ),
             ),
         ),
         match_mode="exclusive",
@@ -941,10 +952,10 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
     )
 
     bad_conditions = [
-        (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("gt", ScalarOperand("rank"))), "value"),
+        (CompareCondition(FormulaOperand(ma5, "MA"), Comparison("gt", FieldRefValue("sort", "rank"))), "value"),
         (
             CompareCondition(
-                FormulaOperand(ma5, "MA"), Comparison("between", ConstantOperand(1), ScalarOperand("score"))
+                FormulaOperand(ma5, "MA"), Comparison("between", ConstantOperand(1), FieldRefValue("sort", "score"))
             ),
             "value",
         ),
@@ -1056,12 +1067,14 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
     rank_rule = RouteRule(
         "r_rank",
         "按名次",
-        ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
+        ConditionGroup("all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(2))),)),
     )
     score_rule = RouteRule(
         "r_score",
         "按评分",
-        ConditionGroup("all", (CompareCondition(ScalarOperand("score"), Comparison("ge", ConstantOperand(60))),)),
+        ConditionGroup(
+            "all", (CompareCondition(FieldRefValue("sort", "score"), Comparison("ge", ConstantOperand(60))),)
+        ),
     )
 
     g_weighted = Graph(
@@ -1118,7 +1131,7 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
                 (
                     FormulaCondition(
                         VALUE,
-                        {VALUE.outputs[0]: Comparison("between", ConstantOperand(0), ScalarOperand("score"))},
+                        {VALUE.outputs[0]: Comparison("between", ConstantOperand(0), FieldRefValue("sort", "score"))},
                         "all",
                     ),
                 ),
@@ -1339,14 +1352,14 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
                 "rk10",
                 "前10",
                 ConditionGroup(
-                    "all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(10.0))),)
+                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(10.0))),)
                 ),
             ),
             RouteRule(
                 "rk5",
                 "前5",
                 ConditionGroup(
-                    "all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(5.0))),)
+                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(5.0))),)
                 ),
             ),
         ),
@@ -1688,7 +1701,11 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
                     "至少两家",
                     ConditionGroup(
                         "all",
-                        (CompareCondition(ScalarOperand("strategy_hit_count"), Comparison("ge", ConstantOperand(2))),),
+                        (
+                            CompareCondition(
+                                FieldRefValue("source", "strategy_hit_count"), Comparison("ge", ConstantOperand(2))
+                            ),
+                        ),
                     ),
                 ),
             ),

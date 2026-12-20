@@ -512,6 +512,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
             n for n in workflows.get_revision(wf.workflow_id, rev.revision_id).graph.nodes if n.node_id == "sort1"
         )
         assert isinstance(sort_node.config, SortNode)
+        assert sort_node.config.terms[0].use is not None
         assert sort_node.config.terms[0].use.parameters == {"K": 2.0}
 
         refs = formulas.references("alpha")

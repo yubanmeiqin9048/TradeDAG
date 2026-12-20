@@ -100,9 +100,11 @@ import { usePoll } from "@/hooks/use-poll";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import {
+  FIELD_LABEL_BY_KEY,
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   extractRunBranches,
+  isScalarFieldRef,
   isSignalOutput as isSignalDefOutput,
   nodePorts,
   reachableNodes,
@@ -127,6 +129,7 @@ import {
   calcPortRatioPercent,
   ENVIRONMENT_LABEL,
   formatPortRatio,
+  formatValueWithUnit,
   isNodeFailureStatus,
   pipelineStepLabel,
   pricingText,
@@ -2138,31 +2141,54 @@ const OP_SIGN: Record<Comparison["operator"], string> = {
   between: "∈",
 };
 
-function formulaLabel(use: FormulaUse, snaps?: FormulaSnapshot[]): string {
+type OutputValueSpec = Extract<
+  Extract<GraphNode["config"], { kind: "compute" }>["fields"][number],
+  { kind: "field" }
+>["value"];
+type AnyFormulaUse = FormulaUse | FormulaSnapshot["use"];
+type AnyValueSpec = NumericOperand | OutputValueSpec;
+type AnyComparison = Comparison | Extract<RouteLeafCondition, { kind: "compare" }>["comparison"];
+
+function formulaLabel(use: AnyFormulaUse, snaps?: FormulaSnapshot[]): string {
   const def = snaps?.find(sn => sn.use.formula_id === use.formula_id)?.definition;
   if (!def) return shortId(use.formula_id, "F-");
   const name = def.name.split(" · ").pop() || def.name;
-  const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
+  const args = def.parameters.map((p) => {
+    const val = use.parameters[p.name] ?? p.default;
+    return typeof val === "number" ? String(val) : operandLabel(val as AnyValueSpec, snaps);
+  });
   const output = use.outputs.join("、");
   const out = def.outputs.length > 1 && output ? `.${output}` : "";
-  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
+  const sec = use.security ? `@${use.security.market}.${use.security.code}` : "";
+  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}${sec}`;
 }
 
-function operandLabel(op: NumericOperand, snaps?: FormulaSnapshot[]): string {
-  if (op.kind === "constant") return String(op.value);
-  if (op.kind === "scalar") return op.value === "score" ? "排序得分" : "排序名次";
+function operandLabel(op: AnyValueSpec, snaps?: FormulaSnapshot[]): string {
+  if (op.kind === "constant") return formatValueWithUnit(op.value, op.unit);
+  if (op.kind === "field") {
+    const base =
+      op.namespace === "computed"
+        ? op.field || "计算字段"
+        : FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ?? op.field;
+    const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
+    return `${sec}${base}`;
+  }
+  if (op.kind === "expression") {
+    const sec = op.security ? `@${op.security.market}.${op.security.code}` : "";
+    return `${op.text}${sec}`;
+  }
   return formulaLabel(op.use, snaps);
 }
 
-function isSignalSnapOperand(op: NumericOperand, snaps?: FormulaSnapshot[]): boolean {
+function isSignalSnapOperand(op: AnyValueSpec, snaps?: FormulaSnapshot[]): boolean {
   if (op.kind !== "formula" || !op.use.formula_id || !op.output) return false;
   const def = snaps?.find((sn) => sn.use.formula_id === op.use.formula_id)?.definition;
   return isSignalDefOutput(def, op.output);
 }
 
-function comparisonLabel(c: Comparison, snaps?: FormulaSnapshot[], isSignal = false): string {
+function comparisonLabel(c: AnyComparison, snaps?: FormulaSnapshot[], isSignal = false): string {
   if (isSignal) {
-    const expected = signalComparisonValue(c);
+    const expected = signalComparisonValue(c as Comparison);
     if (expected !== null) return `= ${expected ? "是" : "否"}`;
   }
   const rhs = c.operator === "between"
@@ -2650,17 +2676,23 @@ function MemberTracePanel({
   );
 }
 
-function sameUse(a: FormulaUse, b: FormulaUse): boolean {
+function sameUse(a: AnyFormulaUse, b: AnyFormulaUse): boolean {
   if (a.formula_id !== b.formula_id) return false;
   if (a.outputs.length !== b.outputs.length || a.outputs.some((o, i) => o !== b.outputs[i])) {
     return false;
   }
   const ak = Object.keys(a.parameters);
   const bk = Object.keys(b.parameters);
-  if (ak.length !== bk.length || ak.some((k) => a.parameters[k] !== b.parameters[k])) {
+  if (
+    ak.length !== bk.length ||
+    ak.some((k) => JSON.stringify(a.parameters[k]) !== JSON.stringify(b.parameters[k]))
+  ) {
     return false;
   }
+  const aSec = a.security ? `${a.security.market}.${a.security.code}` : null;
+  const bSec = b.security ? `${b.security.market}.${b.security.code}` : null;
   return (
+    aSec === bSec &&
     a.inputs.period === b.inputs.period &&
     a.inputs.adjustment === b.inputs.adjustment &&
     a.inputs.include_in_progress === b.inputs.include_in_progress &&
@@ -2701,6 +2733,15 @@ function nodeConfigDetails(
       return {
         heading: "指定股票",
         items: c.securities.map((sec) => (sec.name ? `${sec.market}.${sec.code} ${sec.name}` : `${sec.market}.${sec.code}`)),
+      };
+    case "compute":
+      return {
+        heading: "顺序计算项",
+        items: c.fields.map((item, idx) =>
+          item.kind === "field"
+            ? `${idx + 1}. ${item.name} = ${operandLabel(item.value, snaps)}`
+            : `${idx + 1}. ${formulaLabel(item.use, snaps)}`,
+        ),
       };
     case "route": {
       const prefix = scopedToSwimlane ? [] : [routeSummary(c)];
@@ -2757,7 +2798,12 @@ function nodeConfigDetails(
         items: c.terms.map((t, idx) => {
           const dir = t.direction === "descending" ? "↓降序" : "↑升序";
           const weight = c.method === "weighted" ? ` · 权重 ${t.weight}` : t.weight === 0 ? " · 权重 0（未启用）" : "";
-          return `${idx + 1}. ${formulaLabel(t.use, snaps)} ${dir}${weight}`;
+          const label = t.value
+            ? operandLabel(t.value, snaps)
+            : t.use
+              ? formulaLabel(t.use, snaps)
+              : "未配置";
+          return `${idx + 1}. ${label} ${dir}${weight}`;
         }),
       };
     case "take":
@@ -4274,6 +4320,7 @@ function memberTabLabel(
     source: "候选",
     positions: "持仓",
     securities: "指定股票",
+    compute: "计算结果",
     route: "已分流",
     set: "结果",
     sort: "已排序",
@@ -4451,9 +4498,10 @@ function Members({
     if (!sortConfig) return undefined;
     const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
-    const term = sortConfig.terms.find(
-      (t) => t.use.outputs.includes(output) && sameUse(t.use, sn.use),
-    );
+    const term = sortConfig.terms.find((t) => {
+      const use = t.use ?? (t.value?.kind === "formula" ? t.value.use : null);
+      return Boolean(use && use.outputs.includes(output) && sameUse(use, sn.use));
+    });
     if (!term) return undefined;
     const dir = term.direction === "descending" ? "↓" : "↑";
     return sortConfig.method === "weighted" ? `${dir} 权${term.weight}` : dir;
@@ -4463,11 +4511,34 @@ function Members({
     const rules = activeLeafConditions
       .filter(
         (c): c is Extract<RouteLeafCondition, { kind: "compare" }> =>
-          c.kind === "compare" && c.left.kind === "scalar" && c.left.value === field,
+          c.kind === "compare" && isScalarFieldRef(c.left as NumericOperand) === field,
       )
       .map((c) => comparisonLabel(c.comparison, resolvedSnaps));
     return rules.length ? rules.join(" · ") : undefined;
   };
+  const computedCols = useMemo(() => {
+    const seen = new Map<string, { source_node_id: string; source_node_name: string; name: string }>();
+    for (const m of list) {
+      for (const cf of m.computed_fields ?? []) {
+        const key = `${cf.source_node_id}\0${cf.name}`;
+        if (!seen.has(key)) {
+          seen.set(key, {
+            source_node_id: cf.source_node_id,
+            source_node_name: cf.source_node_name,
+            name: cf.name,
+          });
+        }
+      }
+    }
+    const items = [...seen.values()];
+    const nameCounts = new Map<string, number>();
+    for (const item of items) nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
+    return items.map((item) => ({
+      ...item,
+      key: `${item.source_node_id}\0${item.name}`,
+      label: (nameCounts.get(item.name) ?? 0) > 1 ? `${item.name}（${item.source_node_name}）` : item.name,
+    }));
+  }, [list]);
   const rankHint = scalarHint("rank");
   const scoreHint = scalarHint("score");
 
@@ -4760,6 +4831,13 @@ function Members({
                     </th>
                   );
                 })}
+                {computedCols.map((col) => (
+                  <th key={col.key} className="max-w-44 truncate">
+                    <Tip content={col.label}>
+                      <span>{col.label}</span>
+                    </Tip>
+                  </th>
+                ))}
                 {memberColumns.holdings && <th className="!text-left">各单元持仓</th>}
                 {memberColumns.shares && <th>股数</th>}
                 {hasProblem && <th className="!text-left">原因</th>}
@@ -4931,6 +5009,18 @@ function Members({
                             <span>{text}</span>
                           )}
                         </Tip>
+                      </td>
+                    );
+                  })}
+                  {computedCols.map((col) => {
+                    const cf = (m.computed_fields ?? []).find(
+                      (item) => item.source_node_id === col.source_node_id && item.name === col.name,
+                    );
+                    const formatted =
+                      cf?.value == null ? "—" : formatValueWithUnit(cf.value, cf.unit);
+                    return (
+                      <td key={col.key} className="font-mono text-foreground">
+                        <span>{formatted}</span>
                       </td>
                     );
                   })}

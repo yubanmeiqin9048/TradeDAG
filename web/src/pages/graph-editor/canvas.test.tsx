@@ -342,7 +342,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
                 kind: "group",
                 combine: "all",
                 items: [
-                  { kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null } },
+                  { kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null } },
                 ],
               },
             },
@@ -354,7 +354,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
                 kind: "group",
                 combine: "all",
                 items: [
-                  { kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null } },
+                  { kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 , unit: "number"}, upper: null } },
                 ],
               },
             },
@@ -442,7 +442,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
                 kind: "group",
                 combine: "all",
                 items: [
-                  { kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 5 }, upper: null } },
+                  { kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 5 , unit: "number"}, upper: null } },
                 ],
               },
             },
@@ -547,7 +547,7 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null } }],
               },
             },
             {
@@ -557,7 +557,7 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 , unit: "number"}, upper: null } }],
               },
             },
           ],
@@ -630,7 +630,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null } }],
               },
             },
             {
@@ -640,7 +640,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 99 }, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 99 , unit: "number"}, upper: null } }],
               },
             },
             {
@@ -650,7 +650,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 , unit: "number"}, upper: null } }],
               },
             },
           ],
@@ -675,7 +675,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 1 }, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 1 , unit: "number"}, upper: null } }],
               },
             },
           ],
@@ -807,7 +807,7 @@ it("普通节点与单规则条件分流共享统一高度与主端口基线，�
               condition: {
                 kind: "group",
                 combine: "all",
-                items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 0 }, upper: null } }],
+                items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 0 , unit: "number"}, upper: null } }],
               },
             },
           ],
@@ -943,7 +943,7 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
           condition: {
             kind: "group",
             combine: "all",
-            items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 0 }, upper: null } }],
+            items: [{ kind: "compare", left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 0 , unit: "number"}, upper: null } }],
           },
         },
       ],

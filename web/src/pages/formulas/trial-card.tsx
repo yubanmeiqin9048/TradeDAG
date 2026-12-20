@@ -1,7 +1,14 @@
 import { Check, FlaskConical, Play } from "lucide-react";
 import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
 
-import { api, type Definition, type InputSpec, type Preset, type TrialValue } from "@/api/resources";
+import {
+  api,
+  type BatchTrialResponse,
+  type Definition,
+  type InputSpec,
+  type Preset,
+  type TrialValue,
+} from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -14,6 +21,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { formulaInputRequirement, type InputRequirementMode } from "@/lib/formula-language";
+import { marketForCode } from "@/lib/graph";
+import { PROBLEM_CODE_LABEL, REFERENCE_INDICES, TRIAL_STATUS_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import { ADJUST, Field, FormulaErrorBanner, PERIOD } from "./presets-and-refs";
@@ -27,6 +36,37 @@ const DEFAULT_TRIAL_INPUTS: InputSpec = {
 
 export interface TrialCardHandle {
   runTrialIfValid: () => void;
+}
+
+type TrialMode = "security" | "holding" | "collection";
+
+function parseSecurityList(raw: string): Array<{ market: "SH" | "SZ"; code: string }> {
+  const out: Array<{ market: "SH" | "SZ"; code: string }> = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(/[\s,，;；]+/)) {
+    const clean = part.trim().toUpperCase();
+    if (!clean) continue;
+    const prefixed = clean.match(/^(SH|SZ)[.\-_:]?(\d{6})$/);
+    if (prefixed) {
+      const m = prefixed[1] as "SH" | "SZ";
+      const c = prefixed[2]!;
+      const k = `${m}.${c}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push({ market: m, code: c });
+      }
+      continue;
+    }
+    if (/^\d{6}$/.test(clean)) {
+      const m = marketForCode(clean) ?? (clean.startsWith("399") ? "SZ" : "SH");
+      const k = `${m}.${clean}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push({ market: m, code: clean });
+      }
+    }
+  }
+  return out;
 }
 
 export function TrialCard({
@@ -44,9 +84,12 @@ export function TrialCard({
   presetFill?: { seq: number; values: Record<string, number> };
   trialRef?: Ref<TrialCardHandle>;
 }) {
+  const [trialMode, setTrialMode] = useState<TrialMode>("security");
   const [selectedOutputs, setSelectedOutputs] = useState<string[]>(() => def.outputs.map((o) => o.name));
   const [market, setMarket] = useState<"SH" | "SZ">("SH");
   const [code, setCode] = useState("");
+  const [unitId, setUnitId] = useState("");
+  const [collectionText, setCollectionText] = useState("SH.600519, SZ.000001, SH.000300");
   const [inputs, setInputs] = useState<InputSpec>(DEFAULT_TRIAL_INPUTS);
   const [params, setParams] = useState<Record<string, number>>({});
   const [result, setResult] = useState<{
@@ -59,7 +102,9 @@ export function TrialCard({
     includeInProgress: boolean;
     value: TrialValue;
   }>();
+  const [batchResult, setBatchResult] = useState<BatchTrialResponse | null>(null);
   const trial = useAction(api.trialFormula);
+  const batchTrial = useAction(api.trialFormulaBatch);
 
   useEffect(() => {
     if (presetFill) setParams(presetFill.values);
@@ -89,31 +134,59 @@ export function TrialCard({
         : inputs;
 
   const hasCustomParams = Object.keys(params).length > 0;
-  const trialDisabledReason = !/^\d{6}$/.test(code)
-    ? "填写 6 位证券代码后试算（Ctrl+Enter）"
-    : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null);
+  const parsedCollection = useMemo(() => parseSecurityList(collectionText), [collectionText]);
+  const trialDisabledReason =
+    trialMode === "collection"
+      ? parsedCollection.length === 0
+        ? "输入至少一只证券或指数代码（如 SH.600519, SH.000300）后试算"
+        : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
+      : trialMode === "holding"
+        ? !unitId.trim() || !/^\d{6}$/.test(code)
+          ? "填写交易单元标识与 6 位证券代码后试算"
+          : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
+        : !/^\d{6}$/.test(code)
+          ? "填写 6 位证券代码后试算（Ctrl+Enter）"
+          : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null);
   const valid = trialDisabledReason === null;
+  const activePending = trial.pending || batchTrial.pending;
+  const activeError = trialMode === "security" ? trial.error : batchTrial.error;
 
   const executeTrial = async () => {
-    if (!valid || trial.pending) return;
+    if (!valid || activePending) return;
     const parameters = Object.fromEntries(def.parameters.map((p) => [p.name, params[p.name] ?? p.default]));
-    const r = await trial.run({
-      definition: def,
-      use: { formula_id: def.formula_id, outputs: activeOutputs, parameters, inputs: effectiveInputs },
-      subject: { market, code },
-    });
-    if (r) {
-      setResult({
-        subject: `${market}${code}`,
-        inputMode: inputReq.mode,
-        usesHistory: inputReq.usesHistory,
-        period: effectiveInputs.period,
-        adjustment: effectiveInputs.adjustment,
-        window: effectiveInputs.window,
-        includeInProgress: effectiveInputs.include_in_progress,
-        value: r,
+    const usePayload = { formula_id: def.formula_id, outputs: activeOutputs, parameters, inputs: effectiveInputs };
+    if (trialMode === "security") {
+      setBatchResult(null);
+      const r = await trial.run({
+        definition: def,
+        use: usePayload,
+        subject: { market, code },
       });
+      if (r) {
+        setResult({
+          subject: `${market}${code}`,
+          inputMode: inputReq.mode,
+          usesHistory: inputReq.usesHistory,
+          period: effectiveInputs.period,
+          adjustment: effectiveInputs.adjustment,
+          window: effectiveInputs.window,
+          includeInProgress: effectiveInputs.include_in_progress,
+          value: r,
+        });
+      }
+      return;
     }
+    setResult(undefined);
+    const r = await batchTrial.run({
+      mode: trialMode,
+      security: null,
+      position: trialMode === "holding" ? { unit_id: unitId.trim(), security: { market, code } } : null,
+      securities: trialMode === "collection" ? parsedCollection : [],
+      positions: [],
+      definition: def,
+      use: usePayload,
+    });
+    if (r) setBatchResult(r);
   };
 
   useImperativeHandle(
@@ -143,29 +216,100 @@ export function TrialCard({
         }}
       >
         <div className="flex flex-col gap-3.5 px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset/60 p-0.5">
+              {(
+                [
+                  ["security", "单股 / 指数"],
+                  ["holding", "单份持仓"],
+                  ["collection", "批量集合"],
+                ] as const
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={trialMode === m}
+                  onClick={() => setTrialMode(m)}
+                  className={cn(
+                    "cursor-pointer rounded px-2.5 py-1 text-2xs transition-colors",
+                    trialMode === m
+                      ? "bg-card font-medium text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {trialMode === "security" && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-2xs text-faint">参考指数：</span>
+                {REFERENCE_INDICES.map((idx) => (
+                  <button
+                    key={`${idx.market}.${idx.code}`}
+                    type="button"
+                    onClick={() => {
+                      setMarket(idx.market);
+                      setCode(idx.code);
+                    }}
+                    className="cursor-pointer rounded border border-border-soft bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground hover:text-foreground"
+                  >
+                    {idx.label.split("（")[0]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5">
-            <Field label="证券">
-              <span className="flex w-44">
-                <Select value={market} onValueChange={(next) => setMarket(next as "SH" | "SZ")}>
-                  <SelectTrigger aria-label="交易所" className="w-[62px] flex-none rounded-r-none border-r-0 px-2">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="SH">SH</SelectItem>
-                      <SelectItem value="SZ">SZ</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <Input
-                  aria-label="试算证券代码"
-                  className="min-w-0 flex-1 rounded-l-none font-mono"
-                  placeholder="600519"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.trim())}
-                />
-              </span>
-            </Field>
+            {trialMode === "collection" ? (
+              <div className="min-w-[260px] flex-1">
+                <Field label="证券集合（逗号或空格分隔）">
+                  <Input
+                    aria-label="批量试算证券列表"
+                    className="font-mono"
+                    placeholder="SH.600519, SZ.000001, SH.000300"
+                    value={collectionText}
+                    onChange={(e) => setCollectionText(e.target.value)}
+                  />
+                </Field>
+              </div>
+            ) : (
+              <>
+                {trialMode === "holding" && (
+                  <Field label="交易单元">
+                    <Input
+                      aria-label="试算交易单元"
+                      className="w-36 font-mono"
+                      placeholder="unit-1"
+                      value={unitId}
+                      onChange={(e) => setUnitId(e.target.value)}
+                    />
+                  </Field>
+                )}
+                <Field label="证券">
+                  <span className="flex w-44">
+                    <Select value={market} onValueChange={(next) => setMarket(next as "SH" | "SZ")}>
+                      <SelectTrigger aria-label="交易所" className="w-[62px] flex-none rounded-r-none border-r-0 px-2">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="SH">SH</SelectItem>
+                          <SelectItem value="SZ">SZ</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      aria-label="试算证券代码"
+                      className="min-w-0 flex-1 rounded-l-none font-mono"
+                      placeholder="600519"
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.trim())}
+                    />
+                  </span>
+                </Field>
+              </>
+            )}
             {inputReq.mode === "none" ? (
               <span className="flex h-8 items-center text-2xs text-faint">
                 当前输出不依赖 K 线，仅按实时行情、证券资料或持仓数据试算
@@ -361,8 +505,81 @@ export function TrialCard({
 
         <div className="flex flex-wrap items-center gap-3 border-t border-border-soft bg-inset/35 px-5 py-3">
           <div className="min-w-0 flex-1">
-            {trial.error ? (
-              <FormulaErrorBanner error={trial.error} />
+            {activeError ? (
+              <FormulaErrorBanner error={activeError} />
+            ) : batchResult ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2 text-2xs text-faint">
+                  <span>共试算 {batchResult.items.length} 项</span>
+                  {batchResult.stamps.length > 0 && (
+                    <span className="truncate font-mono">
+                      来源 {batchResult.stamps.map((s) => `${s.source} ${s.trading_date}`).join("；")}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {batchResult.items.map((item, idx) => {
+                    const sec = "security" in item.subject ? item.subject.security : item.subject;
+                    const unitTag = "unit_id" in item.subject ? ` · ${item.subject.unit_id}` : "";
+                    const [statusText, statusTone] = TRIAL_STATUS_LABEL[item.status];
+                    const problemTag = item.problem
+                      ? PROBLEM_CODE_LABEL[item.problem.code] ?? item.problem.code
+                      : null;
+                    const locParts: string[] = [];
+                    if (item.problem?.line != null) {
+                      locParts.push(
+                        item.problem.column != null
+                          ? `第 ${item.problem.line} 行第 ${item.problem.column} 列`
+                          : `第 ${item.problem.line} 行`,
+                      );
+                    }
+                    if (item.problem?.field) locParts.push(`字段 ${item.problem.field}`);
+                    const outEntries = Object.entries(item.outputs ?? {});
+                    const inEntries = Object.entries(item.inputs ?? {});
+                    return (
+                      <div
+                        key={idx}
+                        className="flex flex-col gap-1 rounded-md border border-border-soft bg-card px-3 py-2 text-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-semibold text-foreground">
+                            {sec.market}.{sec.code}
+                            {item.security_name ? ` ${item.security_name}` : ""}
+                            {unitTag}
+                          </span>
+                          <Badge tone={item.problem ? "warn" : statusTone}>
+                            {problemTag ?? statusText}
+                          </Badge>
+                        </div>
+                        {outEntries.length > 0 && (
+                          <div className="flex flex-wrap gap-2 font-mono text-foreground">
+                            {outEntries.map(([k, v]) => (
+                              <span key={k}>
+                                {k}: {v}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {inEntries.length > 0 && (
+                          <div className="flex flex-wrap gap-2 font-mono text-faint">
+                            {inEntries.map(([k, v]) => (
+                              <span key={k}>
+                                输入 {k}={v == null ? "缺失" : v}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {item.problem && (
+                          <p className="text-fail-fg">
+                            {item.problem.message}
+                            {locParts.length > 0 ? `（${locParts.join(" · ")}）` : ""}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             ) : !result ? (
               <span className="text-2xs text-faint">{trialDisabledReason ?? "点击右侧按钮或按 Ctrl+Enter 立即试算"}</span>
             ) : (
@@ -430,11 +647,11 @@ export function TrialCard({
               variant="secondary"
               className="flex-none"
               disabled={!valid}
-              pending={trial.pending}
+              pending={activePending}
               pendingText="试算中…"
             >
-              {!trial.pending && <Play />}
-              {trial.error ? "重试" : "试算"}
+              {!activePending && <Play />}
+              {activeError ? "重试" : "试算"}
             </Button>
           </Tip>
         </div>

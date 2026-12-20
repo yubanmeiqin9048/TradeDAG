@@ -104,6 +104,7 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   source: "候选",
   positions: "持仓",
   securities: "指定股票",
+  compute: "计算结果",
   route: "已分流",
   set: "结果",
   sort: "已排序",
@@ -111,6 +112,87 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   buy: "买入意图",
   sell: "卖出意图",
 };
+
+export const VALUE_UNIT_LABEL: Record<"number" | "percent" | "yuan" | "shares" | "days" | "seconds", string> = {
+  number: "数值",
+  percent: "百分比（%）",
+  yuan: "金额（元）",
+  shares: "股数（股）",
+  days: "天数（日）",
+  seconds: "秒数（秒）",
+};
+
+export const VALUE_UNIT_SUFFIX: Record<"number" | "percent" | "yuan" | "shares" | "days" | "seconds", string> = {
+  number: "",
+  percent: "%",
+  yuan: "元",
+  shares: "股",
+  days: "日",
+  seconds: "秒",
+};
+
+/** 将底层数值（百分比按比例存储，0.2 表示 20%）转为界面输入框展示数值。 */
+export function toUnitDisplayValue(
+  value: number,
+  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
+): number {
+  if (!Number.isFinite(value)) return value;
+  if (unit === "percent") return Number((value * 100).toPrecision(12));
+  return value;
+}
+
+/** 将界面输入框展示数值（百分比按百分数输入，20 表示 0.2）转为底层存储数值。 */
+export function fromUnitDisplayValue(
+  display: number,
+  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
+): number {
+  if (!Number.isFinite(display)) return display;
+  if (unit === "percent") return Number((display / 100).toPrecision(12));
+  return display;
+}
+
+/** 按单位口径格式化数值，百分比以 % 展示（0.2 -> 20%）。 */
+export function formatValueWithUnit(
+  value: number,
+  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
+): string {
+  if (!Number.isFinite(value)) return "—";
+  if (unit === "percent") {
+    const pct = Number((value * 100).toFixed(2));
+    return `${pct}%`;
+  }
+  const rounded = Number.isInteger(value) ? String(value) : String(Number(value.toFixed(4)));
+  const suffix = VALUE_UNIT_SUFFIX[unit];
+  return suffix ? `${rounded} ${suffix}` : rounded;
+}
+
+export const TRIAL_STATUS_LABEL: Record<
+  "ok" | "matched" | "not_matched" | "not_computable",
+  [string, Tone]
+> = {
+  ok: ["数值有效", "ok"],
+  matched: ["满足", "ok"],
+  not_matched: ["明确不满足", "mute"],
+  not_computable: ["不可计算", "warn"],
+};
+
+export const PROBLEM_CODE_LABEL: Record<string, string> = {
+  warmup_short: "预热不足",
+  history_short: "历史不足",
+  missing_input: "输入缺失",
+  read_failed: "行情读取失败",
+  invalid_formula: "公式或表达式错误",
+  invalid_input: "输入参数无效",
+  not_computable: "不可计算",
+  not_supported: "当前口径不支持",
+};
+
+export const REFERENCE_INDICES = [
+  { market: "SH" as const, code: "000300", label: "沪深300（SH.000300）" },
+  { market: "SH" as const, code: "000001", label: "上证指数（SH.000001）" },
+  { market: "SZ" as const, code: "399001", label: "深证成指（SZ.399001）" },
+  { market: "SZ" as const, code: "399006", label: "创业板指（SZ.399006）" },
+] as const;
 
 /**
  * 节点结果数量的一句话摘要，如「已分流 12 跳过1」；按节点类型换用对应名词，
@@ -177,6 +259,7 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   source: "候选",
   positions: "持仓",
   securities: "指定股票",
+  compute: "计算结果",
   route: "条件分流",
   set: "集合结果",
   sort: "已排序",

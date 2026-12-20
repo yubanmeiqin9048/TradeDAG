@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
-from contracts.common import BEIJING, Clock, Problem, Rejected, Security, market_for
+from contracts.common import BEIJING, Clock, Problem, Rejected, Security, is_market_reference, market_for
 from contracts.data import (
     AuctionResult,
     AuctionSession,
@@ -62,6 +62,11 @@ class _CallStop:
 
 def _validate_security(security: Security) -> None:
     if market_for(security.code) != security.market:
+        raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=security))
+
+
+def _validate_market_security(security: Security) -> None:
+    if not is_market_reference(security):
         raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=security))
 
 
@@ -392,7 +397,7 @@ class MarketService(XshgCalendar):
         """
         撮合主动刷新盘口；共用相同证券的在途读取及其缓存，等待者独立受总截止约束。
         """
-        _validate_security(security)
+        _validate_market_security(security)
         previous = self._quotes.get(security)
         with self._reading(("book", security), deadline):
             return self._read_quote(security, deadline, previous if refresh else None)
@@ -437,7 +442,7 @@ class MarketService(XshgCalendar):
         """
         securities = tuple(dict.fromkeys(securities))
         for security in securities:
-            _validate_security(security)
+            _validate_market_security(security)
         if not securities:
             return {}
         with self._reading(("quotes", frozenset(securities), frozenset(fields)), deadline):
@@ -492,7 +497,7 @@ class MarketService(XshgCalendar):
         """
         读取单只证券辅助事实，按五秒复用实时状态、按当日复用股本财务事实。
         """
-        _validate_security(security)
+        _validate_market_security(security)
         self._remaining(deadline)
         day = self.clock.now().astimezone(BEIJING).date()
         cached = self._facts.get(security)
@@ -536,7 +541,7 @@ class MarketService(XshgCalendar):
         """
         securities = tuple(dict.fromkeys(Security(sec.market, sec.code) for sec in securities))
         for security in securities:
-            _validate_security(security)
+            _validate_market_security(security)
         if not securities:
             return {}
         with self._reading(("facts", frozenset(securities), frozenset(fields)), deadline):
@@ -673,7 +678,7 @@ class MarketService(XshgCalendar):
         """
         按宿主缓存与增量复用规则读取实际 K 线窗口；refresh 强制绕过缓存重读。
         """
-        _validate_security(security)
+        _validate_market_security(security)
         local = as_of.astimezone(BEIJING)
         key = ("history", security, spec, local.date(), cutoff_bucket(local, spec))
         with self._reading(key, deadline):

@@ -153,6 +153,23 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       return c.securities.length <= 2
         ? c.securities.map((s) => s.name || `${s.market}.${s.code}`).join("、")
         : `${c.securities.length} 只指定股票`;
+    case "compute": {
+      const names: string[] = [];
+      for (const item of c.fields) {
+        if (item.kind === "field") {
+          if (item.name.trim()) names.push(item.name.trim());
+        } else {
+          const aliases = item.aliases ?? {};
+          const outs = item.use.outputs.length
+            ? item.use.outputs.map((o) => aliases[o]?.trim() || o)
+            : ["信号"];
+          names.push(...outs);
+        }
+      }
+      if (!names.length) return "未配置计算项";
+      const preview = names.length <= 2 ? names.join("、") : `${names.slice(0, 2).join("、")} 等`;
+      return `计算 ${names.length} 项：${preview}`;
+    }
     case "route": {
       const base =
         c.rules.length === 1

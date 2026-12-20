@@ -2,7 +2,8 @@
 按节点固定所需完整输入后求值；仅同轮复用完全相同计算。
 """
 
-from collections.abc import Callable, Iterable
+import math
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -10,32 +11,50 @@ from typing import cast
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
-from contracts.formulas import Dependencies, FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
+from contracts.formulas import (
+    ConstantValue,
+    Dependencies,
+    ExpressionValue,
+    FieldRefValue,
+    FormulaInputs,
+    FormulaOutputValue,
+    FormulaSnapshot,
+    FormulaUse,
+    PositionContext,
+    ValueSpec,
+)
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
     CompareCondition,
     Comparison,
     ComparisonMeasurement,
+    ComputedField,
+    ComputedValue,
+    ComputeNode,
     ConditionEvaluation,
     ConditionGroup,
     ConditionNode,
     ConditionStatus,
-    ConstantOperand,
     FormulaCondition,
-    FormulaOperand,
     Member,
-    NumericOperand,
     RouteNode,
     RuleEvaluation,
-    ScalarOperand,
     SortNode,
+    sort_term_value,
 )
+from factors.engine import evaluate_expression
 from factors.holding import holding_peak
+from factors.validation import compile_expression
 from market.calendar import closed_session_cutoff
 from scheduler.collections import compare_value, not_evaluated_tree, rank
 from scheduler.commands import WorkflowCommands
-from scheduler.graph import uses
+from scheduler.fields import (
+    BUILTIN_EXPRESSION_FIELD_MAP,
+    MARKET_FIELDS_BY_NAME,
+    POSITION_FIELDS_BY_NAME,
+)
+from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.store import dump, identity
 
 _LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount"})
@@ -56,10 +75,10 @@ class RoundCache:
     contexts: dict[tuple[PositionKey, date, Decimal | None, bool], tuple[PositionContext, Stamp]] = field(
         default_factory=dict
     )
-    dependencies: dict[tuple[str, tuple[tuple[str, float], ...], InputSpec, tuple[str, ...]], Dependencies] = field(
-        default_factory=dict
+    dependencies: dict[tuple[str, tuple[tuple[str, float | str], ...], InputSpec, tuple[str, ...]], Dependencies] = (
+        field(default_factory=dict)
     )
-    formula_keys: dict[str, tuple[str, tuple[tuple[str, float], ...]]] = field(default_factory=dict)
+    formula_keys: dict[str, tuple[str, tuple[tuple[str, float | str], ...]]] = field(default_factory=dict)
     limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
     closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = field(default_factory=dict)
     boards: dict[date, DragonBoard] = field(default_factory=dict)
@@ -73,9 +92,54 @@ def _position_subject(member: Member) -> PositionKey | None:
     return None
 
 
+def _value_spec_uses_position(spec: ValueSpec) -> bool:
+    if isinstance(spec, FieldRefValue):
+        if spec.namespace == "position":
+            return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_uses_position(spec.fallback)
+        return False
+    if isinstance(spec, ExpressionValue):
+        try:
+            sel = compile_expression(
+                spec.text,
+                spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                external_variables=set(BUILTIN_EXPRESSION_FIELD_MAP),
+            )
+            if sel.deps.position_fields or any(v in {"持仓股数", "可卖股数"} for v in sel.deps.variable_fields):
+                return True
+        except Rejected:
+            pass
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_uses_position(spec.fallback)
+        return False
+    if isinstance(spec, FormulaOutputValue):
+        for p in spec.use.parameters.values():
+            if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
+                return True
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            return _value_spec_uses_position(spec.fallback)
+    return False
+
+
 def _route_uses_position_fields(
     service: WorkflowCommands, config: RouteNode, snapshots: dict[str, FormulaSnapshot]
 ) -> bool:
+    from contracts.workflows import iter_conditions
+
+    for rule in config.rules:
+        for cond in iter_conditions(rule.condition):
+            if isinstance(cond, CompareCondition):
+                if _value_spec_uses_position(cond.left) or _value_spec_uses_position(cond.comparison.threshold):
+                    return True
+                if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
+                    return True
+            else:
+                for comp in cond.comparisons.values():
+                    if _value_spec_uses_position(comp.threshold):
+                        return True
+                    if comp.upper is not None and _value_spec_uses_position(comp.upper):
+                        return True
     for use in uses(config):
         snap = snapshots.get(dump(use))
         if snap is None:
@@ -98,11 +162,17 @@ def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
             for holding in item.holdings:
                 by_unit.setdefault(holding.unit_id, holding)
         holdings = tuple(by_unit[uid] for uid in sorted(by_unit))
+        by_comp: dict[tuple[str, str], ComputedValue] = {}
+        for item in items:
+            for cv in item.computed_fields:
+                by_comp.setdefault((cv.source_node_id, cv.name), cv)
+        computed_fields = tuple(by_comp[key] for key in sorted(by_comp))
         collapsed.append(
             replace(
                 first,
                 subject=replace(sec, name=next((item.security.name for item in items if item.security.name), sec.name)),
                 holdings=holdings,
+                computed_fields=computed_fields,
                 shares=sum(h.shares for h in holdings) if holdings else None,
                 source_ids=tuple(sorted({s for item in items for s in item.source_ids})),
                 outputs={k: v for item in items for k, v in item.outputs.items()},
@@ -113,8 +183,16 @@ def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
     return tuple(collapsed)
 
 
-def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
-    return tuple(sorted((k, 0.0 if float(v) == 0.0 else float(v)) for k, v in use.parameters.items()))
+def _params_key(use: FormulaUse) -> tuple[tuple[str, float | str], ...]:
+    items: list[tuple[str, float | str]] = []
+    for k, v in sorted(use.parameters.items()):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            items.append((k, 0.0 if float(v) == 0.0 else float(v)))
+        elif isinstance(v, ConstantValue):
+            items.append((k, 0.0 if float(v.value) == 0.0 else float(v.value)))
+        else:
+            items.append((k, dump(v)))
+    return tuple(items)
 
 
 @dataclass
@@ -229,7 +307,7 @@ class _BatchEvaluator:
             m.subject: Evidence(evidence.deadline, deadline_reason=evidence.deadline_reason) for m in rows
         }
 
-    def _formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float], ...]]:
+    def _formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float | str], ...]]:
         cached = self.round_cache.formula_keys.get(snap.snapshot_id)
         if cached is None:
             cached = dump(snap.definition), _params_key(snap.use)
@@ -375,13 +453,21 @@ class _BatchEvaluator:
         self.skipped[member.subject] = replace(member, problem=problem)
 
     def _fetch_facts_batch(
-        self, rows: Iterable[Member], fact_fields: tuple[str, ...], formula_id: str | None = None
+        self,
+        rows: Iterable[Member],
+        fact_fields: tuple[str, ...],
+        formula_id: str | None = None,
+        *,
+        security_override: Security | None = None,
     ) -> None:
         if not fact_fields:
             return
-        securities = tuple(
-            dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
-        )
+        if security_override is not None:
+            securities = (security_override,) if any(True for _ in rows) else ()
+        else:
+            securities = tuple(
+                dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
+            )
         if not securities:
             return
         fact_field_set = frozenset(fact_fields)
@@ -396,10 +482,17 @@ class _BatchEvaluator:
         for sec, value in collected.items():
             self._store_facts(sec, fact_field_set, value)
 
-    def _acquire_static_inputs(self, m: Member, dep: Dependencies, spec: InputSpec) -> FormulaInputs:
+    def _acquire_static_inputs(
+        self,
+        m: Member,
+        dep: Dependencies,
+        spec: InputSpec,
+        *,
+        security_override: Security | None = None,
+    ) -> FormulaInputs:
         self.check()
         sub = m.subject
-        sec = sub.security if isinstance(sub, PositionKey) else sub
+        sec = security_override or (sub.security if isinstance(sub, PositionKey) else sub)
         proof = self.member_evidence[sub]
         h = f = None
         if dep.fact_fields:
@@ -446,12 +539,22 @@ class _BatchEvaluator:
                 proof.add(board.stamp)
         return FormulaInputs(sub, h, None, None, f, events, boards)
 
-    def _fetch_quotes_batch(self, rows: Iterable[Member], current_fields: tuple[str, ...], formula_id: str) -> None:
+    def _fetch_quotes_batch(
+        self,
+        rows: Iterable[Member],
+        current_fields: tuple[str, ...],
+        formula_id: str | None = None,
+        *,
+        security_override: Security | None = None,
+    ) -> None:
         if not current_fields:
             return
-        securities = tuple(
-            dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
-        )
+        if security_override is not None:
+            securities = (security_override,) if any(True for _ in rows) else ()
+        else:
+            securities = tuple(
+                dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in rows)
+            )
         if not securities:
             return
         need_field_set = frozenset(current_fields)
@@ -467,11 +570,17 @@ class _BatchEvaluator:
             self._store_quote(sec, need_field_set, q_val)
 
     def _attach_live_inputs(
-        self, m: Member, base: FormulaInputs, dep: Dependencies, quote_fields: frozenset[str]
+        self,
+        m: Member,
+        base: FormulaInputs,
+        dep: Dependencies,
+        quote_fields: frozenset[str],
+        *,
+        security_override: Security | None = None,
     ) -> FormulaInputs:
         self.check()
         sub = m.subject
-        sec = sub.security if isinstance(sub, PositionKey) else sub
+        sec = security_override or (sub.security if isinstance(sub, PositionKey) else sub)
         proof = self.member_evidence[sub]
         q = p = None
         needs_return = "return_pct" in dep.position_fields
@@ -519,23 +628,29 @@ class _BatchEvaluator:
         return member
 
     def evaluate_leaf(
-        self, rows: list[Member], snap: FormulaSnapshot, output: str | None = None
+        self,
+        rows: list[Member],
+        snap: FormulaSnapshot,
+        output: str | None = None,
+        *,
+        security_override: Security | None = None,
+        parameter_values: Mapping[Subject, dict[str, float | Problem]] | None = None,
     ) -> dict[Subject, _LeafResult]:
         """
         仅对当前仍需判定该公式叶子（或单个命名输出）的成员按批次采集所需输入并求值。
         成员级输入或计算错误仅作为本叶子不可计算结果返回，不立即淘汰后续可短路的成员；公共失败立即上抛。
-
-        :param rows: 尚未短路、需要评估该叶子的成员列表。
-        :param snap: 所属公式快照。
-        :param output: 指定单个命名输出；仅筛选公式为 None。
-        :return: 主体到叶子求值结果的映射。
         """
         if not rows:
             return {}
+        effective_security = security_override or snap.use.security
         if output is None or (len(snap.use.outputs) == 1 and snap.use.outputs[0] == output):
-            eval_snap = snap
+            eval_snap = (
+                replace(snap, use=replace(snap.use, security=effective_security))
+                if effective_security != snap.use.security
+                else snap
+            )
         else:
-            eval_snap = replace(snap, use=replace(snap.use, outputs=(output,)))
+            eval_snap = replace(snap, use=replace(snap.use, outputs=(output,), security=effective_security))
 
         dep_key = (snap.snapshot_id, output)
         if dep_key not in self.leaf_dependencies:
@@ -545,10 +660,12 @@ class _BatchEvaluator:
         member_problems: dict[Subject, Problem] = {}
         fixed: dict[Subject, FormulaInputs] = {}
 
-        self._fetch_facts_batch(rows, dep.fact_fields, snap.use.formula_id)
+        self._fetch_facts_batch(rows, dep.fact_fields, snap.use.formula_id, security_override=effective_security)
         for m in rows:
             try:
-                fixed[m.subject] = self._acquire_static_inputs(m, dep, eval_snap.use.inputs)
+                fixed[m.subject] = self._acquire_static_inputs(
+                    m, dep, eval_snap.use.inputs, security_override=effective_security
+                )
             except Rejected as exc:
                 member_problems[m.subject] = self._classify_input_error(snap, m, exc, output)
 
@@ -557,16 +674,25 @@ class _BatchEvaluator:
         )
         need_field_set = frozenset(current_fields)
         self._fetch_quotes_batch(
-            (m for m in rows if m.subject not in member_problems), current_fields, snap.use.formula_id
+            (m for m in rows if m.subject not in member_problems),
+            current_fields,
+            snap.use.formula_id,
+            security_override=effective_security,
         )
         for m in rows:
             if m.subject in member_problems:
                 continue
             try:
-                fixed[m.subject] = self._attach_live_inputs(m, fixed[m.subject], dep, need_field_set)
+                attached = self._attach_live_inputs(
+                    m, fixed[m.subject], dep, need_field_set, security_override=effective_security
+                )
+                if parameter_values and m.subject in parameter_values:
+                    attached = replace(attached, parameter_values=parameter_values[m.subject])
+                fixed[m.subject] = attached
             except Rejected as exc:
                 member_problems[m.subject] = self._classify_input_error(snap, m, exc, output)
 
+        has_dynamic = bool(dep.dynamic_parameters or parameter_values)
         outcomes: dict[Subject, _LeafResult] = {}
         for m in rows:
             sub = m.subject
@@ -577,6 +703,25 @@ class _BatchEvaluator:
             proof = self.member_evidence[sub]
             self._check_deadline(min(self.evidence.deadline, proof.deadline))
             i = fixed[sub]
+            if has_dynamic:
+                try:
+                    if output is None:
+                        val: bool | float = self.service.formulas.matches(eval_snap, i)
+                    else:
+                        val = float(self.service.formulas.evaluate(eval_snap, i)[output])
+                except Rejected as exc:
+                    outcomes[sub] = _LeafResult(resolved, problem=self._classify_eval_error(snap, sub, exc, output))
+                    continue
+                if output is None:
+                    assert isinstance(val, bool)
+                    outcomes[sub] = _LeafResult(resolved, value=val)
+                else:
+                    next_outputs = m.outputs.copy()
+                    snap_outputs = dict(next_outputs.get(snap.snapshot_id, {}))
+                    snap_outputs[output] = float(val)
+                    next_outputs[snap.snapshot_id] = snap_outputs
+                    outcomes[sub] = _LeafResult(replace(resolved, outputs=next_outputs), value=float(val))
+                continue
             key = self._value_cache_key(eval_snap, output, sub, i)
             if key not in self.round_cache.values:
                 try:
@@ -602,6 +747,77 @@ class _BatchEvaluator:
                 snap_outputs[output] = num
                 next_outputs[snap.snapshot_id] = snap_outputs
                 outcomes[sub] = _LeafResult(replace(resolved, outputs=next_outputs), value=num)
+        return outcomes
+
+    def evaluate_formula_multi(
+        self,
+        rows: list[Member],
+        snap: FormulaSnapshot,
+        *,
+        security_override: Security | None = None,
+        parameter_values: Mapping[Subject, dict[str, float | Problem]] | None = None,
+    ) -> dict[Subject, tuple[Member, dict[str, float] | None, Problem | None]]:
+        """
+        对多输出公式在共享参数、行情与输入规范下一次性求值全部选定输出。
+        """
+        if not rows:
+            return {}
+        effective_security = security_override or snap.use.security
+        eval_snap = (
+            replace(snap, use=replace(snap.use, security=effective_security))
+            if effective_security != snap.use.security
+            else snap
+        )
+        dep = self._get_dependencies(eval_snap)
+        member_problems: dict[Subject, Problem] = {}
+        fixed: dict[Subject, FormulaInputs] = {}
+        self._fetch_facts_batch(rows, dep.fact_fields, snap.use.formula_id, security_override=effective_security)
+        for m in rows:
+            try:
+                fixed[m.subject] = self._acquire_static_inputs(
+                    m, dep, eval_snap.use.inputs, security_override=effective_security
+                )
+            except Rejected as exc:
+                member_problems[m.subject] = self._classify_input_error(snap, m, exc)
+        current_fields = tuple(
+            sorted(set(dep.current_fields) | ({"last"} if "return_pct" in dep.position_fields else set()))
+        )
+        need_field_set = frozenset(current_fields)
+        self._fetch_quotes_batch(
+            (m for m in rows if m.subject not in member_problems),
+            current_fields,
+            snap.use.formula_id,
+            security_override=effective_security,
+        )
+        for m in rows:
+            if m.subject in member_problems:
+                continue
+            try:
+                attached = self._attach_live_inputs(
+                    m, fixed[m.subject], dep, need_field_set, security_override=effective_security
+                )
+                if parameter_values and m.subject in parameter_values:
+                    attached = replace(attached, parameter_values=parameter_values[m.subject])
+                fixed[m.subject] = attached
+            except Rejected as exc:
+                member_problems[m.subject] = self._classify_input_error(snap, m, exc)
+        outcomes: dict[Subject, tuple[Member, dict[str, float] | None, Problem | None]] = {}
+        for m in rows:
+            sub = m.subject
+            resolved = self.resolved_member(m)
+            if sub in member_problems:
+                outcomes[sub] = (resolved, None, member_problems[sub])
+                continue
+            proof = self.member_evidence[sub]
+            self._check_deadline(min(self.evidence.deadline, proof.deadline))
+            try:
+                computed_map = self.service.formulas.evaluate(eval_snap, fixed[sub])
+            except Rejected as exc:
+                outcomes[sub] = (resolved, None, self._classify_eval_error(snap, sub, exc))
+                continue
+            next_outputs = m.outputs.copy()
+            next_outputs[snap.snapshot_id] = {k: float(v) for k, v in computed_map.items()}
+            outcomes[sub] = (replace(resolved, outputs=next_outputs), next_outputs[snap.snapshot_id], None)
         return outcomes
 
     def _check_deadline(self, deadline: datetime) -> None:
@@ -741,17 +957,493 @@ class _ComparisonOutcome:
     data_backed: bool = False
 
 
-def _evaluate_operand(
-    op: NumericOperand,
+def _lookup_computed_value(
+    member: Member,
+    name: str,
+    source_node_id: str | None,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> ComputedValue | None:
+    if source_node_id is None:
+        local = local_computed.get(member.subject, {}).get(name)
+        if local is not None:
+            return local
+    matches = [
+        cv
+        for cv in member.computed_fields
+        if cv.name == name and (source_node_id is None or cv.source_node_id == source_node_id)
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        return ComputedValue(
+            source_node_id="",
+            source_node_name="",
+            name=name,
+            value=None,
+            problem=Problem("invalid", f"计算字段「{name}」存在多个来源，请指定来源节点", field=name),
+        )
+    return None
+
+
+def _member_expression_variables(
+    member: Member,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> dict[str, float | Problem]:
+    variables: dict[str, float | Problem] = {}
+    name_counts: dict[str, int] = {}
+    for cv in member.computed_fields:
+        name_counts[cv.name] = name_counts.get(cv.name, 0) + 1
+    for cv in member.computed_fields:
+        if name_counts[cv.name] == 1:
+            if cv.problem is not None:
+                variables[cv.name] = cv.problem
+            elif cv.value is not None:
+                variables[cv.name] = cv.value
+    for name, cv in local_computed.get(member.subject, {}).items():
+        if cv.problem is not None:
+            variables[name] = cv.problem
+        elif cv.value is not None:
+            variables[name] = cv.value
+    if member.strategy_hit_count is not None:
+        variables["来源策略命中数"] = float(member.strategy_hit_count)
+    if member.rank is not None:
+        variables["排序名次"] = float(member.rank)
+    if member.score is not None:
+        variables["排序得分"] = float(member.score)
+    holding = member.holdings[0] if len(member.holdings) == 1 else None
+    if holding is not None:
+        variables["持仓股数"] = float(holding.shares)
+        variables["可卖股数"] = float(holding.sellable_shares)
+    elif member.shares is not None:
+        variables["持仓股数"] = float(member.shares)
+    return variables
+
+
+def _resolve_dynamic_params(
+    use: FormulaUse,
     members: list[Member],
     evaluator: _BatchEvaluator,
     snapshots: dict[str, FormulaSnapshot],
     *,
     rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> tuple[dict[Subject, dict[str, float | Problem]], dict[Subject, Member]]:
+    current_members = {m.subject: m for m in members}
+    param_values: dict[Subject, dict[str, float | Problem]] = {m.subject: {} for m in members}
+    for param_name, raw in use.parameters.items():
+        if isinstance(raw, (int, float, ConstantValue)):
+            continue
+        evaluated = _evaluate_operand(
+            raw,
+            [current_members[m.subject] for m in members],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
+        for m in members:
+            res = evaluated[m.subject]
+            current_members[m.subject] = res.member
+            if res.problem is not None:
+                param_values[m.subject][param_name] = res.problem
+            elif res.value is not None:
+                param_values[m.subject][param_name] = res.value
+    return param_values, current_members
+
+
+def _apply_missing_fallback(
+    fallback: ValueSpec | float | None,
+    out: dict[Subject, _OperandResult],
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> dict[Subject, _OperandResult]:
+    if fallback is None:
+        return out
+    missing_members = [
+        res.member
+        for m in members
+        if (res := out[m.subject]).problem is not None and res.problem.code == "missing_input"
+    ]
+    if not missing_members:
+        return out
+    if isinstance(fallback, (int, float)):
+        val = float(fallback)
+        for m in missing_members:
+            out[m.subject] = _OperandResult(out[m.subject].member, value=val, data_backed=False)
+        return out
+    fb_map = _evaluate_operand(
+        fallback,
+        missing_members,
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
+    )
+    for m in missing_members:
+        out[m.subject] = fb_map[m.subject]
+    return out
+
+
+def _evaluate_field_ref(
+    op: FieldRefValue,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> dict[Subject, _OperandResult]:
+    out: dict[Subject, _OperandResult] = {}
+    if op.namespace == "source":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            val = m.strategy_hit_count
+            if val is None:
+                prob = Problem(
+                    "missing_input",
+                    "缺少完整来源策略快照，无法计算来源策略命中数",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(val), data_backed=True)
+        return out
+
+    if op.namespace == "sort":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            val = m.rank if op.field == "rank" else m.score
+            if val is None:
+                prob = Problem(
+                    "missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject, field=op.field
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(val), data_backed=rank_data_backed)
+        return out
+
+    if op.namespace == "computed":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            cv = _lookup_computed_value(m, op.field, op.source_node_id, local_computed)
+            if cv is None:
+                prob = Problem(
+                    "missing_input",
+                    f"缺少计算字段「{op.field}」",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            elif cv.problem is not None:
+                out[m.subject] = _OperandResult(updated, problem=cv.problem, data_backed=False)
+            elif cv.value is None or not math.isfinite(cv.value):
+                prob = Problem(
+                    "missing_input",
+                    f"计算字段「{op.field}」无效",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(cv.value), data_backed=True)
+        return out
+
+    if op.namespace == "market":
+        spec = MARKET_FIELDS_BY_NAME.get(op.field)
+        if spec is None:
+            raise Rejected(
+                Problem("invalid", f"不支持的行情字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        if spec.quote_field is not None:
+            qf = spec.quote_field
+            evaluator._fetch_quotes_batch(members, (qf,), security_override=op.security)
+            need_set = frozenset((qf,))
+            for m in members:
+                updated = evaluator.resolved_member(m)
+                sec = op.security or m.security
+                raw = evaluator._lookup_quote(sec, need_set)
+                if raw is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", "行情字段缺失", node_id=evaluator.node_id, subject=m.subject, field=qf
+                        ),
+                    )
+                    continue
+                if isinstance(raw, Problem):
+                    if raw.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(raw, node_id=evaluator.node_id, subject=m.subject, field=qf))
+                    out[m.subject] = _OperandResult(
+                        updated, problem=replace(raw, node_id=evaluator.node_id, subject=m.subject, field=qf)
+                    )
+                    continue
+                field_problem = next((p for p in raw.problems if p.field == qf), None)
+                if field_problem is not None:
+                    if field_problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=qf))
+                    out[m.subject] = _OperandResult(
+                        updated, problem=replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=qf)
+                    )
+                    continue
+                proof = evaluator.member_evidence[m.subject]
+                proof.add(raw.stamp, evaluator.ttl if qf in _LIVE_QUOTE_FIELDS else None)
+                if qf == "main_net_inflow":
+                    if raw.flow_stamp is None or raw.flow_stamp.trading_date != raw.stamp.trading_date:
+                        out[m.subject] = _OperandResult(
+                            updated,
+                            problem=Problem(
+                                "missing_input",
+                                "主力净流入缺失",
+                                node_id=evaluator.node_id,
+                                subject=m.subject,
+                                field=qf,
+                            ),
+                        )
+                        continue
+                    proof.add(raw.flow_stamp, evaluator.ttl)
+                v = getattr(raw, qf)
+                if v is None or not math.isfinite(v):
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"行情字段 {spec.label} 缺失",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=qf,
+                        ),
+                    )
+                    continue
+                val = float(v / 100) if qf == "change_pct" else float(v)
+                out[m.subject] = _OperandResult(updated, value=val, data_backed=True)
+            return out
+        assert spec.fact_field is not None
+        ff = spec.fact_field
+        evaluator._fetch_facts_batch(members, (ff,), security_override=op.security)
+        need_set = frozenset((ff,))
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            sec = op.security or m.security
+            raw = evaluator._lookup_facts(sec, need_set)
+            if raw is None or isinstance(raw, Problem):
+                prob = raw if isinstance(raw, Problem) else Problem("missing_input", "行情事实缺失", field=ff)
+                if prob.code not in _MEMBER_EVAL_ERROR_CODES:
+                    raise Rejected(replace(prob, node_id=evaluator.node_id, subject=m.subject, field=ff))
+                out[m.subject] = _OperandResult(
+                    updated, problem=replace(prob, node_id=evaluator.node_id, subject=m.subject, field=ff)
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            proof.add(raw.stamp)
+            if raw.finance_stamp is not None:
+                proof.add(raw.finance_stamp)
+            if ff == "listing_date":
+                if (
+                    raw.listing_date is None
+                    or raw.finance_stamp is None
+                    or raw.listing_date > raw.finance_stamp.trading_date
+                ):
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", "上市日期缺失", node_id=evaluator.node_id, subject=m.subject, field=ff
+                        ),
+                    )
+                    continue
+                out[m.subject] = _OperandResult(
+                    updated, value=float((raw.finance_stamp.trading_date - raw.listing_date).days), data_backed=True
+                )
+            else:
+                shares = getattr(raw, ff)
+                if shares is None or not math.isfinite(shares) or shares <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", f"{spec.label}缺失", node_id=evaluator.node_id, subject=m.subject, field=ff
+                        ),
+                    )
+                    continue
+                out[m.subject] = _OperandResult(updated, value=float(shares), data_backed=True)
+        return out
+
+    if op.namespace == "position":
+        if op.field not in POSITION_FIELDS_BY_NAME:
+            raise Rejected(
+                Problem("invalid", f"不支持的持仓字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        if op.field == "return_pct":
+            evaluator._fetch_quotes_batch(members, ("last",))
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            pos_key = (
+                PositionKey(op.unit_id, m.security) if op.unit_scope == "fixed" and op.unit_id else _position_subject(m)
+            )
+            if pos_key is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        "缺少明确持仓归属",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            holding = next((h for h in m.holdings if h.unit_id == pos_key.unit_id), None)
+            if op.field in ("shares", "sellable_shares"):
+                if holding is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "当前单元无该股持仓",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                else:
+                    val = float(holding.shares if op.field == "shares" else holding.sellable_shares)
+                    out[m.subject] = _OperandResult(updated, value=val, data_backed=True)
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            last_price: Decimal | None = None
+            if op.field == "return_pct":
+                q = evaluator._lookup_quote(m.security, frozenset(("last",)))
+                if isinstance(q, Problem):
+                    if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(q, node_id=evaluator.node_id, subject=m.subject, field="last"))
+                    out[m.subject] = _OperandResult(updated, problem=q)
+                    continue
+                if q is None or q.last is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", "最新价缺失", node_id=evaluator.node_id, subject=m.subject, field="last"
+                        ),
+                    )
+                    continue
+                proof.add(q.stamp, evaluator.ttl)
+                last_price = q.last
+            try:
+                ctx = evaluator._get_context(pos_key, last_price, op.field == "held_days", proof)
+                if op.field == "holding_high":
+                    ctx, peak_stamp = holding_peak(
+                        evaluator.service.market, ctx, evaluator.now, evaluator.evidence.deadline
+                    )
+                    proof.add(peak_stamp, evaluator.ttl)
+            except Rejected as exc:
+                if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                    raise
+                out[m.subject] = _OperandResult(
+                    updated, problem=replace(exc.problem, node_id=evaluator.node_id, subject=m.subject, field=op.field)
+                )
+                continue
+            raw_val = getattr(ctx, op.field)
+            if raw_val is None or not math.isfinite(raw_val):
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input", "持仓字段缺失", node_id=evaluator.node_id, subject=m.subject, field=op.field
+                    ),
+                )
+            else:
+                out[m.subject] = _OperandResult(updated, value=float(raw_val), data_backed=True)
+        return out
+
+    raise Rejected(Problem("invalid", f"不支持的字段命名空间 {op.namespace}", node_id=evaluator.node_id))
+
+
+def _evaluate_expression_value(
+    op: ExpressionValue,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    *,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> dict[Subject, _OperandResult]:
+    input_spec = op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC
+    ext_vars: set[str] = set(BUILTIN_EXPRESSION_FIELD_MAP)
+    for m in members:
+        ext_vars.update(cv.name for cv in m.computed_fields)
+        ext_vars.update(local_computed.get(m.subject, ()))
+    selection = compile_expression(op.text, input_spec, external_variables=ext_vars)
+    dep = selection.deps
+    member_problems: dict[Subject, Problem] = {}
+    fixed: dict[Subject, FormulaInputs] = {}
+
+    evaluator._fetch_facts_batch(members, dep.fact_fields, security_override=op.security)
+    for m in members:
+        try:
+            fixed[m.subject] = evaluator._acquire_static_inputs(m, dep, input_spec, security_override=op.security)
+        except Rejected as exc:
+            if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc
+            member_problems[m.subject] = replace(exc.problem, node_id=evaluator.node_id, subject=m.subject)
+
+    current_fields = tuple(
+        sorted(set(dep.current_fields) | ({"last"} if "return_pct" in dep.position_fields else set()))
+    )
+    need_field_set = frozenset(current_fields)
+    evaluator._fetch_quotes_batch(
+        (m for m in members if m.subject not in member_problems),
+        current_fields,
+        security_override=op.security,
+    )
+    for m in members:
+        if m.subject in member_problems:
+            continue
+        try:
+            attached = evaluator._attach_live_inputs(
+                m, fixed[m.subject], dep, need_field_set, security_override=op.security
+            )
+            fixed[m.subject] = replace(attached, variables=_member_expression_variables(m, local_computed))
+        except Rejected as exc:
+            if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc
+            member_problems[m.subject] = replace(exc.problem, node_id=evaluator.node_id, subject=m.subject)
+
+    out: dict[Subject, _OperandResult] = {}
+    for m in members:
+        sub = m.subject
+        resolved = evaluator.resolved_member(m)
+        if sub in member_problems:
+            out[sub] = _OperandResult(resolved, problem=member_problems[sub], data_backed=False)
+            continue
+        proof = evaluator.member_evidence[sub]
+        evaluator._check_deadline(min(evaluator.evidence.deadline, proof.deadline))
+        try:
+            val = evaluate_expression(selection, input_spec, fixed[sub])
+        except Rejected as exc:
+            if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                raise Rejected(replace(exc.problem, node_id=evaluator.node_id, subject=sub)) from exc
+            out[sub] = _OperandResult(
+                resolved, problem=replace(exc.problem, node_id=evaluator.node_id, subject=sub), data_backed=False
+            )
+            continue
+        out[sub] = _OperandResult(resolved, value=float(val), data_backed=not dep.constant_only)
+    return out
+
+
+def _evaluate_operand(
+    op: ValueSpec,
+    members: list[Member],
+    evaluator: _BatchEvaluator,
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    rank_data_backed: bool,
+    local_computed: Mapping[Subject, Mapping[str, ComputedValue]] = {},
 ) -> dict[Subject, _OperandResult]:
     if not members:
         return {}
-    if isinstance(op, ConstantOperand):
+    if isinstance(op, ConstantValue):
         return {
             m.subject: _OperandResult(
                 evaluator.resolved_member(m),
@@ -760,33 +1452,43 @@ def _evaluate_operand(
             )
             for m in members
         }
-    if isinstance(op, ScalarOperand):
-        out: dict[Subject, _OperandResult] = {}
-        for m in members:
-            updated = evaluator.resolved_member(m)
-            if op.value == "strategy_hit_count":
-                val = m.strategy_hit_count
-                if val is None:
-                    prob = Problem(
-                        "missing_input",
-                        "缺少完整来源策略快照，无法计算来源策略命中数",
-                        node_id=evaluator.node_id,
-                        subject=m.subject,
-                    )
-                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
-                else:
-                    out[m.subject] = _OperandResult(updated, value=float(val), data_backed=True)
-                continue
-            val = m.rank if op.value == "rank" else m.score
-            if val is None:
-                prob = Problem("missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject)
-                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
-            else:
-                out[m.subject] = _OperandResult(updated, value=float(val), data_backed=rank_data_backed)
-        return out
-    assert isinstance(op, FormulaOperand)
+    if isinstance(op, FieldRefValue):
+        out = _evaluate_field_ref(
+            op, members, evaluator, rank_data_backed=rank_data_backed, local_computed=local_computed
+        )
+        return _apply_missing_fallback(
+            op.fallback,
+            out,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
+    if isinstance(op, ExpressionValue):
+        out = _evaluate_expression_value(op, members, evaluator, local_computed=local_computed)
+        return _apply_missing_fallback(
+            op.fallback,
+            out,
+            members,
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed=local_computed,
+        )
+    assert isinstance(op, FormulaOutputValue)
     snap = snapshots[dump(op.use)]
-    leaf_map = evaluator.evaluate_leaf(members, snap, op.output)
+    param_values, updated_members = _resolve_dynamic_params(
+        op.use, members, evaluator, snapshots, rank_data_backed=rank_data_backed, local_computed=local_computed
+    )
+    has_dyn = any(bool(pv) for pv in param_values.values())
+    leaf_map = evaluator.evaluate_leaf(
+        [updated_members[m.subject] for m in members],
+        snap,
+        op.output,
+        security_override=op.security or op.use.security,
+        parameter_values=param_values if has_dyn else None,
+    )
     dep = evaluator.leaf_dependencies.get((snap.snapshot_id, op.output))
     real = not (isinstance(dep, Dependencies) and dep.constant_only)
     out = {}
@@ -795,9 +1497,17 @@ def _evaluate_operand(
         if res.problem is not None:
             out[m.subject] = _OperandResult(res.member, problem=res.problem, data_backed=False)
         else:
-            assert isinstance(res.value, (int, float)) and not isinstance(res.value, bool)
-            out[m.subject] = _OperandResult(res.member, value=float(res.value), data_backed=real)
-    return out
+            val = float(1.0 if res.value else 0.0) if isinstance(res.value, bool) else float(cast(float, res.value))
+            out[m.subject] = _OperandResult(res.member, value=val, data_backed=real)
+    return _apply_missing_fallback(
+        op.fallback,
+        out,
+        members,
+        evaluator,
+        snapshots,
+        rank_data_backed=rank_data_backed,
+        local_computed=local_computed,
+    )
 
 
 def _evaluate_comparison(
@@ -810,10 +1520,10 @@ def _evaluate_comparison(
     rank_data_backed: bool,
 ) -> dict[Subject, _ComparisonOutcome]:
     current_member = {sub: left_map[sub].member for sub in subjects}
-    const_right = float(comparison.threshold.value) if isinstance(comparison.threshold, ConstantOperand) else None
+    const_right = float(comparison.threshold.value) if isinstance(comparison.threshold, ConstantValue) else None
     const_upper = (
         float(comparison.upper.value)
-        if comparison.operator == "between" and isinstance(comparison.upper, ConstantOperand)
+        if comparison.operator == "between" and isinstance(comparison.upper, ConstantValue)
         else None
     )
 
@@ -941,8 +1651,18 @@ def _eval_condition_node(
 
     if isinstance(node, FormulaCondition):
         snap = snapshots[dump(node.use)]
+        param_values, updated_members = _resolve_dynamic_params(
+            node.use, members, evaluator, snapshots, rank_data_backed=rank_data_backed, local_computed={}
+        )
+        has_dyn = any(bool(pv) for pv in param_values.values())
         if not node.use.outputs:
-            leaf_map = evaluator.evaluate_leaf(members, snap, None)
+            leaf_map = evaluator.evaluate_leaf(
+                [updated_members[m.subject] for m in members],
+                snap,
+                None,
+                security_override=node.use.security,
+                parameter_values=param_values if has_dyn else None,
+            )
             dep = evaluator.leaf_dependencies.get((snap.snapshot_id, None))
             leaf_real = not (isinstance(dep, Dependencies) and dep.constant_only)
             outcomes: dict[Subject, _EvalOutcome] = {}
@@ -958,7 +1678,7 @@ def _eval_condition_node(
             return outcomes
 
         active_subjects = [m.subject for m in members]
-        current_member = {m.subject: m for m in members}
+        current_member = dict(updated_members)
         out_statuses: dict[Subject, dict[str, ConditionStatus]] = {m.subject: {} for m in members}
         out_measurements: dict[Subject, dict[str, ComparisonMeasurement]] = {m.subject: {} for m in members}
         out_problems: dict[Subject, dict[str, Problem]] = {m.subject: {} for m in members}
@@ -973,7 +1693,13 @@ def _eval_condition_node(
                     out_statuses[m.subject][out_name] = "not_evaluated"
             if not active_subjects:
                 continue
-            leaf_map = evaluator.evaluate_leaf([current_member[s] for s in active_subjects], snap, out_name)
+            leaf_map = evaluator.evaluate_leaf(
+                [current_member[s] for s in active_subjects],
+                snap,
+                out_name,
+                security_override=node.use.security,
+                parameter_values=param_values if has_dyn else None,
+            )
             dep = evaluator.leaf_dependencies.get((snap.snapshot_id, out_name))
             out_real = not (isinstance(dep, Dependencies) and dep.constant_only)
             left_map = {
@@ -1304,6 +2030,127 @@ def calculate_route(
     )
 
 
+def calculate_compute(
+    service: WorkflowCommands,
+    node_id: str,
+    node_name: str,
+    config: ComputeNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
+) -> tuple[Member, ...]:
+    """
+    顺序求值计算节点的命名字段与多输出公式，固定计算时点与结果到成员上；单股字段缺失保留原因，公共失败阻断节点。
+    """
+    evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
+    computed_at = service.clock.now()
+    display_name = node_name.strip() or f"计算 {node_id[:6]}"
+    active = [m for m in rows if m.subject not in evaluator.skipped]
+    current_member = {m.subject: m for m in active}
+    local_computed: dict[Subject, dict[str, ComputedValue]] = {m.subject: {} for m in active}
+
+    for item in config.fields:
+        if isinstance(item, ComputedField):
+            field_name = item.name.strip()
+            evaluated = _evaluate_operand(
+                item.value,
+                [current_member[m.subject] for m in active],
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
+            )
+            for m in active:
+                res = evaluated[m.subject]
+                current_member[m.subject] = res.member
+                local_computed[m.subject][field_name] = ComputedValue(
+                    source_node_id=node_id,
+                    source_node_name=display_name,
+                    name=field_name,
+                    value=res.value if res.problem is None else None,
+                    unit=item.unit,
+                    computed_at=computed_at,
+                    problem=res.problem,
+                )
+        else:
+            snap = snapshots[dump(item.use)]
+            param_values, updated_members = _resolve_dynamic_params(
+                item.use,
+                [current_member[m.subject] for m in active],
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed=local_computed,
+            )
+            has_dyn = any(bool(pv) for pv in param_values.values())
+            multi = evaluator.evaluate_formula_multi(
+                [updated_members[m.subject] for m in active],
+                snap,
+                security_override=item.use.security,
+                parameter_values=param_values if has_dyn else None,
+            )
+            for out_name in item.use.outputs:
+                field_name = item.aliases.get(out_name, out_name).strip()
+                per_out: dict[Subject, _OperandResult] = {}
+                for m in active:
+                    updated, values_map, prob = multi[m.subject]
+                    current_member[m.subject] = updated
+                    if prob is not None or values_map is None or out_name not in values_map:
+                        per_out[m.subject] = _OperandResult(
+                            updated,
+                            problem=prob
+                            or Problem(
+                                "missing_input",
+                                f"公式输出「{out_name}」缺失",
+                                node_id=node_id,
+                                subject=m.subject,
+                                output=out_name,
+                            ),
+                        )
+                    else:
+                        per_out[m.subject] = _OperandResult(updated, value=values_map[out_name], data_backed=True)
+                per_out = _apply_missing_fallback(
+                    item.fallback,
+                    per_out,
+                    active,
+                    evaluator,
+                    snapshots,
+                    rank_data_backed=rank_data_backed,
+                    local_computed=local_computed,
+                )
+                for m in active:
+                    res = per_out[m.subject]
+                    current_member[m.subject] = res.member
+                    local_computed[m.subject][field_name] = ComputedValue(
+                        source_node_id=node_id,
+                        source_node_name=display_name,
+                        name=field_name,
+                        value=res.value if res.problem is None else None,
+                        unit="number",
+                        computed_at=computed_at,
+                        problem=res.problem,
+                    )
+
+    evaluator.finalize_evidence(m.subject for m in active)
+    result: list[Member] = []
+    for m in rows:
+        if m.subject in evaluator.skipped:
+            result.append(evaluator.skipped[m.subject])
+            continue
+        cur = current_member[m.subject]
+        merged: dict[tuple[str, str], ComputedValue] = {(cv.source_node_id, cv.name): cv for cv in cur.computed_fields}
+        for cv in local_computed[m.subject].values():
+            merged[(cv.source_node_id, cv.name)] = cv
+        ordered_fields = tuple(merged[key] for key in sorted(merged))
+        result.append(replace(cur, computed_fields=ordered_fields))
+    return tuple(result)
+
+
 def calculate(
     service: WorkflowCommands,
     node_id: str,
@@ -1314,15 +2161,48 @@ def calculate(
     evidence: Evidence,
     ttl: int,
     check: Callable[[], None],
+    *,
+    rank_data_backed: bool = True,
 ) -> tuple[Member, ...]:
     """
     为排序节点固定输入并完成整批计算后交付；单成员不可计算单独留据，公共失败仍抛出。缓存由单轮独占。
     """
-    needed = tuple(t.use for t in config.terms if t.weight)
-    active = [snapshots[k] for k in dict.fromkeys(dump(u) for u in needed)]
+    active_terms = [t for t in config.terms if t.weight]
+    all_legacy_formula = all(
+        t.value is None
+        and t.use is not None
+        and t.use.security is None
+        and all(isinstance(v, (int, float)) for v in t.use.parameters.values())
+        for t in active_terms
+    )
     evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
     undecided = [m for m in rows if m.subject not in evaluator.skipped]
-    valid = evaluator.run_snapshots(undecided, active)
+    if all_legacy_formula:
+        needed = tuple(t.use for t in active_terms if t.use is not None)
+        active = [snapshots[k] for k in dict.fromkeys(dump(u) for u in needed)]
+        valid = evaluator.run_snapshots(undecided, active)
+        evaluator.finalize_evidence(m.subject for m in valid)
+        computed = rank(node_id, config, tuple(valid), snapshots)
+        return computed + tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
+
+    current_member = {m.subject: m for m in undecided}
+    term_values: dict[Subject, list[float]] = {m.subject: [] for m in undecided}
+    for term in active_terms:
+        spec = sort_term_value(term)
+        assert spec is not None
+        live = [current_member[m.subject] for m in undecided if m.subject not in evaluator.skipped]
+        evaluated = _evaluate_operand(spec, live, evaluator, snapshots, rank_data_backed=rank_data_backed)
+        for m in live:
+            res = evaluated[m.subject]
+            current_member[m.subject] = res.member
+            if res.problem is not None or res.value is None:
+                evaluator.skipped[m.subject] = replace(
+                    res.member,
+                    problem=res.problem or Problem("missing_input", "排序依据缺失", node_id=node_id, subject=m.subject),
+                )
+            else:
+                term_values[m.subject].append(res.value)
+    valid = [current_member[m.subject] for m in undecided if m.subject not in evaluator.skipped]
     evaluator.finalize_evidence(m.subject for m in valid)
-    computed = rank(node_id, config, tuple(valid), snapshots)
+    computed = rank(node_id, config, tuple(valid), snapshots, term_values=term_values)
     return computed + tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)

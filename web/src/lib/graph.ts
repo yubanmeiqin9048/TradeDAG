@@ -3,7 +3,7 @@
  * 后端仍是最终裁决，校验或保存返回的 Problem 按 node_id / edge_id 定位回画布。
  * 与后端不同：收集全部问题而不是在第一处停止；目录可用时校验公式的适用范围与输出选择。
  */
-import type { Definition } from "@/api/resources";
+import type { AvailableField, Definition } from "@/api/resources";
 import type { components } from "@/api/schema";
 
 type S = components["schemas"];
@@ -17,10 +17,20 @@ export type NodeKind = NodeConfig["kind"];
 export type Edge = S["Edge"];
 export type PortDescriptor = S["PortDescriptor"];
 export type FormulaUse = S["FormulaUse-Input"];
-export type ConstantOperand = S["ConstantOperand"];
-export type FormulaOperand = S["FormulaOperand-Input"];
-export type ScalarOperand = S["ScalarOperand"];
-export type NumericOperand = S["NumericOperand-Input"];
+export type ValueUnit = S["ValueUnit"];
+export type FieldNamespace = S["FieldNamespace"];
+export type ValueSpec = S["ValueSpec-Input"];
+export type ConstantValue = S["ConstantValue"];
+export type FieldRefValue = S["FieldRefValue-Input"];
+export type ExpressionValue = S["ExpressionValue-Input"];
+export type FormulaOutputValue = S["FormulaOutputValue-Input"];
+export type ComputeFieldSpec = S["ComputeFieldSpec-Input"];
+export type ComputedField = S["ComputedField-Input"];
+export type ComputedFormulaOutputs = S["ComputedFormulaOutputs-Input"];
+export type ComputeNode = S["ComputeNode-Input"];
+export type ConstantOperand = ConstantValue;
+export type FormulaOperand = FormulaOutputValue;
+export type NumericOperand = ValueSpec;
 export type Comparison = S["Comparison-Input"];
 export type ComparisonMeasurement = S["ComparisonMeasurement"];
 export type CompareCondition = S["CompareCondition-Input"];
@@ -31,7 +41,7 @@ export type ConditionStatus = S["ConditionStatus"];
 export type ConditionEvaluation = S["ConditionEvaluation"];
 export type RuleEvaluation = S["RuleEvaluation"];
 export type RouteRule = S["RouteRule-Input"];
-export type InputSpec = S["InputSpec-Input"];
+export type InputSpec = S["InputSpec"];
 export type TradeRule = S["TradeRule-Input"];
 
 export const ROUTE_OTHER_PORT_ID = "other";
@@ -58,6 +68,13 @@ interface InputBinding {
   target_port_id: string;
 }
 
+export interface ComputedFieldMeta {
+  source_node_id: string;
+  source_node_name: string;
+  name: string;
+  unit: ValueUnit;
+}
+
 interface Step {
   context: Context;
   hasHoldings: boolean;
@@ -68,6 +85,7 @@ interface Step {
   rankDataBacked: boolean;
   defaultEligibility: TradeEligibility;
   portEligibilities: Map<string, TradeEligibility>;
+  computedFields: ComputedFieldMeta[];
 }
 
 export function newId(prefix: string): string {
@@ -97,16 +115,74 @@ export function emptyUse(): FormulaUse {
   };
 }
 
-export function constantOperand(value = 0): ConstantOperand {
-  return { kind: "constant", value };
+export function constantOperand(value = 0, unit: ValueUnit = "number"): ConstantValue {
+  return { kind: "constant", value, unit };
 }
 
-export function formulaOperand(use: FormulaUse = emptyUse(), output = ""): FormulaOperand {
+export function fieldRefOperand(
+  namespace: FieldNamespace,
+  field: string,
+  opts: Partial<Omit<FieldRefValue, "kind" | "namespace" | "field">> = {},
+): FieldRefValue {
+  return {
+    kind: "field",
+    namespace,
+    field,
+    unit_scope: "current",
+    ...opts,
+  };
+}
+
+export function expressionOperand(
+  text = "",
+  opts: Partial<Omit<ExpressionValue, "kind" | "text">> = {},
+): ExpressionValue {
+  return { kind: "expression", text, ...opts };
+}
+
+export function formulaOperand(
+  use: FormulaUse = emptyUse(),
+  output: string | null = "",
+): FormulaOutputValue {
   return { kind: "formula", use, output };
 }
 
-export function scalarOperand(value: "score" | "rank" | "strategy_hit_count"): ScalarOperand {
-  return { kind: "scalar", value };
+export function scalarOperand(value: "score" | "rank" | "strategy_hit_count"): FieldRefValue {
+  return fieldRefOperand(value === "strategy_hit_count" ? "source" : "sort", value);
+}
+
+export function defaultComputedField(name = "指标1"): ComputedField {
+  return {
+    kind: "field",
+    name,
+    value: expressionOperand(""),
+    unit: "number",
+  };
+}
+
+export function defaultComputedFormulaOutputs(): ComputedFormulaOutputs {
+  return {
+    kind: "formula_outputs",
+    use: emptyUse(),
+    aliases: {},
+  };
+}
+
+export function sortTermValue(
+  term: { value?: ValueSpec | null; use?: FormulaUse | null },
+): ValueSpec | null {
+  if (term.value) return term.value;
+  if (term.use) return formulaOperand(term.use, term.use.outputs[0] ?? "");
+  return null;
+}
+
+export function isScalarFieldRef(
+  op: ValueSpec | null | undefined,
+): "rank" | "score" | "strategy_hit_count" | null {
+  if (!op || op.kind !== "field") return null;
+  if (op.namespace === "source" && op.field === "strategy_hit_count") return "strategy_hit_count";
+  if (op.namespace === "sort" && (op.field === "rank" || op.field === "score")) return op.field;
+  return null;
 }
 
 export function defaultComparison(): Comparison {
@@ -154,7 +230,13 @@ export function isSignalOperand(
     | readonly Pick<Definition, "formula_id" | "outputs">[]
     | ReadonlyMap<string, Pick<Definition, "outputs">>,
 ): boolean {
-  return op.kind === "formula" && isSignalFormulaOutput(op.use.formula_id, op.output, formulas);
+  if (op.kind !== "formula" || !op.use.formula_id) return false;
+  const outName = (op.output ?? "").trim();
+  if (outName) return isSignalFormulaOutput(op.use.formula_id, outName, formulas);
+  const def = Array.isArray(formulas)
+    ? formulas.find((f) => f.formula_id === op.use.formula_id)
+    : (formulas as ReadonlyMap<string, Pick<Definition, "outputs">>).get(op.use.formula_id);
+  return def !== undefined && def.outputs.length === 0;
 }
 
 export function emptyCondition(): FormulaCondition {
@@ -219,6 +301,8 @@ export function defaultConfig(
       return { kind, unit_ids: [] };
     case "securities":
       return { kind, securities: [] };
+    case "compute":
+      return { kind, fields: [defaultComputedField()] };
     case "route":
       return {
         kind,
@@ -262,6 +346,15 @@ export function marketForCode(code: string): "SH" | "SZ" | undefined {
   if (/^(?:600|601|603|605|688)/.test(code)) return "SH";
   if (/^(?:000|001|002|003|300|301)/.test(code)) return "SZ";
   return undefined;
+}
+
+/** 识别行情参考证券（普通 A 股或沪深常见指数，如 SH.000300、SH.000001、SZ.399001、SZ.399006）。 */
+export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolean {
+  if (!/^\d{6}$/.test(code)) return false;
+  if (marketForCode(code) === market) return true;
+  if (market === "SH" && /^(?:000|880)/.test(code)) return true;
+  if (market === "SZ" && /^399/.test(code)) return true;
+  return false;
 }
 
 /**
@@ -408,6 +501,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           dynamic: false,
         },
       ];
+    case "compute":
     case "sort":
     case "take":
       return [
@@ -1041,7 +1135,11 @@ function operandIsReal(
   formulas: ReadonlyMap<string, FormulaCatalogEntry>,
 ): boolean {
   if (op.kind === "constant") return false;
-  if (op.kind === "scalar") return op.value === "strategy_hit_count" ? true : rankDataBacked;
+  if (op.kind === "field") {
+    if (op.namespace === "sort" && (op.field === "rank" || op.field === "score")) return rankDataBacked;
+    return true;
+  }
+  if (op.kind === "expression") return Boolean(op.text.trim());
   return !isConstantOnlyFormulaUse(op.use, formulas);
 }
 
@@ -1195,10 +1293,19 @@ function createsIllegalRestrictedTrade(
       portEligibilities.set(ROUTE_OTHER_PORT_ID, prevElig === "eligible" || liftsOther ? "eligible" : prevElig);
       portEligibilities.set(ROUTE_INCOMPUTABLE_PORT_ID, "restricted");
       defaultEligibility = prevElig;
+    } else if (c.kind === "compute") {
+      const prevInp = ins[0];
+      const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
+      defaultEligibility = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
+      rankDataBacked = prevStep?.rankDataBacked ?? false;
     } else if (c.kind === "sort") {
       const prevInp = ins[0];
       defaultEligibility = prevInp ? portEligibilityOf(steps.get(prevInp.source_node_id), prevInp.source_port_id) : "eligible";
-      rankDataBacked = c.terms.some((t) => t.weight > 0 && !isConstantOnlyFormulaUse(t.use, formulas));
+      rankDataBacked = c.terms.some((t) => {
+        if (t.weight <= 0) return false;
+        const val = sortTermValue(t);
+        return val ? operandIsReal(val, false, formulas) : false;
+      });
     } else if (c.kind === "take") {
       const prevInp = ins[0];
       const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
@@ -1220,6 +1327,7 @@ function createsIllegalRestrictedTrade(
       rankDataBacked,
       defaultEligibility,
       portEligibilities,
+      computedFields: [],
     });
     for (const child of children.get(k)!) {
       degree.set(child, degree.get(child)! - 1);
@@ -1274,15 +1382,54 @@ function validateOperand(
     if (!finite(op.value)) at("常量数值无效", "comparisons", portId);
     return;
   }
-  if (op.kind === "scalar") {
-    if (op.value === "strategy_hit_count") {
+  if (op.kind === "field") {
+    if (!op.field.trim()) {
+      at("字段引用不能为空", "value", portId);
+      return;
+    }
+    if (op.security && !isMarketReferenceCode(op.security.market, op.security.code)) {
+      at(`参考证券 ${op.security.market}.${op.security.code} 不受支持`, "security", portId);
+    }
+    if (op.namespace === "source" && op.field === "strategy_hit_count") {
       if (!prev.hasStrategyHitCount) {
         at("当前输入缺少来源策略命中数字段，须先接入选股来源", "value", portId);
       }
       return;
     }
-    if ((op.value === "score" && !prev.scored) || (op.value === "rank" && !prev.ranked)) {
-      at("须有本路径可用的排序依据", "value", portId);
+    if (op.namespace === "sort") {
+      if ((op.field === "score" && !prev.scored) || (op.field === "rank" && !prev.ranked)) {
+        at("须有本路径可用的排序依据", "value", portId);
+      }
+      return;
+    }
+    if (op.namespace === "position" && op.unit_scope !== "fixed" && !prev.hasHoldings) {
+      at("当前输入缺少持仓上下文，须接入持仓节点或指定固定单元", "value", portId);
+      return;
+    }
+    if (op.namespace === "computed") {
+      const matching = prev.computedFields.filter((f) => f.name === op.field);
+      if (matching.length === 0) {
+        at(`上游不存在计算字段「${op.field}」`, "value", portId);
+      } else if (matching.length > 1 && !op.source_node_id) {
+        at(`存在多个同名计算字段「${op.field}」，请指定来源节点`, "value", portId);
+      } else if (op.source_node_id && !matching.some((f) => f.source_node_id === op.source_node_id)) {
+        at(`指定来源节点不包含计算字段「${op.field}」`, "value", portId);
+      }
+    }
+    if (op.fallback != null && typeof op.fallback !== "number") {
+      validateOperand(op.fallback, portId, prev, at, formulas, false);
+    }
+    return;
+  }
+  if (op.kind === "expression") {
+    if (!op.text.trim()) {
+      at("表达式不能为空", "text", portId);
+    }
+    if (op.security && !isMarketReferenceCode(op.security.market, op.security.code)) {
+      at(`参考证券 ${op.security.market}.${op.security.code} 不受支持`, "security", portId);
+    }
+    if (op.fallback != null && typeof op.fallback !== "number") {
+      validateOperand(op.fallback, portId, prev, at, formulas, false);
     }
     return;
   }
@@ -1290,20 +1437,35 @@ function validateOperand(
     at("公式操作数须选择公式", "comparisons", portId);
     return;
   }
+  const sec = op.security ?? op.use.security;
+  if (sec && !isMarketReferenceCode(sec.market, sec.code)) {
+    at(`参考证券 ${sec.market}.${sec.code} 不受支持`, "security", portId);
+  }
+  for (const paramVal of Object.values(op.use.parameters ?? {})) {
+    if (typeof paramVal !== "number") {
+      validateOperand(paramVal, portId, prev, at, formulas, false);
+    }
+  }
+  if (op.fallback != null && typeof op.fallback !== "number") {
+    validateOperand(op.fallback, portId, prev, at, formulas, false);
+  }
   const def = formulas.get(op.use.formula_id);
-  if (def && def.outputs.length === 0) {
-    at("公式操作数须选择有命名输出的公式", "comparisons", portId);
+  const outName = (op.output ?? "").trim();
+  if (!outName) {
+    if (def && def.outputs.length > 0 && op.use.outputs.length > 0) {
+      at("公式操作数须选择单个命名输出且与引用一致", "comparisons", portId);
+    }
     return;
   }
-  if (!op.output.trim() || op.use.outputs.length !== 1 || op.use.outputs[0] !== op.output) {
+  if (op.use.outputs.length !== 1 || op.use.outputs[0] !== outName) {
     at("公式操作数须选择单个命名输出且与引用一致", "comparisons", portId);
     return;
   }
-  if (def && def.outputs.length > 0 && !def.outputs.some((o) => o.name === op.output)) {
+  if (def && def.outputs.length > 0 && !def.outputs.some((o) => o.name === outName)) {
     at("所选公式输出不存在", "comparisons", portId);
     return;
   }
-  if (!allowSignal && isSignalOutput(def, op.output)) {
+  if (!allowSignal && isSignalOutput(def, outName)) {
     at("信号输出不能作为数值比较的右操作数或区间端点", "comparisons", portId);
   }
 }
@@ -1357,6 +1519,7 @@ function validateConditionGroup(
       validateOperand(cond.left, portId, prev, at, formulas, true);
       if (isSignalOperand(cond.left, formulas)) {
         validateSignalComparison(cond.comparison, portId, at);
+        validateOperand(cond.comparison.threshold, portId, prev, at, formulas, false);
       } else {
         validateComparison(cond.comparison, portId, prev, at, formulas);
       }
@@ -1427,7 +1590,7 @@ export function routeInputCapabilities(
         scored: n.config.method !== "lexicographic",
         hasStrategyHitCount: Boolean(parentCaps?.hasStrategyHitCount),
       };
-    } else if (n.config.kind === "route" || n.config.kind === "take") {
+    } else if (n.config.kind === "compute" || n.config.kind === "route" || n.config.kind === "take") {
       const parent = incoming.get(id)?.[0];
       res = parent ? outputOf(parent.source_node_id) : { ranked: false, scored: false, hasStrategyHitCount: false };
     } else {
@@ -1445,7 +1608,68 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
   const c = n.config;
   const at = (message: string, field: string, port_id?: string) =>
     out.push(port_id ? { message, field, node_id: n.node_id, port_id } : { message, field, node_id: n.node_id });
-  if (c.kind === "route") {
+  if (c.kind === "compute") {
+    if (!c.fields.length) {
+      at("计算节点至少需要一个计算项", "fields");
+      return;
+    }
+    const localNames = new Set<string>();
+    const progressive: Step = { ...prev, computedFields: [...prev.computedFields] };
+    const nodeName = (n.name ?? "").trim() || "计算";
+    for (const item of c.fields) {
+      if (item.kind === "field") {
+        const clean = item.name.trim();
+        if (!clean) {
+          at("计算字段名称不能为空", "fields");
+        } else if (localNames.has(clean)) {
+          at(`同一计算节点内字段名称「${clean}」重复`, "fields");
+        } else {
+          localNames.add(clean);
+        }
+        validateOperand(item.value, "out", progressive, at, formulas, true);
+        if (clean) {
+          progressive.computedFields = deduplicateComputedMeta([
+            ...progressive.computedFields,
+            { source_node_id: n.node_id, source_node_name: nodeName, name: clean, unit: item.unit },
+          ]);
+        }
+      } else {
+        if (!item.use.formula_id.trim()) {
+          at("多输出公式项须选择公式", "fields");
+        } else {
+          const sec = item.use.security;
+          if (sec && !isMarketReferenceCode(sec.market, sec.code)) {
+            at(`参考证券 ${sec.market}.${sec.code} 不受支持`, "security");
+          }
+          for (const paramVal of Object.values(item.use.parameters ?? {})) {
+            if (typeof paramVal !== "number") {
+              validateOperand(paramVal, "out", progressive, at, formulas, false);
+            }
+          }
+          const aliases = item.aliases ?? {};
+          const emittedNames = item.use.outputs.length
+            ? item.use.outputs.map((o) => (aliases[o] ?? o).trim())
+            : [(aliases["信号"] ?? "信号").trim()];
+          for (const nm of emittedNames) {
+            if (!nm) {
+              at("公式输出别名不能为空", "fields");
+            } else if (localNames.has(nm)) {
+              at(`同一计算节点内字段名称「${nm}」重复`, "fields");
+            } else {
+              localNames.add(nm);
+              progressive.computedFields = deduplicateComputedMeta([
+                ...progressive.computedFields,
+                { source_node_id: n.node_id, source_node_name: nodeName, name: nm, unit: "number" },
+              ]);
+            }
+          }
+        }
+        if (item.fallback != null && typeof item.fallback !== "number") {
+          validateOperand(item.fallback, "out", progressive, at, formulas, false);
+        }
+      }
+    }
+  } else if (c.kind === "route") {
     if (!c.rules.length) at("条件分流至少需要一条普通规则", "rules");
     const seenPorts = new Set<string>();
     const seenNames = new Set<string>(["其他", "不可计算"]);
@@ -1474,10 +1698,27 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
     ) {
       at("排序项、方向或权重无效", "terms");
     }
-    for (const useIssue of new Set(c.terms.map((t) => formulaUseIssue(t.use, formulas, "sort")))) {
-      if (useIssue) at(useIssue, "terms");
+    for (const t of c.terms) {
+      const val = sortTermValue(t);
+      if (!val) {
+        at("每个排序项须配置排序值或公式输出", "terms");
+      } else if (val.kind === "formula") {
+        const useIssue = formulaUseIssue(val.use, formulas, "sort");
+        if (useIssue) at(useIssue, "terms");
+        if (val.use.outputs.length > 1) at("每个排序项须选择一个输出", "terms");
+        const sec = val.security ?? val.use.security;
+        if (sec && !isMarketReferenceCode(sec.market, sec.code)) {
+          at(`参考证券 ${sec.market}.${sec.code} 不受支持`, "security");
+        }
+        for (const paramVal of Object.values(val.use.parameters ?? {})) {
+          if (typeof paramVal !== "number") {
+            validateOperand(paramVal, "out", prev, at, formulas, false);
+          }
+        }
+      } else {
+        validateOperand(val, "out", prev, at, formulas, true);
+      }
     }
-    if (c.terms.some((t) => t.use.outputs.length > 1)) at("每个排序项须选择一个输出", "terms");
   } else if (c.kind === "take") {
     if (!Number.isInteger(c.count) || c.count < 0)
       at("截取数量不能为负", "count");
@@ -1729,6 +1970,7 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       rankDataBacked: false,
       defaultEligibility: "eligible",
       portEligibilities: new Map(),
+      computedFields: [],
     };
     if (c.kind === "trigger") {
       if (!c.name.trim()) at("须填写入口名称", "name");
@@ -1831,6 +2073,13 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
             ? portEligibilityOf(steps.get(minInp.source_node_id), minInp.source_port_id)
             : "eligible";
         }
+        const mergedComputed =
+          c.operation === "difference"
+            ? (() => {
+                const minInp = ins.find((inp) => inp.target_port_id === "minuend");
+                return minInp ? [...(steps.get(minInp.source_node_id)?.computedFields ?? [])] : [];
+              })()
+            : deduplicateComputedMeta(inSteps.flatMap((s) => s.computedFields));
         step = {
           ...step,
           context: hasHoldings ? "position" : "candidate",
@@ -1838,6 +2087,7 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           holdingUnitIds,
           hasStrategyHitCount,
           defaultEligibility,
+          computedFields: mergedComputed,
         };
       }
     } else {
@@ -1851,7 +2101,15 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       };
       step = { ...prev, portEligibilities: new Map() };
       configIssues(n, prev, out, byFormula);
-      if (c.kind === "route") {
+      if (c.kind === "compute") {
+        step = {
+          ...step,
+          computedFields: deduplicateComputedMeta([
+            ...prev.computedFields,
+            ...computeNodeEmittedFields(n),
+          ]),
+        };
+      } else if (c.kind === "route") {
         if (c.show_other === false && (outgoingByPort.get(portKey(k, ROUTE_OTHER_PORT_ID))?.length ?? 0) > 0) {
           at("已连接的「其他」出口不可隐藏", "show_other", ROUTE_OTHER_PORT_ID);
         }
@@ -1873,7 +2131,11 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           ...step,
           ranked: true,
           scored: c.method !== "lexicographic",
-          rankDataBacked: c.terms.some((t) => t.weight > 0 && !isConstantOnlyFormulaUse(t.use, byFormula)),
+          rankDataBacked: c.terms.some((t) => {
+            if (t.weight <= 0) return false;
+            const val = sortTermValue(t);
+            return val ? operandIsReal(val, prev.rankDataBacked, byFormula) : false;
+          }),
         };
       } else if ((c.kind === "buy" || c.kind === "sell") && prevInp && prevElig === "restricted") {
         out.push({
@@ -2297,4 +2559,260 @@ export function autoLayoutGraph(g: Graph): Graph {
       y: assignedY.get(n.node_id) ?? n.y,
     })),
   };
+}
+
+/** 按 (source_node_id, name) 同源去重，保留异源同名字段供消歧。 */
+export function deduplicateComputedMeta(items: readonly ComputedFieldMeta[]): ComputedFieldMeta[] {
+  const seen = new Set<string>();
+  const out: ComputedFieldMeta[] = [];
+  for (const item of items) {
+    const key = `${item.source_node_id}\0${item.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+/** 计算节点发出的命名字段元数据列表；fieldIndex 非空时仅返回其前序字段。 */
+export function computeNodeEmittedFields(
+  node: Pick<DraftNode, "node_id" | "name" | "config">,
+  fieldIndex?: number | null,
+): ComputedFieldMeta[] {
+  if (node.config.kind !== "compute") return [];
+  const sourceName = (node.name ?? "").trim() || "计算";
+  const limit = fieldIndex != null ? Math.max(0, Math.min(fieldIndex, node.config.fields.length)) : node.config.fields.length;
+  const out: ComputedFieldMeta[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const item = node.config.fields[i]!;
+    if (item.kind === "field") {
+      const name = item.name.trim();
+      if (name) {
+        out.push({ source_node_id: node.node_id, source_node_name: sourceName, name, unit: item.unit });
+      }
+    } else {
+      const aliases = item.aliases ?? {};
+      const outs = item.use.outputs.length ? item.use.outputs : ["信号"];
+      for (const o of outs) {
+        const name = (aliases[o] ?? o).trim();
+        if (name) {
+          out.push({ source_node_id: node.node_id, source_node_name: sourceName, name, unit: "number" });
+        }
+      }
+    }
+  }
+  return deduplicateComputedMeta(out);
+}
+
+const LOCAL_MARKET_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "market", field: "last", label: "最新价", category: "market", unit: "yuan", expression_token: "最新价", supports_security_override: true, description: "即时最新成交价（元）" },
+  { namespace: "market", field: "open", label: "开盘价", category: "market", unit: "yuan", expression_token: "开盘价", supports_security_override: true, description: "当日开盘价（元）" },
+  { namespace: "market", field: "high", label: "最高价", category: "market", unit: "yuan", expression_token: "最高价", supports_security_override: true, description: "当日最高价（元）" },
+  { namespace: "market", field: "low", label: "最低价", category: "market", unit: "yuan", expression_token: "最低价", supports_security_override: true, description: "当日最低价（元）" },
+  { namespace: "market", field: "previous_close", label: "昨收价", category: "market", unit: "yuan", expression_token: "昨收价", supports_security_override: true, description: "有效昨收价（元）" },
+  { namespace: "market", field: "change_pct", label: "涨跌幅", category: "market", unit: "percent", expression_token: "涨跌幅", supports_security_override: true, description: "当日涨跌幅比例（0.05 表示 5%）" },
+  { namespace: "market", field: "volume", label: "成交股数", category: "market", unit: "shares", expression_token: "成交股数", supports_security_override: true, description: "当日成交股数（股）" },
+  { namespace: "market", field: "amount", label: "成交额", category: "market", unit: "yuan", expression_token: "成交额", supports_security_override: true, description: "当日成交额（元）" },
+  { namespace: "market", field: "upper_limit", label: "涨停价", category: "market", unit: "yuan", expression_token: "涨停价", supports_security_override: true, description: "当日涨停价（元）" },
+  { namespace: "market", field: "lower_limit", label: "跌停价", category: "market", unit: "yuan", expression_token: "跌停价", supports_security_override: true, description: "当日跌停价（元）" },
+  { namespace: "market", field: "close", label: "收盘价(历史)", category: "market", unit: "yuan", expression_token: "C", supports_security_override: true, description: "历史 K 线收盘价" },
+  { namespace: "market", field: "float_shares", label: "流通股本", category: "market", unit: "shares", expression_token: "流通股本", supports_security_override: false, description: "流通股本（手）" },
+  { namespace: "market", field: "total_shares", label: "总股本", category: "market", unit: "shares", expression_token: "总股本", supports_security_override: false, description: "总股本（手）" },
+  { namespace: "market", field: "listing_age_days", label: "上市自然日数", category: "market", unit: "days", expression_token: "上市自然日数", supports_security_override: false, description: "上市日起算的自然日数" },
+  { namespace: "market", field: "main_net_inflow", label: "当日主力净流入", category: "market", unit: "yuan", expression_token: "当日主力净流入", supports_security_override: false, description: "当日主力净流入（元）" },
+];
+
+const LOCAL_POSITION_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "position", field: "cost_price", label: "持仓成本价", category: "position", unit: "yuan", expression_token: "持仓成本价", supports_security_override: false, description: "含费持仓成本价（元/股）" },
+  { namespace: "position", field: "return_pct", label: "持仓收益率", category: "position", unit: "percent", expression_token: "持仓收益率", supports_security_override: false, description: "持仓收益率比例（0.2 表示 20%）" },
+  { namespace: "position", field: "held_trading_days", label: "持有交易日数", category: "position", unit: "days", expression_token: "持有交易日数", supports_security_override: false, description: "买入当日为 0" },
+  { namespace: "position", field: "high_since_entry", label: "买入以来最高价", category: "position", unit: "yuan", expression_token: "买入以来最高价", supports_security_override: false, description: "最早剩余买入批次起最高价" },
+];
+
+export const FIELD_LABEL_BY_KEY: Record<string, string> = Object.fromEntries([
+  ...LOCAL_MARKET_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
+  ...LOCAL_POSITION_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
+  ["source:strategy_hit_count", "来源策略命中数"],
+  ["sort:rank", "排序名次"],
+  ["sort:score", "排序得分"],
+]);
+
+/**
+ * 本地草稿可用字段收集器（与后端 scheduler/fields.py 口径一致），供编辑器即时展示或离线单元测试使用。
+ * 同源计算字段自动去重，仅在异源同名冲突时附加来源节点标签。
+ */
+export function collectAvailableFieldsLocal(
+  g: Pick<Graph, "nodes" | "edges">,
+  nodeId: string,
+  fieldIndex?: number | null,
+  query = "",
+): AvailableField[] {
+  const nodes = new Map(g.nodes.map((n) => [n.node_id, n]));
+  const incoming = new Map<string, Edge[]>();
+  for (const e of g.edges) {
+    if (e.kind !== "data") continue;
+    const list = incoming.get(e.target_node_id) ?? [];
+    list.push(e);
+    incoming.set(e.target_node_id, list);
+  }
+  type LocalState = {
+    hasHoldings: boolean;
+    hasStrategyHitCount: boolean;
+    ranked: boolean;
+    scored: boolean;
+    computed: ComputedFieldMeta[];
+  };
+  const empty: LocalState = {
+    hasHoldings: false,
+    hasStrategyHitCount: false,
+    ranked: false,
+    scored: false,
+    computed: [],
+  };
+  const memo = new Map<string, LocalState>();
+  const visiting = new Set<string>();
+
+  const outOf = (id: string): LocalState => {
+    if (memo.has(id)) return memo.get(id)!;
+    if (visiting.has(id)) return empty;
+    const node = nodes.get(id);
+    if (!node) return empty;
+    visiting.add(id);
+    const ins = incoming.get(id) ?? [];
+    let state: LocalState;
+    if (node.config.kind === "source") {
+      state = { ...empty, hasStrategyHitCount: true };
+    } else if (node.config.kind === "positions") {
+      state = { ...empty, hasHoldings: true };
+    } else if (node.config.kind === "securities") {
+      state = empty;
+    } else if (node.config.kind === "set") {
+      if (node.config.operation === "difference") {
+        const min = ins.find((e) => e.target_port_id === "minuend");
+        const base = min ? outOf(min.source_node_id) : empty;
+        state = { ...base, ranked: false, scored: false };
+      } else {
+        const states = ins.map((e) => outOf(e.source_node_id));
+        state = {
+          hasHoldings: states.some((s) => s.hasHoldings),
+          hasStrategyHitCount: states.some((s) => s.hasStrategyHitCount),
+          ranked: false,
+          scored: false,
+          computed: deduplicateComputedMeta(states.flatMap((s) => s.computed)),
+        };
+      }
+    } else {
+      const parent = ins[0] ? outOf(ins[0].source_node_id) : empty;
+      if (node.config.kind === "compute") {
+        state = {
+          ...parent,
+          computed: deduplicateComputedMeta([...parent.computed, ...computeNodeEmittedFields(node)]),
+        };
+      } else if (node.config.kind === "sort") {
+        state = { ...parent, ranked: true, scored: node.config.method !== "lexicographic" };
+      } else {
+        state = parent;
+      }
+    }
+    visiting.delete(id);
+    memo.set(id, state);
+    return state;
+  };
+
+  const targetNode = nodes.get(nodeId);
+  const ins = incoming.get(nodeId) ?? [];
+  const inStates = ins.map((e) => outOf(e.source_node_id));
+  const hasHoldings = inStates.some((s) => s.hasHoldings);
+  const hasStrategyHitCount = inStates.some((s) => s.hasStrategyHitCount);
+  const ranked = inStates.some((s) => s.ranked);
+  const scored = inStates.some((s) => s.scored);
+  let computed = deduplicateComputedMeta(inStates.flatMap((s) => s.computed));
+  if (targetNode && targetNode.config.kind === "compute" && fieldIndex != null) {
+    computed = deduplicateComputedMeta([
+      ...computed,
+      ...computeNodeEmittedFields(targetNode, fieldIndex),
+    ]);
+  }
+
+  const fields: AvailableField[] = [];
+  const nameCounts = new Map<string, number>();
+  for (const item of computed) {
+    nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
+  }
+  for (const item of computed) {
+    const collide = (nameCounts.get(item.name) ?? 0) > 1;
+    fields.push({
+      namespace: "computed",
+      field: item.name,
+      label: item.name,
+      display_label: collide ? `${item.name}（${item.source_node_name}）` : item.name,
+      category: "computed",
+      unit: item.unit,
+      expression_token: item.name,
+      source_node_id: item.source_node_id,
+      source_label: collide ? item.source_node_name : null,
+      disambiguate_source: collide,
+      supports_security_override: false,
+      description: collide ? `来自「${item.source_node_name}」的命名计算字段` : "命名计算字段",
+    });
+  }
+  for (const m of LOCAL_MARKET_FIELDS) {
+    fields.push({ ...m, display_label: m.label, disambiguate_source: false });
+  }
+  if (hasStrategyHitCount) {
+    fields.push({
+      namespace: "source",
+      field: "strategy_hit_count",
+      label: "来源策略命中数",
+      display_label: "来源策略命中数",
+      category: "source",
+      unit: "number",
+      expression_token: "来源策略命中数",
+      disambiguate_source: false,
+      supports_security_override: false,
+      description: "当前成员命中的选股来源策略个数",
+    });
+  }
+  if (hasHoldings) {
+    for (const p of LOCAL_POSITION_FIELDS) {
+      fields.push({ ...p, display_label: p.label, disambiguate_source: false });
+    }
+  }
+  if (ranked) {
+    fields.push({
+      namespace: "sort",
+      field: "rank",
+      label: "排序名次",
+      display_label: "排序名次",
+      category: "sort",
+      unit: "number",
+      expression_token: "排序名次",
+      disambiguate_source: false,
+      supports_security_override: false,
+      description: "上游排序节点的名次（1 为首位）",
+    });
+  }
+  if (scored) {
+    fields.push({
+      namespace: "sort",
+      field: "score",
+      label: "排序得分",
+      display_label: "排序得分",
+      category: "sort",
+      unit: "number",
+      expression_token: "排序得分",
+      disambiguate_source: false,
+      supports_security_override: false,
+      description: "上游排序节点的综合得分",
+    });
+  }
+
+  const q = query.trim().toLowerCase();
+  if (!q) return fields;
+  return fields.filter((f) =>
+    [f.label, f.display_label, f.field, f.expression_token, f.source_label ?? "", f.description]
+      .join(" ")
+      .toLowerCase()
+      .includes(q),
+  );
 }

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from contracts.common import EntryImpact, Problem, Rejected, Security
 from contracts.formulas import (
+    ConstantValue,
     Definition,
     Dependencies,
     FormulaInputs,
@@ -64,10 +65,11 @@ class FormulaService:
     def _history_key(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> tuple | None:
         history = inputs.history
         use = snapshot.use
+        target_sec = use.security or inputs.subject
         if (
             history is None
-            or not isinstance(inputs.subject, Security)
-            or history.security != inputs.subject
+            or not isinstance(target_sec, Security)
+            or history.security != target_sec
             or use.inputs.include_in_progress
             or history.spec != use.inputs
             or inputs.current is not None
@@ -75,17 +77,27 @@ class FormulaService:
             or inputs.facts is not None
             or inputs.limit_events is not None
             or inputs.dragon_boards
+            or inputs.variables
+            or inputs.parameter_values
             or not history.bars
             or not all(bar.complete for bar in history.bars)
         ):
             return None
+        static_params: list[tuple[str, float]] = []
+        for name, value in sorted(use.parameters.items()):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                static_params.append((name, float(value)))
+            elif isinstance(value, ConstantValue):
+                static_params.append((name, float(value.value)))
+            else:
+                return None
         return (
             snapshot.definition,
             use.formula_id,
             use.outputs,
-            tuple(sorted(use.parameters.items())),
+            tuple(static_params),
             use.inputs,
-            inputs.subject,
+            target_sec,
             history.stamp,
         )
 

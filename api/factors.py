@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from api.forms import Trial, TrialValue, Validation
+from api.forms import BatchTrialItem, BatchTrialRequest, BatchTrialResponse, Trial, TrialValue, Validation
 from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
 from contracts.data import MarketData
 from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, Reference, SavedFormula
@@ -19,6 +19,8 @@ from factors.holding import holding_peak
 from factors.service import FormulaService
 from factors.validation import dependencies, select, validate_definition
 from market.calendar import closed_session_cutoff
+from scheduler.service import WorkflowService
+from scheduler.trial import run_batch_trial
 
 Offset = Annotated[int, Query(ge=0)]
 Limit = Annotated[int, Query(ge=1)]
@@ -32,7 +34,7 @@ def trial_formula(
     """
     use = trial.use
     subject = trial.subject
-    sec = subject.security if isinstance(subject, PositionKey) else subject
+    sec = use.security or (subject.security if isinstance(subject, PositionKey) else subject)
     where = Problem(
         "invalid",
         "试算输入不合法",
@@ -149,10 +151,15 @@ async def _clock(request: Request) -> Clock:
     return request.app.state.clock
 
 
+async def _workflows(request: Request) -> WorkflowService:
+    return request.app.state.workflows
+
+
 type FormulasDep = Annotated[FormulaService, Depends(_formulas)]
 type MarketDep = Annotated[MarketData, Depends(_market)]
 type LedgerDep = Annotated[Ledger, Depends(_ledger)]
 type ClockDep = Annotated[Clock, Depends(_clock)]
+type WorkflowsDep = Annotated[WorkflowService, Depends(_workflows)]
 
 router = APIRouter(prefix="/api/workbench", tags=["P03"])
 
@@ -180,6 +187,60 @@ def validate(body: Definition) -> Validation:
 @router.post("/formulas/trial", operation_id="trial_formula")
 def trial(service: FormulasDep, market: MarketDep, ledger: LedgerDep, clock: ClockDep, body: Trial) -> TrialValue:
     return trial_formula(service, market, ledger, clock, body)
+
+
+@router.post("/formulas/trial-batch", operation_id="trial_formula_batch")
+def trial_batch(
+    service: FormulasDep,
+    workflows: WorkflowsDep,
+    market: MarketDep,
+    ledger: LedgerDep,
+    clock: ClockDep,
+    body: BatchTrialRequest,
+) -> BatchTrialResponse:
+    if body.workflow_id is not None:
+        workflows.get_workflow(body.workflow_id)
+    outcome = run_batch_trial(
+        service,
+        workflows,
+        market,
+        ledger,
+        clock,
+        mode=body.mode,
+        security=body.security,
+        position=body.position,
+        securities=body.securities,
+        positions=body.positions,
+        graph=body.graph,
+        node_id=body.node_id,
+        field_index=body.field_index,
+        definition=body.definition,
+        use=body.use,
+        expression=body.expression,
+        value_spec=body.value_spec,
+    )
+    items = tuple(
+        BatchTrialItem(
+            subject=item.subject,
+            security_name=item.security_name,
+            status=item.status,
+            inputs=item.inputs,
+            outputs=item.outputs,
+            matched=item.matched,
+            problem=item.problem,
+        )
+        for item in outcome.items
+    )
+    not_comp = sum(1 for item in items if item.status == "not_computable")
+    return BatchTrialResponse(
+        evaluated_at=outcome.evaluated_at,
+        reference_security=outcome.reference_security,
+        total=len(items),
+        succeeded=len(items) - not_comp,
+        not_computable=not_comp,
+        items=items,
+        stamps=outcome.stamps,
+    )
 
 
 @router.get("/formulas/{formula_id}", operation_id="get_formula")

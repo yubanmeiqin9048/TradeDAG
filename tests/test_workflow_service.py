@@ -148,6 +148,7 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
 @pytest.mark.parametrize("second, expected", [(False, []), (True, [2])])
 def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, second, expected):
     from contracts.common import Security
+    from contracts.formulas import FieldRefValue
     from contracts.sources import SourceResult
     from contracts.workflows import (
         CompareCondition,
@@ -156,7 +157,6 @@ def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, se
         ConstantOperand,
         RouteNode,
         RouteRule,
-        ScalarOperand,
         SetNode,
     )
 
@@ -189,7 +189,11 @@ def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, se
                     "至少两家",
                     ConditionGroup(
                         "all",
-                        (CompareCondition(ScalarOperand("strategy_hit_count"), Comparison("ge", ConstantOperand(2))),),
+                        (
+                            CompareCondition(
+                                FieldRefValue("source", "strategy_hit_count"), Comparison("ge", ConstantOperand(2))
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -214,7 +218,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
 
     from contracts.common import Security
     from contracts.data import InputSpec
-    from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output
+    from contracts.formulas import Definition, Dependencies, FieldRefValue, FormulaSnapshot, FormulaUse, Output
     from contracts.sources import SourceResult
     from contracts.workflows import (
         BuyNode,
@@ -226,7 +230,6 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         Pricing,
         RouteNode,
         RouteRule,
-        ScalarOperand,
         SetNode,
         SortNode,
         SortTerm,
@@ -262,7 +265,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
                     "满足",
                     ConditionGroup(
                         "all",
-                        (CompareCondition(ScalarOperand("rank"), Comparison("eq", ConstantOperand(2), None)),),
+                        (CompareCondition(FieldRefValue("sort", "rank"), Comparison("eq", ConstantOperand(2), None)),),
                     ),
                 ),
             ),
@@ -332,7 +335,7 @@ def test_management_routes_use_contract(workflow_setup):
     data = client.post(url, json={"name": "测试图"}).json()
     assert data["paused"] and not data["live_authorized"] and not data["simulated_authorized"]
     assert client.get(url).json()["items"] == [data]
-    assert len(client.get("/api/workbench/node-types").json()) == 10
+    assert len(client.get("/api/workbench/node-types").json()) == 11
 
 
 @pytest.mark.parametrize("command", ["validate", "save"])

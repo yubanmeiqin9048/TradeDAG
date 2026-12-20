@@ -120,7 +120,7 @@ class Settlement(Book):
             cost,
             bought,
             self.market.held_days(bought, as_of) if need_held_days else None,
-            (last / cost - 1) * 100 if last is not None else None,
+            (last / cost - 1) if last is not None else None,
         )
 
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal) -> Decimal:

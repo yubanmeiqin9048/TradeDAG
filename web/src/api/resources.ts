@@ -69,7 +69,21 @@ export type Preset = S["Preset"];
 export type Reference = S["Reference"];
 export type Trial = S["Trial"];
 export type TrialValue = S["TrialValue"];
-export type InputSpec = S["InputSpec-Input"];
+export type InputSpec = S["InputSpec"];
+export type ValueUnit = S["ValueUnit"];
+export type FieldNamespace = S["FieldNamespace"];
+export type ValueSpec = S["ValueSpec-Input"];
+export type ConstantValue = S["ConstantValue"];
+export type FieldRefValue = S["FieldRefValue-Input"];
+export type ExpressionValue = S["ExpressionValue-Input"];
+export type FormulaOutputValue = S["FormulaOutputValue-Input"];
+export type ComputedValue = S["ComputedValue"];
+export type AvailableField = S["AvailableField"];
+export type AvailableFieldsRequest = S["AvailableFieldsRequest"];
+export type AvailableFieldsResponse = S["AvailableFieldsResponse"];
+export type BatchTrialRequest = S["BatchTrialRequest"];
+export type BatchTrialItem = S["BatchTrialItem"];
+export type BatchTrialResponse = S["BatchTrialResponse"];
 export type Strategy = S["Strategy"];
 export type StrategyGroup = S["StrategyGroup"];
 export type Entry = S["Entry"];
@@ -195,6 +209,7 @@ export const api = {
   formulaImpact: (id: string) => get<EntryImpact[]>(`/formulas/${seg(id)}/impact`),
   validateFormula: (def: Definition) => write<{ valid: boolean }>("POST", "/formulas/validate", def),
   trialFormula: (body: Trial) => write<TrialValue>("POST", "/formulas/trial", body),
+  trialFormulaBatch: (body: BatchTrialRequest) => write<BatchTrialResponse>("POST", "/formulas/trial-batch", body),
   archiveFormula: (id: string) => write<Definition>("POST", `/formulas/${seg(id)}/archive`),
   references: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<Reference>>(`/formulas/${seg(id)}/references`, q, signal),
@@ -230,6 +245,8 @@ export const api = {
     ),
   validateGraph: (id: string, graph: GraphInput) =>
     write<S["Validation"]>("POST", `/workflows/${seg(id)}/validate`, graph),
+  listAvailableFields: (id: string, body: AvailableFieldsRequest) =>
+    write<AvailableFieldsResponse>("POST", `/workflows/${seg(id)}/fields`, body),
   saveRevision: (id: string, body: SaveGraph) =>
     write<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, body),
   revisionImpact: (id: string, body: SaveGraph) =>

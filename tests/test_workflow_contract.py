@@ -1,17 +1,18 @@
 from pydantic import TypeAdapter
 
-from contracts.workflows import CompareCondition, Comparison, ConditionGroup, ConstantOperand, ScalarOperand
+from contracts.formulas import FieldRefValue
+from contracts.workflows import CompareCondition, Comparison, ConditionGroup, ConstantOperand
 
 
 def test_condition_group_parses_nested_comparison() -> None:
     comparison = {
         "kind": "compare",
-        "left": {"kind": "scalar", "value": "rank"},
+        "left": {"kind": "field", "namespace": "sort", "field": "rank"},
         "comparison": {"operator": "le", "threshold": {"kind": "constant", "value": 3}},
     }
     group = TypeAdapter(ConditionGroup).validate_python(
         {"kind": "group", "items": [{"kind": "group", "combine": "any", "items": [comparison]}]}
     )
 
-    expected = CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(3)))
+    expected = CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(3)))
     assert group == ConditionGroup("all", (ConditionGroup("any", (expected,)),))

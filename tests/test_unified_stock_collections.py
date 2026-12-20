@@ -147,7 +147,11 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
                                     "items": [
                                         {
                                             "kind": "compare",
-                                            "left": {"kind": "scalar", "value": "strategy_hit_count"},
+                                            "left": {
+                                                "kind": "field",
+                                                "namespace": "source",
+                                                "field": "strategy_hit_count",
+                                            },
                                             "comparison": {
                                                 "operator": "ge",
                                                 "threshold": {"kind": "constant", "value": 2},

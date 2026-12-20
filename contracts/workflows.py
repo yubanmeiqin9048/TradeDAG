@@ -12,7 +12,13 @@ from pydantic import ConfigDict, Field, with_config
 
 from .common import EntryImpact, PositionKey, Problem, Security, Subject
 from .data import Stamp
-from .formulas import FormulaUse
+from .formulas import (
+    ConstantValue,
+    FormulaOutputValue,
+    FormulaUse,
+    ValueSpec,
+    ValueUnit,
+)
 from .ledger import TradingEnvironment
 from .runtime import ReadTx
 
@@ -134,47 +140,9 @@ class SecuritiesNode:
     securities: Annotated[tuple[Security, ...], Field(description="手动指定的普通 A 股列表")]
 
 
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class ConstantOperand:
-    """
-    固定数值常量操作数。
-    """
-
-    value: Annotated[float, Field(description="有限常量数值")]
-    kind: Literal["constant"] = "constant"
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class FormulaOperand:
-    """
-    单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
-    """
-
-    use: Annotated[FormulaUse, Field(description="包含唯一所选输出、参数与输入的公式引用")]
-    output: Annotated[str, Field(description="所选命名输出名称，必须与 use.outputs 中唯一输出一致")]
-    kind: Literal["formula"] = "formula"
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class ScalarOperand:
-    """
-    本路径上游生成的标量字段操作数（排序得分、排序名次或来源策略命中数）。
-    """
-
-    value: Annotated[
-        Literal["score", "rank", "strategy_hit_count"],
-        Field(description="本路径可用的标量字段：排序得分、排序名次或来源策略命中数"),
-    ]
-    kind: Literal["scalar"] = "scalar"
-
-
-type NumericOperand = Annotated[
-    ConstantOperand | FormulaOperand | ScalarOperand,
-    Field(discriminator="kind"),
-]
+ConstantOperand = ConstantValue
+FormulaOperand = FormulaOutputValue
+NumericOperand = ValueSpec
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -186,11 +154,11 @@ class Comparison:
 
     operator: Annotated[Literal["eq", "ne", "gt", "ge", "lt", "le", "between"], Field(description="比较运算符")]
     threshold: Annotated[
-        NumericOperand,
-        Field(description="右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分）"),
+        ValueSpec,
+        Field(description="右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出）"),
     ]
     upper: Annotated[
-        NumericOperand | None,
+        ValueSpec | None,
         Field(description="闭区间上限操作数；仅 between 运算符允许非空"),
     ] = None
 
@@ -212,10 +180,10 @@ class FormulaCondition:
 @dataclass(frozen=True)
 class CompareCondition:
     """
-    统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
+    统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。
     """
 
-    left: Annotated[NumericOperand, Field(description="左侧数值操作数")]
+    left: Annotated[ValueSpec, Field(description="左侧数值操作数")]
     comparison: Annotated[Comparison, Field(description="比较运算符与右侧（及闭区间上限）数值操作数")]
     kind: Literal["compare"] = "compare"
 
@@ -300,6 +268,58 @@ class RouteNode:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class ComputedField:
+    """
+    计算节点中按顺序定义的单个命名计算字段；可引用上游字段或本节点先前已定义的字段。
+    """
+
+    name: Annotated[str, Field(min_length=1, description="本节点内唯一的命名字段名称")]
+    value: Annotated[ValueSpec, Field(description="字段计算来源：常量、字段引用、内联表达式或公式输出")]
+    unit: Annotated[ValueUnit, Field(description="展示单位提示，不改变底层数值口径")] = "number"
+    kind: Literal["field"] = "field"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ComputedFormulaOutputs:
+    """
+    在计算节点中一次绑定公式并导出其多个命名输出；共享同一组参数、行情口径与计算时点。
+    """
+
+    use: Annotated[FormulaUse, Field(description="公式引用（含选定的多个输出、参数绑定、行情口径与可选基准证券）")]
+    aliases: Annotated[
+        dict[str, str],
+        Field(description="可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名"),
+    ] = field(default_factory=dict)
+    fallback: Annotated[
+        ValueSpec | float | None,
+        Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
+    ] = None
+    kind: Literal["formula_outputs"] = "formula_outputs"
+
+
+type ComputeFieldSpec = Annotated[
+    ComputedField | ComputedFormulaOutputs,
+    Field(discriminator="kind"),
+]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ComputeNode:
+    """
+    顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。
+    """
+
+    kind: Literal["compute"]
+    fields: Annotated[
+        tuple[ComputeFieldSpec, ...],
+        Field(description="按顺序求值的命名字段与多输出公式列表，至少一项"),
+    ]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class SetNode:
     """
     集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。
@@ -312,12 +332,25 @@ class SetNode:
 @dataclass(frozen=True)
 class SortTerm:
     """
-    排序因子、方向和非负权重；权重为零不触发计算。
+    排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。
     """
 
-    use: FormulaUse
-    direction: Literal["ascending", "descending"]
-    weight: float
+    use: FormulaUse | None = None
+    direction: Literal["ascending", "descending"] = "descending"
+    weight: float = 1.0
+    value: Annotated[ValueSpec | None, Field(description="排序依据（字段、内联表达式、计算结果或公式输出）")] = None
+
+
+def sort_term_value(term: SortTerm) -> ValueSpec | None:
+    """
+    将排序项统一规范为 ValueSpec；同时兼容历史 FormulaUse 字段。
+    """
+    if term.value is not None:
+        return term.value
+    if term.use is not None:
+        output = term.use.outputs[0] if len(term.use.outputs) == 1 else None
+        return FormulaOutputValue(term.use, output)
+    return None
 
 
 @dataclass(frozen=True)
@@ -395,6 +428,7 @@ type NodeConfig = (
     | PositionsNode
     | SecuritiesNode
     | RouteNode
+    | ComputeNode
     | SetNode
     | SortNode
     | TakeNode
@@ -468,7 +502,7 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
                 dynamic=False,
             ),
         )
-    if isinstance(config, (SortNode, TakeNode)):
+    if isinstance(config, (ComputeNode, SortNode, TakeNode)):
         return (
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
@@ -832,6 +866,22 @@ class MemberHolding:
     cost_price: Annotated[Decimal, Field(description="当前含费持仓成本（元/股）")]
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ComputedValue:
+    """
+    上游计算节点固定下来的单个命名计算结果；同源按 (source_node_id, name) 去重，异源同名可区分。
+    """
+
+    source_node_id: Annotated[str, Field(description="产生该字段的计算节点身份")]
+    source_node_name: Annotated[str, Field(description="计算时的节点展示名")]
+    name: Annotated[str, Field(description="命名字段名称")]
+    value: Annotated[float | None, Field(description="固定下来的有限数值；单股不可计算时为空")] = None
+    unit: Annotated[ValueUnit, Field(description="展示单位提示")] = "number"
+    computed_at: Annotated[datetime | None, Field(description="固定该结果的实际计算时刻")] = None
+    problem: Annotated[Problem | None, Field(description="单股字段不可计算原因；成功时为空")] = None
+
+
 @dataclass(frozen=True)
 class Member:
     """
@@ -872,6 +922,10 @@ class Member:
     holdings: Annotated[
         tuple[MemberHolding, ...],
         Field(description="该证券在各交易单元下的持仓快照，按交易单元标识有序且不重复"),
+    ] = ()
+    computed_fields: Annotated[
+        tuple[ComputedValue, ...],
+        Field(description="上游计算节点固定下来的命名字段结果，按 (source_node_id, name) 去重保留"),
     ] = ()
 
     @property

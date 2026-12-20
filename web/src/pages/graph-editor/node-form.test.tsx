@@ -190,7 +190,7 @@ it("排序仍默认选择首输出，且可批量追加但不提供仅筛选公�
   await selectOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
   fireEvent.click(screen.getByRole("checkbox", { name: "DEA" }));
   fireEvent.click(screen.getByRole("button", { name: /追加为新排序项/ }));
-  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use.outputs)).toEqual([["DIF"], ["DEA"]]);
+  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use?.outputs)).toEqual([["DIF"], ["DEA"]]);
 });
 
 
@@ -248,9 +248,9 @@ it("多项排序支持一键上移下移调整优先级顺序", () => {
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: "上移排序项 2" }));
-  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use.outputs[0])).toEqual(["DEA", "DIF"]);
+  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use?.outputs[0])).toEqual(["DEA", "DIF"]);
   fireEvent.click(screen.getByRole("button", { name: "下移排序项 1" }));
-  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use.outputs[0])).toEqual(["DIF", "DEA"]);
+  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use?.outputs[0])).toEqual(["DIF", "DEA"]);
 });
 
 it("来源节点按插件分组选择同名策略并提示缺失插件状态", async () => {
@@ -437,7 +437,7 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
                   },
                   combine: "all",
                 },
-                { kind: "compare", left: { kind: "scalar", value: "rank" }, comparison: { operator: "gt", threshold: constantOperand(5), upper: null } },
+                { kind: "compare", left: { kind: "field", namespace: "sort", field: "rank", unit_scope: "current" }, comparison: { operator: "gt", threshold: constantOperand(5), upper: null } },
               ],
             },
           ],
@@ -728,7 +728,7 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
   const compareStart = routeCfg([
     {
       kind: "compare",
-      left: { kind: "constant", value: 1 },
+      left: { kind: "constant", value: 1 , unit: "number"},
       comparison: { operator: "le", threshold: constantOperand(2), upper: null },
     },
   ]);
@@ -742,13 +742,13 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
     fireEvent.keyDown(trigger, { key: "Escape" });
     return names;
   };
-  expect(openLeftOptions()).toEqual(["常量", "公式输出"]);
+  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出"]);
 
   rerender(<Editor initial={compareStart} ranked={true} scored={false} />);
-  expect(openLeftOptions()).toEqual(["常量", "公式输出", "排序名次"]);
+  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "排序名次"]);
 
   rerender(<Editor initial={compareStart} ranked={true} scored={true} />);
-  expect(openLeftOptions()).toEqual(["常量", "公式输出", "排序名次", "排序得分"]);
+  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "排序名次", "排序得分"]);
 
   cleanup();
 
@@ -785,12 +785,12 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
           items: [
             {
               kind: "compare",
-              left: { kind: "scalar", value: "rank" },
+              left: { kind: "field", namespace: "sort", field: "rank", unit_scope: "current" },
               comparison: { operator: "le", threshold: constantOperand(2), upper: null },
             },
             {
               kind: "compare",
-              left: { kind: "scalar", value: "score" },
+              left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" },
               comparison: { operator: "ge", threshold: constantOperand(60), upper: null },
             },
           ],
@@ -845,7 +845,7 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
         {
           kind: "compare" as const,
           left: { kind: "formula" as const, use: makeUse(n), output: "均线" },
-          comparison: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold }, upper: null },
+          comparison: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold , unit: "number" as const}, upper: null },
         },
       ],
     },
@@ -904,12 +904,12 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
                 {
                   kind: "compare",
                   left: { kind: "formula", use: makeUse(5), output: "均线" },
-                  comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null },
+                  comparison: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null },
                 },
                 {
                   kind: "compare",
                   left: { kind: "formula", use: makeUse(5), output: "均线" },
-                  comparison: { operator: "le", threshold: { kind: "constant", value: 10 }, upper: null },
+                  comparison: { operator: "le", threshold: { kind: "constant", value: 10 , unit: "number"}, upper: null },
                 },
               ],
             },
@@ -1121,8 +1121,8 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
               kind: "formula",
               use: { formula_id: "builtin-limit-status", outputs: ["收盘涨停", "开盘涨停"] },
               comparisons: {
-                收盘涨停: { operator: "eq", threshold: { kind: "constant", value: 1 }, upper: null },
-                开盘涨停: { operator: "eq", threshold: { kind: "constant", value: 0 }, upper: null },
+                收盘涨停: { operator: "eq", threshold: { kind: "constant", value: 1 , unit: "number"}, upper: null },
+                开盘涨停: { operator: "eq", threshold: { kind: "constant", value: 0 , unit: "number"}, upper: null },
               },
             },
           ],
@@ -1144,7 +1144,7 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
             {
               kind: "compare",
               left: { kind: "formula", output: "收盘涨停" },
-              comparison: { operator: "eq", threshold: { kind: "constant", value: 0 }, upper: null },
+              comparison: { operator: "eq", threshold: { kind: "constant", value: 0 , unit: "number"}, upper: null },
             },
           ],
         },
@@ -1248,7 +1248,7 @@ it("指定股票表单支持添加、去重校验和移除，条件分流按上�
   const compareCfg = routeCfg([
     {
       kind: "compare",
-      left: { kind: "constant", value: 1 },
+      left: { kind: "constant", value: 1 , unit: "number"},
       comparison: { operator: "ge", threshold: constantOperand(2), upper: null },
     },
   ]);

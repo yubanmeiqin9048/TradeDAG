@@ -6,11 +6,23 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from api.forms import Name, NodeType, Permission, SaveDraft, SaveGraph, Trigger, Validation
+from api.forms import (
+    AvailableField,
+    AvailableFieldsRequest,
+    AvailableFieldsResponse,
+    Name,
+    NodeType,
+    Permission,
+    SaveDraft,
+    SaveGraph,
+    Trigger,
+    Validation,
+)
 from api.http import Key
 from contracts.common import EntryImpact, Page, PositionKey, Security
 from contracts.workflows import (
     BuyNode,
+    ComputeNode,
     ConditionGroup,
     Entry,
     EntryOverview,
@@ -42,6 +54,7 @@ from contracts.workflows import (
     WorkflowDraftState,
     node_ports,
 )
+from scheduler.fields import collect_available_fields
 from scheduler.service import WorkflowService
 
 type Offset = Annotated[int, Query(ge=0)]
@@ -75,6 +88,7 @@ def node_types() -> tuple[NodeType, ...]:
             stocks,
             RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),), match_mode="exclusive"),
         ),
+        ("compute", "计算", "process", stocks, ComputeNode("compute", ())),
         ("set", "集合运算", "process", stocks, SetNode("set", "union")),
         ("sort", "排序", "process", stocks, SortNode("sort", "single", ())),
         ("take", "截取", "process", stocks, TakeNode("take", 5)),
@@ -131,6 +145,40 @@ def authorization(service: WorkflowsDep, workflow_id: str, body: Permission) -> 
 def validate_graph(service: WorkflowsDep, workflow_id: str, body: Graph) -> Validation:
     warnings = service.validate(workflow_id, body)
     return Validation(valid=True, warnings=warnings)
+
+
+@router.post("/workflows/{workflow_id}/fields", operation_id="list_available_fields")
+def list_available_fields(
+    service: WorkflowsDep, workflow_id: str, body: AvailableFieldsRequest
+) -> AvailableFieldsResponse:
+    service.get_workflow(workflow_id)
+    found = collect_available_fields(
+        body.graph,
+        body.node_id,
+        port_id=body.port_id,
+        query=body.query,
+        field_index=body.field_index,
+    )
+    return AvailableFieldsResponse(
+        node_id=body.node_id,
+        fields=tuple(
+            AvailableField(
+                namespace=f.namespace,
+                field=f.field,
+                label=f.label,
+                display_label=f.display_label,
+                category=f.category,
+                unit=f.unit,
+                expression_token=f.expression_token,
+                source_node_id=f.source_node_id,
+                source_label=f.source_label,
+                disambiguate_source=f.disambiguate_source,
+                supports_security_override=f.supports_security_override,
+                description=f.description,
+            )
+            for f in found
+        ),
+    )
 
 
 @router.get("/workflows/{workflow_id}/draft", operation_id="get_workflow_draft")

@@ -13,11 +13,12 @@ from typing import Literal
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
 from contracts.execution import Batch, Intent
-from contracts.formulas import Dependencies, FormulaSnapshot
+from contracts.formulas import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot
 from contracts.sources import SourceResult
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     BuyNode,
+    ComputeNode,
     ConditionEvaluation,
     Member,
     MemberHolding,
@@ -34,10 +35,11 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TakeNode,
+    sort_term_value,
 )
 from diagnostics import logger
 from market.calendar import closed_session_cutoff
-from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
+from scheduler.calculation import Evidence, RoundCache, calculate, calculate_compute, calculate_route
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
@@ -687,12 +689,18 @@ class Round:
             for term in c.terms:
                 if term.weight <= 0:
                     continue
-                snap = self.snapshots[dump(term.use)]
-                dep = self.service.formulas.dependencies(snap.definition, snap.use)
-                if not (isinstance(dep, Dependencies) and dep.constant_only):
-                    return True
+                val = sort_term_value(term)
+                if val is None or isinstance(val, ConstantValue):
+                    continue
+                if isinstance(val, FormulaOutputValue):
+                    snap = self.snapshots[dump(val.use)]
+                    dep = self.service.formulas.dependencies(snap.definition, snap.use)
+                    if not (isinstance(dep, Dependencies) and dep.constant_only):
+                        return True
+                    continue
+                return True
             return False
-        if isinstance(c, (TakeNode, RouteNode)) and step.inputs:
+        if isinstance(c, (TakeNode, RouteNode, ComputeNode)) and step.inputs:
             inp = step.inputs[0]
             return self._rank_backed.get((inp.source_node_id, inp.source_port_id), False)
         return False
@@ -903,6 +911,20 @@ class Round:
             )
         inp = s.inputs[0]
         members = rows[inp.source_node_id, inp.source_port_id]
+        if isinstance(c, ComputeNode):
+            return calculate_compute(
+                svc,
+                s.node.node_id,
+                s.node.name,
+                c,
+                members,
+                self.snapshots,
+                cache,
+                e,
+                self.run.result_seconds,
+                lambda: self._check(e),
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+            )
         if isinstance(c, SortNode):
             return calculate(
                 svc,
@@ -914,6 +936,7 @@ class Round:
                 e,
                 self.run.result_seconds,
                 lambda: self._check(e),
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
             )
         if isinstance(c, TakeNode):
             valid = tuple(m for m in members if m.problem is None)

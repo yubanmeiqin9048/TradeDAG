@@ -383,6 +383,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/formulas/trial-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trial Batch */
+        post: operations["trial_formula_batch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/formulas/{formula_id}": {
         parameters: {
             query?: never;
@@ -653,6 +670,23 @@ export interface paths {
         put?: never;
         /** Validate Graph */
         post: operations["validate_graph"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List Available Fields */
+        post: operations["list_available_fields"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2072,6 +2106,115 @@ export interface components {
         /** @enum {string} */
         AuctionSession: "open" | "close";
         /**
+         * AvailableField
+         * @description 面向用户展示与插入的单个可用字段描述；仅在异源同名冲突时标明来源节点。
+         */
+        AvailableField: {
+            /** @description 字段命名空间 */
+            namespace: components["schemas"]["FieldNamespace"];
+            /**
+             * Field
+             * @description 字段标识或命名计算字段名
+             */
+            field: string;
+            /**
+             * Label
+             * @description 字段业务名称（无冲突时不带来源前缀）
+             */
+            label: string;
+            /**
+             * Display Label
+             * @description 展示名称；存在异源同名冲突时附加来源节点名称
+             */
+            display_label: string;
+            /**
+             * Category
+             * @description 业务分组
+             * @enum {string}
+             */
+            category: "market" | "source" | "position" | "sort" | "computed";
+            /** @description 展示与输入单位提示 */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * Expression Token
+             * @description 可直接插入内联表达式的标识文本
+             */
+            expression_token: string;
+            /**
+             * Source Node Id
+             * @description 来源计算节点身份
+             */
+            source_node_id?: string | null;
+            /**
+             * Source Label
+             * @description 仅异源同名冲突时提供的来源名称
+             */
+            source_label?: string | null;
+            /**
+             * Disambiguate Source
+             * @description 是否存在异源同名冲突
+             * @default false
+             */
+            disambiguate_source: boolean;
+            /**
+             * Supports Security Override
+             * @description 是否支持指定参考证券或指数
+             * @default false
+             */
+            supports_security_override: boolean;
+            /**
+             * Description
+             * @description 字段业务口径说明
+             * @default
+             */
+            description: string;
+        };
+        /**
+         * AvailableFieldsRequest
+         * @description 查询草稿图指定节点和端口处可用业务字段的请求。
+         */
+        AvailableFieldsRequest: {
+            /** @description 当前编辑器中的工作流草稿图，允许未搭建完整 */
+            graph: components["schemas"]["Graph-Input"];
+            /**
+             * Node Id
+             * @description 目标节点身份
+             */
+            node_id: string;
+            /**
+             * Port Id
+             * @description 可选输入端口身份
+             */
+            port_id?: string | null;
+            /**
+             * Query
+             * @description 按中文名称、字段标识或来源模糊搜索关键词
+             * @default
+             */
+            query: string;
+            /**
+             * Field Index
+             * @description 编辑计算节点第 field_index 项时，仅包含此前已定义的同节点计算字段
+             */
+            field_index?: number | null;
+        };
+        /**
+         * AvailableFieldsResponse
+         * @description 指定节点处经搜索过滤后的可用业务字段列表。
+         */
+        AvailableFieldsResponse: {
+            /**
+             * Node Id
+             * @description 目标节点身份
+             */
+            node_id: string;
+            /**
+             * Fields
+             * @description 可用字段列表
+             */
+            fields: components["schemas"]["AvailableField"][];
+        };
+        /**
          * Backup
          * @description 新格式备份引用，不直接向管理 API 提供任意源文件的文本。
          */
@@ -2135,6 +2278,139 @@ export interface components {
              * @default 60
              */
             plan_seconds: number;
+        };
+        /**
+         * BatchTrialItem
+         * @description 单只证券或单份持仓的试算输入、输出、匹配结果与定位错误。
+         */
+        BatchTrialItem: {
+            /** @description 试算证券或持仓身份 */
+            subject: components["schemas"]["Subject-Output"];
+            /**
+             * Security Name
+             * @description 证券名称（若可读）
+             */
+            security_name?: string | null;
+            /**
+             * Status
+             * @description 试算状态：ok 数值有效、matched 条件满足、not_matched 明确不满足、not_computable 不可计算
+             * @enum {string}
+             */
+            status: "ok" | "matched" | "not_matched" | "not_computable";
+            /**
+             * Inputs
+             * @description 本次参与计算的输入字段与参数实测值快照
+             */
+            inputs?: {
+                [key: string]: number | null;
+            };
+            /**
+             * Outputs
+             * @description 命名输出或单表达式计算结果
+             */
+            outputs?: {
+                [key: string]: number;
+            };
+            /**
+             * Matched
+             * @description 信号或条件公式的布尔判定；数值输出为空
+             */
+            matched?: boolean | null;
+            /** @description 单对象不可计算原因及行列/字段定位（明确区分 warmup_short、history_short、missing_input 等） */
+            problem?: components["schemas"]["Problem"] | null;
+        };
+        /**
+         * BatchTrialRequest
+         * @description 单股、单份持仓或工作流当前输入集合的公式/表达式批量试算请求；不写数据库、不建轮次或计划。
+         */
+        BatchTrialRequest: {
+            /**
+             * Mode
+             * @description 试算范围：security 单股、holding 单份持仓、collection 当前集合
+             * @enum {string}
+             */
+            mode: "security" | "holding" | "collection";
+            /** @description 单股试算目标证券或参考指数 */
+            security?: components["schemas"]["Security-Input"] | null;
+            /** @description 单份持仓试算目标（交易单元 + 证券） */
+            position?: components["schemas"]["PositionKey-Input"] | null;
+            /**
+             * Securities
+             * @description 集合试算显式指定的证券列表
+             * @default []
+             */
+            securities: components["schemas"]["Security-Input"][];
+            /**
+             * Positions
+             * @description 集合试算显式指定的持仓列表
+             * @default []
+             */
+            positions: components["schemas"]["PositionKey-Input"][];
+            /**
+             * Workflow Id
+             * @description 可选草稿所属工作流身份
+             */
+            workflow_id?: string | null;
+            /** @description 可选工作流草稿图，用于按只读方式提取节点当前输入集合 */
+            graph?: components["schemas"]["Graph-Input"] | null;
+            /**
+             * Node Id
+             * @description 草稿中待试算的目标节点身份
+             */
+            node_id?: string | null;
+            /**
+             * Field Index
+             * @description 若目标为计算节点，仅先求值此前字段供试算引用
+             */
+            field_index?: number | null;
+            /** @description 待试算的公式定义（可为未保存草稿） */
+            definition?: components["schemas"]["Definition"] | null;
+            /** @description 公式引用（输出、参数绑定、K 线口径与参考证券） */
+            use?: components["schemas"]["FormulaUse-Input"] | null;
+            /** @description 待试算的内联通达信表达式 */
+            expression?: components["schemas"]["ExpressionValue-Input"] | null;
+            /** @description 待试算的统一 ValueSpec */
+            value_spec?: components["schemas"]["ValueSpec-Input"] | null;
+        };
+        /**
+         * BatchTrialResponse
+         * @description 单股、单份持仓或集合批量试算汇总结果与行情采集依据。
+         */
+        BatchTrialResponse: {
+            /**
+             * Evaluated At
+             * Format: date-time
+             * @description 本次试算实际取数时刻
+             */
+            evaluated_at: string;
+            /** @description 指定了参考证券或指数时返回其身份 */
+            reference_security?: components["schemas"]["Security-Output"] | null;
+            /**
+             * Total
+             * @description 参与试算的对象总数
+             */
+            total: number;
+            /**
+             * Succeeded
+             * @description 得到明确结果的对象数
+             */
+            succeeded: number;
+            /**
+             * Not Computable
+             * @description 单对象不可计算数量
+             */
+            not_computable: number;
+            /**
+             * Items
+             * @description 逐对象试算输入、输出与错误明细
+             */
+            items: components["schemas"]["BatchTrialItem"][];
+            /**
+             * Stamps
+             * @description 本次试算使用的行情采集依据
+             * @default []
+             */
+            stamps: components["schemas"]["Stamp"][];
         };
         BeijingTime: string;
         /**
@@ -2337,11 +2613,11 @@ export interface components {
         };
         /**
          * CompareCondition
-         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。
          */
         "CompareCondition-Input": {
             /** @description 左侧数值操作数 */
-            left: components["schemas"]["NumericOperand-Input"];
+            left: components["schemas"]["ValueSpec-Input"];
             /** @description 比较运算符与右侧（及闭区间上限）数值操作数 */
             comparison: components["schemas"]["Comparison-Input"];
             /**
@@ -2353,11 +2629,11 @@ export interface components {
         };
         /**
          * CompareCondition
-         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、公式输出或排序名次/得分。
+         * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。
          */
         "CompareCondition-Output": {
             /** @description 左侧数值操作数 */
-            left: components["schemas"]["NumericOperand-Output"];
+            left: components["schemas"]["ValueSpec-Output"];
             /** @description 比较运算符与右侧（及闭区间上限）数值操作数 */
             comparison: components["schemas"]["Comparison-Output"];
             /**
@@ -2378,10 +2654,10 @@ export interface components {
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /** @description 右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分） */
-            threshold: components["schemas"]["NumericOperand-Input"];
+            /** @description 右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出） */
+            threshold: components["schemas"]["ValueSpec-Input"];
             /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
-            upper?: components["schemas"]["NumericOperand-Input"] | null;
+            upper?: components["schemas"]["ValueSpec-Input"] | null;
         };
         /**
          * Comparison
@@ -2394,10 +2670,10 @@ export interface components {
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /** @description 右操作数（阈值或闭区间下限，可为常量、公式输出或排序名次/得分） */
-            threshold: components["schemas"]["NumericOperand-Output"];
+            /** @description 右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出） */
+            threshold: components["schemas"]["ValueSpec-Output"];
             /** @description 闭区间上限操作数；仅 between 运算符允许非空 */
-            upper?: components["schemas"]["NumericOperand-Output"] | null;
+            upper?: components["schemas"]["ValueSpec-Output"] | null;
         };
         /**
          * ComparisonMeasurement
@@ -2419,6 +2695,174 @@ export interface components {
              * @description 闭区间上限实测值；非 between 或未求值时为空
              */
             upper_value?: number | null;
+        };
+        "ComputeFieldSpec-Input": components["schemas"]["ComputedField-Input"] | components["schemas"]["ComputedFormulaOutputs-Input"];
+        "ComputeFieldSpec-Output": components["schemas"]["ComputedField-Output"] | components["schemas"]["ComputedFormulaOutputs-Output"];
+        /**
+         * ComputeNode
+         * @description 顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。
+         */
+        "ComputeNode-Input": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "compute";
+            /**
+             * Fields
+             * @description 按顺序求值的命名字段与多输出公式列表，至少一项
+             */
+            fields: components["schemas"]["ComputeFieldSpec-Input"][];
+        };
+        /**
+         * ComputeNode
+         * @description 顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。
+         */
+        "ComputeNode-Output": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "compute";
+            /**
+             * Fields
+             * @description 按顺序求值的命名字段与多输出公式列表，至少一项
+             */
+            fields: components["schemas"]["ComputeFieldSpec-Output"][];
+        };
+        /**
+         * ComputedField
+         * @description 计算节点中按顺序定义的单个命名计算字段；可引用上游字段或本节点先前已定义的字段。
+         */
+        "ComputedField-Input": {
+            /**
+             * Name
+             * @description 本节点内唯一的命名字段名称
+             */
+            name: string;
+            /** @description 字段计算来源：常量、字段引用、内联表达式或公式输出 */
+            value: components["schemas"]["ValueSpec-Input"];
+            /**
+             * @description 展示单位提示，不改变底层数值口径
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "field";
+        };
+        /**
+         * ComputedField
+         * @description 计算节点中按顺序定义的单个命名计算字段；可引用上游字段或本节点先前已定义的字段。
+         */
+        "ComputedField-Output": {
+            /**
+             * Name
+             * @description 本节点内唯一的命名字段名称
+             */
+            name: string;
+            /** @description 字段计算来源：常量、字段引用、内联表达式或公式输出 */
+            value: components["schemas"]["ValueSpec-Output"];
+            /**
+             * @description 展示单位提示，不改变底层数值口径
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "field";
+        };
+        /**
+         * ComputedFormulaOutputs
+         * @description 在计算节点中一次绑定公式并导出其多个命名输出；共享同一组参数、行情口径与计算时点。
+         */
+        "ComputedFormulaOutputs-Input": {
+            /** @description 公式引用（含选定的多个输出、参数绑定、行情口径与可选基准证券） */
+            use: components["schemas"]["FormulaUse-Input"];
+            /**
+             * Aliases
+             * @description 可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名
+             */
+            aliases?: {
+                [key: string]: string;
+            };
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "formula_outputs";
+        };
+        /**
+         * ComputedFormulaOutputs
+         * @description 在计算节点中一次绑定公式并导出其多个命名输出；共享同一组参数、行情口径与计算时点。
+         */
+        "ComputedFormulaOutputs-Output": {
+            /** @description 公式引用（含选定的多个输出、参数绑定、行情口径与可选基准证券） */
+            use: components["schemas"]["FormulaUse-Output"];
+            /**
+             * Aliases
+             * @description 可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名
+             */
+            aliases?: {
+                [key: string]: string;
+            };
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "formula_outputs";
+        };
+        /**
+         * ComputedValue
+         * @description 上游计算节点固定下来的单个命名计算结果；同源按 (source_node_id, name) 去重，异源同名可区分。
+         */
+        ComputedValue: {
+            /**
+             * Source Node Id
+             * @description 产生该字段的计算节点身份
+             */
+            source_node_id: string;
+            /**
+             * Source Node Name
+             * @description 计算时的节点展示名
+             */
+            source_node_name: string;
+            /**
+             * Name
+             * @description 命名字段名称
+             */
+            name: string;
+            /**
+             * Value
+             * @description 固定下来的有限数值；单股不可计算时为空
+             */
+            value?: number | null;
+            /**
+             * @description 展示单位提示
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * Computed At
+             * @description 固定该结果的实际计算时刻
+             */
+            computed_at?: string | null;
+            /** @description 单股字段不可计算原因；成功时为空 */
+            problem?: components["schemas"]["Problem"] | null;
         };
         /**
          * ConditionEvaluation
@@ -2525,15 +2969,20 @@ export interface components {
         /** @enum {string} */
         ConditionStatus: "matched" | "not_matched" | "not_computable" | "not_evaluated";
         /**
-         * ConstantOperand
-         * @description 固定数值常量操作数。
+         * ConstantValue
+         * @description 固定数值常量；百分比字段与比率阈值以比例存储（如 0.2 表示 20%）。
          */
-        ConstantOperand: {
+        ConstantValue: {
             /**
              * Value
-             * @description 有限常量数值
+             * @description 有限常量数值；百分比以比例口径存储
              */
             value: number;
+            /**
+             * @description 界面展示与输入换算单位提示
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -2797,6 +3246,56 @@ export interface components {
         };
         EntrySchedule: components["schemas"]["ManualSchedule"] | components["schemas"]["DailySchedule"] | components["schemas"]["IntervalSchedule"];
         /**
+         * ExpressionValue
+         * @description 与公式库共用通达信子集的内联表达式；支持百分号字面量、字段、历史末值混算及 COALESCE 缺失回退。
+         */
+        "ExpressionValue-Input": {
+            /**
+             * Text
+             * @description 通达信子集表达式文本
+             */
+            text: string;
+            /** @description 涉及历史 K 线时使用的周期、复权、进行中 K 线及窗口口径 */
+            input_spec?: components["schemas"]["InputSpec"] | null;
+            /** @description 可选的基准证券或指数；为空表示当前股票 */
+            security?: components["schemas"]["Security-Input"] | null;
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "expression";
+        };
+        /**
+         * ExpressionValue
+         * @description 与公式库共用通达信子集的内联表达式；支持百分号字面量、字段、历史末值混算及 COALESCE 缺失回退。
+         */
+        "ExpressionValue-Output": {
+            /**
+             * Text
+             * @description 通达信子集表达式文本
+             */
+            text: string;
+            /** @description 涉及历史 K 线时使用的周期、复权、进行中 K 线及窗口口径 */
+            input_spec?: components["schemas"]["InputSpec"] | null;
+            /** @description 可选的基准证券或指数；为空表示当前股票 */
+            security?: components["schemas"]["Security-Output"] | null;
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "expression";
+        };
+        /**
          * ExternalAllocation
          * @description 人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。
          */
@@ -2896,6 +3395,96 @@ export interface components {
              * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
              */
             stamp_tax_rate: string;
+        };
+        /** @enum {string} */
+        FieldNamespace: "market" | "source" | "watchlist" | "watchlist_field" | "unit" | "position" | "trade" | "open_order" | "event" | "computed" | "sort";
+        /**
+         * FieldRefValue
+         * @description 直接引用行情、持仓、来源、排序或上游命名计算字段；行情字段可指定其他证券或指数。
+         */
+        "FieldRefValue-Input": {
+            /** @description 字段命名空间 */
+            namespace: components["schemas"]["FieldNamespace"];
+            /**
+             * Field
+             * @description 字段标识或命名计算字段名
+             */
+            field: string;
+            /**
+             * Source Node Id
+             * @description 异源同名计算字段消歧用的来源计算节点标识；无重名时可省略
+             */
+            source_node_id?: string | null;
+            /**
+             * Unit Scope
+             * @description 持仓或单元字段作用域：当前归属单元或固定指定单元
+             * @default current
+             * @enum {string}
+             */
+            unit_scope: "current" | "fixed";
+            /**
+             * Unit Id
+             * @description 固定交易单元标识；仅 unit_scope=fixed 时有效
+             */
+            unit_id?: string | null;
+            /** @description 可选的基准证券或指数；为空表示当前股票 */
+            security?: components["schemas"]["Security-Input"] | null;
+            /** @description 历史行情字段使用的 K 线口径 */
+            input_spec?: components["schemas"]["InputSpec"] | null;
+            /**
+             * Fallback
+             * @description 单股该字段缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "field";
+        };
+        /**
+         * FieldRefValue
+         * @description 直接引用行情、持仓、来源、排序或上游命名计算字段；行情字段可指定其他证券或指数。
+         */
+        "FieldRefValue-Output": {
+            /** @description 字段命名空间 */
+            namespace: components["schemas"]["FieldNamespace"];
+            /**
+             * Field
+             * @description 字段标识或命名计算字段名
+             */
+            field: string;
+            /**
+             * Source Node Id
+             * @description 异源同名计算字段消歧用的来源计算节点标识；无重名时可省略
+             */
+            source_node_id?: string | null;
+            /**
+             * Unit Scope
+             * @description 持仓或单元字段作用域：当前归属单元或固定指定单元
+             * @default current
+             * @enum {string}
+             */
+            unit_scope: "current" | "fixed";
+            /**
+             * Unit Id
+             * @description 固定交易单元标识；仅 unit_scope=fixed 时有效
+             */
+            unit_id?: string | null;
+            /** @description 可选的基准证券或指数；为空表示当前股票 */
+            security?: components["schemas"]["Security-Output"] | null;
+            /** @description 历史行情字段使用的 K 线口径 */
+            input_spec?: components["schemas"]["InputSpec"] | null;
+            /**
+             * Fallback
+             * @description 单股该字段缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "field";
         };
         /**
          * Fill
@@ -3088,17 +3677,24 @@ export interface components {
             kind: "formula";
         };
         /**
-         * FormulaOperand
-         * @description 单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+         * FormulaOutputValue
+         * @description 引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。
          */
-        "FormulaOperand-Input": {
-            /** @description 包含唯一所选输出、参数与输入的公式引用 */
+        "FormulaOutputValue-Input": {
+            /** @description 包含所选输出、参数绑定与行情口径的公式引用 */
             use: components["schemas"]["FormulaUse-Input"];
             /**
              * Output
-             * @description 所选命名输出名称，必须与 use.outputs 中唯一输出一致
+             * @description 所选命名输出名称；为空时使用末尾未命名信号
              */
-            output: string;
+            output?: string | null;
+            /** @description 可选的基准证券或指数（优先于 use.security）；为空表示当前股票 */
+            security?: components["schemas"]["Security-Input"] | null;
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -3106,17 +3702,24 @@ export interface components {
             kind: "formula";
         };
         /**
-         * FormulaOperand
-         * @description 单个因子或公式的命名输出操作数，独立持有参数与 K 线输入规范。
+         * FormulaOutputValue
+         * @description 引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。
          */
-        "FormulaOperand-Output": {
-            /** @description 包含唯一所选输出、参数与输入的公式引用 */
+        "FormulaOutputValue-Output": {
+            /** @description 包含所选输出、参数绑定与行情口径的公式引用 */
             use: components["schemas"]["FormulaUse-Output"];
             /**
              * Output
-             * @description 所选命名输出名称，必须与 use.outputs 中唯一输出一致
+             * @description 所选命名输出名称；为空时使用末尾未命名信号
              */
-            output: string;
+            output?: string | null;
+            /** @description 可选的基准证券或指数（优先于 use.security）；为空表示当前股票 */
+            security?: components["schemas"]["Security-Output"] | null;
+            /**
+             * Fallback
+             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
+             */
+            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -3137,7 +3740,7 @@ export interface components {
         };
         /**
          * FormulaUse
-         * @description 一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。
+         * @description 一次公式引用共用实际参数、输入规范和可选基准证券；outputs 为空时使用末尾未命名信号。
          */
         "FormulaUse-Input": {
             /**
@@ -3147,22 +3750,24 @@ export interface components {
             formula_id: string;
             /**
              * Outputs
-             * @description 不重复的选定输出名称；仅筛选公式为空
+             * @description 不重复的选定输出名称；为空时使用末尾未命名信号
              */
             outputs: string[];
             /**
              * Parameters
-             * @description 所有输出共用的显式实际参数
+             * @description 所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec
              */
             parameters: {
-                [key: string]: number;
+                [key: string]: number | components["schemas"]["ValueSpec-Input"];
             };
             /** @description 所有输出共用的行情输入规范 */
-            inputs: components["schemas"]["InputSpec-Input"];
+            inputs: components["schemas"]["InputSpec"];
+            /** @description 可选的基准证券或指数；为空表示针对当前股票 */
+            security?: components["schemas"]["Security-Input"] | null;
         };
         /**
          * FormulaUse
-         * @description 一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。
+         * @description 一次公式引用共用实际参数、输入规范和可选基准证券；outputs 为空时使用末尾未命名信号。
          */
         "FormulaUse-Output": {
             /**
@@ -3172,18 +3777,20 @@ export interface components {
             formula_id: string;
             /**
              * Outputs
-             * @description 不重复的选定输出名称；仅筛选公式为空
+             * @description 不重复的选定输出名称；为空时使用末尾未命名信号
              */
             outputs: string[];
             /**
              * Parameters
-             * @description 所有输出共用的显式实际参数
+             * @description 所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec
              */
             parameters: {
-                [key: string]: number;
+                [key: string]: number | components["schemas"]["ValueSpec-Output"];
             };
             /** @description 所有输出共用的行情输入规范 */
-            inputs: components["schemas"]["InputSpec-Output"];
+            inputs: components["schemas"]["InputSpec"];
+            /** @description 可选的基准证券或指数；为空表示针对当前股票 */
+            security?: components["schemas"]["Security-Output"] | null;
         };
         /**
          * Graph
@@ -3237,27 +3844,7 @@ export interface components {
          * InputSpec
          * @description 实际 K 线选择；window 为根数，递推时含显式固定的 W。
          */
-        "InputSpec-Input": {
-            /**
-             * Period
-             * @enum {string}
-             */
-            period: "day" | "1m" | "5m" | "15m" | "30m" | "60m";
-            /**
-             * Adjustment
-             * @enum {string}
-             */
-            adjustment: "none" | "forward" | "backward";
-            /** Include In Progress */
-            include_in_progress: boolean;
-            /** Window */
-            window: number;
-        };
-        /**
-         * InputSpec
-         * @description 实际 K 线选择；window 为根数，递推时含显式固定的 W。
-         */
-        "InputSpec-Output": {
+        InputSpec: {
             /**
              * Period
              * @enum {string}
@@ -3487,6 +4074,12 @@ export interface components {
              * @default []
              */
             holdings: components["schemas"]["MemberHolding"][];
+            /**
+             * Computed Fields
+             * @description 上游计算节点固定下来的命名字段结果，按 (source_node_id, name) 去重保留
+             * @default []
+             */
+            computed_fields: components["schemas"]["ComputedValue"][];
         };
         /**
          * MemberHolding
@@ -3717,8 +4310,8 @@ export interface components {
              */
             name: string;
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -3803,8 +4396,6 @@ export interface components {
              */
             ports: components["schemas"]["PortDescriptor"][];
         };
-        "NumericOperand-Input": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Input"] | components["schemas"]["ScalarOperand"];
-        "NumericOperand-Output": components["schemas"]["ConstantOperand"] | components["schemas"]["FormulaOperand-Output"] | components["schemas"]["ScalarOperand"];
         /**
          * Order
          * @description 本地原单身份在发送前固定；发送认知、受理、终结和撤单分别表达。
@@ -6162,23 +6753,6 @@ export interface components {
             affected_entries: components["schemas"]["EntryImpact"][];
         };
         /**
-         * ScalarOperand
-         * @description 本路径上游生成的标量字段操作数（排序得分、排序名次或来源策略命中数）。
-         */
-        ScalarOperand: {
-            /**
-             * Value
-             * @description 本路径可用的标量字段：排序得分、排序名次或来源策略命中数
-             * @enum {string}
-             */
-            value: "score" | "rank" | "strategy_hit_count";
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "scalar";
-        };
-        /**
          * ScheduleSkip
          * @description 实际检查过的预定时刻及未接纳原因。
          */
@@ -6659,31 +7233,43 @@ export interface components {
         };
         /**
          * SortTerm
-         * @description 排序因子、方向和非负权重；权重为零不触发计算。
+         * @description 排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。
          */
         "SortTerm-Input": {
-            use: components["schemas"]["FormulaUse-Input"];
+            use?: components["schemas"]["FormulaUse-Input"] | null;
             /**
              * Direction
+             * @default descending
              * @enum {string}
              */
             direction: "ascending" | "descending";
-            /** Weight */
+            /**
+             * Weight
+             * @default 1
+             */
             weight: number;
+            /** @description 排序依据（字段、内联表达式、计算结果或公式输出） */
+            value?: components["schemas"]["ValueSpec-Input"] | null;
         };
         /**
          * SortTerm
-         * @description 排序因子、方向和非负权重；权重为零不触发计算。
+         * @description 排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。
          */
         "SortTerm-Output": {
-            use: components["schemas"]["FormulaUse-Output"];
+            use?: components["schemas"]["FormulaUse-Output"] | null;
             /**
              * Direction
+             * @default descending
              * @enum {string}
              */
             direction: "ascending" | "descending";
-            /** Weight */
+            /**
+             * Weight
+             * @default 1
+             */
             weight: number;
+            /** @description 排序依据（字段、内联表达式、计算结果或公式输出） */
+            value?: components["schemas"]["ValueSpec-Output"] | null;
         };
         /**
          * SourceNode
@@ -7122,6 +7708,10 @@ export interface components {
              */
             warnings: components["schemas"]["GraphWarning"][];
         };
+        "ValueSpec-Input": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Input"] | components["schemas"]["ExpressionValue-Input"] | components["schemas"]["FormulaOutputValue-Input"];
+        "ValueSpec-Output": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Output"] | components["schemas"]["ExpressionValue-Output"] | components["schemas"]["FormulaOutputValue-Output"];
+        /** @enum {string} */
+        ValueUnit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds";
         /**
          * WorkbenchOverview
          * @description 总览交易数据分析看板聚合快照：核心绩效 KPI、收益曲线与每日盈亏、每笔平仓收益、历史买入收益与单元/标的归因。
@@ -9086,6 +9676,93 @@ export interface operations {
             };
         };
     };
+    trial_formula_batch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchTrialRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchTrialResponse"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_formula: {
         parameters: {
             query?: never;
@@ -10752,6 +11429,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Validation"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_available_fields: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailableFieldsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailableFieldsResponse"];
                 };
             };
             /** @description 正文无法解析 */

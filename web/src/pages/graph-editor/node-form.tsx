@@ -65,21 +65,34 @@ import {
   emptyCondition,
   emptyConditionGroup,
   emptyUse,
+  expressionOperand,
+  fieldRefOperand,
   formulaOperand,
+  isScalarFieldRef,
   isSignalOperand,
   isSignalOutput,
   marketForCode,
   scalarOperand,
   signalComparison,
   signalComparisonValue,
+  sortTermValue,
   type Comparison,
   type FormulaUse,
   type InputSpec,
   type NodeConfig,
   type NumericOperand,
   type TradeRule,
+  type ValueSpec,
+  type ValueUnit,
 } from "@/lib/graph";
-import { TRADING_SESSIONS, sessionsText } from "@/lib/labels";
+import {
+  fromUnitDisplayValue,
+  TRADING_SESSIONS,
+  sessionsText,
+  toUnitDisplayValue,
+  VALUE_UNIT_LABEL,
+  VALUE_UNIT_SUFFIX,
+} from "@/lib/labels";
 import {
   addRouteRule,
   comparisonText,
@@ -88,6 +101,7 @@ import {
   ROUTE_MODES,
   duplicateRouteRule,
   formulaText,
+  operandText,
   renameRouteRule,
   reorderRouteRules,
   ruleSummary,
@@ -103,6 +117,15 @@ import {
   resolveSourceRef,
   sourceSelectorGroups,
 } from "@/lib/source-catalog";
+import { ComputeForm } from "./compute-form";
+import {
+  FormulaParameterBindings,
+  ReferenceSecurityPicker,
+  SearchableFieldPicker,
+  useAvailableFields,
+  ValueSpecEditor,
+  type EditorContext,
+} from "./value-spec-editor";
 import { cn } from "@/lib/utils";
 
 export interface Catalog {
@@ -755,6 +778,7 @@ export function NodeForm({
   inputs,
   connectedOutputPorts,
   routeContext,
+  editorContext,
   hasTradePath = true,
 }: {
   config: NodeConfig;
@@ -766,6 +790,8 @@ export function NodeForm({
   connectedOutputPorts?: ReadonlySet<string>;
   /** 条件分流节点的画布同步与安全删除上下文。 */
   routeContext?: RouteEditorContext;
+  /** 工作流草稿上下文，用于可用字段查询与节点试算。 */
+  editorContext?: EditorContext;
   /** 触发入口下游是否连接了交易执行节点；纯选股路径为 false，隐藏计划有效期。 */
   hasTradePath?: boolean;
 }) {
@@ -981,6 +1007,15 @@ export function NodeForm({
     case "securities": {
       return <SecuritiesForm c={c} onChange={onChange} />;
     }
+    case "compute":
+      return (
+        <ComputeForm
+          c={c}
+          formulas={catalog.formulas}
+          editorContext={editorContext}
+          onChange={onChange}
+        />
+      );
     case "route":
       return (
         <RouteForm
@@ -992,6 +1027,7 @@ export function NodeForm({
             (connectedOutputPorts?.has(ROUTE_INCOMPUTABLE_PORT_ID) ?? false)
           }
           routeContext={routeContext}
+          editorContext={editorContext}
         />
       );
     case "set": {
@@ -1056,7 +1092,7 @@ export function NodeForm({
       );
     }
     case "sort":
-      return <SortForm c={c} onChange={onChange} formulas={catalog.formulas} />;
+      return <SortForm c={c} onChange={onChange} formulas={catalog.formulas} editorContext={editorContext} />;
     case "take":
       return (
         <Section title="截取规则" aside={`前 ${c.count} 项`}>
@@ -1239,6 +1275,7 @@ function ConditionGroupEditor({
   ranked = true,
   scored = true,
   hasStrategyHitCount = false,
+  editorContext,
   depth = 0,
   pathLabel = "",
   actionsStickyAtPanelBottom = true,
@@ -1250,6 +1287,7 @@ function ConditionGroupEditor({
   ranked?: boolean;
   scored?: boolean;
   hasStrategyHitCount?: boolean;
+  editorContext?: EditorContext;
   depth?: number;
   pathLabel?: string;
   actionsStickyAtPanelBottom?: boolean;
@@ -1386,6 +1424,7 @@ function ConditionGroupEditor({
                     use={item.use}
                     forFilter
                     formulas={formulas}
+                    editorContext={editorContext}
                     onChange={(use) => {
                       const def = formulas.find((f) => f.formula_id === use.formula_id);
                       const sameFormula = use.formula_id === item.use.formula_id;
@@ -1451,6 +1490,7 @@ function ConditionGroupEditor({
                             ranked={ranked}
                             scored={scored}
                             hasStrategyHitCount={hasStrategyHitCount}
+                            editorContext={editorContext}
                             onChange={(comparison) =>
                               putItem(i, {
                                 ...item,
@@ -1476,6 +1516,7 @@ function ConditionGroupEditor({
                         ranked={ranked}
                         scored={scored}
                         hasStrategyHitCount={hasStrategyHitCount}
+                        editorContext={editorContext}
                         onChange={(left) => {
                           const nextLeftIsSignal = isSignalOperand(left, formulas);
                           let nextComparison = item.comparison;
@@ -1503,6 +1544,7 @@ function ConditionGroupEditor({
                           ranked={ranked}
                           scored={scored}
                           hasStrategyHitCount={hasStrategyHitCount}
+                          editorContext={editorContext}
                           onChange={(comparison) => putItem(i, { ...item, comparison })}
                         />
                       )}
@@ -1562,12 +1604,14 @@ function RouteForm({
   formulas,
   incomputableConnected = false,
   routeContext,
+  editorContext,
 }: {
   c: Of<"route">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
   incomputableConnected?: boolean;
   routeContext?: RouteEditorContext;
+  editorContext?: EditorContext;
 }) {
   const [activePortId, setActivePortId] = useState<string>(
     () => routeContext?.focusedPortId ?? c.rules[0]?.port_id ?? "",
@@ -1932,6 +1976,7 @@ function RouteForm({
         ranked={routeContext?.ranked ?? true}
         scored={routeContext?.scored ?? true}
         hasStrategyHitCount={routeContext?.hasStrategyHitCount ?? false}
+        editorContext={editorContext}
         actionsStickyAtPanelBottom={false}
       />
       <div
@@ -2006,10 +2051,11 @@ function RouteForm({
   );
 }
 
-type OperandChoice = "constant" | "formula" | "rank" | "score" | "strategy_hit_count";
+type OperandChoice = "constant" | "field" | "expression" | "formula" | "rank" | "score" | "strategy_hit_count";
 
 function operandChoiceOf(op: NumericOperand): OperandChoice {
-  if (op.kind === "scalar") return op.value;
+  const scalar = isScalarFieldRef(op);
+  if (scalar) return scalar;
   return op.kind;
 }
 
@@ -2022,6 +2068,7 @@ function OperandEditor({
   scored,
   hasStrategyHitCount = false,
   numericOnly = false,
+  editorContext,
   onChange,
 }: {
   label: string;
@@ -2032,11 +2079,16 @@ function OperandEditor({
   scored: boolean;
   hasStrategyHitCount?: boolean;
   numericOnly?: boolean;
+  editorContext?: EditorContext;
   onChange: (next: NumericOperand) => void;
 }) {
+  const fields = useAvailableFields(editorContext);
+  const [exprPickerOpen, setExprPickerOpen] = useState(false);
   const choice = operandChoiceOf(operand);
   const options: [OperandChoice, string][] = [
     ["constant", "常量"],
+    ["field", "引用字段"],
+    ["expression", "内联表达式"],
     ["formula", "公式输出"],
     ...(hasStrategyHitCount || choice === "strategy_hit_count"
       ? ([["strategy_hit_count", "来源策略命中数"]] as [OperandChoice, string][])
@@ -2053,6 +2105,17 @@ function OperandEditor({
     if (nextKind === choice) return;
     if (nextKind === "constant") {
       onChange(constantOperand(0));
+    } else if (nextKind === "field") {
+      const first = fields[0];
+      onChange(
+        first
+          ? fieldRefOperand(first.namespace, first.field, {
+              source_node_id: first.namespace === "computed" ? first.source_node_id ?? null : null,
+            })
+          : fieldRefOperand("market", "last"),
+      );
+    } else if (nextKind === "expression") {
+      onChange(expressionOperand(""));
     } else if (nextKind === "formula") {
       onChange(formulaOperand());
     } else {
@@ -2071,13 +2134,97 @@ function OperandEditor({
         />
       </Field>
       {operand.kind === "constant" && (
-        <Field label={valueLabel}>
-          <NumberInput
-            aria-label={valueLabel}
-            value={operand.value}
-            onChange={(value) => onChange(constantOperand(value))}
+        <div className="grid grid-cols-[minmax(0,1fr)_96px] gap-2">
+          <Field label={valueLabel}>
+            <div className="flex items-center gap-1.5">
+              <NumberInput
+                aria-label={valueLabel}
+                value={toUnitDisplayValue(operand.value, operand.unit)}
+                onChange={(display) =>
+                  onChange(constantOperand(fromUnitDisplayValue(display, operand.unit), operand.unit))
+                }
+              />
+              {VALUE_UNIT_SUFFIX[operand.unit] && (
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                  {VALUE_UNIT_SUFFIX[operand.unit]}
+                </span>
+              )}
+            </div>
+          </Field>
+          <Field label="单位">
+            <Select<ValueUnit>
+              ariaLabel={`${valueLabel} 单位`}
+              value={operand.unit}
+              options={Object.entries(VALUE_UNIT_LABEL) as [ValueUnit, string][]}
+              onChange={(unit) => onChange({ ...operand, unit })}
+            />
+          </Field>
+        </div>
+      )}
+      {operand.kind === "field" && choice === "field" && (
+        <div className="flex flex-col gap-2">
+          <SearchableFieldPicker
+            fields={fields}
+            mode="select"
+            ariaLabel={`${label} 搜索可用字段`}
+            selectedKey={`${operand.namespace}:${operand.field}:${operand.source_node_id ?? ""}`}
+            onPick={(picked) =>
+              onChange(
+                fieldRefOperand(picked.namespace, picked.field, {
+                  source_node_id: picked.namespace === "computed" ? picked.source_node_id ?? null : null,
+                  security: picked.supports_security_override ? operand.security ?? null : null,
+                }),
+              )
+            }
           />
-        </Field>
+          {operand.namespace === "market" && (
+            <ReferenceSecurityPicker
+              security={operand.security}
+              ariaPrefix={label}
+              onChange={(security) => onChange({ ...operand, security })}
+            />
+          )}
+        </div>
+      )}
+      {operand.kind === "expression" && (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-2xs text-muted-foreground">表达式</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 text-2xs"
+              onClick={() => setExprPickerOpen((v) => !v)}
+            >
+              {exprPickerOpen ? "收起字段" : "插入字段"}
+            </Button>
+          </div>
+          <Input
+            aria-label={`${label} 表达式`}
+            value={operand.text}
+            placeholder="如 涨跌幅 >= 5% 或 最新价 / 五日均线 - 1"
+            className="font-mono text-xs"
+            onChange={(e) => onChange({ ...operand, text: e.target.value })}
+          />
+          {exprPickerOpen && (
+            <SearchableFieldPicker
+              fields={fields}
+              mode="insert"
+              ariaLabel={`${label} 搜索待插入字段`}
+              onPick={(picked) => {
+                const sep = operand.text.length > 0 && !/[\s(+\-*/=<>]$/.test(operand.text) ? " " : "";
+                onChange({ ...operand, text: `${operand.text}${sep}${picked.expression_token}` });
+                setExprPickerOpen(false);
+              }}
+            />
+          )}
+          <ReferenceSecurityPicker
+            security={operand.security}
+            ariaPrefix={label}
+            onChange={(security) => onChange({ ...operand, security })}
+          />
+        </div>
       )}
       {operand.kind === "formula" && (
         <FormulaPicker
@@ -2085,8 +2232,9 @@ function OperandEditor({
           use={operand.use}
           formulas={formulas}
           numericOnly={numericOnly}
+          editorContext={editorContext}
           onChange={(use) =>
-            onChange(formulaOperand(use, use.outputs[0] ?? ""))
+            onChange(formulaOperand(use, use.outputs[0] ?? null))
           }
         />
       )}
@@ -2141,6 +2289,7 @@ function ComparisonForm({
   ranked,
   scored,
   hasStrategyHitCount = false,
+  editorContext,
   onChange,
 }: {
   comparison: Comparison;
@@ -2149,6 +2298,7 @@ function ComparisonForm({
   ranked: boolean;
   scored: boolean;
   hasStrategyHitCount?: boolean;
+  editorContext?: EditorContext;
   onChange: (value: Comparison) => void;
 }) {
   const between = comparison.operator === "between";
@@ -2182,6 +2332,7 @@ function ComparisonForm({
         ranked={ranked}
         scored={scored}
         hasStrategyHitCount={hasStrategyHitCount}
+        editorContext={editorContext}
         numericOnly
         onChange={(threshold) => onChange({ ...comparison, threshold })}
       />
@@ -2195,6 +2346,7 @@ function ComparisonForm({
             ranked={ranked}
             scored={scored}
             hasStrategyHitCount={hasStrategyHitCount}
+            editorContext={editorContext}
             numericOnly
             onChange={(upper) => onChange({ ...comparison, upper })}
           />
@@ -2214,19 +2366,23 @@ function sortTermForFormulaOutput(
   baseTerm: Of<"sort">["terms"][number],
   output: string,
 ): Of<"sort">["terms"][number] {
-  return { ...baseTerm, use: { ...baseTerm.use, outputs: [output] } };
+  const baseUse = baseTerm.use ?? emptyUse();
+  return { ...baseTerm, value: null, use: { ...baseUse, outputs: [output] } };
 }
 
 function SortForm({
   c,
   onChange,
   formulas,
+  editorContext,
 }: {
   c: Of<"sort">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
+  editorContext?: EditorContext;
 }) {
   type Term = Of<"sort">["terms"][number];
+  const fields = useAvailableFields(editorContext);
   const put = (i: number, t: Term) =>
     onChange({ ...c, terms: c.terms.map((x, j) => (j === i ? t : x)) });
   const move = (from: number, to: number) => {
@@ -2281,65 +2437,126 @@ function SortForm({
       </Section>
 
       <div className="flex flex-col gap-2">
-        {c.terms.map((t, i) => (
-          <Item
-            key={i}
-            index={i}
-            title={single ? "排序依据" : `排序项 ${i + 1}`}
-            summary={`${dirSign(t.direction)} ${formulaText(t.use, formulas)}${
-              weighted ? ` × ${t.weight}` : ""
-            }`}
-            open={single || open === i}
-            onToggle={() => !single && setOpen(open === i ? null : i)}
-            removeLabel="删除排序项"
-            onMoveUp={!single && i > 0 ? () => move(i, i - 1) : undefined}
-            onMoveDown={!single && i < c.terms.length - 1 ? () => move(i, i + 1) : undefined}
-            onRemove={
-              c.terms.length > 1
-                ? () => {
-                    setOpen(shiftOpen(open, i));
-                    onChange({ ...c, terms: c.terms.filter((_, j) => j !== i) });
-                  }
-                : undefined
-            }
-          >
-            <FormulaPicker
-              use={t.use}
-              formulas={formulas}
-              onChange={(use) => put(i, { ...t, use })}
-              onAddOutputs={
-                c.method !== "single"
-                  ? (outputs) => addForOutputs(i, outputs)
+        {c.terms.map((t, i) => {
+          const val = sortTermValue(t);
+          const sourceKind: "formula" | "field" | "expression" =
+            t.value && t.value.kind !== "formula"
+              ? t.value.kind === "field"
+                ? "field"
+                : "expression"
+              : "formula";
+          const summaryLabel = val
+            ? operandText(val, formulas)
+            : t.use
+              ? formulaText(t.use, formulas)
+              : "未配置排序依据";
+          return (
+            <Item
+              key={i}
+              index={i}
+              title={single ? "排序依据" : `排序项 ${i + 1}`}
+              summary={`${dirSign(t.direction)} ${summaryLabel}${
+                weighted ? ` × ${t.weight}` : ""
+              }`}
+              open={single || open === i}
+              onToggle={() => !single && setOpen(open === i ? null : i)}
+              removeLabel="删除排序项"
+              onMoveUp={!single && i > 0 ? () => move(i, i - 1) : undefined}
+              onMoveDown={!single && i < c.terms.length - 1 ? () => move(i, i + 1) : undefined}
+              onRemove={
+                c.terms.length > 1
+                  ? () => {
+                      setOpen(shiftOpen(open, i));
+                      onChange({ ...c, terms: c.terms.filter((_, j) => j !== i) });
+                    }
                   : undefined
               }
-              addLabel="排序项"
-            />
-            <div
-              className={cn("grid gap-2", weighted && "grid-cols-[minmax(0,1fr)_84px]")}
             >
-              <Field label="方向">
-                <Segmented
-                  label="方向"
-                  value={t.direction}
+              <Field label="排序依据类型">
+                <Segmented<"formula" | "field" | "expression">
+                  label="排序依据类型"
+                  value={sourceKind}
                   options={[
-                    ["descending", "从高到低"],
-                    ["ascending", "从低到高"],
+                    ["formula", "公式输出"],
+                    ["field", "引用字段"],
+                    ["expression", "内联表达式"],
                   ]}
-                  onChange={(direction) => put(i, { ...t, direction })}
+                  onChange={(nextKind) => {
+                    if (nextKind === sourceKind) return;
+                    if (nextKind === "formula") {
+                      put(i, { ...t, value: null, use: t.use ?? emptyUse() });
+                    } else if (nextKind === "field") {
+                      const first = fields[0];
+                      put(i, {
+                        ...t,
+                        use: null,
+                        value: first
+                          ? fieldRefOperand(first.namespace, first.field, {
+                              source_node_id: first.namespace === "computed" ? first.source_node_id ?? null : null,
+                            })
+                          : fieldRefOperand("market", "change_pct"),
+                      });
+                    } else {
+                      put(i, { ...t, use: null, value: expressionOperand("") });
+                    }
+                  }}
                 />
               </Field>
-              {weighted && (
-                <Field label="权重">
-                  <NumberInput
-                    aria-label="权重"
-                    value={t.weight}
-                    onChange={(weight) => put(i, { ...t, weight })}
+              {sourceKind === "formula" ? (
+                <FormulaPicker
+                  use={t.use ?? (t.value?.kind === "formula" ? t.value.use : emptyUse())}
+                  formulas={formulas}
+                  editorContext={editorContext}
+                  onChange={(use) => put(i, { ...t, value: null, use })}
+                  onAddOutputs={
+                    c.method !== "single"
+                      ? (outputs) => addForOutputs(i, outputs)
+                      : undefined
+                  }
+                  addLabel="排序项"
+                />
+              ) : (
+                <ValueSpecEditor
+                  value={t.value ?? fieldRefOperand("market", "change_pct")}
+                  formulas={formulas}
+                  fields={fields}
+                  ariaPrefix={single ? "排序依据" : `排序项 ${i + 1}`}
+                  onChange={(nextVal: ValueSpec) => {
+                    if (nextVal.kind === "formula") {
+                      put(i, { ...t, value: null, use: nextVal.use });
+                    } else {
+                      put(i, { ...t, use: null, value: nextVal });
+                    }
+                  }}
+                />
+              )}
+              <div
+                className={cn("grid gap-2", weighted && "grid-cols-[minmax(0,1fr)_84px]")}
+              >
+                <Field label="方向">
+                  <Segmented
+                    label="方向"
+                    value={t.direction}
+                    options={[
+                      ["descending", "从高到低"],
+                      ["ascending", "从低到高"],
+                    ]}
+                    onChange={(direction) => put(i, { ...t, direction })}
                   />
                 </Field>
-              )}
-            </div>
-          </Item>
-        ))}
+                {weighted && (
+                  <Field label="权重">
+                    <NumberInput
+                      aria-label="权重"
+                      value={t.weight}
+                      onChange={(weight) => put(i, { ...t, weight })}
+                    />
+                  </Field>
+                )}
+              </div>
+            </Item>
+          );
+        })}
       </div>
 
       {c.method !== "single" && (
@@ -2449,6 +2666,7 @@ function FormulaPicker({
   forFilter = false,
   numericOnly = false,
   ariaPrefix = "",
+  editorContext,
 }: {
   use: FormulaUse;
   onChange: (u: FormulaUse) => void;
@@ -2458,7 +2676,12 @@ function FormulaPicker({
   onAddOutputs?: (outputs: string[]) => void;
   addLabel?: string;
   ariaPrefix?: string;
+  editorContext?: EditorContext;
 }) {
+  const fields = useAvailableFields(editorContext);
+  const [dynamicParamsOpen, setDynamicParamsOpen] = useState(
+    () => Object.values(use.parameters).some((v) => typeof v !== "number"),
+  );
   const def = formulas.find((f) => f.formula_id === use.formula_id);
   const filterOnly = def?.outputs.length === 0;
   const selectable = formulas.filter((f) => {
@@ -2643,6 +2866,13 @@ function FormulaPicker({
             <span className="text-2xs font-medium text-muted-foreground">
               公式参数
             </span>
+            <button
+              type="button"
+              onClick={() => setDynamicParamsOpen((v) => !v)}
+              className="cursor-pointer text-2xs text-faint hover:text-foreground"
+            >
+              {dynamicParamsOpen ? "切换为固定数值输入" : "绑定字段/表达式参数"}
+            </button>
           </div>
           {presets.length > 0 && (
             <div className="mb-2">
@@ -2667,28 +2897,49 @@ function FormulaPicker({
               </Field>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            {def.parameters.map((p) => (
-              <Field
-                key={`${use.formula_id}:${p.name}`}
-                label={p.name}
-                aside={`${p.minimum}–${p.maximum}`}
-              >
-                <NumberInput
-                  aria-label={labelWith(p.name)}
-                  integer={p.kind === "integer"}
-                  value={use.parameters[p.name] ?? p.default}
-                  onChange={(v) =>
-                    onChange({
-                      ...use,
-                      parameters: { ...use.parameters, [p.name]: v },
-                    })
-                  }
-                />
-              </Field>
-            ))}
-          </div>
+          {dynamicParamsOpen || Object.values(use.parameters).some((v) => typeof v !== "number") ? (
+            <FormulaParameterBindings
+              def={def}
+              use={use}
+              fields={fields}
+              ariaPrefix={ariaPrefix}
+              onChange={onChange}
+            />
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {def.parameters.map((p) => {
+                const raw = use.parameters[p.name] ?? p.default;
+                return (
+                  <Field
+                    key={`${use.formula_id}:${p.name}`}
+                    label={p.name}
+                    aside={`${p.minimum}–${p.maximum}`}
+                  >
+                    <NumberInput
+                      aria-label={labelWith(p.name)}
+                      integer={p.kind === "integer"}
+                      value={typeof raw === "number" ? raw : p.default}
+                      onChange={(v) =>
+                        onChange({
+                          ...use,
+                          parameters: { ...use.parameters, [p.name]: v },
+                        })
+                      }
+                    />
+                  </Field>
+                );
+              })}
+            </div>
+          )}
         </div>
+      )}
+
+      {def && (
+        <ReferenceSecurityPicker
+          security={use.security}
+          ariaPrefix={ariaPrefix}
+          onChange={(security) => onChange({ ...use, security })}
+        />
       )}
 
       {inputReq.mode !== "none" && (

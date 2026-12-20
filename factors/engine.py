@@ -11,12 +11,12 @@ from typing import overload
 from zoneinfo import ZoneInfo
 
 from contracts.common import PositionKey, Problem, Rejected
-from contracts.data import Bar
-from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse
+from contracts.data import Bar, InputSpec
+from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, Parameter
 
 from .language import CURRENT, EVENT_FIELDS, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
 from .rolling import Cell, longcross, rolling
-from .validation import Selection, select
+from .validation import INLINE_FORMULA_ID, Selection, select
 
 BINARY: dict[str, Callable[[float, float], float]] = {
     "OR": lambda a, b: bool(a or b),
@@ -106,6 +106,21 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
         return rolling(op, first, int(node.args[1].value or 0), where)
     if op == "LONGCROSS":
         return longcross(first, args[1], int(node.args[2].value or 0), where)
+    if op in {"COALESCE", "IFNULL"}:
+        out: list[Cell] = []
+        for i in range(width):
+            chosen: Cell = where
+            for arg in args:
+                cell = arg[i]
+                if isinstance(cell, Problem):
+                    chosen = cell
+                    if cell.code == "missing_input":
+                        continue
+                    break
+                chosen = cell
+                break
+            out.append(chosen)
+        return out
     if op == "BARSLASTCOUNT":
         streaks: list[Cell] = []
         previous: Cell = replace(where, code="warmup_short", message="窗口内无法确定连续区间的起点")
@@ -247,10 +262,8 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
         column=root.token.column,
         function=root.op,
     )
-    if plan.deps.current_fields:
+    if plan.deps.current_fields and inputs.current is not None:
         current = inputs.current
-        if current is None:
-            raise Rejected(location)
         problems = {p.field: p for p in current.problems if p.field in plan.deps.current_fields}
         todo = [root] if problems else []
         seen = set()
@@ -285,14 +298,8 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
             raise Rejected(replace(location, code=code, message=f"历史不足 {plan.deps.minimum_bars} 根"))
         if not use.inputs.include_in_progress and any(not bar.complete for bar in bars):
             raise Rejected(replace(location, message="窗口中存在未完成的 K 线"))
-    if plan.deps.position_fields and inputs.position is None:
-        raise Rejected(location)
-    if plan.deps.fact_fields and inputs.facts is None:
-        raise Rejected(replace(location, field="facts"))
     if plan.deps.event_days and inputs.limit_events is None:
         raise Rejected(replace(location, field="limit_events"))
-    if "return_pct" in plan.deps.position_fields and (inputs.current is None or inputs.current.last is None):
-        raise Rejected(replace(location, field="last"))
     return bars
 
 
@@ -311,15 +318,27 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, floa
 
 def matches(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> bool:
     """
-    仅筛选公式直接用末尾条件判断是否通过，不产生因子输出。
+    仅筛选公式或包含末尾未命名条件的公式直接用末尾条件判断是否通过，不产生因子输出。
     """
-    if snapshot.definition.outputs:
+    if snapshot.use.outputs:
         raise Rejected(
             Problem("invalid", "命名输出须配置比较规则", formula_id=snapshot.use.formula_id, subject=inputs.subject)
         )
     result = _evaluate(snapshot, inputs)
     assert isinstance(result, bool)
     return result
+
+
+def evaluate_expression(selection: Selection, spec: InputSpec, inputs: FormulaInputs) -> float:
+    """
+    对已编译的内联表达式在固定输入上求值并返回单个有限数值（条件表达式返回 1.0 或 0.0）。
+    """
+    use = FormulaUse(INLINE_FORMULA_ID, (), {}, spec)
+    plans: dict[str | None, Selection] = {None: selection}
+    bars = _validate_inputs(selection, use, None, inputs)
+    value = _run_plans(plans, use, (), inputs, bars)[None]
+    assert isinstance(value, float)
+    return value
 
 
 def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float] | bool:
@@ -340,11 +359,45 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
             bars = selected_bars
     if problems:
         raise Rejected(_select_validation_failure(problems))
-    security = inputs.subject.security if isinstance(inputs.subject, PositionKey) else inputs.subject
-    bars = _calculation_bars(bars, plans)
+    raw_values = _run_plans(plans, use, snapshot.definition.parameters, inputs, bars)
+    values: dict[str, float] = {}
+    kinds = {o.name: o.kind for o in snapshot.definition.outputs}
+    for output, plan in plans.items():
+        value = raw_values[output]
+        if (output is None or kinds[output] == "signal") and value not in (0, 1):
+            root = plan.root
+            raise Rejected(
+                Problem(
+                    "invalid",
+                    "信号最终值必须为 0 或 1",
+                    formula_id=use.formula_id,
+                    output=output,
+                    subject=inputs.subject,
+                    line=root.token.line,
+                    column=root.token.column,
+                    function=root.op,
+                )
+            )
+        if output is None:
+            return value == 1
+        values[output] = value
+    return values
+
+
+def _run_plans(
+    plans: Mapping[str | None, Selection],
+    use: FormulaUse,
+    param_defs: tuple[Parameter, ...],
+    inputs: FormulaInputs,
+    raw_bars: tuple[Bar, ...],
+) -> dict[str | None, float]:
+    security = use.security or (inputs.subject.security if isinstance(inputs.subject, PositionKey) else inputs.subject)
+    bars = _calculation_bars(raw_bars, plans)
     width = len(bars) or 1
+    param_specs = {p.name: p for p in param_defs}
     memo: dict[Expr, Sequence[Cell]] = {}
     fields: dict[str, tuple[Sequence[Cell], bool]] = {}
+    current_output: str | None = None
 
     def series(node: Expr) -> Sequence[Cell]:
         if node in memo:
@@ -353,13 +406,63 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
             "missing_input",
             "所需输入字段缺失",
             formula_id=use.formula_id,
-            output=output,
+            output=current_output,
             subject=inputs.subject,
             line=node.token.line,
             column=node.token.column,
             function=node.op,
         )
-        if node.op == "上榜":
+        if node.op.startswith("VAR:"):
+            var_name = node.op.removeprefix("VAR:")
+            raw_var = inputs.variables.get(var_name)
+            if raw_var is None:
+                values: Sequence[Cell] = _Constant(replace(where, field=var_name), width)
+            elif isinstance(raw_var, Problem):
+                values = _Constant(
+                    replace(
+                        raw_var,
+                        formula_id=raw_var.formula_id or use.formula_id,
+                        output=raw_var.output or current_output,
+                        subject=raw_var.subject or inputs.subject,
+                        line=raw_var.line or node.token.line,
+                        column=raw_var.column or node.token.column,
+                        field=raw_var.field or var_name,
+                    ),
+                    width,
+                )
+            elif not math.isfinite(raw_var):
+                values = _Constant(replace(where, field=var_name), width)
+            else:
+                values = _Constant(float(raw_var), width)
+        elif node.op.startswith("PARAM:"):
+            param_name = node.op.removeprefix("PARAM:")
+            raw_param = inputs.parameter_values.get(param_name)
+            spec = param_specs.get(param_name)
+            if raw_param is None:
+                values = _Constant(replace(where, parameter=param_name, field=param_name), width)
+            elif isinstance(raw_param, Problem):
+                values = _Constant(
+                    replace(
+                        raw_param,
+                        formula_id=raw_param.formula_id or use.formula_id,
+                        output=raw_param.output or current_output,
+                        subject=raw_param.subject or inputs.subject,
+                        parameter=param_name,
+                    ),
+                    width,
+                )
+            elif not math.isfinite(raw_param):
+                values = _Constant(replace(where, parameter=param_name, field=param_name), width)
+            elif spec is not None and (
+                not spec.minimum <= raw_param <= spec.maximum
+                or (spec.kind == "integer" and not float(raw_param).is_integer())
+            ):
+                values = _Constant(
+                    replace(where, code="invalid", message="动态参数值超出声明范围", parameter=param_name), width
+                )
+            else:
+                values = _Constant(float(raw_param), width)
+        elif node.op == "上榜":
             boards = inputs.dragon_boards
             missing_board = replace(where, field="dragon_board")
             board_dates = tuple(board.trading_date for board in boards)
@@ -372,7 +475,7 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
                 float(security in board.members) if board.members is not None else missing_board
                 for board in boards[-count:]
             )
-            values: Sequence[Cell] = board_column
+            values = board_column
         elif node.op in EVENT_FIELDS:
             events = inputs.limit_events
             if events is None:
@@ -410,82 +513,79 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
             field = FACTS[node.op]
             facts = inputs.facts
             if facts is None:
-                raise Rejected(replace(where, field=field))
-            if field == "listing_date":
+                values = _Constant(replace(where, field=field), width)
+            elif field == "listing_date":
                 listing = facts.listing_date
                 stamp = facts.finance_stamp
                 if listing is None or stamp is None or listing > stamp.trading_date:
-                    raise Rejected(replace(where, field=field))
-                values = _Constant(float((stamp.trading_date - listing).days), width)
+                    values = _Constant(replace(where, field=field), width)
+                else:
+                    values = _Constant(float((stamp.trading_date - listing).days), width)
             else:
                 shares = getattr(facts, field)
                 if shares is None or not math.isfinite(shares) or shares <= 0:
-                    raise Rejected(replace(where, field=field))
-                values = _Constant(float(shares / 100), width)
+                    values = _Constant(replace(where, field=field), width)
+                else:
+                    divisor = 100 if node.op in {"CAPITAL", "TOTALCAPITAL"} else 1
+                    values = _Constant(float(shares / divisor), width)
         elif node.op.partition(":")[0] in TEXT_FUNCTIONS:
             function, _, text = node.op.partition(":")
             if function == "CODELIKE":
                 matched = security.code.startswith(text)
+                values = _Constant(float(matched), width)
             elif function == "INBLOCK":
                 industry = inputs.facts.industry if inputs.facts else None
                 if not industry or not industry.strip():
-                    raise Rejected(replace(where, field="industry"))
-                matched = industry == text.removeprefix("HY.")
+                    values = _Constant(replace(where, field="industry"), width)
+                else:
+                    values = _Constant(float(industry == text.removeprefix("HY.")), width)
             else:
                 name = inputs.facts.security.name if inputs.facts else None
                 if not name:
-                    raise Rejected(replace(where, field="name"))
-                matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
-            values = _Constant(float(matched), width)
+                    values = _Constant(replace(where, field="name"), width)
+                else:
+                    matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
+                    values = _Constant(float(matched), width)
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
             owner = inputs.current if node.op in CURRENT else inputs.position
-            if field == "main_net_inflow" and (
+            if owner is None:
+                values = _Constant(replace(where, field=field), width)
+            elif field == "return_pct" and (inputs.current is None or inputs.current.last is None):
+                values = _Constant(replace(where, field="last"), width)
+            elif field == "main_net_inflow" and (
                 inputs.current is None
                 or inputs.current.flow_stamp is None
                 or inputs.current.flow_stamp.trading_date != inputs.current.stamp.trading_date
             ):
-                raise Rejected(replace(where, field=field))
-            v = getattr(owner, field)
-            if v is None or not math.isfinite(v):
-                raise Rejected(replace(where, field=field))
-            # DYNAINFO(8) 用手，(14) 用比例；合同用股和百分数，持仓收益率仍用百分数。
-            value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)"} else float(v)
-            values = _Constant(value, width)
+                values = _Constant(replace(where, field=field), width)
+            else:
+                v = getattr(owner, field)
+                if v is None or not math.isfinite(v):
+                    values = _Constant(replace(where, field=field), width)
+                else:
+                    value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)", "涨跌幅"} else float(v)
+                    values = _Constant(value, width)
         elif node.value is not None:
             values = _Constant(float(node.value), width)
         else:
             args = [series(arg) for arg in node.args]
             if node.op == "CONST":
                 values = _Constant(args[0][-1], width)
-            elif node.op in {*BINARY, *UNARY, "IF", "BETWEEN"} and all(isinstance(arg, _Constant) for arg in args):
+            elif node.op in {*BINARY, *UNARY, "IF", "BETWEEN", "COALESCE", "IFNULL"} and all(
+                isinstance(arg, _Constant) for arg in args
+            ):
                 values = _Constant(_compute(node, [arg[:1] for arg in args], 1, where)[0], width)
             else:
                 values = _compute(node, args, width, where)
         memo[node] = values
         return values
 
-    values: dict[str, float] = {}
-    kinds = {o.name: o.kind for o in snapshot.definition.outputs}
+    results: dict[str | None, float] = {}
     for output, plan in plans.items():
+        current_output = output
         value = series(plan.root)[-1]
         if isinstance(value, Problem):
             raise Rejected(replace(value, output=output))
-        if (output is None or kinds[output] == "signal") and value not in (0, 1):
-            root = plan.root
-            raise Rejected(
-                Problem(
-                    "invalid",
-                    "信号最终值必须为 0 或 1",
-                    formula_id=use.formula_id,
-                    output=output,
-                    subject=inputs.subject,
-                    line=root.token.line,
-                    column=root.token.column,
-                    function=root.op,
-                )
-            )
-        if output is None:
-            return value == 1
-        values[output] = value
-    return values
+        results[output] = value
+    return results

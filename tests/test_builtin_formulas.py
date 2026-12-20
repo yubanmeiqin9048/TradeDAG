@@ -37,13 +37,13 @@ CATALOG = {d.formula_id.removeprefix("builtin-"): d for d in BUILTIN_FORMULAS}
 
 
 def test_listing_age_is_in_calendar_days_and_missing_is_not_zero():
-    snapshot, inputs = prepared("listing-age", "天数")
+    snapshot, inputs = expression("结果:上市自然日数;")
+    facts = SecurityFacts(replace(SECURITY, name="普通股"), STAMP, True, False, False, D(10000000), D(20000000), STAMP)
     with pytest.raises(Rejected) as failure:
-        evaluate(snapshot, inputs)
+        evaluate(snapshot, replace(inputs, facts=facts))
     assert failure.value.problem.code == "missing_input"
-    assert inputs.facts is not None
-    facts = replace(inputs.facts, listing_date=STAMP.trading_date - timedelta(days=63))
-    assert evaluate(snapshot, replace(inputs, facts=facts)) == {"天数": 63}
+    facts = replace(facts, listing_date=STAMP.trading_date - timedelta(days=63))
+    assert evaluate(snapshot, replace(inputs, facts=facts)) == {"结果": 63}
 
 
 def prepared(key: str, output: str | None):
@@ -78,7 +78,9 @@ def prepared(key: str, output: str | None):
         )
     if key.startswith("position-"):
         subject = PositionKey("unit", SECURITY)
-        inputs = replace(inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D(20), D(15)))
+        inputs = replace(
+            inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D("0.2"), D(15))
+        )
     if key in {"limit-up-events", "limit-status", "seal", "seal-ratio"}:
         dates = tuple(NOW.date() - timedelta(days=offset) for offset in (4, 3, 2, 1, 0))
         spec = InputSpec("day", "none", False, len(dates))
@@ -246,18 +248,24 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
 @pytest.mark.parametrize(
     "key,output,expected",
     [
-        ("range", "总市值", 2.4),
-        ("range", "流通市值", 1.2),
-        ("range", "涨幅", 20),
-        ("not-limit-up", "距涨停", -10),
+        ("position-drawdown", "回撤率", 0.2),
+        ("seal", "封单额", 100),
+        ("seal-ratio", "封成比", 100 / 480000),
+        ("limit-up-events", "涨停次数", 4),
+        ("limit-up-events", "连板数", 1),
+        ("limit-up-events", "炸板次数", 2),
+        ("open-auction", "涨幅", 0),
+        ("range", "总市值", 240_000_000),
+        ("range", "流通市值", 120_000_000),
+        ("range", "开盘涨幅", 0),
+        ("not-limit-up", "距涨停", -0.1),
         ("vwap-deviation", "均价", 12),
-        ("min-amount", "成交额", 0.024),
-        ("turnover-range", "实时换手", 2),
-        ("turnover-range", "末根换手", 0.4),
-        ("turnover-range", "前期均值", 0.1),
+        ("turnover-range", "实时换手", 0.02),
+        ("turnover-range", "末根换手", 0.004),
+        ("turnover-range", "前期均值", 0.001),
         ("turnover-surge", "倍数", 4),
         ("previous-volume-ratio", "量比", 1),
-        ("n-day-change", "涨幅", 20),
+        ("n-day-change", "涨幅", 0.2),
         ("drawdown-from-n-high", "回撤", 0),
         ("ma-bull", "多头", 1),
         ("macd-cross", "金叉", 1),
@@ -265,11 +273,10 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
         ("rsi", "RSI", 100),
         ("boll-position", "位置", (1.9 + 2 * sqrt(0.2)) / (4 * sqrt(0.2)) * 100),
         ("signal-ma-breakout", "突破", 1),
-        ("position-return", "收益率", 20),
-        ("position-held-days", "天数", 3),
-        ("below-ma", "偏离", (12 / 10.4 - 1) * 100),
-        ("intraday-drawdown", "回撤", 20),
-        ("position-intraday-drawdown", "高点浮盈", 50),
+        ("below-ma", "偏离", 12 / 10.4 - 1),
+        ("price-deviation", "偏离率", 0.2),
+        ("intraday-drawdown", "回撤", 0.2),
+        ("position-intraday-drawdown", "高点浮盈", 0.5),
     ],
 )
 def test_numeric_units_and_indicators(key, output, expected):
@@ -327,11 +334,35 @@ def _conditions(
 
 @pytest.mark.parametrize(
     "value,expected",
-    [(-3, (True, False)), (-2.99, (False, False)), (5, (False, True)), (4.99, (False, False))],
+    [("-0.03", (True, False)), ("-0.0299", (False, False)), ("0.05", (False, True)), ("0.0499", (False, False))],
 )
 def test_position_return_workflow_thresholds_include_equality(value, expected):
-    snapshot, inputs = prepared("position-return", "收益率")
-    inputs = replace(inputs, history=None, position=replace(inputs.position, return_pct=D(str(value))))
+    snapshot, inputs = expression("结果:持仓收益率;")
+    subject = PositionKey("unit", SECURITY)
+    inputs = replace(
+        inputs,
+        subject=subject,
+        history=None,
+        current=Quote(
+            SECURITY,
+            STAMP,
+            D(12),
+            D(10),
+            D(10),
+            D(20),
+            D(11),
+            D(9),
+            (),
+            (),
+            None,
+            D(15),
+            D(200000),
+            D(2400000),
+            D(9),
+            (),
+        ),
+        position=PositionContext(subject, D(10), NOW.date(), 3, D(value)),
+    )
     assert (
         _conditions(
             snapshot,
@@ -339,12 +370,12 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
             (
                 FormulaCondition(
                     snapshot.use,
-                    {name: Comparison("le", ConstantOperand(-3), None) for name in snapshot.use.outputs},
+                    {name: Comparison("le", ConstantOperand(-0.03), None) for name in snapshot.use.outputs},
                     "all",
                 ),
                 FormulaCondition(
                     snapshot.use,
-                    {name: Comparison("ge", ConstantOperand(5), None) for name in snapshot.use.outputs},
+                    {name: Comparison("ge", ConstantOperand(0.05), None) for name in snapshot.use.outputs},
                     "all",
                 ),
             ),
@@ -356,8 +387,15 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
 
 
 def test_held_days_use_position_without_quote_and_missing_days_are_not_zero():
-    snapshot, inputs = prepared("position-held-days", "天数")
-    inputs = replace(inputs, history=None, current=None)
+    snapshot, inputs = expression("结果:持有交易日数;")
+    subject = PositionKey("unit", SECURITY)
+    inputs = replace(
+        inputs,
+        subject=subject,
+        history=None,
+        current=None,
+        position=PositionContext(subject, D(10), NOW.date(), 3, None),
+    )
     for days in (0, 2, 3):
         assert (
             next(iter(evaluate(snapshot, replace(inputs, position=replace(inputs.position, held_days=days))).values()))
@@ -372,7 +410,7 @@ def test_below_ma_deviation_compares_live_price_against_last_window_ma():
     inputs = replace(
         inputs, history=replace(inputs.history, bars=tuple(replace(b, close=D(12)) for b in inputs.history.bars))
     )
-    for price, expected_pct in (("11.88", -1.0), ("11.87", (11.87 / 12 - 1) * 100)):
+    for price, expected_pct in (("11.88", -0.01), ("11.87", 11.87 / 12 - 1)):
         assert next(
             iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D(price)))).values())
         ) == pytest.approx(expected_pct)
@@ -390,12 +428,12 @@ def test_vwap_deviation_workflow_can_select_both_sides(price, expected):
             (
                 FormulaCondition(
                     snapshot.use,
-                    {name: Comparison("ge", ConstantOperand(-25), None) for name in snapshot.use.outputs},
+                    {name: Comparison("ge", ConstantOperand(-0.25), None) for name in snapshot.use.outputs},
                     "all",
                 ),
                 FormulaCondition(
                     snapshot.use,
-                    {name: Comparison("lt", ConstantOperand(-25), None) for name in snapshot.use.outputs},
+                    {name: Comparison("lt", ConstantOperand(-0.25), None) for name in snapshot.use.outputs},
                     "all",
                 ),
             ),
@@ -415,12 +453,12 @@ def test_intraday_drawdown_workflow_can_limit_or_trigger_at_threshold(price, exp
             (
                 FormulaCondition(
                     snapshot.use,
-                    {name: Comparison("le", ConstantOperand(12.5), None) for name in snapshot.use.outputs},
+                    {name: Comparison("le", ConstantOperand(0.125), None) for name in snapshot.use.outputs},
                     "all",
                 ),
                 FormulaCondition(
                     snapshot.use,
-                    {name: Comparison("ge", ConstantOperand(12.5), None) for name in snapshot.use.outputs},
+                    {name: Comparison("ge", ConstantOperand(0.125), None) for name in snapshot.use.outputs},
                     "all",
                 ),
             ),
@@ -436,8 +474,8 @@ def test_position_intraday_drawdown_workflow_combines_peak_profit_and_drawdown()
     condition = FormulaCondition(
         use,
         {
-            "高点浮盈": Comparison("ge", ConstantOperand(2), None),
-            "回撤": Comparison("ge", ConstantOperand(3), None),
+            "高点浮盈": Comparison("ge", ConstantOperand(0.02), None),
+            "回撤": Comparison("ge", ConstantOperand(0.03), None),
         },
         "all",
     )
@@ -456,8 +494,7 @@ def test_position_dependencies_and_context_validation(tmp_path):
     db = WorkbenchDatabase.initialize(tmp_path / "db")
     library = FormulaService(db, ReferencesView())
     for key, output in (
-        ("position-return", "收益率"),
-        ("position-held-days", "天数"),
+        ("position-drawdown", "回撤率"),
         ("position-intraday-drawdown", "高点浮盈"),
     ):
         snapshot, _ = prepared(key, output)
@@ -545,7 +582,6 @@ def test_ma_signal_only_fires_on_cross_and_volume_needs_nonzero_average():
 @pytest.mark.parametrize(
     "key,output,field",
     [
-        ("min-amount", "成交额", "amount"),
         ("vwap-deviation", "均价", "volume_shares"),
         ("intraday-drawdown", "回撤", "high"),
         ("not-limit-up", "距涨停", "upper_limit"),
@@ -566,10 +602,10 @@ def test_zero_volume_flat_prices_and_signal_boundaries():
     snapshot, inputs = prepared("not-limit-up", "距涨停")
     assert next(
         iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D("10.95")))).values())
-    ) == pytest.approx(0.5)
+    ) == pytest.approx(0.005)
     assert next(
         iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D("10.94")))).values())
-    ) == pytest.approx(0.6)
+    ) == pytest.approx(0.006)
     for key, output, expected in (("rsi", "RSI", 50), ("boll-position", "位置", None)):
         snapshot, inputs = prepared(key, output)
         inputs = replace(
@@ -670,10 +706,10 @@ def test_standard_functions_and_constant_capital_semantics():
     with pytest.raises(Rejected, match="至少需要 2"):
         evaluate(*expression("结果:STD(C,1);"))
     snapshot, inputs = prepared("turnover-range", "前期均值")
-    assert next(iter(evaluate(snapshot, inputs).values())) == pytest.approx(0.1)
+    assert next(iter(evaluate(snapshot, inputs).values())) == pytest.approx(0.001)
     assert next(
         iter(evaluate(snapshot, replace(inputs, facts=replace(inputs.facts, circulating_shares=D(20000000)))).values())
-    ) == pytest.approx(0.05)
+    ) == pytest.approx(0.0005)
     with pytest.raises(Rejected):
         evaluate(snapshot, replace(inputs, facts=replace(inputs.facts, circulating_shares=None)))
     snapshot, inputs = expression("结果:CODELIKE('00')+NAMELIKE('ST')+NAMEINCLUDE('退');")
@@ -690,9 +726,9 @@ def test_custom_fields_and_invalid_text_calls_are_rejected(text):
 
 
 def test_selected_output_only_requires_its_own_dependencies():
-    snapshot, _ = prepared("range", "现价")
+    snapshot, _ = prepared("range", "开盘涨幅")
     deps = dependencies(select(snapshot.definition, snapshot.use))
-    assert deps.current_fields == ("last",) and not deps.fact_fields and not deps.minimum_bars
+    assert set(deps.current_fields) == {"open", "previous_close"} and not deps.fact_fields and not deps.minimum_bars
     snapshot, _ = prepared("exclude-st", None)
     assert dependencies(select(snapshot.definition, snapshot.use)).fact_fields == ("name",)
     snapshot, _ = prepared("turnover-range", "实时换手")
@@ -741,7 +777,7 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
     assert result_member.problem is None and result_member.evaluations[0].status == "matched"
     service.market.quote.assert_not_called()
     if financial:
-        assert result_member.outputs[snapshot.snapshot_id] == pytest.approx({output: 0.1})
+        assert result_member.outputs[snapshot.snapshot_id] == pytest.approx({output: 0.001})
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline, financial=True)
         service.market.history.assert_called_once_with(SECURITY, snapshot.use.inputs, NOW, evidence.deadline)
     else:
@@ -762,7 +798,7 @@ def test_trial_collects_capital_and_reports_financial_evidence():
     clock.now.return_value = NOW
     trial = Trial(definition=snapshot.definition, use=snapshot.use, subject=SECURITY)
     result = trial_formula(Mock(evaluate=evaluate), market, Mock(), clock, trial)
-    assert result.outputs == pytest.approx({"总市值": 2.4})
+    assert result.outputs == pytest.approx({"总市值": 240_000_000})
     assert inputs.facts.finance_stamp in result.inputs
     market.facts.assert_called_once_with(SECURITY, NOW + timedelta(seconds=60), financial=True)
     market.history.assert_not_called()

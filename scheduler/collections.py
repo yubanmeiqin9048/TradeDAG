@@ -11,6 +11,7 @@ from typing import Literal
 from contracts.common import PositionKey, Security, Subject
 from contracts.formulas import FormulaSnapshot
 from contracts.workflows import (
+    ComputedValue,
     ConditionEvaluation,
     ConditionGroup,
     ConditionNode,
@@ -40,6 +41,14 @@ def _merge_holdings(members: Sequence[Member]) -> tuple[MemberHolding, ...]:
     return tuple(by_unit[uid] for uid in sorted(by_unit))
 
 
+def _merge_computed_fields(members: Sequence[Member]) -> tuple[ComputedValue, ...]:
+    by_key: dict[tuple[str, str], ComputedValue] = {}
+    for member in members:
+        for item in member.computed_fields:
+            by_key.setdefault((item.source_node_id, item.name), item)
+    return tuple(by_key[key] for key in sorted(by_key))
+
+
 def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
     indexed: dict[Security, Member] = {}
     for member in rows:
@@ -54,11 +63,13 @@ def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
         if prev.problem is None and member.problem is not None:
             continue
         holdings = _merge_holdings((prev, member))
+        computed = _merge_computed_fields((prev, member))
         indexed[sec] = replace(
             prev,
             subject=replace(sec, name=prev.security.name or member.security.name),
             source_ids=tuple(sorted(set(prev.source_ids) | set(member.source_ids))),
             holdings=holdings,
+            computed_fields=computed,
             shares=sum(h.shares for h in holdings) if holdings else prev.shares,
             trade_restricted=prev.trade_restricted and member.trade_restricted,
         )
@@ -117,6 +128,7 @@ def combine(
             else:
                 chosen = primary
             holdings = _merge_holdings((primary,))
+            computed = _merge_computed_fields((primary,))
             source_ids = primary.source_ids
             hit_count = primary.strategy_hit_count if chosen.problem is None else None
             restricted = primary.trade_restricted
@@ -137,6 +149,7 @@ def combine(
                 chosen, merged, restricted = _select_union_members(valid, unknown)
                 attr_members = merged
             holdings = _merge_holdings(attr_members)
+            computed = _merge_computed_fields(attr_members)
             all_sources = {s for m in attr_members for s in m.source_ids}
             if chosen.problem is not None:
                 hit_count = None
@@ -158,6 +171,7 @@ def combine(
                 subject=subject,
                 source_ids=source_ids,
                 holdings=holdings,
+                computed_fields=computed,
                 shares=sum(h.shares for h in holdings) if holdings else None,
                 strategy_hit_count=hit_count,
                 outputs=outputs,
@@ -242,7 +256,12 @@ def _direction_fraction(value: float, lo: float, hi: float, direction: str) -> f
 
 
 def rank(
-    node_id: str, c: SortNode, rows: tuple[Member, ...], snapshots: dict[str, FormulaSnapshot]
+    node_id: str,
+    c: SortNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    *,
+    term_values: Mapping[Subject, Sequence[float]] | None = None,
 ) -> tuple[Member, ...]:
     """
     全部成员共同决定归一化范围；单值项取中性值，逐条件排序没有综合分。
@@ -250,9 +269,16 @@ def rank(
     if not rows:
         return ()
     terms = [t for t in c.terms if t.weight]
-    keys = [(snapshots[dump(t.use)].snapshot_id, t.use.outputs[0]) for t in terms]
+    if term_values is None:
+        keys = [(snapshots[dump(t.use)].snapshot_id, t.use.outputs[0]) for t in terms if t.use is not None]
+        values_by_subject: dict[Subject, list[float]] = {m.subject: [m.outputs[k[0]][k[1]] for k in keys] for m in rows}
+    else:
+        values_by_subject = {m.subject: list(term_values[m.subject]) for m in rows}
     ranges = (
-        [(min(m.outputs[k[0]][k[1]] for m in rows), max(m.outputs[k[0]][k[1]] for m in rows)) for k in keys]
+        [
+            (min(values_by_subject[m.subject][i] for m in rows), max(values_by_subject[m.subject][i] for m in rows))
+            for i in range(len(terms))
+        ]
         if c.method == "weighted"
         else []
     )
@@ -260,7 +286,7 @@ def rank(
     weights = [t.weight / largest for t in terms]
     records = []
     for m in rows:
-        values = [m.outputs[k[0]][k[1]] for k in keys]
+        values = values_by_subject[m.subject]
         score = None
         if c.method == "weighted":
             fractions = (
