@@ -64,6 +64,7 @@ import {
   defaultComparison,
   defaultConfirmation,
   defaultRule,
+  defaultSizingForMode,
   defaultTradeSizing,
   emptyCompareCondition,
   emptyCondition,
@@ -81,6 +82,7 @@ import {
   signalComparison,
   signalComparisonValue,
   sortTermValue,
+  tradeSizingValue,
   type Comparison,
   type ConfirmationRule,
   type FormulaUse,
@@ -88,7 +90,9 @@ import {
   type NodeConfig,
   type NumericOperand,
   type PassMode,
+  type TradeAction,
   type TradeRule,
+  type TradeSizing,
   type ValueSpec,
   type ValueUnit,
 } from "@/lib/graph";
@@ -1198,168 +1202,15 @@ export function NodeForm({
           </Field>
         </Section>
       );
-    case "trade": {
-      const scope = c.unit_scope ?? "fixed";
-      const ids = c.unit_ids ?? [];
-      const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
-      const sizing = c.sizing ?? defaultTradeSizing(c.action);
-      const rule = c.rule ?? defaultRule();
+    case "trade":
       return (
-        <>
-          <Section title="交易操作">
-            <Field label="操作类型" hint="切换买入、卖出或调仓保留节点身份与现有连线">
-              <Segmented
-                label="操作类型"
-                value={c.action}
-                options={[
-                  ["buy", "买入"],
-                  ["sell", "卖出"],
-                  ["rebalance", "调仓"],
-                ]}
-                onChange={(nextAction) =>
-                  onChange({
-                    ...c,
-                    action: nextAction,
-                    sizing: defaultTradeSizing(nextAction, sizing),
-                  })
-                }
-              />
-            </Field>
-          </Section>
-
-          <Section
-            title="交易单元"
-            aside={scope === "fixed" && units.length ? `已选 ${ids.length} / ${units.length}` : undefined}
-          >
-            <Field label="单元范围">
-              <Segmented
-                label="单元范围"
-                value={scope}
-                options={[
-                  ["fixed", "指定单元"],
-                  ["inherit", "沿用输入归属"],
-                ]}
-                onChange={(nextScope) =>
-                  onChange({
-                    ...c,
-                    unit_scope: nextScope,
-                    unit_ids: nextScope === "inherit" ? [] : ids,
-                  })
-                }
-              />
-            </Field>
-            {scope === "inherit" ? (
-              <p className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-                <Layers aria-hidden className="size-3.5 text-faint" />
-                沿用上游股票集合携带的交易单元归属，各单元独立规划。
-              </p>
-            ) : units.length ? (
-              <CheckboxGroup
-                aria-label="目标交易单元"
-                className="flex flex-col gap-1.5"
-                value={ids}
-                onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
-              >
-                {units.map((u) => {
-                  const checked = ids.includes(u.unit_id);
-                  return (
-                    <Label
-                      key={u.unit_id}
-                      className={cn(
-                        "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
-                        checked
-                          ? "border-primary/35 bg-primary/[.07]"
-                          : "border-border-soft bg-card hover:border-input",
-                      )}
-                    >
-                      <Checkbox className="size-3.5" value={u.unit_id} />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          <span className="truncate font-medium text-foreground">{u.config.name}</span>
-                          <Badge tone={u.environment === "live" ? "live" : "mute"}>
-                            {u.environment === "live" ? "实盘" : "模拟"}
-                          </Badge>
-                        </span>
-                        <span className="block font-mono text-2xs text-faint">
-                          名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
-                        </span>
-                      </span>
-                      {u.archived && <Badge>已归档</Badge>}
-                    </Label>
-                  );
-                })}
-              </CheckboxGroup>
-            ) : (
-              <Empty>尚无交易单元</Empty>
-            )}
-          </Section>
-
-          <Section title="交易数量">
-            {c.action === "buy" && (
-              <Field label="固定股数（股）" hint="在当前持仓基础上增量买入，允许给已有持仓加仓">
-                <div className="w-36">
-                  <NumberInput
-                    aria-label="买入股数"
-                    integer
-                    value={sizing.shares ?? 100}
-                    onChange={(shares) => onChange({ ...c, sizing: { mode: "fixed_shares", shares } })}
-                  />
-                </div>
-              </Field>
-            )}
-            {c.action === "sell" && (
-              <>
-                <Field label="卖出方式">
-                  <Segmented
-                    label="卖出方式"
-                    value={sizing.mode === "fixed_shares" ? "fixed_shares" : "all"}
-                    options={[
-                      ["all", "全部卖出"],
-                      ["fixed_shares", "固定股数"],
-                    ]}
-                    onChange={(mode) =>
-                      onChange({
-                        ...c,
-                        sizing:
-                          mode === "all"
-                            ? { mode: "all", shares: null }
-                            : { mode: "fixed_shares", shares: sizing.shares && sizing.shares > 0 ? sizing.shares : 100 },
-                      })
-                    }
-                  />
-                </Field>
-                {sizing.mode === "fixed_shares" && (
-                  <Field label="卖出股数（股）" hint="在当前持仓基础上减持，受 T+1 可卖量与申报步长约束">
-                    <div className="w-36">
-                      <NumberInput
-                        aria-label="卖出股数"
-                        integer
-                        value={sizing.shares ?? 100}
-                        onChange={(shares) => onChange({ ...c, sizing: { mode: "fixed_shares", shares } })}
-                      />
-                    </div>
-                  </Field>
-                )}
-              </>
-            )}
-            {c.action === "rebalance" && (
-              <Field label="目标股数（股）" hint="本次期望达到的总持仓股数；填 0 表示目标清仓">
-                <div className="w-36">
-                  <NumberInput
-                    aria-label="目标股数"
-                    integer
-                    value={sizing.shares ?? 0}
-                    onChange={(shares) => onChange({ ...c, sizing: { mode: "target_shares", shares } })}
-                  />
-                </div>
-              </Field>
-            )}
-          </Section>
-
-          <RuleForm rule={rule} onChange={(nextRule) => onChange({ ...c, rule: nextRule })} />
-        </>
+        <TradeForm
+          c={c}
+          catalog={catalog}
+          editorContext={editorContext}
+          onChange={onChange}
+        />
       );
-    }
     case "cancel": {
       const unitScope = c.unit_scope ?? "inherit";
       const ids = c.unit_ids ?? [];
@@ -1469,6 +1320,342 @@ export function NodeForm({
       );
     }
   }
+}
+
+const BUY_SIZING_OPTIONS: [TradeSizing["mode"], string][] = [
+  ["fixed_shares", "固定股数"],
+  ["fixed_amount", "固定金额（买入预算）"],
+  ["available_cash_pct", "可用资金比例"],
+  ["total_assets_pct", "单元总资产比例"],
+  ["equal_batch", "本批等额分配"],
+  ["remaining_quota", "按剩余名额分配"],
+];
+
+const SELL_SIZING_OPTIONS: [TradeSizing["mode"], string][] = [
+  ["all", "全部卖出"],
+  ["fixed_shares", "固定股数"],
+  ["fixed_amount", "固定金额"],
+  ["position_pct", "持仓比例"],
+  ["sellable_pct", "可卖比例"],
+];
+
+const REBALANCE_SIZING_OPTIONS: [TradeSizing["mode"], string][] = [
+  ["target_shares", "目标股数"],
+  ["target_value", "目标市值"],
+  ["target_weight_pct", "目标仓位比例"],
+  ["equal_weight_batch", "本批等权"],
+];
+
+function sizingDefaultUnit(mode: TradeSizing["mode"]): ValueUnit {
+  if (mode === "fixed_shares" || mode === "target_shares") return "shares";
+  if (mode === "fixed_amount" || mode === "target_value") return "yuan";
+  return "percent";
+}
+
+function sizingValueMeta(mode: TradeSizing["mode"]): { label: string; hint: string } {
+  switch (mode) {
+    case "fixed_shares":
+      return { label: "买入股数（股）", hint: "在当前持仓基础上增量买入，允许给已有持仓加仓" };
+    case "fixed_amount":
+      return { label: "买入预算（元，含预计费用）", hint: "按委托限价换算股数；停牌股票不重分其他股票的固定预算" };
+    case "available_cash_pct":
+      return { label: "可用资金比例", hint: "同批次按同一可用资金基准逐股计算预算（如 20% 对应 0.2）" };
+    case "total_assets_pct":
+      return { label: "单元总资产比例", hint: "同批次按同一单元总资产基准逐股计算预算" };
+    case "equal_batch":
+      return { label: "本批分配可用资金比例", hint: "平分指定比例的可用资金给本批可买入股票（如 80% 对应 0.8）" };
+    case "position_pct":
+      return { label: "持仓比例", hint: "按当前实际持仓股数比例减持，实际申报受可卖量约束" };
+    case "sellable_pct":
+      return { label: "可卖比例", hint: "按当前可卖股数比例减持" };
+    case "target_shares":
+      return { label: "目标股数（股）", hint: "本次期望达到的总持仓股数；填 0 表示目标清仓" };
+    case "target_value":
+      return { label: "目标市值（元）", hint: "按当前有效估值换算目标股数；填 0 表示目标清仓" };
+    case "target_weight_pct":
+      return { label: "目标仓位比例", hint: "按单元总资产与当前有效估值换算目标仓位" };
+    case "equal_weight_batch":
+      return {
+        label: "本批等权总仓位比例",
+        hint: "把指定总资产比例平分为每只输入股票的目标权重；可用资金不足时按买入差额同比例缩减",
+      };
+    default:
+      return { label: "数值", hint: "" };
+  }
+}
+
+function TradeForm({
+  c,
+  catalog,
+  editorContext,
+  onChange,
+}: {
+  c: Of<"trade">;
+  catalog: Catalog;
+  editorContext?: EditorContext;
+  onChange: (next: Of<"trade">) => void;
+}) {
+  const fields = useAvailableFields(editorContext);
+  const scope = c.unit_scope ?? "fixed";
+  const ids = c.unit_ids ?? [];
+  const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
+  const sizing = c.sizing ?? defaultTradeSizing(c.action);
+  const rule = c.rule ?? defaultRule();
+
+  const modeOptions =
+    c.action === "buy"
+      ? BUY_SIZING_OPTIONS
+      : c.action === "sell"
+        ? SELL_SIZING_OPTIONS
+        : REBALANCE_SIZING_OPTIONS;
+  const modeLabel = c.action === "buy" ? "买入方式" : c.action === "sell" ? "卖出方式" : "调仓方式";
+  const needsValue = sizing.mode !== "all" && sizing.mode !== "remaining_quota";
+  const currentValue = tradeSizingValue(sizing) ?? constantOperand(0, sizingDefaultUnit(sizing.mode));
+  const valueMeta =
+    c.action === "sell" && sizing.mode === "fixed_shares"
+      ? { label: "卖出股数（股）", hint: "在当前持仓基础上减持，受 T+1 可卖量与申报步长约束" }
+      : c.action === "sell" && sizing.mode === "fixed_amount"
+        ? { label: "卖出金额（元，按股票价值计算）", hint: "按委托限价换算股数，卖出费用另行扣除" }
+        : sizingValueMeta(sizing.mode);
+
+  const updateSizingValue = (nextVal: ValueSpec) => {
+    const syncShares =
+      (sizing.mode === "fixed_shares" || sizing.mode === "target_shares") && nextVal.kind === "constant"
+        ? Math.trunc(nextVal.value)
+        : null;
+    onChange({
+      ...c,
+      sizing: {
+        ...sizing,
+        shares: syncShares,
+        value: nextVal,
+      },
+    });
+  };
+
+  const minDeltaUnit = sizing.min_delta_unit ?? "amount";
+  const minDeltaDefaultUnit: ValueUnit =
+    minDeltaUnit === "shares" ? "shares" : minDeltaUnit === "weight_pct" ? "percent" : "yuan";
+
+  return (
+    <>
+      <Section title="交易操作">
+        <Field label="操作类型" hint="切换买入、卖出或调仓保留节点身份与现有连线">
+          <Segmented
+            label="操作类型"
+            value={c.action}
+            options={[
+              ["buy", "买入"],
+              ["sell", "卖出"],
+              ["rebalance", "调仓"],
+            ]}
+            onChange={(nextAction) =>
+              onChange({
+                ...c,
+                action: nextAction,
+                sizing: defaultTradeSizing(nextAction, sizing),
+                max_buy_count: nextAction === "buy" ? (c.max_buy_count ?? null) : null,
+              })
+            }
+          />
+        </Field>
+      </Section>
+
+      <Section
+        title="交易单元"
+        aside={scope === "fixed" && units.length ? `已选 ${ids.length} / ${units.length}` : undefined}
+      >
+        <Field label="单元范围">
+          <Segmented
+            label="单元范围"
+            value={scope}
+            options={[
+              ["fixed", "指定单元"],
+              ["inherit", "沿用输入归属"],
+            ]}
+            onChange={(nextScope) =>
+              onChange({
+                ...c,
+                unit_scope: nextScope,
+                unit_ids: nextScope === "inherit" ? [] : ids,
+              })
+            }
+          />
+        </Field>
+        {scope === "inherit" ? (
+          <p className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+            <Layers aria-hidden className="size-3.5 text-faint" />
+            沿用上游股票集合携带的交易单元归属，各单元独立规划。
+          </p>
+        ) : units.length ? (
+          <CheckboxGroup
+            aria-label="目标交易单元"
+            className="flex flex-col gap-1.5"
+            value={ids}
+            onValueChange={(unit_ids) => onChange({ ...c, unit_ids })}
+          >
+            {units.map((u) => {
+              const checked = ids.includes(u.unit_id);
+              return (
+                <Label
+                  key={u.unit_id}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
+                    checked
+                      ? "border-primary/35 bg-primary/[.07]"
+                      : "border-border-soft bg-card hover:border-input",
+                  )}
+                >
+                  <Checkbox className="size-3.5" value={u.unit_id} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate font-medium text-foreground">{u.config.name}</span>
+                      <Badge tone={u.environment === "live" ? "live" : "mute"}>
+                        {u.environment === "live" ? "实盘" : "模拟"}
+                      </Badge>
+                    </span>
+                    <span className="block font-mono text-2xs text-faint">
+                      名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
+                    </span>
+                  </span>
+                  {u.archived && <Badge>已归档</Badge>}
+                </Label>
+              );
+            })}
+          </CheckboxGroup>
+        ) : (
+          <Empty>尚无交易单元</Empty>
+        )}
+      </Section>
+
+      <Section title="交易数量与资金分配">
+        <Field label={modeLabel}>
+          <Select
+            ariaLabel={modeLabel}
+            value={sizing.mode}
+            options={modeOptions}
+            onChange={(nextMode) =>
+              onChange({
+                ...c,
+                sizing: defaultSizingForMode(nextMode, sizing),
+              })
+            }
+          />
+        </Field>
+        {sizing.mode === "remaining_quota" && (
+          <p className="text-2xs text-muted-foreground">
+            按交易单元可用资金除以剩余持股名额计算预算，仅为新开仓股票分配，已有持仓将跳过。
+          </p>
+        )}
+        {needsValue && (
+          <Field label={valueMeta.label} hint={valueMeta.hint}>
+            <ValueSpecEditor
+              value={currentValue}
+              formulas={catalog.formulas}
+              fields={fields}
+              ariaPrefix="交易数量"
+              defaultUnit={sizingDefaultUnit(sizing.mode)}
+              allowSignal={false}
+              onChange={updateSizingValue}
+            />
+          </Field>
+        )}
+        {c.action === "rebalance" && (
+          <>
+            <Field label="调仓方向" hint="仅处理输入名单内的证券，名单外持仓保持不动">
+              <Segmented
+                label="调仓方向"
+                value={sizing.direction ?? "both"}
+                options={[
+                  ["both", "双向"],
+                  ["buy_only", "仅买入"],
+                  ["sell_only", "仅卖出"],
+                ]}
+                onChange={(direction) =>
+                  onChange({
+                    ...c,
+                    sizing: { ...sizing, direction },
+                  })
+                }
+              />
+            </Field>
+            <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal text-foreground">
+              <Checkbox
+                aria-label="启用最小调整差额"
+                className="size-3.5"
+                checked={sizing.min_delta != null}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    ...c,
+                    sizing: {
+                      ...sizing,
+                      min_delta: checked ? constantOperand(minDeltaUnit === "weight_pct" ? 0.01 : 100, minDeltaDefaultUnit) : null,
+                    },
+                  })
+                }
+              />
+              <span>启用最小调整差额（达到阈值后按完整差额规划）</span>
+            </Label>
+            {sizing.min_delta != null && (
+              <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/40 p-2.5">
+                <Field label="阈值单位">
+                  <Segmented
+                    label="阈值单位"
+                    value={minDeltaUnit}
+                    options={[
+                      ["shares", "股"],
+                      ["amount", "元"],
+                      ["weight_pct", "仓位比例"],
+                    ]}
+                    onChange={(nextUnit) => {
+                      const unitKind: ValueUnit =
+                        nextUnit === "shares" ? "shares" : nextUnit === "weight_pct" ? "percent" : "yuan";
+                      const nextVal =
+                        sizing.min_delta?.kind === "constant"
+                          ? constantOperand(nextUnit === "weight_pct" ? 0.01 : 100, unitKind)
+                          : sizing.min_delta;
+                      onChange({
+                        ...c,
+                        sizing: {
+                          ...sizing,
+                          min_delta_unit: nextUnit,
+                          min_delta: nextVal,
+                        },
+                      });
+                    }}
+                  />
+                </Field>
+                <Field label="最小调整阈值">
+                  <ValueSpecEditor
+                    value={sizing.min_delta}
+                    formulas={catalog.formulas}
+                    fields={fields}
+                    ariaPrefix="最小调整阈值"
+                    defaultUnit={minDeltaDefaultUnit}
+                    allowSignal={false}
+                    onChange={(nextMin) =>
+                      onChange({
+                        ...c,
+                        sizing: { ...sizing, min_delta: nextMin },
+                      })
+                    }
+                  />
+                </Field>
+              </div>
+            )}
+          </>
+        )}
+      </Section>
+
+      <RuleForm
+        rule={rule}
+        action={c.action}
+        maxBuyCount={c.max_buy_count ?? null}
+        onMaxBuyCountChange={(max_buy_count) => onChange({ ...c, max_buy_count })}
+        onChange={(nextRule) => onChange({ ...c, rule: nextRule })}
+      />
+    </>
+  );
 }
 
 function SecuritiesForm({
@@ -3502,9 +3689,15 @@ function priceSummary(p: Pricing): string {
 
 function RuleForm({
   rule,
+  action,
+  maxBuyCount,
+  onMaxBuyCountChange,
   onChange,
 }: {
   rule: TradeRule;
+  action: TradeAction;
+  maxBuyCount: number | null;
+  onMaxBuyCountChange: (v: number | null) => void;
   onChange: (r: TradeRule) => void;
 }) {
   const p = rule.pricing ?? defaultRule().pricing!;
@@ -3529,6 +3722,7 @@ function RuleForm({
     });
   };
   const nonDefaultMore: string[] = [];
+  if (action === "buy" && maxBuyCount != null) nonDefaultMore.push(`限买 ${maxBuyCount} 只`);
   if ((rule.priority ?? 0) !== 0) nonDefaultMore.push(`优先级 ${rule.priority}`);
   if (rule.shortage_policy === "skip") nonDefaultMore.push("不足跳过");
   if (rule.opening_auction) nonDefaultMore.push("开盘竞价");
@@ -3618,6 +3812,34 @@ function RuleForm({
           </span>
         </CollapsibleTrigger>
         <CollapsibleContent className="flex flex-col gap-3 border-t border-border-soft bg-card p-3">
+          {action === "buy" && (
+            <Field
+              label="本次最多买入（只）"
+              hint="留空表示不限；按本轮、本节点与各单元分别计数，规划时跳过停牌或无法合法申报者并按序递补。"
+            >
+              <div className="w-36">
+                <Input
+                  aria-label="本次最多买入（只）"
+                  className="font-mono"
+                  inputMode="numeric"
+                  placeholder="不限"
+                  value={maxBuyCount == null ? "" : String(maxBuyCount)}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    if (!raw) {
+                      onMaxBuyCountChange(null);
+                      return;
+                    }
+                    const parsed = Number(raw);
+                    if (Number.isInteger(parsed) && parsed > 0) {
+                      onMaxBuyCountChange(parsed);
+                    }
+                  }}
+                />
+              </div>
+            </Field>
+          )}
+
           <Field label="优先级" hint="数字越小优先级越高；默认 0，同级冲突将跳过。">
             <div className="w-28">
               <NumberInput

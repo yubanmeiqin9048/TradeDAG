@@ -33,6 +33,26 @@ class Intent:
     deadline: datetime
     environment: Annotated[TradingEnvironment, Field(description="意图所属交易环境：实盘或模拟")] = "live"
     deadline_reason: Annotated[str | None, Field(description="意图继承截止时间的来源说明")] = None
+    sizing_value: Annotated[
+        Decimal | None,
+        Field(description="节点阶段求值固定的数量、金额或比例实值；直接规划常量时可为空"),
+    ] = None
+    min_delta_value: Annotated[
+        Decimal | None,
+        Field(description="调仓最小调整差额阈值的求值实值"),
+    ] = None
+    batch_size: Annotated[
+        int | None,
+        Field(description="同节点同单元本批有效输入证券数，供本批等权等批级分配使用"),
+    ] = None
+    max_buy_count: Annotated[
+        int | None,
+        Field(description="买入节点配置的本次最多买入证券数上限；为空表示不限"),
+    ] = None
+    sizing_problem: Annotated[
+        str | None,
+        Field(description="节点阶段求值交易数量或阈值失败时的原因说明"),
+    ] = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +143,12 @@ class Plan:
     source_actions: Annotated[
         tuple[TradeAction, ...], Field(description="与 intent_ids 一一对应的原始交易操作列表")
     ] = ()
+    planned_budget: Annotated[
+        Decimal | None, Field(description="规划阶段为本笔分配的含费预算（元）；按金额、资金比例或等权缩减时记录")
+    ] = None
+    shortage_note: Annotated[
+        str | None, Field(description="尽量执行时因资金、单股上限、可卖量或等权同比例缩减而调减股数的说明")
+    ] = None
 
 
 @dataclass(frozen=True)

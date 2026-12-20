@@ -5,6 +5,7 @@
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError
 from threading import Event
 from time import monotonic_ns
@@ -50,6 +51,8 @@ from scheduler.calculation import (
     calculate,
     calculate_compute,
     calculate_route,
+    evaluate_trade_sizing,
+    trade_member_units,
 )
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
@@ -122,34 +125,43 @@ def _rejudge_incomputable_delivery(delivery: PortDelivery) -> tuple[Member, ...]
     return rejudged + delivery.skipped
 
 
-def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member) -> tuple[Intent, ...]:
+def _trade_intents(
+    node: Node,
+    state: NodeResult,
+    sequence: int,
+    member: Member,
+    *,
+    evaluated: dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]],
+    batch_sizes: Counter[str],
+) -> tuple[Intent, ...]:
     cfg = node.config
     assert isinstance(cfg, TradeNode)
-    if cfg.unit_scope == "fixed":
-        target_units = tuple(uid for uid in cfg.unit_ids if uid in member.unit_ids) if member.unit_ids else cfg.unit_ids
-    elif member.unit_ids:
-        target_units = member.unit_ids
-    elif member.holdings:
-        target_units = tuple(dict.fromkeys(holding.unit_id for holding in member.holdings))
-    elif isinstance(member.subject, PositionKey):
-        target_units = (member.subject.unit_id,)
-    else:
+    target_units = trade_member_units(cfg, member)
+    if not target_units:
         return ()
-    return tuple(
-        Intent(
-            identity(),
-            state.result_id,
-            node.node_id,
-            sequence,
-            PositionKey(uid, member.security),
-            cfg.action,
-            cfg.sizing,
-            cfg.rule,
-            state.deadline,
-            deadline_reason=state.deadline_reason,
+    intents: list[Intent] = []
+    for uid in target_units:
+        val, min_val, problem = evaluated.get((member.security, uid), (None, None, None))
+        intents.append(
+            Intent(
+                identity(),
+                state.result_id,
+                node.node_id,
+                sequence,
+                PositionKey(uid, member.security),
+                cfg.action,
+                cfg.sizing,
+                cfg.rule,
+                state.deadline,
+                deadline_reason=state.deadline_reason,
+                sizing_value=val,
+                min_delta_value=min_val,
+                batch_size=batch_sizes[uid] or None,
+                max_buy_count=cfg.max_buy_count if cfg.action == "buy" else None,
+                sizing_problem=problem,
+            )
         )
-        for uid in target_units
-    )
+    return tuple(intents)
 
 
 @dataclass(frozen=True)
@@ -295,6 +307,9 @@ class Round:
     source_deadlines: dict[str, tuple[datetime, str]] = field(default_factory=dict)
     _rank_backed: dict[tuple[str, str], bool] = field(default_factory=dict)
     _source_snapshots: dict[str, frozenset[Security]] = field(default_factory=dict)
+    _trade_sizing: dict[str, dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]]] = field(
+        default_factory=dict
+    )
 
     def _port_status(self, node_id: str, port_id: str) -> ResultStatus:
         state = self.states[node_id]
@@ -613,10 +628,15 @@ class Round:
                     (),
                 )
                 continue
-            for sequence, m in enumerate(
-                (m for m in rows[n.node_id, ""] if m.problem is None and not m.trade_restricted), 1
-            ):
-                intents.extend(_trade_intents(n, state, sequence, m))
+            valid_members = tuple(m for m in rows[n.node_id, ""] if m.problem is None and not m.trade_restricted)
+            unit_secs: dict[str, set[Security]] = {}
+            for m in valid_members:
+                for uid in trade_member_units(cfg, m):
+                    unit_secs.setdefault(uid, set()).add(m.security)
+            batch_sizes = Counter({uid: len(secs) for uid, secs in unit_secs.items()})
+            evaluated = self._trade_sizing.get(n.node_id, {})
+            for sequence, m in enumerate(valid_members, 1):
+                intents.extend(_trade_intents(n, state, sequence, m, evaluated=evaluated, batch_sizes=batch_sizes))
         if intents:
             unit_ids = tuple(dict.fromkeys(intent.position.unit_id for intent in intents))
             with svc.uow.read() as tx:
@@ -1285,4 +1305,18 @@ class Round:
         if isinstance(c, TakeNode):
             valid = tuple(m for m in members if m.problem is None)
             return valid[: c.count] + tuple(m for m in members if m.problem is not None)
+        if isinstance(c, TradeNode):
+            self._trade_sizing[s.node.node_id] = evaluate_trade_sizing(
+                svc,
+                s.node.node_id,
+                c,
+                members,
+                self.snapshots,
+                cache,
+                e,
+                self.run.result_seconds,
+                lambda: self._check(e),
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+            )
+            return members
         return members
