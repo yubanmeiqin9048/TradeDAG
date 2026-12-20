@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -21,9 +22,21 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TradeNode,
+    WatchlistNode,
 )
 
-type FieldCategory = Literal["market", "source", "position", "sort", "computed"]
+type FieldCategory = Literal["market", "source", "watchlist", "position", "sort", "computed"]
+
+
+@dataclass(frozen=True)
+class WatchlistFieldMeta:
+    """
+    股票池入池快照中可供下游引用的显式命名字段元数据。
+    """
+
+    name: str
+    unit: ValueUnit = "number"
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -227,6 +240,59 @@ SOURCE_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
 )
 
+WATCHLIST_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "watchlist",
+        "entry_price",
+        "入池价格",
+        "watchlist",
+        "yuan",
+        "入池价格",
+        False,
+        "入池时固定的最新成交价（元）；入池缺少报价时不可计算",
+    ),
+    StaticFieldSpec(
+        "watchlist",
+        "entry_rank",
+        "入池名次",
+        "watchlist",
+        "number",
+        "入池名次",
+        False,
+        "入池时记录的上游排序名次",
+    ),
+    StaticFieldSpec(
+        "watchlist",
+        "entry_score",
+        "入池评分",
+        "watchlist",
+        "number",
+        "入池评分",
+        False,
+        "入池时记录的上游排序得分",
+    ),
+    StaticFieldSpec(
+        "watchlist",
+        "days_in_watchlist",
+        "入池天数",
+        "watchlist",
+        "days",
+        "入池天数",
+        False,
+        "按北京时间自然日计算的入池天数，入池当日为 0",
+    ),
+    StaticFieldSpec(
+        "watchlist",
+        "elapsed_seconds_in_watchlist",
+        "入池经过秒数",
+        "watchlist",
+        "seconds",
+        "入池经过秒数",
+        False,
+        "自入池时刻起至今经过的秒数",
+    ),
+)
+
 POSITION_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec("position", "shares", "持仓股数", "position", "shares", "持仓股数", False, "当前持仓总股数（股）"),
     StaticFieldSpec(
@@ -283,10 +349,16 @@ SORT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
 
 MARKET_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in MARKET_FIELD_SPECS}
 SOURCE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SOURCE_FIELD_SPECS}
+WATCHLIST_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in WATCHLIST_FIELD_SPECS}
 POSITION_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in POSITION_FIELD_SPECS}
 SORT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SORT_FIELD_SPECS}
 BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
     "来源策略命中数": ("source", "strategy_hit_count"),
+    "入池价格": ("watchlist", "entry_price"),
+    "入池名次": ("watchlist", "entry_rank"),
+    "入池评分": ("watchlist", "entry_score"),
+    "入池天数": ("watchlist", "days_in_watchlist"),
+    "入池经过秒数": ("watchlist", "elapsed_seconds_in_watchlist"),
     "排序名次": ("sort", "rank"),
     "排序得分": ("sort", "score"),
     "持仓股数": ("position", "shares"),
@@ -333,6 +405,7 @@ def collect_available_fields(
     port_id: str | None = None,
     query: str = "",
     field_index: int | None = None,
+    watchlist_snapshot_fields: Mapping[str, tuple[WatchlistFieldMeta, ...]] | None = None,
 ) -> tuple[AvailableFieldInfo, ...]:
     """
     面向草稿图的宽容上游字段收集：即使整图尚未搭建完成，仍按可达上游返回可搜索字段并在同名异源时标注来源。
@@ -349,20 +422,21 @@ def collect_available_fields(
                 continue
             incoming[edge.target_node_id].append((edge.source_node_id, edge.target_port_id))
 
-    memo: dict[str, tuple[bool, bool, bool, bool, tuple[ComputedFieldMeta, ...]]] = {}
+    memo: dict[str, tuple[bool, bool, bool, tuple[str, ...], bool, bool, tuple[ComputedFieldMeta, ...]]] = {}
     visiting: set[str] = set()
 
     def upstream_caps(
         nid: str, *, only_port: str | None = None
-    ) -> tuple[bool, bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
-        """返回 (has_source, has_holdings, ranked, scored, computed_fields)。"""
+    ) -> tuple[bool, bool, bool, tuple[str, ...], bool, bool, tuple[ComputedFieldMeta, ...]]:
         if only_port is None and nid in memo:
             return memo[nid]
         if nid in visiting:
-            return False, False, False, False, ()
+            return False, False, False, (), False, False, ()
         visiting.add(nid)
         has_source = False
         has_holdings = False
+        has_watchlist = False
+        wl_ids: list[str] = []
         ranked = False
         scored = False
         computed: list[ComputedFieldMeta] = []
@@ -374,37 +448,54 @@ def collect_available_fields(
             edges_in = [(src, tp) for src, tp in edges_in if tp == "minuend"]
         for src_id, _ in edges_in:
             src_node = nodes[src_id]
-            s_src, s_hold, s_rank, s_score, s_comp = node_output_caps(src_node)
+            s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_comp = node_output_caps(src_node)
             has_source = has_source or s_src
             has_holdings = has_holdings or s_hold
+            has_watchlist = has_watchlist or s_wl
+            for wid in s_wl_ids:
+                if wid not in wl_ids:
+                    wl_ids.append(wid)
             ranked = ranked or s_rank
             scored = scored or s_score
             computed.extend(s_comp)
         visiting.remove(nid)
-        result = (has_source, has_holdings, ranked, scored, deduplicate_computed_meta(tuple(computed)))
+        result = (
+            has_source,
+            has_holdings,
+            has_watchlist,
+            tuple(wl_ids),
+            ranked,
+            scored,
+            deduplicate_computed_meta(tuple(computed)),
+        )
         if only_port is None:
             memo[nid] = result
         return result
 
-    def node_output_caps(node: Node) -> tuple[bool, bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
+    def node_output_caps(
+        node: Node,
+    ) -> tuple[bool, bool, bool, tuple[str, ...], bool, bool, tuple[ComputedFieldMeta, ...]]:
         cfg = node.config
         if isinstance(cfg, SourceNode):
-            return True, False, False, False, ()
+            return True, False, False, (), False, False, ()
+        if isinstance(cfg, WatchlistNode):
+            wids = (cfg.watchlist_id,) if cfg.watchlist_id.strip() else ()
+            return False, False, True, wids, False, False, ()
         if isinstance(cfg, PositionsNode):
-            return False, True, False, False, ()
-        s_src, s_hold, s_rank, s_score, s_comp = upstream_caps(node.node_id)
+            return False, True, False, (), False, False, ()
+        s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_comp = upstream_caps(node.node_id)
         if isinstance(cfg, SetNode):
-            if cfg.operation == "difference":
-                return s_src, s_hold, False, False, s_comp
-            return s_src, s_hold, False, False, s_comp
+            return s_src, s_hold, s_wl, s_wl_ids, False, False, s_comp
         if isinstance(cfg, SortNode):
-            return s_src, s_hold, True, cfg.method != "lexicographic", s_comp
+            return s_src, s_hold, s_wl, s_wl_ids, True, cfg.method != "lexicographic", s_comp
         if isinstance(cfg, ComputeNode):
             local = compute_node_emitted_fields(node)
-            return s_src, s_hold, s_rank, s_score, deduplicate_computed_meta((*s_comp, *local))
-        return s_src, s_hold, s_rank, s_score, s_comp
+            return s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, deduplicate_computed_meta((*s_comp, *local))
+        return s_src, s_hold, s_wl, s_wl_ids, s_rank, s_score, s_comp
 
-    has_source, has_holdings, ranked, scored, upstream_computed = upstream_caps(node_id, only_port=port_id)
+    has_source, has_holdings, has_watchlist, wl_ids, ranked, scored, upstream_computed = upstream_caps(
+        node_id, only_port=port_id
+    )
     if (isinstance(target.config, RouteNode) and bool(target.config.unit_ids)) or (
         isinstance(target.config, TradeNode) and target.config.unit_scope == "fixed" and bool(target.config.unit_ids)
     ):
@@ -432,6 +523,27 @@ def collect_available_fields(
     fields: list[AvailableFieldInfo] = [_static_info(spec) for spec in MARKET_FIELD_SPECS]
     if has_source:
         fields.extend(_static_info(spec) for spec in SOURCE_FIELD_SPECS)
+    if has_watchlist:
+        fields.extend(_static_info(spec) for spec in WATCHLIST_FIELD_SPECS)
+        if watchlist_snapshot_fields:
+            seen_wl_fields: set[str] = set()
+            for wid in wl_ids:
+                for wf in watchlist_snapshot_fields.get(wid, ()):
+                    if wf.name in seen_wl_fields:
+                        continue
+                    seen_wl_fields.add(wf.name)
+                    fields.append(
+                        AvailableFieldInfo(
+                            namespace="watchlist_field",
+                            field=wf.name,
+                            label=wf.name,
+                            display_label=wf.name,
+                            category="watchlist",
+                            unit=wf.unit,
+                            expression_token=wf.name,
+                            description=wf.description or f"入池快照命名字段「{wf.name}」",
+                        )
+                    )
     if has_holdings:
         fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
     if ranked:

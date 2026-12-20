@@ -1,5 +1,5 @@
 """
-记录并追踪工作台查询的变化主题；全部 7 类主题均通过 SQLite 触发器写入持久化版本表，仅在事务提交后发布，回滚及局部 SAVEPOINT 回滚均自动撤销。
+记录并追踪工作台查询的变化主题；全部 8 类主题均通过 SQLite 触发器写入持久化版本表，仅在事务提交后发布，回滚及局部 SAVEPOINT 回滚均自动撤销。
 """
 
 from __future__ import annotations
@@ -10,9 +10,18 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 from typing import Literal
 
-type ChangeTopic = Literal["plans", "orders", "runs", "account", "workflows", "formulas", "status"]
+type ChangeTopic = Literal["plans", "orders", "runs", "account", "workflows", "formulas", "watchlists", "status"]
 
-TOPICS: tuple[ChangeTopic, ...] = ("plans", "orders", "runs", "account", "workflows", "formulas", "status")
+TOPICS: tuple[ChangeTopic, ...] = (
+    "plans",
+    "orders",
+    "runs",
+    "account",
+    "workflows",
+    "formulas",
+    "watchlists",
+    "status",
+)
 
 
 @dataclass(frozen=True)

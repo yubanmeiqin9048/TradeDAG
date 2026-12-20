@@ -77,11 +77,12 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
     </TooltipProvider>,
   );
 
-  expect(NAV).toHaveLength(6);
+  expect(NAV).toHaveLength(7);
   expect(NAV[0]).toMatchObject({ id: "overview", route: "overview", to: "/", label: "总览" });
   expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("href", "/#/");
   expect(screen.getByRole("link", { name: "委托与成交" })).toHaveAttribute("href", "/#/execution");
   expect(screen.getByRole("link", { name: "工作流" })).toHaveAttribute("href", "/#/workflows");
+  expect(screen.getByRole("link", { name: "股票池" })).toHaveAttribute("href", "/#/watchlists");
   expect(screen.getByRole("link", { name: "公式库" })).toHaveAttribute("href", "/#/formulas");
   expect(screen.getByRole("link", { name: "账户账本" })).toHaveAttribute("href", "/#/units");
   expect(screen.getByRole("link", { name: "设置" })).toHaveAttribute("href", "/#/plugins");

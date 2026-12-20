@@ -34,14 +34,18 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TriggerNode,
+    WatchlistNode,
+    WatchlistWriteNode,
     Workflow,
     WorkflowDraft,
     WorkflowDraftState,
 )
 from scheduler.diagnostics import diagnose_graph
-from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
+from scheduler.fields import WatchlistFieldMeta, collect_available_fields
+from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses, watchlist_ids
 from scheduler.schedules import next_slot
 from scheduler.store import dump, identity
+from scheduler.watchlists import WatchlistService
 from storage.workflows import RunMemberEntry, WorkflowStore
 
 
@@ -72,6 +76,7 @@ class WorkflowCommands:
         clock: Clock,
         *,
         store: WorkflowStore | None = None,
+        watchlists: WatchlistService | None = None,
     ) -> None:
         self.uow = uow
         self.sources = sources
@@ -81,6 +86,7 @@ class WorkflowCommands:
         self.execution = execution
         self.clock = clock
         self.store = store if store is not None else WorkflowStore()
+        self.watchlists = watchlists
 
     def _require_workflow(self, tx: ReadTx, wid: str) -> Workflow:
         w = self.store.get_workflow(tx, wid)
@@ -122,6 +128,12 @@ class WorkflowCommands:
             ids = unit_ids(n.config)
             if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
                 raise Rejected(Problem("invalid", "交易单元不存在或已归档", wid, node_id=n.node_id, field="unit_ids"))
+            if self.watchlists is not None:
+                for wl_id in watchlist_ids(n.config):
+                    if not self.watchlists.exists(tx, wl_id):
+                        raise Rejected(
+                            Problem("invalid", "目标股票池不存在", wid, node_id=n.node_id, field="watchlist_id")
+                        )
             for u in uses(n.config):
                 try:
                     deps = self.formulas.validate_use(tx, u, step.context)
@@ -186,6 +198,59 @@ class WorkflowCommands:
             self._require_workflow(tx, wid)
             _, signal_outputs = self._validate_with_signals(tx, wid, graph)
         return diagnose_graph(graph, signal_outputs=signal_outputs)
+
+    def available_watchlist_fields(self, graph: Graph) -> dict[str, tuple[WatchlistFieldMeta, ...]]:
+        """
+        收集草稿图中引用的股票池已知入池快照字段元数据（合并当前有效成员快照与工作流写入节点的上游计算字段）。
+        """
+        wl_ids = {
+            node.config.watchlist_id
+            for node in graph.nodes
+            if isinstance(node.config, WatchlistNode) and node.config.watchlist_id.strip()
+        }
+        if not wl_ids:
+            return {}
+        by_wl: dict[str, dict[str, WatchlistFieldMeta]] = {wid: {} for wid in wl_ids}
+        if self.watchlists is not None:
+            for wid in wl_ids:
+                try:
+                    _, members = self.watchlists.read_members(wid)
+                except Rejected:
+                    continue
+                for member in members:
+                    for sf in member.snapshot_fields:
+                        by_wl[wid].setdefault(
+                            sf.name,
+                            WatchlistFieldMeta(sf.name, sf.unit, f"入池快照命名字段「{sf.name}」"),
+                        )
+
+        graphs_to_scan: list[Graph] = [graph]
+        with self.uow.read() as tx:
+            for wf, rev in self.store.list_current_revisions(tx):
+                if not wf.archived:
+                    graphs_to_scan.append(rev.graph)
+        for scan_graph in graphs_to_scan:
+            for node in scan_graph.nodes:
+                cfg = node.config
+                if not isinstance(cfg, WatchlistWriteNode) or cfg.watchlist_id not in by_wl:
+                    continue
+                if cfg.capture_fields:
+                    for name in cfg.capture_fields:
+                        cleaned = name.strip()
+                        if cleaned:
+                            by_wl[cfg.watchlist_id].setdefault(
+                                cleaned,
+                                WatchlistFieldMeta(cleaned, "number", f"入池快照命名字段「{cleaned}」"),
+                            )
+                else:
+                    upstream = collect_available_fields(scan_graph, node.node_id)
+                    for item in upstream:
+                        if item.namespace == "computed":
+                            by_wl[cfg.watchlist_id].setdefault(
+                                item.field,
+                                WatchlistFieldMeta(item.field, item.unit, f"入池快照命名字段「{item.field}」"),
+                            )
+        return {wid: tuple(meta_map.values()) for wid, meta_map in by_wl.items()}
 
     def _new(self, tx: WriteTx, name: str, graph: Graph) -> Workflow:
         w = Workflow(identity(), _named(name), identity(), True, False, False, False)

@@ -1075,6 +1075,7 @@ def _lookup_computed_value(
 def _member_expression_variables(
     member: Member,
     local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+    now: datetime,
 ) -> dict[str, float | Problem]:
     variables: dict[str, float | Problem] = {}
     name_counts: dict[str, int] = {}
@@ -1093,6 +1094,28 @@ def _member_expression_variables(
             variables[name] = cv.value
     if member.strategy_hit_count is not None:
         variables["来源策略命中数"] = float(member.strategy_hit_count)
+    if member.watchlist_snapshot is not None:
+        wm = member.watchlist_snapshot
+        if wm.entry_price is not None:
+            variables["入池价格"] = float(wm.entry_price)
+        else:
+            variables["入池价格"] = wm.entry_price_problem or Problem(
+                "missing_input", "入池时缺少有效报价", subject=member.subject, field="entry_price"
+            )
+        if wm.entry_rank is not None:
+            variables["入池名次"] = float(wm.entry_rank)
+        if wm.entry_score is not None:
+            variables["入池评分"] = wm.entry_score
+        variables["入池天数"] = float(
+            max(0, (now.astimezone(BEIJING).date() - wm.entered_at.astimezone(BEIJING).date()).days)
+        )
+        variables["入池经过秒数"] = max(0.0, (now - wm.entered_at).total_seconds())
+        for sf in wm.snapshot_fields:
+            if sf.name not in variables:
+                if sf.problem is not None:
+                    variables[sf.name] = sf.problem
+                elif sf.value is not None:
+                    variables[sf.name] = sf.value
     if member.rank is not None:
         variables["排序名次"] = float(member.rank)
     if member.score is not None:
@@ -1203,6 +1226,121 @@ def _evaluate_field_ref(
                 out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
             else:
                 out[m.subject] = _OperandResult(updated, value=float(val), data_backed=True)
+        return out
+
+    if op.namespace == "watchlist":
+        now = evaluator.service.clock.now()
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            wm = m.watchlist_snapshot
+            if wm is None:
+                prob = Problem(
+                    "missing_input",
+                    "当前股票缺少股票池入池快照",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                continue
+            if op.field == "entry_price":
+                if wm.entry_price is None:
+                    prob = (
+                        replace(wm.entry_price_problem, node_id=evaluator.node_id, subject=m.subject, field=op.field)
+                        if wm.entry_price_problem is not None
+                        else Problem(
+                            "missing_input",
+                            "入池时缺少有效报价",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        )
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(wm.entry_price), data_backed=True)
+            elif op.field == "entry_rank":
+                if wm.entry_rank is None:
+                    prob = Problem(
+                        "missing_input",
+                        "入池快照未记录名次",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(wm.entry_rank), data_backed=True)
+            elif op.field == "entry_score":
+                if wm.entry_score is None:
+                    prob = Problem(
+                        "missing_input",
+                        "入池快照未记录评分",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=wm.entry_score, data_backed=True)
+            elif op.field == "days_in_watchlist":
+                days = max(0, (now.astimezone(BEIJING).date() - wm.entered_at.astimezone(BEIJING).date()).days)
+                out[m.subject] = _OperandResult(updated, value=float(days), data_backed=True)
+            elif op.field == "elapsed_seconds_in_watchlist":
+                elapsed = max(0.0, (now - wm.entered_at).total_seconds())
+                out[m.subject] = _OperandResult(updated, value=elapsed, data_backed=True)
+            else:
+                prob = Problem(
+                    "invalid",
+                    f"不支持的股票池字段 {op.field}",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+        return out
+
+    if op.namespace == "watchlist_field":
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            wm = m.watchlist_snapshot
+            if wm is None:
+                prob = Problem(
+                    "missing_input",
+                    "当前股票缺少股票池入池快照",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                continue
+            sf = next((item for item in wm.snapshot_fields if item.name == op.field), None)
+            if sf is None:
+                prob = Problem(
+                    "missing_input",
+                    f"入池快照缺少字段「{op.field}」",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            elif sf.problem is not None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=replace(sf.problem, node_id=evaluator.node_id, subject=m.subject, field=op.field),
+                    data_backed=False,
+                )
+            elif sf.value is None:
+                prob = Problem(
+                    "missing_input",
+                    f"入池快照字段「{op.field}」不可计算",
+                    node_id=evaluator.node_id,
+                    subject=m.subject,
+                    field=op.field,
+                )
+                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            else:
+                out[m.subject] = _OperandResult(updated, value=sf.value, data_backed=True)
         return out
 
     if op.namespace == "sort":
@@ -1476,6 +1614,8 @@ def _evaluate_expression_value(
     for m in members:
         ext_vars.update(cv.name for cv in m.computed_fields)
         ext_vars.update(local_computed.get(m.subject, ()))
+        if m.watchlist_snapshot is not None:
+            ext_vars.update(sf.name for sf in m.watchlist_snapshot.snapshot_fields)
     selection = compile_expression(op.text, input_spec, external_variables=ext_vars)
     dep = selection.deps
     member_problems: dict[Subject, Problem] = {}
@@ -1506,7 +1646,8 @@ def _evaluate_expression_value(
             attached = evaluator._attach_live_inputs(
                 m, fixed[m.subject], dep, need_field_set, security_override=op.security
             )
-            fixed[m.subject] = replace(attached, variables=_member_expression_variables(m, local_computed))
+            now = evaluator.service.clock.now()
+            fixed[m.subject] = replace(attached, variables=_member_expression_variables(m, local_computed, now))
         except Rejected as exc:
             if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
                 raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc

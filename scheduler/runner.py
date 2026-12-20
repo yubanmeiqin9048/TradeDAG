@@ -16,6 +16,7 @@ from contracts.data import Stamp
 from contracts.execution import Batch, Intent
 from contracts.formulas import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot, SetStatSummary
 from contracts.sources import SourceResult
+from contracts.watchlists import WatchlistDiff, WatchlistSkippedMember, WatchlistSnapshotField
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ComputeNode,
@@ -35,6 +36,8 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
     TradeNode,
+    WatchlistNode,
+    WatchlistWriteNode,
     sort_term_value,
 )
 from diagnostics import logger
@@ -62,6 +65,7 @@ from scheduler.condition_history import (
 )
 from scheduler.graph import Step
 from scheduler.store import dump, identity
+from scheduler.watchlists import WatchlistWriteEntry
 from storage.workflows import PortMemberBatch
 
 
@@ -186,12 +190,13 @@ class NodeExecution:
     单个节点一次计算完成的全部出口交付与节点状态；提交前不向任何出口或存储写入部分结果。
     """
 
-    status: Literal["succeeded", "partial", "not_computable"]
+    status: Literal["succeeded", "partial", "not_computable", "failed"]
     deliveries: tuple[PortDelivery, ...]
     problem: Problem | None = None
     total: int | None = None
     skipped_total: int | None = None
     gating: RouteGatingInput | None = None
+    watchlist_diff: WatchlistDiff | None = None
     set_stats: tuple[SetStatSummary, ...] = ()
 
 
@@ -415,12 +420,19 @@ class Round:
                         self._port_status(inp.source_node_id, inp.source_port_id) not in ("succeeded", "partial")
                         for inp in step.inputs
                     ):
+                        block_msg = "上游未完整成功"
+                        if isinstance(step.node.config, WatchlistWriteNode):
+                            block_msg = (
+                                "依赖的上游读取或公共计算失败，覆盖已中止并保留原股票池"
+                                if step.node.config.operation == "replace"
+                                else "上游存在读取或公共计算失败，已保留原股票池"
+                            )
                         state = replace(
                             state,
                             status="blocked",
                             total=0,
                             skipped_total=0,
-                            problem=Problem("blocked", "上游未完整成功", node_id=nid),
+                            problem=Problem("blocked", block_msg, node_id=nid),
                             ports=_sync_ports(state, "blocked"),
                         )
                     else:
@@ -512,6 +524,7 @@ class Round:
                                 input_total=effective_input,
                                 problem=outcome.problem,
                                 ports=next_ports,
+                                watchlist_diff=outcome.watchlist_diff,
                                 set_stats=outcome.set_stats,
                             )
                         except Rejected as exc:
@@ -1010,6 +1023,8 @@ class Round:
                 skipped_total=len(skipped),
                 set_stats=sorted_res.set_stats,
             )
+        if isinstance(s.node.config, WatchlistWriteNode):
+            return self._execute_watchlist_write(s, rows, e)
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
             return fetched
@@ -1094,6 +1109,102 @@ class Round:
             skipped_total=len(skipped),
         )
 
+    def _execute_watchlist_write(
+        self,
+        s: Step,
+        rows: dict[tuple[str, str], tuple[Member, ...]],
+        e: Evidence,
+    ) -> NodeExecution:
+        cfg = s.node.config
+        assert isinstance(cfg, WatchlistWriteNode)
+        svc = self.service
+        if svc.watchlists is None:
+            raise Rejected(Problem("unsupported", "当前工作台未装配股票池服务", node_id=s.node.node_id))
+        inp = s.inputs[0]
+        upstream = rows[inp.source_node_id, inp.source_port_id]
+        definite = tuple(m for m in upstream if m.problem is None)
+        unknown = tuple(m for m in upstream if m.problem is not None)
+
+        if cfg.operation == "replace" and unknown:
+            prob = Problem(
+                "insufficient_evidence",
+                f"存在 {len(unknown)} 只归属未知股票，本次覆盖失败并保留原股票池",
+                node_id=s.node.node_id,
+            )
+            return NodeExecution(
+                "failed",
+                (PortDelivery("", (), unknown),),
+                problem=prob,
+                total=0,
+                skipped_total=len(unknown),
+            )
+
+        capture_set = frozenset(name.strip() for name in cfg.capture_fields if name.strip())
+        entries: list[WatchlistWriteEntry] = []
+        for m in definite:
+            by_name: dict[str, WatchlistSnapshotField] = {}
+            for cv in m.computed_fields:
+                if capture_set and cv.name not in capture_set:
+                    continue
+                by_name[cv.name] = WatchlistSnapshotField(
+                    name=cv.name,
+                    value=cv.value,
+                    unit=cv.unit,
+                    computed_at=cv.computed_at,
+                    problem=cv.problem,
+                    source_node_id=cv.source_node_id,
+                    source_node_name=cv.source_node_name,
+                )
+            if capture_set:
+                snap_fields = tuple(by_name[name] for name in cfg.capture_fields if name in by_name)
+            else:
+                snap_fields = tuple(by_name.values())
+            entries.append(
+                WatchlistWriteEntry(
+                    security=m.security,
+                    source_ids=m.source_ids,
+                    entry_rank=m.rank,
+                    entry_score=m.score,
+                    snapshot_fields=snap_fields,
+                )
+            )
+        skipped_members = tuple(
+            WatchlistSkippedMember(
+                security=m.security,
+                problem=m.problem or Problem("missing_input", "归属未知", node_id=s.node.node_id, subject=m.subject),
+            )
+            for m in unknown
+        )
+        now = svc.clock.now()
+        diff = svc.watchlists.write_from_workflow(
+            cfg.watchlist_id,
+            cfg.operation,
+            entries,
+            update_existing=cfg.update_existing,
+            skipped=skipped_members,
+            now=now,
+            deadline=e.deadline,
+        )
+        day = now.astimezone(BEIJING).date()
+        e.add(Stamp(identity(), now, None, day, f"watchlist:{cfg.watchlist_id}"))
+        if unknown and not definite:
+            status: Literal["succeeded", "partial", "not_computable", "failed"] = "not_computable"
+            prob = unknown[0].problem
+        elif unknown:
+            status = "partial"
+            prob = None
+        else:
+            status = "succeeded"
+            prob = None
+        return NodeExecution(
+            status,
+            (PortDelivery("", definite, unknown),),
+            problem=prob,
+            total=len(definite),
+            skipped_total=len(unknown),
+            watchlist_diff=diff,
+        )
+
     def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> tuple[datetime, str]:
         result_bound = (evidence.deadline, evidence.deadline_reason)
         if node_id in self.source_deadlines:
@@ -1121,6 +1232,25 @@ class Round:
             return tuple(
                 Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or svc.market.cached_name(sec))
                 for sec in sorted(c.securities, key=order_key)
+            )
+        if isinstance(c, WatchlistNode):
+            if svc.watchlists is None:
+                raise Rejected(Problem("unsupported", "当前工作台未装配股票池服务", node_id=s.node.node_id))
+            _, members = svc.watchlists.read_members(c.watchlist_id, now=now)
+            e.add(Stamp(identity(), now, None, day, f"watchlist:{c.watchlist_id}"))
+            return tuple(
+                Member(
+                    wm.security,
+                    wm.source_ids,
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    None,
+                    watchlist_snapshot=wm,
+                ).with_name(wm.security.name or svc.market.cached_name(wm.security))
+                for wm in members
             )
         if isinstance(c, SourceNode):
             result_deadline, result_reason = self._apply_source_fetch_deadline(s.node.node_id, e)

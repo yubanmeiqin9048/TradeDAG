@@ -12,7 +12,7 @@ from contracts.formulas import Reference
 from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx
 from contracts.workflows import SortNode, SubmissionPermissions
-from scheduler.graph import analyze, dump, entry_scopes, unit_ids, uses
+from scheduler.graph import analyze, dump, entry_scopes, unit_ids, uses, watchlist_ids
 from storage.workflows import WorkflowStore
 
 __all__ = ["SubmissionGate", "WorkflowReferences", "dump", "identity"]
@@ -79,6 +79,20 @@ class WorkflowReferences:
             rev.workflow_id
             for wf, rev in self._store.list_current_revisions(tx)
             if not wf.archived and any(unit_id in unit_ids(n.config) for n in rev.graph.nodes)
+        )
+
+    def watchlist_references(self, tx: ReadTx, watchlist_id: str) -> tuple[str, ...]:
+        """
+        列出未归档工作流当前修订中引用了指定股票池的工作流标识；删除股票池前调用。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param watchlist_id: 股票池稳定标识。
+        :return: 引用该股票池的活动工作流标识元组。
+        """
+        return tuple(
+            rev.workflow_id
+            for wf, rev in self._store.list_current_revisions(tx)
+            if not wf.archived and any(watchlist_id in watchlist_ids(n.config) for n in rev.graph.nodes)
         )
 
 

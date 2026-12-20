@@ -29,6 +29,7 @@ from api.portfolio import router as ledger_router
 from api.sources import router as source_router
 from api.status import router as status_router
 from api.terminal import router as terminal_router
+from api.watchlists import router as watchlist_router
 from api.workflows import router as workflow_router
 from app.events import ChangeFeed
 from app.orchestration import WorkbenchOrchestrator
@@ -43,6 +44,7 @@ from factors.service import FormulaService
 from market.calendar import XshgCalendar
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
+from scheduler.watchlists import WatchlistService
 from storage.backups import Backups
 
 
@@ -71,6 +73,7 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
             source_router,
             market_router,
             formula_router,
+            watchlist_router,
             workflow_router,
             ledger_router,
             account_router,
@@ -87,6 +90,7 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
 def create_app(
     *,
     workflows: WorkflowService,
+    watchlists: WatchlistService | None = None,
     formulas: FormulaService,
     ledger: WorkbenchLedger,
     account: AccountService,
@@ -109,6 +113,8 @@ def create_app(
     api_routes, template_schema = _shared_template()
     app = create_http_shell(port, app_cls=_CachedOpenAPIApp)
     app.state.workflows = workflows
+    if watchlists is not None:
+        app.state.watchlists = watchlists
     app.state.formulas = formulas
     app.state.ledger = ledger
     app.state.account = account

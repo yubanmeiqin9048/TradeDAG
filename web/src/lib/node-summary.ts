@@ -3,7 +3,7 @@
  * 保证「运行」与「编辑图」两种模式下同一节点显示相同的文字。
  * 目录未读到时回退为插件/策略身份与缺失提示；未选择时如实写「未选…」，不把空值当成名称。
  */
-import type { GraphNode, StrategyGroup, Unit } from "@/api/resources";
+import type { GraphNode, StrategyGroup, Unit, Watchlist } from "@/api/resources";
 import { shortId } from "@/lib/format";
 import {
   SET_STAT_LABELS,
@@ -14,14 +14,15 @@ import {
   type TradeSizing,
   type ValueSpec,
 } from "@/lib/graph";
-import { ENVIRONMENT_LABEL, TRADE_ACTION_LABEL } from "@/lib/labels";
+import { ENVIRONMENT_LABEL, TRADE_ACTION_LABEL, WATCHLIST_OPERATION_LABEL } from "@/lib/labels";
 import { confirmationSummary } from "@/lib/route-rules";
 import { formatSourceIdLabel, formatSourceRefLabel, type SourceRef } from "@/lib/source-catalog";
 
-/** 摘要需要的目录：按插件分组的策略目录与交易单元名称。 */
+/** 摘要需要的目录：按插件分组的策略目录、交易单元名称与具名股票池。 */
 export interface SummaryCatalog {
   strategies: StrategyGroup[];
   units: Unit[];
+  watchlists?: Watchlist[];
 }
 
 export const SET_LABEL = {
@@ -49,6 +50,13 @@ export function strategyLabel(ref: string | SourceRef, catalog: SummaryCatalog):
  */
 export function unitLabel(id: string, catalog: SummaryCatalog): string {
   return catalog.units.find((u) => u.unit_id === id)?.config.name ?? shortId(id, "U-");
+}
+
+/**
+ * 股票池显示名。
+ */
+export function watchlistLabel(id: string, catalog: SummaryCatalog): string {
+  return catalog.watchlists?.find((w) => w.watchlist_id === id)?.name ?? shortId(id, "WL-");
 }
 
 /**
@@ -251,6 +259,9 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
     }
     case "source":
       return strategyLabel({ plugin_id: c.plugin_id, strategy_id: c.strategy_id }, catalog);
+    case "watchlist":
+      if (!c.watchlist_id.trim()) return "未选股票池";
+      return watchlistLabel(c.watchlist_id, catalog);
     case "positions":
       if (!c.unit_ids.length) return "未选单元";
       return c.unit_ids.length <= 2
@@ -310,6 +321,14 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
     }
     case "take":
       return `取前 ${c.count} 只`;
+    case "watchlist_write": {
+      const target = c.watchlist_id.trim() ? watchlistLabel(c.watchlist_id, catalog) : "未选股票池";
+      const op = WATCHLIST_OPERATION_LABEL[c.operation];
+      const extra: string[] = [];
+      if (c.operation === "add" && c.update_existing) extra.push("更新已有快照");
+      if ((c.capture_fields?.length ?? 0) > 0) extra.push(`捕获 ${c.capture_fields!.length} 字段`);
+      return extra.length ? `${op} → ${target} · ${extra.join(" · ")}` : `${op} → ${target}`;
+    }
     case "trade": {
       const actionLabel = TRADE_ACTION_LABEL[c.action];
       const scope = c.unit_scope ?? "fixed";

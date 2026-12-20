@@ -93,6 +93,7 @@ interface Step {
   hasHoldings: boolean;
   holdingUnitIds: Set<string>;
   hasStrategyHitCount: boolean;
+  hasWatchlist: boolean;
   ranked: boolean;
   scored: boolean;
   rankDataBacked: boolean;
@@ -518,6 +519,8 @@ export function defaultConfig(
       return { kind, name: "手动入口", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 };
     case "source":
       return { kind, plugin_id: "", strategy_id: "" };
+    case "watchlist":
+      return { kind, watchlist_id: "" };
     case "positions":
       return { kind, unit_ids: [] };
     case "securities":
@@ -544,6 +547,8 @@ export function defaultConfig(
       };
     case "take":
       return { kind, count: 5 };
+    case "watchlist_write":
+      return { kind, watchlist_id: "", operation: "add", update_existing: false, capture_fields: [] };
     case "trade": {
       const action: TradeAction = mode ?? "buy";
       return {
@@ -560,11 +565,11 @@ export function defaultConfig(
 }
 
 export function isTerminal(kind: NodeKind): boolean {
-  return kind === "trade";
+  return kind === "trade" || kind === "watchlist_write";
 }
 
 export function isStart(kind: NodeKind): boolean {
-  return kind === "source" || kind === "positions" || kind === "securities";
+  return kind === "source" || kind === "watchlist" || kind === "positions" || kind === "securities";
 }
 
 const STOCKS_DATA_TYPES: Array<"stocks"> = ["stocks"];
@@ -608,6 +613,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
         },
       ];
     case "source":
+    case "watchlist":
     case "positions":
     case "securities":
       return [
@@ -757,6 +763,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           dynamic: false,
         },
       ];
+    case "watchlist_write":
     case "trade":
       return [
         {
@@ -844,7 +851,7 @@ function inferNodeHoldings(g: Pick<Graph, "nodes" | "edges">): Map<string, boole
     const c = node.config;
     if (c.kind === "positions" || (c.kind === "route" && (c.unit_ids?.length ?? 0) > 0)) {
       result = true;
-    } else if (c.kind === "source" || c.kind === "securities" || c.kind === "trigger") {
+    } else if (c.kind === "source" || c.kind === "watchlist" || c.kind === "securities" || c.kind === "trigger") {
       result = false;
     } else if (c.kind === "set") {
       const ins = incoming.get(id) ?? [];
@@ -1559,6 +1566,7 @@ function createsIllegalRestrictedTrade(
       hasHoldings: c.kind === "positions",
       holdingUnitIds: new Set(),
       hasStrategyHitCount: c.kind === "source",
+      hasWatchlist: c.kind === "watchlist",
       ranked: false,
       scored: false,
       rankDataBacked,
@@ -1656,6 +1664,12 @@ function validateOperand(
     if (op.namespace === "source") {
       if (!prev.hasStrategyHitCount) {
         at("当前输入缺少来源策略命中数字段，须先接入选股来源", "value", portId);
+      }
+      return;
+    }
+    if (op.namespace === "watchlist" || op.namespace === "watchlist_field") {
+      if (!prev.hasWatchlist) {
+        at("当前输入缺少股票池入池快照，须先接入股票池节点", "value", portId);
       }
       return;
     }
@@ -2011,6 +2025,15 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
   } else if (c.kind === "take") {
     if (!Number.isInteger(c.count) || c.count < 0)
       at("截取数量不能为负", "count");
+  } else if (c.kind === "watchlist_write") {
+    if (!c.watchlist_id.trim()) at("须选择目标股票池", "watchlist_id");
+    const cap = c.capture_fields ?? [];
+    if (cap.length) {
+      const cleaned = cap.map((name) => name.trim());
+      if (cleaned.some((name) => !name) || new Set(cleaned).size !== cleaned.length) {
+        at("显式捕获字段名不能为空或重复", "capture_fields");
+      }
+    }
   } else if (c.kind === "trade") {
     const scope = c.unit_scope ?? "fixed";
     const ids = c.unit_ids ?? [];
@@ -2362,6 +2385,7 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       hasHoldings: false,
       holdingUnitIds: new Set(),
       hasStrategyHitCount: false,
+      hasWatchlist: false,
       ranked: false,
       scored: false,
       rankDataBacked: false,
@@ -2404,10 +2428,13 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           });
         }
       }
-    } else if (c.kind === "source" || c.kind === "positions" || c.kind === "securities") {
+    } else if (c.kind === "source" || c.kind === "watchlist" || c.kind === "positions" || c.kind === "securities") {
       if (c.kind === "source") {
         if (!c.plugin_id.trim() || !c.strategy_id.trim()) at("须选择来源策略", "source");
         step = { ...step, hasStrategyHitCount: true };
+      } else if (c.kind === "watchlist") {
+        if (!c.watchlist_id.trim()) at("须选择目标股票池", "watchlist_id");
+        step = { ...step, hasWatchlist: true };
       } else if (c.kind === "positions") {
         step = { ...step, context: "position", hasHoldings: true, holdingUnitIds: new Set(c.unit_ids) };
         const ids = c.unit_ids;
@@ -2442,10 +2469,12 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
         let hasHoldings = false;
         const holdingUnitIds = new Set<string>();
         let hasStrategyHitCount = false;
+        let hasWatchlist = false;
         if (c.operation === "union") {
           hasHoldings = inSteps.some((s) => s.hasHoldings);
           for (const s of inSteps) for (const u of s.holdingUnitIds) holdingUnitIds.add(u);
           hasStrategyHitCount = inSteps.some((s) => s.hasStrategyHitCount);
+          hasWatchlist = inSteps.some((s) => s.hasWatchlist);
           defaultEligibility = inElig.every((e) => e === "eligible")
             ? "eligible"
             : inElig.every((e) => e === "restricted")
@@ -2455,6 +2484,7 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           hasHoldings = inSteps.some((s) => s.hasHoldings);
           for (const s of inSteps) for (const u of s.holdingUnitIds) holdingUnitIds.add(u);
           hasStrategyHitCount = inSteps.some((s) => s.hasStrategyHitCount);
+          hasWatchlist = inSteps.some((s) => s.hasWatchlist);
           defaultEligibility = inElig.some((e) => e === "restricted")
             ? "restricted"
             : inElig.some((e) => e === "mixed")
@@ -2466,6 +2496,7 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           hasHoldings = Boolean(minStep?.hasHoldings);
           if (minStep) for (const u of minStep.holdingUnitIds) holdingUnitIds.add(u);
           hasStrategyHitCount = Boolean(minStep?.hasStrategyHitCount);
+          hasWatchlist = Boolean(minStep?.hasWatchlist);
           defaultEligibility = minInp
             ? portEligibilityOf(steps.get(minInp.source_node_id), minInp.source_port_id)
             : "eligible";
@@ -2483,6 +2514,7 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           hasHoldings,
           holdingUnitIds,
           hasStrategyHitCount,
+          hasWatchlist,
           defaultEligibility,
           computedFields: mergedComputed,
         };
@@ -3030,8 +3062,17 @@ const LOCAL_POSITION_FIELDS: readonly Omit<AvailableField, "display_label" | "di
   { namespace: "position", field: "high_since_entry", label: "买入以来最高价", category: "position", unit: "yuan", expression_token: "买入以来最高价", supports_security_override: false, description: "最早剩余买入批次起最高价" },
 ];
 
+const LOCAL_WATCHLIST_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
+  { namespace: "watchlist", field: "entry_price", label: "入池价格", category: "watchlist", unit: "yuan", expression_token: "入池价格", supports_security_override: false, description: "入池时固定的最新成交价（元）" },
+  { namespace: "watchlist", field: "entry_rank", label: "入池名次", category: "watchlist", unit: "number", expression_token: "入池名次", supports_security_override: false, description: "入池时记录的上游排序名次" },
+  { namespace: "watchlist", field: "entry_score", label: "入池评分", category: "watchlist", unit: "number", expression_token: "入池评分", supports_security_override: false, description: "入池时记录的上游排序得分" },
+  { namespace: "watchlist", field: "days_in_watchlist", label: "入池天数", category: "watchlist", unit: "days", expression_token: "入池天数", supports_security_override: false, description: "按北京时间自然日计算的入池天数" },
+  { namespace: "watchlist", field: "elapsed_seconds_in_watchlist", label: "入池经过秒数", category: "watchlist", unit: "seconds", expression_token: "入池经过秒数", supports_security_override: false, description: "自入池时刻至今经过的秒数" },
+];
+
 export const FIELD_LABEL_BY_KEY: Record<string, string> = Object.fromEntries([
   ...LOCAL_MARKET_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
+  ...LOCAL_WATCHLIST_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
   ...LOCAL_POSITION_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
   ["source:strategy_hit_count", "来源策略命中数"],
   ["sort:rank", "排序名次"],
@@ -3059,6 +3100,7 @@ export function collectAvailableFieldsLocal(
   type LocalState = {
     hasHoldings: boolean;
     hasStrategyHitCount: boolean;
+    hasWatchlist: boolean;
     ranked: boolean;
     scored: boolean;
     computed: ComputedFieldMeta[];
@@ -3066,6 +3108,7 @@ export function collectAvailableFieldsLocal(
   const empty: LocalState = {
     hasHoldings: false,
     hasStrategyHitCount: false,
+    hasWatchlist: false,
     ranked: false,
     scored: false,
     computed: [],
@@ -3083,6 +3126,8 @@ export function collectAvailableFieldsLocal(
     let state: LocalState;
     if (node.config.kind === "source") {
       state = { ...empty, hasStrategyHitCount: true };
+    } else if (node.config.kind === "watchlist") {
+      state = { ...empty, hasWatchlist: true };
     } else if (node.config.kind === "positions") {
       state = { ...empty, hasHoldings: true };
     } else if (node.config.kind === "securities") {
@@ -3097,6 +3142,7 @@ export function collectAvailableFieldsLocal(
         state = {
           hasHoldings: states.some((s) => s.hasHoldings),
           hasStrategyHitCount: states.some((s) => s.hasStrategyHitCount),
+          hasWatchlist: states.some((s) => s.hasWatchlist),
           ranked: false,
           scored: false,
           computed: deduplicateComputedMeta(states.flatMap((s) => s.computed)),
@@ -3133,6 +3179,7 @@ export function collectAvailableFieldsLocal(
         (targetNode.config.unit_ids?.length ?? 0) > 0,
     );
   const hasStrategyHitCount = inStates.some((s) => s.hasStrategyHitCount);
+  const hasWatchlist = inStates.some((s) => s.hasWatchlist);
   const ranked = inStates.some((s) => s.ranked);
   const scored = inStates.some((s) => s.scored);
   let computed = deduplicateComputedMeta(inStates.flatMap((s) => s.computed));
@@ -3181,6 +3228,11 @@ export function collectAvailableFieldsLocal(
       supports_security_override: false,
       description: "当前成员命中的选股来源策略个数",
     });
+  }
+  if (hasWatchlist) {
+    for (const w of LOCAL_WATCHLIST_FIELDS) {
+      fields.push({ ...w, display_label: w.label, disambiguate_source: false });
+    }
   }
   if (hasHoldings) {
     for (const p of LOCAL_POSITION_FIELDS) {

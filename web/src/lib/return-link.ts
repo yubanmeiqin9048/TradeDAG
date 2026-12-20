@@ -5,7 +5,7 @@ import { parseSearch, stringifySearch } from "@/lib/search";
 
 const labels = {
   overview: "总览", pending: "盘中执行", execution: "委托与成交", fills: "委托与成交",
-  workflows: "工作流", formulas: "公式库", units: "账户账本", plugins: "设置",
+  workflows: "工作流", watchlists: "股票池", formulas: "公式库", units: "账户账本", plugins: "设置",
 };
 
 export function useOrigin() {

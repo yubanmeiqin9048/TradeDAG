@@ -86,6 +86,15 @@ export type ComputedValue = S["ComputedValue"];
 export type AvailableField = S["AvailableField"];
 export type AvailableFieldsRequest = S["AvailableFieldsRequest"];
 export type AvailableFieldsResponse = S["AvailableFieldsResponse"];
+export type WatchlistLifetime = S["WatchlistLifetime"];
+export type WatchlistWriteOperation = S["WatchlistWriteOperation"];
+export type WatchlistSnapshotField = S["WatchlistSnapshotField"];
+export type WatchlistMember = S["WatchlistMember"];
+export type WatchlistSkippedMember = S["WatchlistSkippedMember"];
+export type Watchlist = S["Watchlist"];
+export type WatchlistDetail = S["WatchlistDetail"];
+export type WatchlistDiff = S["WatchlistDiff"];
+export type WatchlistMutationResult = S["WatchlistMutationResult"];
 export type BatchTrialRequest = S["BatchTrialRequest"];
 export type BatchTrialItem = S["BatchTrialItem"];
 export type BatchTrialResponse = S["BatchTrialResponse"];
@@ -327,4 +336,15 @@ export const api = {
   verifyBackup: (id: string) => write<Backup>("POST", `/backups/${seg(id)}/verify`),
   restoreBackup: (id: string, directory: string) =>
     write<Restored>("POST", `/backups/${seg(id)}/restore`, { directory }),
+
+  watchlists: (signal?: AbortSignal) => get<Watchlist[]>("/watchlists", undefined, signal),
+  createWatchlist: (body: S["CreateWatchlistRequest"]) => write<Watchlist>("POST", "/watchlists", body),
+  watchlist: (id: string, signal?: AbortSignal) => get<WatchlistDetail>(`/watchlists/${seg(id)}`, undefined, signal),
+  updateWatchlist: (id: string, body: S["UpdateWatchlistRequest"]) =>
+    write<Watchlist>("PATCH", `/watchlists/${seg(id)}`, body),
+  deleteWatchlist: (id: string) => write<void>("DELETE", `/watchlists/${seg(id)}`),
+  addWatchlistMembers: (id: string, body: S["AddWatchlistMembersRequest"]) =>
+    write<WatchlistMutationResult>("POST", `/watchlists/${seg(id)}/members`, body),
+  removeWatchlistMembers: (id: string, body: S["RemoveWatchlistMembersRequest"]) =>
+    write<WatchlistMutationResult>("DELETE", `/watchlists/${seg(id)}/members`, body),
 };

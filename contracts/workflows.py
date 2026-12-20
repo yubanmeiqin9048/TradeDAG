@@ -31,6 +31,7 @@ from .formulas import (
 )
 from .ledger import TradingEnvironment
 from .runtime import ReadTx
+from .watchlists import WatchlistDiff, WatchlistMember, WatchlistWriteOperation
 
 type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
 type PortDirection = Literal["in", "out"]
@@ -148,6 +149,34 @@ class SecuritiesNode:
 
     kind: Literal["securities"]
     securities: Annotated[tuple[Security, ...], Field(description="手动指定的普通 A 股列表")]
+
+
+@dataclass(frozen=True)
+class WatchlistNode:
+    """
+    读取具名股票池的当前有效成员及其冻结入池快照；当日池按北京时间自然日隔离。
+    """
+
+    kind: Literal["watchlist"]
+    watchlist_id: Annotated[str, Field(description="目标股票池稳定标识")]
+
+
+@dataclass(frozen=True)
+class WatchlistWriteNode:
+    """
+    将上游股票集合写入具名股票池；添加与移除仅处理归属明确成员，覆盖遇未知归属或上游失败时保留原池。
+    """
+
+    kind: Literal["watchlist_write"]
+    watchlist_id: Annotated[str, Field(description="目标股票池稳定标识")]
+    operation: Annotated[
+        WatchlistWriteOperation, Field(description="写入方式：add 添加、replace 覆盖、remove 移除")
+    ] = "add"
+    update_existing: Annotated[bool, Field(description="仅 add 生效：成员已存在时是否刷新其入池快照")] = False
+    capture_fields: Annotated[
+        tuple[str, ...],
+        Field(description="可选的显式捕获计算字段名列表；为空时自动保存上游全部命名计算字段"),
+    ] = ()
 
 
 type UnitScope = Literal["current", "fixed"]
@@ -526,6 +555,7 @@ class TradeNode:
 type NodeConfig = (
     TriggerNode
     | SourceNode
+    | WatchlistNode
     | PositionsNode
     | SecuritiesNode
     | ComputeNode
@@ -533,6 +563,7 @@ type NodeConfig = (
     | SetNode
     | SortNode
     | TakeNode
+    | WatchlistWriteNode
     | TradeNode
 )
 
@@ -549,7 +580,7 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
     """
     if isinstance(config, TriggerNode):
         return (PortDescriptor("start", "out", "start", "启动", (), min_edges=1, max_edges=None),)
-    if isinstance(config, (SourceNode, PositionsNode, SecuritiesNode)):
+    if isinstance(config, (SourceNode, WatchlistNode, PositionsNode, SecuritiesNode)):
         return (
             PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
             PortDescriptor("out", "out", "data", "股票集合", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
@@ -883,6 +914,10 @@ class NodeResult:
         str | None,
         Field(description="当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）"),
     ] = None
+    watchlist_diff: Annotated[
+        WatchlistDiff | None,
+        Field(description="写入股票池节点成功执行后记录的结构化成员变更差异"),
+    ] = None
     set_stats: Annotated[
         tuple[SetStatSummary, ...],
         Field(description="本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）"),
@@ -1077,6 +1112,10 @@ class Member:
         tuple[str, ...],
         Field(description="本成员归属或分单元筛选通过的交易单元标识；空元组表示未限定单元"),
     ] = ()
+    watchlist_snapshot: Annotated[
+        WatchlistMember | None,
+        Field(description="来自股票池节点读取时携带的冻结入池快照，供下游比较入池价、名次、评分及命名快照字段"),
+    ] = None
 
     @property
     def security(self) -> Security:

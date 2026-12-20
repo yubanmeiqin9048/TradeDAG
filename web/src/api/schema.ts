@@ -504,6 +504,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/watchlists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Watchlists
+         * @description 列出全部具名股票池及其当前生效成员数量。
+         */
+        get: operations["list_watchlists"];
+        put?: never;
+        /**
+         * Create Watchlist
+         * @description 创建新的具名股票池。
+         */
+        post: operations["create_watchlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/watchlists/{watchlist_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Watchlist
+         * @description 查询单个具名股票池的元数据与当前有效成员快照。
+         */
+        get: operations["get_watchlist"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Watchlist
+         * @description 删除指定具名股票池；被活动工作流引用时拒绝删除。
+         */
+        delete: operations["delete_watchlist"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Watchlist
+         * @description 重命名指定具名股票池。
+         */
+        patch: operations["update_watchlist"];
+        trace?: never;
+    };
+    "/api/workbench/watchlists/{watchlist_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Watchlist Members
+         * @description 手工向股票池添加成员并返回更新后视图与结构化差异。
+         */
+        post: operations["add_watchlist_members"];
+        /**
+         * Remove Watchlist Members
+         * @description 手工从股票池移除成员并返回更新后视图与结构化差异。
+         */
+        delete: operations["remove_watchlist_members"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/node-types": {
         parameters: {
             query?: never;
@@ -1938,6 +2014,23 @@ export interface components {
             order_freezes: components["schemas"]["AccountFreeze"][];
         };
         /**
+         * AddWatchlistMembersRequest
+         * @description 手工向股票池添加成员的请求体。
+         */
+        AddWatchlistMembersRequest: {
+            /**
+             * Securities
+             * @description 待加入的普通 A 股列表
+             */
+            securities: components["schemas"]["Security-Input"][];
+            /**
+             * Update Existing
+             * @description 成员已存在时是否刷新其入池快照
+             * @default false
+             */
+            update_existing: boolean;
+        };
+        /**
          * AdjustCash
          * @description 模拟资金增减指令。
          */
@@ -2132,7 +2225,7 @@ export interface components {
              * @description 业务分组
              * @enum {string}
              */
-            category: "market" | "source" | "position" | "sort" | "computed";
+            category: "market" | "source" | "watchlist" | "position" | "sort" | "computed";
             /** @description 展示与输入单位提示 */
             unit: components["schemas"]["ValueUnit"];
             /**
@@ -3033,6 +3126,19 @@ export interface components {
              * @description 可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限
              */
             max_single_position_pct?: number | string | null;
+        };
+        /**
+         * CreateWatchlistRequest
+         * @description 创建具名股票池的请求体。
+         */
+        CreateWatchlistRequest: {
+            /**
+             * Name
+             * @description 股票池名称
+             */
+            name: string;
+            /** @description 有效周期：permanent 长期有效，trading_day 当日有效 */
+            lifetime: components["schemas"]["WatchlistLifetime"];
         };
         /**
          * CurrentCycle
@@ -4138,6 +4244,8 @@ export interface components {
              * @default []
              */
             unit_ids: string[];
+            /** @description 来自股票池节点读取时携带的冻结入池快照，供下游比较入池价、名次、评分及命名快照字段 */
+            watchlist_snapshot?: components["schemas"]["WatchlistMember"] | null;
         };
         /**
          * MemberHolding
@@ -4370,8 +4478,8 @@ export interface components {
              */
             name: string;
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["TradeNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["TradeNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Output"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -4423,6 +4531,8 @@ export interface components {
              * @description 当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）
              */
             deadline_reason?: string | null;
+            /** @description 写入股票池节点成功执行后记录的结构化成员变更差异 */
+            watchlist_diff?: components["schemas"]["WatchlistDiff"] | null;
             /**
              * Set Stats
              * @description 本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）
@@ -6591,6 +6701,17 @@ export interface components {
             entries: components["schemas"]["EntryImpact"][];
         };
         /**
+         * RemoveWatchlistMembersRequest
+         * @description 手工从股票池移除成员的请求体。
+         */
+        RemoveWatchlistMembersRequest: {
+            /**
+             * Securities
+             * @description 待移出的普通 A 股列表
+             */
+            securities: components["schemas"]["Security-Input"][];
+        };
+        /**
          * Reservation
          * @description 原单剩余占用，买入以元、卖出以股表示；申请撤单不释放。
          */
@@ -8234,6 +8355,17 @@ export interface components {
             max_single_position_pct?: string | null;
         };
         /**
+         * UpdateWatchlistRequest
+         * @description 重命名具名股票池的请求体。
+         */
+        UpdateWatchlistRequest: {
+            /**
+             * Name
+             * @description 新的股票池名称
+             */
+            name: string;
+        };
+        /**
          * Validation
          * @description 校验通过的结果；不通过返回带定位的 Problem。
          */
@@ -8255,6 +8387,319 @@ export interface components {
         "ValueSpec-Output": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Output"] | components["schemas"]["ExpressionValue-Output"] | components["schemas"]["FormulaOutputValue-Output"] | components["schemas"]["SetStatValue-Output"];
         /** @enum {string} */
         ValueUnit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds";
+        /**
+         * Watchlist
+         * @description 具名股票池元数据与当前生效成员数摘要；当日有效池按北京时间自然日隔离。
+         */
+        Watchlist: {
+            /**
+             * Watchlist Id
+             * @description 股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Name
+             * @description 股票池唯一显示名称
+             */
+            name: string;
+            /** @description 有效周期：permanent 长期有效，trading_day 当日有效 */
+            lifetime: components["schemas"]["WatchlistLifetime"];
+            /**
+             * Created At
+             * Format: date-time
+             * @description 创建时刻
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description 最近更新时刻
+             */
+            updated_at: string;
+            /**
+             * Member Count
+             * @description 当前有效成员数
+             * @default 0
+             */
+            member_count: number;
+            /**
+             * Trading Date
+             * @description 当日有效池对应的当前北京时间自然日；长期有效池为空
+             */
+            trading_date?: string | null;
+        };
+        /**
+         * WatchlistDetail
+         * @description 具名股票池完整视图，包含当前有效成员及其冻结入池快照。
+         */
+        WatchlistDetail: {
+            /**
+             * Watchlist Id
+             * @description 股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Name
+             * @description 股票池唯一显示名称
+             */
+            name: string;
+            /** @description 有效周期：permanent 长期有效，trading_day 当日有效 */
+            lifetime: components["schemas"]["WatchlistLifetime"];
+            /**
+             * Created At
+             * Format: date-time
+             * @description 创建时刻
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description 最近更新时刻
+             */
+            updated_at: string;
+            /**
+             * Member Count
+             * @description 当前有效成员数
+             * @default 0
+             */
+            member_count: number;
+            /**
+             * Trading Date
+             * @description 当日有效池对应的当前北京时间自然日；长期有效池为空
+             */
+            trading_date?: string | null;
+            /**
+             * Members
+             * @description 当前有效成员列表，按市场与代码排序
+             * @default []
+             */
+            members: components["schemas"]["WatchlistMember"][];
+        };
+        /**
+         * WatchlistDiff
+         * @description 一次手工维护或工作流写入股票池产生的结构化成员变更差异，供追溯与股票池事件触发复用。
+         */
+        WatchlistDiff: {
+            /**
+             * Watchlist Id
+             * @description 目标股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * Watchlist Name
+             * @description 目标股票池名称
+             */
+            watchlist_name: string;
+            /** @description 目标股票池有效周期 */
+            lifetime: components["schemas"]["WatchlistLifetime"];
+            /**
+             * Trading Date
+             * @description 写入生效的北京时间自然日；长期池为空
+             */
+            trading_date: string | null;
+            /** @description 执行的写入方式：add、replace 或 remove */
+            operation: components["schemas"]["WatchlistWriteOperation"];
+            /**
+             * Occurred At
+             * Format: date-time
+             * @description 本次写入生效时刻
+             */
+            occurred_at: string;
+            /**
+             * Joined
+             * @description 本次真实新加入的成员快照
+             * @default []
+             */
+            joined: components["schemas"]["WatchlistMember"][];
+            /**
+             * Removed
+             * @description 本次真实移出的原成员快照
+             * @default []
+             */
+            removed: components["schemas"]["WatchlistMember"][];
+            /**
+             * Updated
+             * @description 原已在池内且本次刷新了快照的成员
+             * @default []
+             */
+            updated: components["schemas"]["WatchlistMember"][];
+            /**
+             * Unchanged
+             * @description 原已在池内且保留旧快照的成员
+             * @default []
+             */
+            unchanged: components["schemas"]["WatchlistMember"][];
+            /**
+             * Skipped
+             * @description 归属未知而被跳过的成员及原因
+             * @default []
+             */
+            skipped: components["schemas"]["WatchlistSkippedMember"][];
+        };
+        /** @enum {string} */
+        WatchlistLifetime: "permanent" | "trading_day";
+        /**
+         * WatchlistMember
+         * @description 股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。
+         */
+        WatchlistMember: {
+            /** @description 按市场与代码确定的普通 A 股身份 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Entered At
+             * Format: date-time
+             * @description 本轮入池（或快照刷新）时刻
+             */
+            entered_at: string;
+            /**
+             * Entry Price
+             * @description 入池时采集的最新成交价（元）；缺报价时为空
+             */
+            entry_price?: string | null;
+            /** @description 入池价格不可计算的原因；报价有效时为空 */
+            entry_price_problem?: components["schemas"]["Problem"] | null;
+            /**
+             * Entry Quote At
+             * @description 入池价格对应的行情时点；缺报价时为空
+             */
+            entry_quote_at?: string | null;
+            /**
+             * Source Ids
+             * @description 入池时携带的选股来源标识列表
+             * @default []
+             */
+            source_ids: string[];
+            /**
+             * Entry Rank
+             * @description 入池时记录的上游排序名次
+             */
+            entry_rank?: number | null;
+            /**
+             * Entry Score
+             * @description 入池时记录的上游排序得分
+             */
+            entry_score?: number | null;
+            /**
+             * Snapshot Fields
+             * @description 入池时固定的显式命名计算字段列表
+             * @default []
+             */
+            snapshot_fields: components["schemas"]["WatchlistSnapshotField"][];
+            /**
+             * Updated At
+             * @description 最近一次写入或刷新快照的时刻
+             */
+            updated_at?: string | null;
+        };
+        /**
+         * WatchlistMutationResult
+         * @description 手工增删股票池成员后的最新池视图与结构化变更差异。
+         */
+        WatchlistMutationResult: {
+            /** @description 变更后的股票池完整视图 */
+            watchlist: components["schemas"]["WatchlistDetail"];
+            /** @description 本次变更产生的结构化差异 */
+            diff: components["schemas"]["WatchlistDiff"];
+        };
+        /**
+         * WatchlistNode
+         * @description 读取具名股票池的当前有效成员及其冻结入池快照；当日池按北京时间自然日隔离。
+         */
+        WatchlistNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "watchlist";
+            /**
+             * Watchlist Id
+             * @description 目标股票池稳定标识
+             */
+            watchlist_id: string;
+        };
+        /**
+         * WatchlistSkippedMember
+         * @description 添加或移除操作中因归属未知而被跳过的成员及其原因。
+         */
+        WatchlistSkippedMember: {
+            /** @description 被跳过的证券身份 */
+            security: components["schemas"]["Security-Output"];
+            /** @description 未能确认归属的原因 */
+            problem: components["schemas"]["Problem"];
+        };
+        /**
+         * WatchlistSnapshotField
+         * @description 入池时从上游命名计算节点固定下来的单个显式字段快照。
+         */
+        WatchlistSnapshotField: {
+            /**
+             * Name
+             * @description 快照字段名称
+             */
+            name: string;
+            /**
+             * Value
+             * @description 入池时固定的有限数值；缺失或不可计算时为空
+             */
+            value?: number | null;
+            /**
+             * @description 数值展示单位
+             * @default number
+             */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * Computed At
+             * @description 该计算字段的固定计算时刻
+             */
+            computed_at?: string | null;
+            /** @description 入池时该字段不可计算的原因；有效时为空 */
+            problem?: components["schemas"]["Problem"] | null;
+            /**
+             * Source Node Id
+             * @description 上游计算节点标识；手工维护时为空
+             */
+            source_node_id?: string | null;
+            /**
+             * Source Node Name
+             * @description 上游计算节点展示名称
+             */
+            source_node_name?: string | null;
+        };
+        /**
+         * WatchlistWriteNode
+         * @description 将上游股票集合写入具名股票池；添加与移除仅处理归属明确成员，覆盖遇未知归属或上游失败时保留原池。
+         */
+        WatchlistWriteNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "watchlist_write";
+            /**
+             * Watchlist Id
+             * @description 目标股票池稳定标识
+             */
+            watchlist_id: string;
+            /**
+             * @description 写入方式：add 添加、replace 覆盖、remove 移除
+             * @default add
+             */
+            operation: components["schemas"]["WatchlistWriteOperation"];
+            /**
+             * Update Existing
+             * @description 仅 add 生效：成员已存在时是否刷新其入池快照
+             * @default false
+             */
+            update_existing: boolean;
+            /**
+             * Capture Fields
+             * @description 可选的显式捕获计算字段名列表；为空时自动保存上游全部命名计算字段
+             * @default []
+             */
+            capture_fields: string[];
+        };
+        /** @enum {string} */
+        WatchlistWriteOperation: "add" | "replace" | "remove";
         /**
          * WorkbenchOverview
          * @description 总览交易数据分析看板聚合快照：核心绩效 KPI、收益曲线与每日盈亏、每笔平仓收益、历史买入收益与单元/标的归因。
@@ -10935,6 +11380,611 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Preset"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_watchlists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Watchlist"][];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWatchlistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Watchlist"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistDetail"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWatchlistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Watchlist"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_watchlist_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddWatchlistMembersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistMutationResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_watchlist_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveWatchlistMembersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistMutationResult"];
                 };
             };
             /** @description 正文无法解析 */

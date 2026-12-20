@@ -1,0 +1,510 @@
+import { AlertTriangle, Bookmark, Pencil, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import {
+  api,
+  type Watchlist,
+  type WatchlistLifetime,
+  type WatchlistMember,
+} from "@/api/resources";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { SecurityLabel } from "@/components/security-label";
+import { useAction } from "@/hooks/use-command";
+import { usePoll } from "@/hooks/use-poll";
+import { beijingDateTime, yuan } from "@/lib/format";
+import { marketForCode } from "@/lib/graph";
+import { WATCHLIST_LIFETIME_LABEL } from "@/lib/labels";
+import { cn } from "@/lib/utils";
+
+function parseSecurityTokens(raw: string): { securities: { market: "SH" | "SZ"; code: string }[]; error?: string } {
+  const tokens = raw
+    .split(/[\s,，;；]+/)
+    .map((t) => t.trim().toUpperCase())
+    .filter(Boolean);
+  if (!tokens.length) {
+    return { securities: [], error: "请输入至少一个 6 位普通 A 股代码" };
+  }
+  const seen = new Set<string>();
+  const out: { market: "SH" | "SZ"; code: string }[] = [];
+  for (const token of tokens) {
+    const match = token.match(/^(?:(SH|SZ)\.)?(\d{6})$/);
+    if (!match) {
+      return { securities: [], error: `无法识别证券代码「${token}」，请使用 6 位代码或 SH.600519 格式` };
+    }
+    const code = match[2]!;
+    const expected = marketForCode(code);
+    if (!expected || (match[1] && match[1] !== expected)) {
+      return { securities: [], error: `证券「${token}」不是受支持的普通 A 股` };
+    }
+    const key = `${expected}.${code}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({ market: expected, code });
+    }
+  }
+  return { securities: out };
+}
+
+export function WatchlistsPage() {
+  const list = usePoll((s) => api.watchlists(s), [], { topics: ["watchlists"] });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newLifetime, setNewLifetime] = useState<WatchlistLifetime>("trading_day");
+  const [renameTarget, setRenameTarget] = useState<Watchlist | null>(null);
+  const [renameText, setRenameText] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Watchlist | null>(null);
+  const [addInput, setAddInput] = useState("");
+  const [updateExisting, setUpdateExisting] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  const items = list.data ?? [];
+  useEffect(() => {
+    if (!items.length) {
+      setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !items.some((w) => w.watchlist_id === selectedId)) {
+      setSelectedId(items[0]!.watchlist_id);
+    }
+  }, [items, selectedId]);
+
+  const detail = usePoll(
+    (s) => (selectedId ? api.watchlist(selectedId, s) : Promise.resolve(null)),
+    [selectedId],
+    { enabled: Boolean(selectedId), topics: ["watchlists"] },
+  );
+
+  const createAct = useAction(api.createWatchlist);
+  const renameAct = useAction(api.updateWatchlist);
+  const deleteAct = useAction(api.deleteWatchlist);
+  const addMembersAct = useAction(api.addWatchlistMembers);
+  const removeMembersAct = useAction(api.removeWatchlistMembers);
+
+  const handleCreate = async () => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    const created = await createAct.run({ name: trimmed, lifetime: newLifetime });
+    if (created) {
+      toast.success("已创建股票池", created.name);
+      setCreateOpen(false);
+      setNewName("");
+      setSelectedId(created.watchlist_id);
+      list.refresh();
+    }
+  };
+
+  const handleRename = async () => {
+    if (!renameTarget) return;
+    const trimmed = renameText.trim();
+    if (!trimmed) return;
+    const updated = await renameAct.run(renameTarget.watchlist_id, { name: trimmed });
+    if (updated) {
+      toast.success("已重命名股票池", updated.name);
+      setRenameTarget(null);
+      list.refresh();
+      detail.refresh();
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const ok = await deleteAct.run(deleteTarget.watchlist_id);
+    if (ok !== undefined) {
+      toast.success("已删除股票池", deleteTarget.name);
+      setDeleteTarget(null);
+      list.refresh();
+    }
+  };
+
+  const handleManualAdd = async () => {
+    if (!selectedId) return;
+    const parsed = parseSecurityTokens(addInput);
+    if (parsed.error) {
+      setAddError(parsed.error);
+      return;
+    }
+    setAddError(null);
+    const res = await addMembersAct.run(selectedId, {
+      securities: parsed.securities,
+      update_existing: updateExisting,
+    });
+    if (res) {
+      const { joined, updated, unchanged } = res.diff;
+      toast.success(
+        "股票池已更新",
+        `加入 ${joined.length} · 更新 ${updated.length} · 保留 ${unchanged.length}`,
+      );
+      setAddInput("");
+      list.refresh();
+      detail.refresh();
+    }
+  };
+
+  const handleRemoveMember = async (member: WatchlistMember) => {
+    if (!selectedId) return;
+    const res = await removeMembersAct.run(selectedId, {
+      securities: [{ market: member.security.market, code: member.security.code }],
+    });
+    if (res) {
+      toast.success("已移出股票池", member.security.name ?? member.security.code);
+      list.refresh();
+      detail.refresh();
+    }
+  };
+
+  const active = detail.data;
+  const missingQuoteCount = active?.members.filter((m) => m.entry_price == null).length ?? 0;
+
+  return (
+    <div className="mx-auto flex max-w-6xl flex-col gap-4 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold text-foreground">股票池</h1>
+          <p className="text-xs text-muted-foreground">
+            跨工作流与跨轮次共享的具名名单，自动冻结入池价、行情时点、来源、名次、评分及命名快照字段
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <RefreshButton onRefresh={() => { list.refresh(); detail.refresh(); }} refreshing={list.loading} />
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus className="size-3.5" />
+            新建股票池
+          </Button>
+        </div>
+      </div>
+
+      {list.error && <ErrorBanner error={list.error} />}
+      {deleteAct.error && <ErrorBanner error={deleteAct.error} />}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <Card className="h-fit">
+          <CardHeader title="全部股票池" hint={`共 ${items.length} 个`} />
+          <div className="divide-y divide-border-soft">
+            {!list.data && list.loading ? (
+              <div className="space-y-2 p-3">
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+              </div>
+            ) : items.length === 0 ? (
+              <div className="p-4">
+                <EmptyState
+                  tone="mute"
+                  title="尚无股票池"
+                  description="新建长期有效或当日有效股票池，即可手工维护并供多个工作流读写"
+                />
+              </div>
+            ) : (
+              items.map((w) => {
+                const isSelected = w.watchlist_id === selectedId;
+                return (
+                  <button
+                    key={w.watchlist_id}
+                    type="button"
+                    onClick={() => setSelectedId(w.watchlist_id)}
+                    className={cn(
+                      "flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-inset",
+                      isSelected && "bg-inset",
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Bookmark className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate text-sm font-medium text-foreground">{w.name}</span>
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
+                        <Badge tone={w.lifetime === "trading_day" ? "warn" : "mute"}>
+                          {WATCHLIST_LIFETIME_LABEL[w.lifetime]}
+                        </Badge>
+                        {w.trading_date && <span className="font-mono">{w.trading_date}</span>}
+                      </div>
+                    </div>
+                    <Badge tone="mute" className="shrink-0 font-mono">
+                      {w.member_count} 只
+                    </Badge>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </Card>
+
+        <Card>
+          {!active ? (
+            <div className="p-8">
+              <EmptyState
+                tone="mute"
+                title={selectedId ? "正在读取股票池…" : "选择一个股票池"}
+                description="查看当前有效成员的冻结入池快照，或手工添加、移除成员"
+              />
+            </div>
+          ) : (
+            <>
+              <CardHeader
+                title={active.name}
+                hint={
+                  active.lifetime === "trading_day"
+                    ? `当日有效（北京时间 ${active.trading_date ?? "当日"}）· ${active.member_count} 只有效成员`
+                    : `长期有效 · ${active.member_count} 只有效成员`
+                }
+                aside={
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setRenameTarget(active);
+                        setRenameText(active.name);
+                      }}
+                    >
+                      <Pencil className="size-3.5" />
+                      重命名
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(active)}>
+                      <Trash2 className="size-3.5" />
+                      删除
+                    </Button>
+                  </div>
+                }
+              />
+
+              <div className="space-y-3 p-4">
+                {missingQuoteCount > 0 && (
+                  <Banner tone="warn" variant="inline">
+                    <span>
+                      <strong className="font-medium">有 {missingQuoteCount} 只成员入池时缺少有效报价：</strong>
+                      缺报价股票仍保留在池中，其入池价格标为不可计算；下游可使用 COALESCE 或显式缺失回退处理
+                    </span>
+                  </Banner>
+                )}
+
+                <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/40 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      aria-label="添加股票代码"
+                      placeholder="输入 6 位代码（可用空格或逗号分隔，如 600519, 000001）"
+                      value={addInput}
+                      onChange={(e) => {
+                        setAddInput(e.target.value);
+                        setAddError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleManualAdd();
+                      }}
+                      className="min-w-60 flex-1"
+                    />
+                    <Button size="sm" onClick={() => void handleManualAdd()} disabled={addMembersAct.pending}>
+                      <Plus className="size-3.5" />
+                      添加成员
+                    </Button>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                    <Checkbox
+                      checked={updateExisting}
+                      onCheckedChange={(v) => setUpdateExisting(Boolean(v))}
+                    />
+                    已存在成员时刷新其入池快照（默认保留首次入池快照）
+                  </label>
+                  {addError && <p className="text-xs text-fail-fg">{addError}</p>}
+                  {addMembersAct.error && <ErrorBanner error={addMembersAct.error} />}
+                </div>
+
+                {active.members.length === 0 ? (
+                  <EmptyState
+                    tone="mute"
+                    title="当前无有效成员"
+                    description="可通过上方输入框手工加入股票，或在工作流中使用「写入股票池」节点自动维护"
+                  />
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border border-border-soft">
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-border-soft bg-inset/60 text-left text-muted-foreground">
+                          <th className="px-3 py-2 font-medium">证券</th>
+                          <th className="px-3 py-2 font-medium">入池时间</th>
+                          <th className="px-3 py-2 font-medium">入池价格 / 行情时点</th>
+                          <th className="px-3 py-2 font-medium">来源 / 名次 / 评分</th>
+                          <th className="px-3 py-2 font-medium">命名快照字段</th>
+                          <th className="px-3 py-2 text-right font-medium">操作</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border-soft">
+                        {active.members.map((m) => (
+                          <tr key={`${m.security.market}.${m.security.code}`} className="hover:bg-inset/30">
+                            <td className="px-3 py-2">
+                              <SecurityLabel security={m.security} />
+                            </td>
+                            <td className="px-3 py-2 font-mono text-2xs text-muted-foreground">
+                              {beijingDateTime(m.entered_at)}
+                            </td>
+                            <td className="px-3 py-2">
+                              {m.entry_price != null ? (
+                                <div className="flex flex-col">
+                                  <span className="font-mono font-medium text-foreground">
+                                    {yuan(m.entry_price)}
+                                  </span>
+                                  {m.entry_quote_at && (
+                                    <span className="font-mono text-2xs text-muted-foreground">
+                                      {beijingDateTime(m.entry_quote_at)}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1 text-warn-fg">
+                                  <AlertTriangle className="size-3.5 shrink-0" />
+                                  <span>{m.entry_price_problem?.message ?? "入池缺少有效报价（不可计算）"}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 text-2xs text-muted-foreground">
+                              <div className="flex flex-wrap items-center gap-1">
+                                {m.source_ids.length > 0 && (
+                                  <Badge tone="mute">{m.source_ids.join("、")}</Badge>
+                                )}
+                                {m.entry_rank != null && <Badge tone="mute">名次 #{m.entry_rank}</Badge>}
+                                {m.entry_score != null && (
+                                  <Badge tone="mute" className="font-mono">
+                                    评分 {m.entry_score}
+                                  </Badge>
+                                )}
+                                {!m.source_ids.length && m.entry_rank == null && m.entry_score == null && "手工添加"}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-2xs">
+                              {m.snapshot_fields.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {m.snapshot_fields.map((sf) => (
+                                    <Badge key={sf.name} tone={sf.problem ? "warn" : "mute"} className="font-mono">
+                                      {sf.name}: {sf.value != null ? sf.value : (sf.problem?.message ?? "不可计算")}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-faint">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`移除 ${m.security.code}`}
+                                onClick={() => void handleRemoveMember(m)}
+                                disabled={removeMembersAct.pending}
+                              >
+                                <Trash2 className="size-3.5" />
+                                移除
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </Card>
+      </div>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>新建股票池</DialogTitle>
+            <DialogDescription>创建独立命名的股票池，支持多个工作流跨轮次读写与手工维护</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <Label htmlFor="wl-name">股票池名称</Label>
+              <Input
+                id="wl-name"
+                placeholder="例如：早盘观察池"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>有效周期</Label>
+              <div className="grid grid-cols-2 gap-2">
+                {(["trading_day", "permanent"] as const).map((lt) => (
+                  <button
+                    key={lt}
+                    type="button"
+                    onClick={() => setNewLifetime(lt)}
+                    className={cn(
+                      "cursor-pointer rounded-md border px-3 py-2 text-left text-xs transition-colors",
+                      newLifetime === lt
+                        ? "border-primary bg-inset font-medium text-foreground"
+                        : "border-border-soft text-muted-foreground hover:bg-inset/50",
+                    )}
+                  >
+                    <div>{WATCHLIST_LIFETIME_LABEL[lt]}</div>
+                    <div className="mt-0.5 text-2xs text-faint">
+                      {lt === "trading_day" ? "按北京时间自然日隔离" : "跨日持续保留"}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+            {createAct.error && <ErrorBanner error={createAct.error} />}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setCreateOpen(false)}>
+                取消
+              </Button>
+              <Button onClick={() => void handleCreate()} disabled={!newName.trim() || createAct.pending}>
+                创建
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(renameTarget)} onOpenChange={(open) => !open && setRenameTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>重命名股票池</DialogTitle>
+            <DialogDescription>修改展示名称不影响工作流中的稳定引用</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <Input
+              aria-label="新股票池名称"
+              value={renameText}
+              onChange={(e) => setRenameText(e.target.value)}
+            />
+            {renameAct.error && <ErrorBanner error={renameAct.error} />}
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setRenameTarget(null)}>
+                取消
+              </Button>
+              <Button onClick={() => void handleRename()} disabled={!renameText.trim() || renameAct.pending}>
+                保存
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title={`删除股票池「${deleteTarget?.name ?? ""}」？`}
+        description="删除后该股票池的成员快照将一并清除；若仍被活动工作流引用，系统将拒绝删除。"
+        confirmLabel="确认删除"
+        tone="danger"
+        onConfirm={() => void handleDelete()}
+      />
+    </div>
+  );
+}

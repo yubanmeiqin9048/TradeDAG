@@ -4,6 +4,7 @@ export const workspaces = {
   execution: "orders",
   fills: "orders",
   workflows: "workflows",
+  watchlists: "watchlists",
   formulas: "formulas",
   units: "ledger",
   plugins: "settings",

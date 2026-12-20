@@ -18,6 +18,7 @@ from .market import MARKET_SCHEMA
 from .portfolio import PORTFOLIO_SCHEMA
 from .schema import SchemaComponent
 from .sources import SOURCES_SCHEMA
+from .watchlists import WATCHLISTS_SCHEMA
 from .workflows import WORKFLOWS_SCHEMA
 
 
@@ -40,6 +41,7 @@ SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     SOURCES_SCHEMA,
     MARKET_SCHEMA,
     WORKFLOWS_SCHEMA,
+    WATCHLISTS_SCHEMA,
     ACCOUNT_SCHEMA,
     PORTFOLIO_SCHEMA,
     EXECUTION_SCHEMA,
