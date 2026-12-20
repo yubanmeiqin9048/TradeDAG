@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import tempfile
 import time
 from bisect import bisect_left, bisect_right
@@ -26,7 +27,17 @@ from urllib.request import Request, urlopen
 from contracts.common import BEIJING, Problem, Rejected
 
 SINA_URL = "https://finance.sina.com.cn/realstock/company/klc_td_sh.txt"
-CACHE_FILE = Path.home() / ".config" / "tradedag" / "xshg_sessions.txt"
+
+
+def _default_cache_file() -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ["LOCALAPPDATA"]) if os.environ.get("LOCALAPPDATA") else Path.home() / ".cache"
+    else:
+        base = Path(os.environ["XDG_CACHE_HOME"]) if os.environ.get("XDG_CACHE_HOME") else Path.home() / ".cache"
+    return base / "tradedag" / "xshg_sessions.txt"
+
+
+CACHE_FILE = _default_cache_file()
 
 _TIMEOUT_SECONDS = 10
 _RETRY_SECONDS = 3600

@@ -24,6 +24,7 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
         **os.environ,
         "PYTHONUTF8": "1",
         "HOME": str(home),
+        "XDG_CACHE_HOME": str(home / ".cache"),
         "USERPROFILE": str(home),
         "LOCALAPPDATA": str(home / "AppData/Local"),
     }
@@ -95,6 +96,7 @@ sys.exit(main())
                 **os.environ,
                 "PYTHONUTF8": "1",
                 "HOME": str(other_home),
+                "XDG_CACHE_HOME": str(other_home / ".cache"),
                 "USERPROFILE": str(other_home),
                 "LOCALAPPDATA": str(other_home / "AppData/Local"),
             }

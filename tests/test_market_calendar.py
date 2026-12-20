@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from market.calendar import _read_cache, _SessionStore, decode_datelist
+from market.calendar import CACHE_FILE, _default_cache_file, _read_cache, _SessionStore, decode_datelist
 from tests.xshg_snapshot import DATELIST, SESSIONS
 
 
@@ -90,3 +90,16 @@ def test_store_refetches_after_year_rollover(tmp_path: Path) -> None:
     today[0] = date(2027, 1, 4)
     assert store.sessions()[-1] == date(2027, 1, 4)
     assert calls == [date(2026, 12, 31), date(2027, 1, 4)]
+
+
+def test_default_cache_file_stays_outside_default_workbench_data_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default_data_dir = Path.home() / ".config" / "tradedag"
+    assert not CACHE_FILE.is_relative_to(default_data_dir)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local-app-data"))
+    resolved = _default_cache_file()
+    assert resolved.name == "xshg_sessions.txt"
+    assert resolved.parent.name == "tradedag"
+    assert not resolved.is_relative_to(default_data_dir)
