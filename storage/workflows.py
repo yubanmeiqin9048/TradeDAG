@@ -1675,3 +1675,22 @@ class WorkflowStore:
             .fetchone()
         )
         return int(row[0]) if row is not None else 0
+
+    def list_recent_entry_events(
+        self,
+        tx: ReadTx,
+        *,
+        limit: int = 200,
+    ) -> tuple[EntryEvent, ...]:
+        """
+        按创建时间倒序读取近期持久化事件队列记录，供试运行事件样本选择器筛选匹配真实记录。
+        """
+        rows = (
+            _read_conn(tx)
+            .execute(
+                "SELECT data FROM wf_event_queue ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (limit,),
+            )
+            .fetchall()
+        )
+        return tuple(_load(EntryEvent, row[0]) for row in rows)

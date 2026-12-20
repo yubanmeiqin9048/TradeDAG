@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -12,8 +13,9 @@ from time import monotonic_ns
 from typing import Literal
 
 from contracts.boundaries import UntrustedBoundary
-from contracts.common import BEIJING, Clock, Problem, Rejected, deadline_after
+from contracts.common import BEIJING, Clock, Problem, Rejected, Side, deadline_after
 from contracts.data import MarketData
+from contracts.dry_run import DryRunResetResult, DryRunResponse, DryRunSourceKind, EventSamplesResponse
 from contracts.execution import (
     Execution,
     OrderFillNotification,
@@ -28,11 +30,13 @@ from contracts.watchlists import WatchlistDiff
 from contracts.workflows import (
     Entry,
     EntryEvent,
+    EntryEventKind,
     Graph,
     NodeResult,
     OrderEventFacts,
     OrderEventKind,
     OrderEventSchedule,
+    OrderEventScope,
     PortResult,
     Run,
     SavedRevision,
@@ -45,6 +49,14 @@ from contracts.workflows import (
 )
 from diagnostics import logger
 from scheduler.commands import WorkflowCommands, _expected
+from scheduler.dry_run import (
+    DryRunEventInput,
+    DryRunManager,
+    execute_dry_run,
+)
+from scheduler.dry_run import (
+    list_event_samples as _list_event_samples,
+)
 from scheduler.graph import analyze, entry_scopes, uses
 from scheduler.runner import Round
 from scheduler.schedules import slot_on_day
@@ -87,12 +99,82 @@ class WorkflowService(WorkflowCommands):
         self._max_chain_depth = max_chain_depth
         self._high_freq_window_seconds = high_freq_window_seconds
         self._high_freq_max_events = high_freq_max_events
+        self._dry_runs = DryRunManager()
         if watchlists is not None:
             watchlists.add_tx_diff_listener(self.enqueue_watchlist_diff_in_tx)
             watchlists.add_diff_listener(lambda _diff: self.dispatch_queued_events())
         add_order_listener = getattr(execution, "add_order_event_listener", None)
         if callable(add_order_listener):
             add_order_listener(self.enqueue_order_events_in_tx, self.dispatch_queued_events)
+
+    def dry_run(
+        self,
+        workflow_id: str,
+        graph: Graph,
+        *,
+        source_kind: DryRunSourceKind = "draft",
+        session_id: str,
+        entry_id: str | None = None,
+        target_node_id: str | None = None,
+        event_sample: DryRunEventInput | None = None,
+        event_samples: Mapping[str, DryRunEventInput] | None = None,
+    ) -> DryRunResponse:
+        """
+        在内存试运行会话中预览草稿或正式修订的执行结果，绝不修改任何正式状态。
+        """
+        return execute_dry_run(
+            self,
+            self._dry_runs,
+            workflow_id,
+            graph,
+            source_kind=source_kind,
+            session_id=session_id,
+            entry_id=entry_id,
+            target_node_id=target_node_id,
+            event_sample=event_sample,
+            event_samples=event_samples,
+        )
+
+    def reset_dry_run_session(self, workflow_id: str, session_id: str) -> DryRunResetResult:
+        """
+        丢弃指定试运行调试会话内的临时股票池、临时来源进度与临时条件历史。
+        """
+        with self.uow.read() as tx:
+            self._require_workflow(tx, workflow_id)
+        return self._dry_runs.reset(workflow_id, session_id)
+
+    def list_event_samples(
+        self,
+        workflow_id: str,
+        entry_id: str,
+        *,
+        event_type: EntryEventKind | None = None,
+        watchlist_id: str | None = None,
+        change: WatchlistEventChange | None = None,
+        event_kind: OrderEventKind | None = None,
+        scope: OrderEventScope | None = None,
+        side: Side | None = None,
+        unit_ids: tuple[str, ...] | None = None,
+        node_ids: tuple[str, ...] | None = None,
+        limit: int = 20,
+    ) -> EventSamplesResponse:
+        """
+        查询指定事件入口近期匹配的真实事件记录，供试运行默认选用或切换样本。
+        """
+        return _list_event_samples(
+            self,
+            workflow_id,
+            entry_id,
+            event_type=event_type,
+            watchlist_id=watchlist_id,
+            change=change,
+            event_kind=event_kind,
+            scope=scope,
+            side=side,
+            unit_ids=unit_ids,
+            node_ids=node_ids,
+            limit=limit,
+        )
 
     def trigger(self, workflow_id: str, entry_id: str, revision_id: str, trigger_id: str) -> Run:
         """

@@ -10,6 +10,7 @@ from pydantic import Field, StrictBool, StrictInt, StrictStr
 
 from contracts.common import PositionKey, Problem, Security, Subject
 from contracts.data import Stamp
+from contracts.dry_run import DryRunSourceKind
 from contracts.execution import Order, Plan
 from contracts.formulas import Definition, ExpressionValue, FieldNamespace, FormulaUse, ValueSpec, ValueUnit
 from contracts.ledger import TradingEnvironment, Unit
@@ -23,7 +24,15 @@ from contracts.workbench import (
     OverviewSecurityPerformance,
     OverviewUnitPerformance,
 )
-from contracts.workflows import Graph, GraphWarning, PortDescriptor, Run, Workflow
+from contracts.workflows import (
+    Graph,
+    GraphWarning,
+    OrderEventFacts,
+    PortDescriptor,
+    Run,
+    WatchlistEventFacts,
+    Workflow,
+)
 
 
 class SaveGraph(Form):
@@ -48,6 +57,54 @@ class SaveDraft(Form):
     base_revision_id: str = Field(description="草稿编辑所依据的底稿修订身份")
     draft_version: StrictInt = Field(ge=1, description="客户端单调递增的暂存序号，迟到序号不会覆盖更新内容")
     graph: Graph = Field(description="待暂存的工作流草稿，允许未完成或未接全连线")
+
+
+class DryRunEventSampleInput(Form):
+    """
+    试运行事件入口所使用的事件样本输入，支持选用真实事件记录或手填样本并显式标识。
+    """
+
+    manual: StrictBool = Field(default=False, description="是否为手填样本；真实记录为 False，手动样本为 True")
+    sample_id: str | None = Field(default=None, description="选用的真实事件样本标识；手填样本可为空")
+    event_time: datetime | None = Field(
+        default=None, description="原始事件发生时刻；缺省时真实样本取记录时刻、手填样本取当前时刻"
+    )
+    watchlist_event: WatchlistEventFacts | None = Field(default=None, description="股票池变化事件样本载荷")
+    order_event: OrderEventFacts | None = Field(default=None, description="委托成交或终结事件样本载荷")
+
+
+class DryRunRequest(Form):
+    """
+    工作流试运行请求：支持整图、单入口或局部运行到指定节点，支持草稿或正式修订来源。
+    """
+
+    graph: Graph = Field(description="待试运行的工作流图（草稿或正式修订）")
+    source_kind: DryRunSourceKind = Field(default="draft", description="试运行来源：draft 草稿，revision 正式修订")
+    session_id: StrictStr = Field(min_length=1, description="编辑会话隔离的临时调试会话标识")
+    entry_id: str | None = Field(
+        default=None,
+        description="目标入口标识；传 'all' 分别独立预览全部入口；省略时若唯一入口覆盖目标节点则自动选用",
+    )
+    target_node_id: str | None = Field(
+        default=None,
+        description="局部试运行目标节点标识；仅校验目标及其全部上游依赖（含汇合必需输入）",
+    )
+    event_sample: DryRunEventSampleInput | None = Field(
+        default=None,
+        description="单入口事件试运行样本；省略时默认取最近一条匹配真实记录",
+    )
+    event_samples: dict[str, DryRunEventSampleInput] = Field(
+        default_factory=dict,
+        description="全部入口预览时按入口标识提供的事件样本映射",
+    )
+
+
+class DryRunResetRequest(Form):
+    """
+    重置指定试运行调试会话临时状态的请求。
+    """
+
+    session_id: StrictStr = Field(min_length=1, description="待重置的临时调试会话标识")
 
 
 class Name(Form):

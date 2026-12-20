@@ -17,6 +17,7 @@ from pydantic_core import to_jsonable_python
 
 from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
+from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
 from contracts.formulas import ConstantValue
 from contracts.ledger import FeeRule, Ledger, Position, TradingEnvironment, Unit
@@ -169,6 +170,12 @@ class _UnitCandidate:
     shortage_note: str | None = None
 
 
+@dataclass
+class _PlanSink:
+    write_tx: WriteTx | None
+    preview_skips: list[DryRunPreviewSkip] | None = None
+
+
 class Planner:
     """
     计算固定计划，不预占资产。每实例绑定一个账户工作队列，按统一目标仓位、批次基准与显式优先级对称裁决。
@@ -201,8 +208,16 @@ class Planner:
             raise Rejected(Problem("blocked", "未确认当前为交易日"))
         return self.market.quote(security, deadline), self.market.facts(security, deadline)
 
-    def _plan(self, batch: Batch) -> tuple[Plan, ...]:
-        now = self.clock.now()
+    def _prepare_market_inputs(
+        self,
+        batch: Batch,
+        now: datetime,
+    ) -> tuple[
+        Batch,
+        dict[Security, datetime],
+        dict[Security, tuple[Quote, SecurityFacts] | Problem],
+        dict[Security, Quote],
+    ]:
         deadlines: dict[Security, datetime] = {}
         asset_needed_uids: set[str] = set()
         for intent in batch.intents:
@@ -248,18 +263,43 @@ class Planner:
             if not intent.position.security.name and isinstance(data, tuple) and data[1].security.name:
                 intent = replace(intent, position=replace(intent.position, security=data[1].security))
             named_intents.append(intent)
-        batch = replace(batch, intents=tuple(named_intents))
+        return replace(batch, intents=tuple(named_intents)), deadlines, inputs, valuation_quotes
+
+    def _plan(self, batch: Batch) -> tuple[Plan, ...]:
+        now = self.clock.now()
+        batch, deadlines, inputs, valuation_quotes = self._prepare_market_inputs(batch, now)
         with self.uow.write() as tx:
             perms = self.gate.require_planning(tx, batch.workflow_id, batch.run_id, self.clock.now())
             self.store.save_batch(tx, batch)
+            sink = _PlanSink(write_tx=tx)
             if not deadlines:
-                self._record_decision(tx, batch, batch.intents, "交易意图已到期")
+                self._record_decision(sink, batch, batch.intents, "交易意图已到期")
                 return ()
-            return self._allocate(tx, batch, inputs, valuation_quotes, perms)
+            return self._allocate(tx, sink, batch, inputs, valuation_quotes, perms)
+
+    def _preview_plan(self, batch: Batch) -> tuple[tuple[Plan, ...], tuple[DryRunPreviewSkip, ...]]:
+        now = self.clock.now()
+        batch, deadlines, inputs, valuation_quotes = self._prepare_market_inputs(batch, now)
+        preview_skips: list[DryRunPreviewSkip] = []
+        sink = _PlanSink(write_tx=None, preview_skips=preview_skips)
+        if not deadlines:
+            self._record_decision(sink, batch, batch.intents, "交易意图已到期")
+            return (), tuple(preview_skips)
+        with self.uow.read() as tx:
+            plans = self._allocate(
+                tx,
+                sink,
+                batch,
+                inputs,
+                valuation_quotes,
+                SubmissionPermissions(live=False, simulated=False),
+            )
+        return plans, tuple(preview_skips)
 
     def _allocate(
         self,
-        tx: WriteTx,
+        tx: ReadTx,
+        sink: _PlanSink,
         batch: Batch,
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem],
         valuation_quotes: dict[Security, Quote],
@@ -273,8 +313,9 @@ class Planner:
                 active_intents.append(item)
                 by_position[item.position].append(item)
             else:
-                self._record_decision(tx, batch, (item,), "交易意图已到期")
-        self._expire(tx, now)
+                self._record_decision(sink, batch, (item,), "交易意图已到期")
+        if sink.write_tx is not None:
+            self._expire(sink.write_tx, now)
         units = {u.unit_id: u for u in self.ledger.units(tx, ())}
         positions = {p.position: p for p in self.ledger.positions(tx, ())}
 
@@ -288,6 +329,8 @@ class Planner:
         scope_unsent: dict[tuple[ConflictScope, Security, Side], list[Plan]] = defaultdict(list)
         scope_orders: dict[tuple[ConflictScope, Security, Side], str] = {}
         for p in self.store.list_unsent_plans(tx):
+            if sink.write_tx is None and p.deadline <= now:
+                continue
             old_wf = self.store.get_batch(tx, p.batch_id).workflow_id
             unsent_by_pos[p.position] = (p, old_wf)
             scope_unsent[scope_of(p.position.unit_id, p.environment), p.position.security, p.side].append(p)
@@ -365,14 +408,14 @@ class Planner:
         for pos, sources in by_position.items():
             unit = units.get(pos.unit_id)
             if not unit or unit.archived:
-                self._record_decision(tx, batch, sources, "交易单元不存在或已归档")
+                self._record_decision(sink, batch, sources, "交易单元不存在或已归档")
                 continue
             if pos.unit_id in unit_fee_errors:
-                self._record_decision(tx, batch, sources, unit_fee_errors[pos.unit_id].message)
+                self._record_decision(sink, batch, sources, unit_fee_errors[pos.unit_id].message)
                 continue
             baseline = baselines[pos.unit_id]
             winning = self._arbitrate_same_unit(
-                tx,
+                sink,
                 batch,
                 now,
                 pos,
@@ -395,7 +438,7 @@ class Planner:
                 else:
                     direction = "同向" if blocked_side == lead.side else "反向"
                     reason = f"已有{direction}未决原单"
-                self._record_decision(tx, batch, win_sources, reason, blocking_order_id=order_id)
+                self._record_decision(sink, batch, win_sources, reason, blocking_order_id=order_id)
                 continue
 
             replacing_plan: Plan | None = None
@@ -409,7 +452,7 @@ class Planner:
                     target_changed = lead.target_shares != old_plan.target_shares or lead.side != old_plan.side
                     if not target_changed:
                         self._record_decision(
-                            tx,
+                            sink,
                             batch,
                             win_sources,
                             "同来源已有同向计划且目标未变，保留原计划限价与期限",
@@ -418,17 +461,18 @@ class Planner:
                         continue
                     replaced_plan_ids.add(old_plan.plan_id)
                     if lead.delta_shares == 0 or lead.side is None:
-                        self.store.save_plan(
-                            tx,
-                            replace(
-                                old_plan,
-                                status="invalid",
-                                reason=f"同来源新轮目标变更为当前持仓（{lead.target_shares} 股），原计划已失效",
-                                replaced_by_plan_id=None,
-                            ),
-                        )
+                        if sink.write_tx is not None:
+                            self.store.save_plan(
+                                sink.write_tx,
+                                replace(
+                                    old_plan,
+                                    status="invalid",
+                                    reason=f"同来源新轮目标变更为当前持仓（{lead.target_shares} 股），原计划已失效",
+                                    replaced_by_plan_id=None,
+                                ),
+                            )
                         self._record_decision(
-                            tx,
+                            sink,
                             batch,
                             win_sources,
                             f"当前持仓已达目标 {lead.target_shares} 股，已使原计划失效",
@@ -442,11 +486,11 @@ class Planner:
                             if lead.intent.action == "rebalance"
                             else "当前无持仓可卖"
                         )
-                        self._record_decision(tx, batch, win_sources, reason)
+                        self._record_decision(sink, batch, win_sources, reason)
                         continue
                     direction = "同向" if old_plan.side == lead.side else "反向"
                     self._record_decision(
-                        tx,
+                        sink,
                         batch,
                         win_sources,
                         f"已有{direction}计划",
@@ -458,7 +502,7 @@ class Planner:
         unit_candidates: list[_UnitCandidate] = []
         for pos, unit, baseline, winning, replacing_plan in staged_eval:
             candidate = self._evaluate_candidate(
-                tx,
+                sink,
                 batch,
                 now,
                 pos,
@@ -475,8 +519,8 @@ class Planner:
             if candidate is not None:
                 unit_candidates.append(candidate)
 
-        surviving = self._arbitrate_cross_unit(tx, batch, unit_candidates)
-        return self._build_plans(tx, batch, now, surviving, perms)
+        surviving = self._arbitrate_cross_unit(sink, batch, unit_candidates)
+        return self._build_plans(sink, batch, now, surviving, perms)
 
     def _compute_equal_batch_divisors(
         self,
@@ -955,7 +999,7 @@ class Planner:
 
     def _arbitrate_same_unit(
         self,
-        tx: WriteTx,
+        sink: _PlanSink,
         batch: Batch,
         now: datetime,
         pos: PositionKey,
@@ -972,7 +1016,7 @@ class Planner:
                 item, now, baseline, positions, inputs, equal_batch_divisors, equal_weight_divisors
             )
             if conv is None:
-                self._record_decision(tx, batch, (item,), skip_reason or "无法换算交易目标")
+                self._record_decision(sink, batch, (item,), skip_reason or "无法换算交易目标")
             else:
                 valid_converted.append(conv)
         if not valid_converted:
@@ -990,7 +1034,7 @@ class Planner:
             top_ids = tuple(c.intent.intent_id for c in top)
             summary = "、".join(_describe_intent(c.intent, c.target_shares) for c in top)
             self._record_decision(
-                tx,
+                sink,
                 batch,
                 (c.intent for c in lower),
                 f"同单元同股存在更高优先级意图（优先级 {best_priority}：{summary}）",
@@ -1004,7 +1048,7 @@ class Planner:
         diff_kind = "目标仓位" if len({c.target_shares for c in top}) > 1 else "执行要求"
         reason = f"同单元同股最高优先级（{best_priority}）存在{diff_kind}冲突，已跳过：{detail}"
         self._record_decision(
-            tx,
+            sink,
             batch,
             (c.intent for c in converted),
             reason,
@@ -1013,17 +1057,17 @@ class Planner:
         )
         return None
 
-    def _invalidate_replaced_plan(self, tx: WriteTx, old_plan: Plan | None, reason: str) -> None:
-        if old_plan is None:
+    def _invalidate_replaced_plan(self, sink: _PlanSink, old_plan: Plan | None, reason: str) -> None:
+        if old_plan is None or sink.write_tx is None:
             return
         self.store.save_plan(
-            tx,
+            sink.write_tx,
             replace(old_plan, status="invalid", reason=reason, replaced_by_plan_id=None),
         )
 
     def _evaluate_candidate(
         self,
-        tx: WriteTx,
+        sink: _PlanSink,
         batch: Batch,
         now: datetime,
         pos: PositionKey,
@@ -1046,8 +1090,8 @@ class Planner:
                 if main.action == "rebalance"
                 else "当前无持仓可卖"
             )
-            self._invalidate_replaced_plan(tx, replacing_plan, f"同来源目标变更且无需交易：{reason}")
-            self._record_decision(tx, batch, sources, reason)
+            self._invalidate_replaced_plan(sink, replacing_plan, f"同来源目标变更且无需交易：{reason}")
+            self._record_decision(sink, batch, sources, reason)
             return None
         side = lead.side
         sec = pos.security
@@ -1056,16 +1100,16 @@ class Planner:
         opp_order_id = scope_orders.get((scope, sec, _opposite_side(side)))
         if opp_order_id is not None:
             reason = "已有反向未决原单"
-            self._invalidate_replaced_plan(tx, replacing_plan, f"同来源目标变更但新目标被阻挡：{reason}")
-            self._record_decision(tx, batch, sources, reason, blocking_order_id=opp_order_id)
+            self._invalidate_replaced_plan(sink, replacing_plan, f"同来源目标变更但新目标被阻挡：{reason}")
+            self._record_decision(sink, batch, sources, reason, blocking_order_id=opp_order_id)
             return None
         opp_plans = [
             p for p in scope_unsent.get((scope, sec, _opposite_side(side)), ()) if p.plan_id not in replaced_plan_ids
         ]
         if opp_plans:
             reason = "已有反向计划"
-            self._invalidate_replaced_plan(tx, replacing_plan, f"同来源目标变更但新目标被阻挡：{reason}")
-            self._record_decision(tx, batch, sources, reason, blocking_plan_id=opp_plans[0].plan_id)
+            self._invalidate_replaced_plan(sink, replacing_plan, f"同来源目标变更但新目标被阻挡：{reason}")
+            self._record_decision(sink, batch, sources, reason, blocking_plan_id=opp_plans[0].plan_id)
             return None
 
         try:
@@ -1104,9 +1148,9 @@ class Planner:
                 raise Rejected(Problem("insufficient_assets", skip_reason or "无合法可申报数量"))
         except Rejected as exc:
             self._invalidate_replaced_plan(
-                tx, replacing_plan, f"同来源目标变更但新目标未形成计划：{exc.problem.message}"
+                sink, replacing_plan, f"同来源目标变更但新目标未形成计划：{exc.problem.message}"
             )
-            self._record_decision(tx, batch, sources, exc.problem.message)
+            self._record_decision(sink, batch, sources, exc.problem.message)
             return None
 
         return _UnitCandidate(
@@ -1137,7 +1181,7 @@ class Planner:
 
     def _arbitrate_cross_unit(
         self,
-        tx: WriteTx,
+        sink: _PlanSink,
         batch: Batch,
         candidates: list[_UnitCandidate],
     ) -> list[_UnitCandidate]:
@@ -1167,10 +1211,10 @@ class Planner:
                 )
                 for loser in losers:
                     self._invalidate_replaced_plan(
-                        tx, loser.replacing_plan, f"同来源目标变更但新目标未通过跨单元裁决：{reason}"
+                        sink, loser.replacing_plan, f"同来源目标变更但新目标未通过跨单元裁决：{reason}"
                     )
                 self._record_decision(
-                    tx,
+                    sink,
                     batch,
                     (i for c in losers for i in c.sources),
                     reason,
@@ -1184,10 +1228,10 @@ class Planner:
             reason = f"同实盘账户同股最高优先级（{best_priority}）存在双向冲突，已跳过：{detail}"
             for cand in group:
                 self._invalidate_replaced_plan(
-                    tx, cand.replacing_plan, f"同来源目标变更但新目标未通过跨单元裁决：{reason}"
+                    sink, cand.replacing_plan, f"同来源目标变更但新目标未通过跨单元裁决：{reason}"
                 )
             self._record_decision(
-                tx,
+                sink,
                 batch,
                 (i for c in group for i in c.sources),
                 reason,
@@ -1235,7 +1279,7 @@ class Planner:
 
     def _build_plans(
         self,
-        tx: WriteTx,
+        sink: _PlanSink,
         batch: Batch,
         now: datetime,
         candidates: list[_UnitCandidate],
@@ -1278,10 +1322,12 @@ class Planner:
                         kept.append(src)
                 if exhausted:
                     for src in exhausted:
-                        self._record_decision(tx, batch, (src,), f"已达买入节点本次最多买入 {src.max_buy_count} 只上限")
+                        self._record_decision(
+                            sink, batch, (src,), f"已达买入节点本次最多买入 {src.max_buy_count} 只上限"
+                        )
                     if not kept:
                         self._invalidate_replaced_plan(
-                            tx, cand.replacing_plan, "同来源目标变更但新目标未形成计划：已达买入节点本次最多买入上限"
+                            sink, cand.replacing_plan, "同来源目标变更但新目标未形成计划：已达买入节点本次最多买入上限"
                         )
                         continue
                     active_sources = tuple(kept)
@@ -1292,9 +1338,9 @@ class Planner:
                     and selected_new_slots[unit.unit_id] >= cand.baseline.remaining_holding_quota
                 ):
                     self._invalidate_replaced_plan(
-                        tx, cand.replacing_plan, "同来源目标变更但新目标未形成计划：交易单元剩余持股名额不足"
+                        sink, cand.replacing_plan, "同来源目标变更但新目标未形成计划：交易单元剩余持股名额不足"
                     )
-                    self._record_decision(tx, batch, active_sources, "交易单元剩余持股名额不足")
+                    self._record_decision(sink, batch, active_sources, "交易单元剩余持股名额不足")
                     continue
 
                 ew_key = (main.node_id, unit.unit_id)
@@ -1329,9 +1375,9 @@ class Planner:
                 if not shares:
                     reason = skip_reason or "无合法可申报数量"
                     self._invalidate_replaced_plan(
-                        tx, cand.replacing_plan, f"同来源目标变更但新目标未形成计划：{reason}"
+                        sink, cand.replacing_plan, f"同来源目标变更但新目标未形成计划：{reason}"
                     )
-                    self._record_decision(tx, batch, active_sources, reason)
+                    self._record_decision(sink, batch, active_sources, reason)
                     continue
                 if scaled_budget is not None:
                     planned_budget = scaled_budget.quantize(CENT)
@@ -1353,10 +1399,11 @@ class Planner:
                 amount = cand.price * shares
                 cost = self.ledger.cumulative_fee(fee, "sell", amount)
 
-            if perms.allows(unit.environment):
-                plan_status: Literal["preview", "pending", "authorized"] = (
-                    "pending" if main.rule.confirmation == "manual" else "authorized"
-                )
+            if sink.write_tx is None:
+                plan_status: Literal["preview", "pending", "authorized"] = "preview"
+                plan_reason: str | None = "试运行预览计划（不创建正式计划或委托）"
+            elif perms.allows(unit.environment):
+                plan_status = "pending" if main.rule.confirmation == "manual" else "authorized"
                 plan_reason = None
             else:
                 env_name = "实盘" if unit.environment == "live" else "模拟"
@@ -1396,20 +1443,21 @@ class Planner:
                 planned_budget=planned_budget,
                 shortage_note=shortage_note,
             )
-            self.store.save_plan(tx, plan)
-            if old_plan is not None:
-                replacement_id = plan.plan_id if plan_status != "preview" else None
-                replace_reason = (
-                    f"已被同来源新计划替换（{_SIDE_LABEL[old_plan.side]} {old_plan.shares} 股 → {_SIDE_LABEL[plan.side]} {plan.shares} 股）"
-                    if replacement_id is not None
-                    else "同来源新目标已生成预览，原计划已失效"
-                )
-                self.store.save_plan(
-                    tx,
-                    replace(old_plan, status="invalid", reason=replace_reason, replaced_by_plan_id=replacement_id),
-                )
+            if sink.write_tx is not None:
+                self.store.save_plan(sink.write_tx, plan)
+                if old_plan is not None:
+                    replacement_id = plan.plan_id if plan_status != "preview" else None
+                    replace_reason = (
+                        f"已被同来源新计划替换（{_SIDE_LABEL[old_plan.side]} {old_plan.shares} 股 → {_SIDE_LABEL[plan.side]} {plan.shares} 股）"
+                        if replacement_id is not None
+                        else "同来源新目标已生成预览，原计划已失效"
+                    )
+                    self.store.save_plan(
+                        sink.write_tx,
+                        replace(old_plan, status="invalid", reason=replace_reason, replaced_by_plan_id=replacement_id),
+                    )
             plans.append(plan)
-            self._record_decision(tx, batch, active_sources, PLANNED_REASON)
+            self._record_decision(sink, batch, active_sources, PLANNED_REASON)
         return tuple(plans)
 
     @staticmethod
@@ -1429,7 +1477,7 @@ class Planner:
 
     def _record_decision(
         self,
-        tx: WriteTx,
+        sink: _PlanSink,
         batch: Batch,
         sources: Iterable[Intent],
         reason: str,
@@ -1439,21 +1487,38 @@ class Planner:
         conflicting_intent_ids: tuple[str, ...] = (),
         conflicting_node_ids: tuple[str, ...] = (),
     ) -> None:
-        self.store.insert_decisions(
-            tx,
-            batch.batch_id,
-            tuple(
-                PlanningDecision(
-                    intent.intent_id,
-                    reason,
-                    blocking_plan_id,
-                    blocking_order_id,
-                    conflicting_intent_ids,
-                    conflicting_node_ids,
+        source_tuple = tuple(sources)
+        if sink.write_tx is not None:
+            self.store.insert_decisions(
+                sink.write_tx,
+                batch.batch_id,
+                tuple(
+                    PlanningDecision(
+                        intent.intent_id,
+                        reason,
+                        blocking_plan_id,
+                        blocking_order_id,
+                        conflicting_intent_ids,
+                        conflicting_node_ids,
+                    )
+                    for intent in source_tuple
+                ),
+            )
+        elif sink.preview_skips is not None and reason != PLANNED_REASON:
+            for intent in source_tuple:
+                sink.preview_skips.append(
+                    DryRunPreviewSkip(
+                        intent_id=intent.intent_id,
+                        node_id=intent.node_id,
+                        position=intent.position,
+                        action=intent.action,
+                        reason=reason,
+                        blocking_plan_id=blocking_plan_id,
+                        blocking_order_id=blocking_order_id,
+                        conflicting_intent_ids=conflicting_intent_ids,
+                        conflicting_node_ids=conflicting_node_ids,
+                    )
                 )
-                for intent in sources
-            ),
-        )
 
     def _expire(self, tx: WriteTx, now: datetime) -> None:
         for p in self.store.list_unsent_plans(tx):

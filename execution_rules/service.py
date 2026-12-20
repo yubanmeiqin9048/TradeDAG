@@ -14,6 +14,7 @@ from uuid import uuid4
 from contracts.boundaries import capture_untrusted
 from contracts.common import BEIJING, Clock, Problem, Rejected, Side
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
+from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import (
     Batch,
     BookedFill,
@@ -32,7 +33,7 @@ from contracts.execution import (
 )
 from contracts.ledger import AccountRefreshNeeded, AccountResources, Ledger, TradingEnvironment
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from contracts.workflows import WorkflowGate
+from contracts.workflows import OrderEventFacts, OrderEventKind, OrderEventScope, WorkflowGate
 from diagnostics import logger
 from storage.account_state import resource_revision
 from storage.execution import (
@@ -194,6 +195,131 @@ class WorkbenchExecution(Planner):
         if self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
             self.notify_authorized_plans()
         return plans
+
+    def preview_batch(self, batch: Batch) -> tuple[tuple[Plan, ...], tuple[DryRunPreviewSkip, ...]]:
+        """
+        以只读模式执行同轮交易规划，返回预览计划与跳过原因；不写入批次、计划、决策或触发任何终端操作。
+        """
+        return self._preview_plan(batch)
+
+    def recent_order_event_facts_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        workflow_id: str,
+        event_kind: OrderEventKind,
+        scope: OrderEventScope,
+        node_ids: tuple[str, ...] = (),
+        unit_ids: tuple[str, ...] = (),
+        side: Side | None = None,
+        limit: int = 50,
+    ) -> tuple[tuple[str, OrderEventFacts], ...]:
+        """
+        从持久化原单与成交记录中只读合成近期匹配的真实委托事件样本，供试运行在尚未产生队列记录时亦可选用真实记录。
+        """
+        node_set = frozenset(node_ids)
+        unit_set = frozenset(unit_ids)
+        batch_wf_cache: dict[str, str] = {}
+        orders = self.store.list_orders(tx)
+        found: list[tuple[str, OrderEventFacts]] = []
+
+        for order in reversed(orders):
+            plan = self.store.find_plan(tx, order.plan_id)
+            if plan is None:
+                continue
+            src_wf = batch_wf_cache.get(plan.batch_id)
+            if src_wf is None:
+                src_wf = self.store.get_batch(tx, plan.batch_id).workflow_id
+                batch_wf_cache[plan.batch_id] = src_wf
+            if scope == "current_workflow" and src_wf != workflow_id:
+                continue
+            plan_nodes = plan.source_node_ids or (plan.main_node_id,)
+            if node_set and not (set(plan_nodes) & node_set):
+                continue
+            if unit_set and plan.position.unit_id not in unit_set:
+                continue
+            if side is not None and plan.side != side:
+                continue
+
+            fill_rows = tuple(reversed(self.store.list_fill_records(tx, order_id=order.order_id)))
+            if event_kind in ("each_fill", "first_fill"):
+                if not fill_rows:
+                    continue
+                cum_shares = 0
+                cum_amount = Decimal(0)
+                for idx, row in enumerate(fill_rows):
+                    fill = row.fill
+                    cum_shares += fill.shares
+                    cum_amount += fill.amount
+                    if event_kind == "first_fill" and idx > 0:
+                        break
+                    fill_price = (fill.amount / Decimal(fill.shares)) if fill.shares > 0 else None
+                    avg_price = (cum_amount / Decimal(cum_shares)) if cum_shares > 0 else None
+                    fill_time = row.filled_at or order.effective_at or plan.generated_at
+                    facts = OrderEventFacts(
+                        event_kind=event_kind,
+                        order_id=order.order_id,
+                        plan_id=plan.plan_id,
+                        source_workflow_id=src_wf,
+                        source_node_id=plan.main_node_id,
+                        source_node_ids=plan_nodes,
+                        unit_id=plan.position.unit_id,
+                        environment=order.environment,
+                        side=plan.side,
+                        security=plan.position.security,
+                        event_time=fill_time,
+                        fill_id=fill.fill_id,
+                        fill_price=fill_price,
+                        fill_shares=fill.shares,
+                        fill_amount=fill.amount,
+                        cumulative_filled_shares=cum_shares,
+                        cumulative_filled_amount=cum_amount,
+                        average_fill_price=avg_price,
+                    )
+                    found.append((f"ord:{order.order_id}:{event_kind}:{fill.fill_id}", facts))
+            else:
+                term = order.termination
+                matched = (
+                    (event_kind == "all_filled" and term == "filled")
+                    or (event_kind == "cancelled_remainder" and term == "remainder_cancelled")
+                    or (event_kind == "rejected_or_unsent" and term in ("rejected", "not_sent"))
+                    or (
+                        event_kind == "any_terminal"
+                        and term in ("filled", "remainder_cancelled", "rejected", "not_sent")
+                    )
+                )
+                if not matched:
+                    continue
+                evidences = self.store.list_evidence(tx, order_id=order.order_id)
+                last_fill_time = fill_rows[-1].filled_at if fill_rows else None
+                event_time = (
+                    last_fill_time
+                    or (evidences[-1].observed_at if evidences else None)
+                    or order.effective_at
+                    or plan.generated_at
+                )
+                avg_price = (order.filled_amount / Decimal(order.filled_shares)) if order.filled_shares > 0 else None
+                facts = OrderEventFacts(
+                    event_kind=event_kind,
+                    order_id=order.order_id,
+                    plan_id=plan.plan_id,
+                    source_workflow_id=src_wf,
+                    source_node_id=plan.main_node_id,
+                    source_node_ids=plan_nodes,
+                    unit_id=plan.position.unit_id,
+                    environment=order.environment,
+                    side=plan.side,
+                    security=plan.position.security,
+                    event_time=event_time,
+                    termination=term,
+                    cumulative_filled_shares=order.filled_shares,
+                    cumulative_filled_amount=order.filled_amount,
+                    average_fill_price=avg_price,
+                )
+                found.append((f"ord:{order.order_id}:{event_kind}", facts))
+
+        found.sort(key=lambda item: item[1].event_time, reverse=True)
+        return tuple(found[:limit])
 
     def expire_due_plans(self, now: datetime) -> None:
         """

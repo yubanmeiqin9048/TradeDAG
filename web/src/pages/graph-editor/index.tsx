@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Maximize,
   Network,
+  Play,
   Plus,
   Redo2,
   Save,
@@ -23,12 +24,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { ApiError } from "@/api/client";
 import {
   api,
+  type DryRunEventSample,
+  type DryRunResponse,
   type EntryImpact,
   type NodeCategory,
   type NodeType,
   type Revision,
   type Workflow,
 } from "@/api/resources";
+import {
+  DryRunResultDrawer,
+  DryRunToolbar,
+  buildDryRunOverlay,
+  buildEventSampleInput,
+  type ManualSampleDraft,
+} from "./dry-run-panel";
 import { EntryImpactPopover, summarizeEntryImpact } from "@/components/entry-impact";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -328,7 +338,57 @@ export function GraphEditor({
   const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), [], { topics: ["formulas"] });
   const watchlists = usePoll((s) => api.watchlists(s), [], { topics: ["watchlists"] });
 
+  const drySessionIdRef = useRef<string>(
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `dry-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const drySessionActiveRef = useRef(false);
+  const triggerIds = useMemo(
+    () => graph.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id),
+    [graph.nodes],
+  );
+  const [dryEntryId, setDryEntryId] = useState<string>(() => triggerIds[0] ?? "all");
+  const [dryRealSamples, setDryRealSamples] = useState<DryRunEventSample[]>([]);
+  const [drySampleId, setDrySampleId] = useState<string>("");
+  const [dryManualDraft, setDryManualDraft] = useState<ManualSampleDraft>({
+    market: "SH",
+    code: "600519",
+    eventTime: "",
+    side: "buy",
+    fillPrice: "10.00",
+    fillShares: "100",
+    unitId: "",
+  });
+  const [dryRunResult, setDryRunResult] = useState<DryRunResponse | null>(null);
+  const [dryReportIdx, setDryReportIdx] = useState(0);
+  const [dryFocusedNodeId, setDryFocusedNodeId] = useState<string | null>(null);
+  const dryRunAction = useAction(api.dryRunWorkflow);
+  const dryResetAction = useAction(api.resetDryRunSession);
+
+  useEffect(() => {
+    if (dryEntryId === "all") return;
+    if (!triggerIds.includes(dryEntryId)) {
+      setDryEntryId(triggerIds[0] ?? "all");
+    }
+  }, [dryEntryId, triggerIds]);
+
+  useEffect(() => {
+    const sid = drySessionIdRef.current;
+    const wid = wf.workflow_id;
+    return () => {
+      if (drySessionActiveRef.current) {
+        void api.resetDryRunSession(wid, sid).catch(() => undefined);
+      }
+    };
+  }, [wf.workflow_id]);
+
+  const activeDryReport = dryRunResult ? (dryRunResult.reports[dryReportIdx] ?? dryRunResult.reports[0]) : undefined;
+
   const overlay = useMemo(() => {
+    if (activeDryReport) {
+      return buildDryRunOverlay(graph, activeDryReport);
+    }
     const g = structuralSnapshot.graph;
     const entries = g.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id);
     const reachable = reachableNodes(g, entries);
@@ -337,7 +397,7 @@ export function GraphEditor({
       if (!reachable.has(node.node_id)) statuses.set(node.node_id, { label: "未参与运行", tone: "mute", quiet: true });
     }
     return statuses;
-  }, [structuralSnapshot]);
+  }, [activeDryReport, graph, structuralSnapshot]);
 
   const check = useAction(api.validateGraph);
   const save = useAction(api.saveRevision);
@@ -976,6 +1036,56 @@ export function GraphEditor({
     setSel(undefined);
   };
 
+  const runDryRun = async (targetNodeId?: string) => {
+    const sourceKind = hasUnsavedChanges ? "draft" : "revision";
+    const entryForReq = targetNodeId
+      ? dryEntryId === "all"
+        ? undefined
+        : dryEntryId
+      : dryEntryId || undefined;
+    const chosenEntryNode =
+      entryForReq && entryForReq !== "all"
+        ? graph.nodes.find((n) => n.node_id === entryForReq)
+        : undefined;
+    const samplePayload = buildEventSampleInput(
+      chosenEntryNode,
+      drySampleId,
+      dryRealSamples,
+      dryManualDraft,
+      catalog.watchlists ?? [],
+      catalog.units,
+    );
+    const res = await dryRunAction.run(wf.workflow_id, {
+      graph,
+      source_kind: sourceKind,
+      session_id: drySessionIdRef.current,
+      entry_id: entryForReq ?? null,
+      target_node_id: targetNodeId ?? null,
+      event_sample: samplePayload ?? null,
+      event_samples: {},
+    });
+    if (!res) {
+      if (dryRunAction.error?.problem.message) {
+        toast.error("试运行未通过", dryRunAction.error.problem.message);
+      }
+      return;
+    }
+    if (res.mode === "single") {
+      drySessionActiveRef.current = true;
+    }
+    setDryRunResult(res);
+    setDryReportIdx(0);
+    setDryFocusedNodeId(targetNodeId ?? null);
+  };
+
+  const resetDryRun = async () => {
+    await dryResetAction.run(wf.workflow_id, drySessionIdRef.current);
+    drySessionActiveRef.current = false;
+    setDryRunResult(null);
+    setDryFocusedNodeId(null);
+    toast.success("已重置试运行状态", "临时股票池、来源进度与条件历史均已清空");
+  };
+
   const runCheck = async () => {
     const res = await check.run(wf.workflow_id, graph);
     if (res) {
@@ -1301,6 +1411,32 @@ export function GraphEditor({
         </div>
       </header>
 
+      <DryRunToolbar
+        workflowId={wf.workflow_id}
+        graph={graph}
+        hasUnsavedChanges={hasUnsavedChanges}
+        selectedEntryId={dryEntryId}
+        onSelectEntryId={(next) => {
+          setDryEntryId(next);
+          setDryRealSamples([]);
+          setDrySampleId("");
+        }}
+        selectedSampleId={drySampleId}
+        onSelectSampleId={setDrySampleId}
+        realSamples={dryRealSamples}
+        onSamplesLoaded={(samples) => {
+          setDryRealSamples(samples);
+          setDrySampleId(samples[0]?.sample_id ?? "manual");
+        }}
+        manualDraft={dryManualDraft}
+        onChangeManualDraft={setDryManualDraft}
+        units={catalog.units}
+        pending={dryRunAction.pending}
+        resetting={dryResetAction.pending}
+        onRun={() => void runDryRun()}
+        onReset={() => void resetDryRun()}
+      />
+
       <div className="flex min-h-[440px] flex-1 overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <Canvas
@@ -1318,6 +1454,9 @@ export function GraphEditor({
             onSelect={(next) => {
               setSel(next);
               setMenu(null);
+              if (next && "node" in next) {
+                setDryFocusedNodeId(next.node);
+              }
             }}
             onMoveNodes={moveNodes}
             onConnect={connect}
@@ -1492,6 +1631,17 @@ export function GraphEditor({
                   </span>
                 </Tip>
               )}
+              <Tip content="仅校验此节点及全部上游依赖并试运行">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 px-2 text-2xs"
+                  onClick={() => void runDryRun(node.node_id)}
+                >
+                  <Play />
+                  运行到此节点
+                </Button>
+              </Tip>
               <Tip content="删除节点（Delete / Backspace）">
                 <Button
                   size="sm"
@@ -1696,6 +1846,22 @@ export function GraphEditor({
         </section>
       )}
 
+      {dryRunResult && (
+        <DryRunResultDrawer
+          graph={graph}
+          response={dryRunResult}
+          activeReportIndex={dryReportIdx}
+          onSelectReportIndex={setDryReportIdx}
+          focusedNodeId={dryFocusedNodeId}
+          onFocusNodeId={(nid) => {
+            setDryFocusedNodeId(nid);
+            setSel({ node: nid });
+            canvasRef.current?.focusNode(nid);
+          }}
+          onClose={() => setDryRunResult(null)}
+        />
+      )}
+
       {quickAdd && (
         <CanvasMenu
           x={quickAdd.clientX}
@@ -1774,6 +1940,17 @@ export function GraphEditor({
                 <Copy className="size-3.5 text-muted-foreground" />
                 <span className="flex-1">克隆</span>
                 <span className="font-mono text-[10px] text-faint">Ctrl+D</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="h-7 px-2"
+                onClick={() => {
+                  setMenu(null);
+                  void runDryRun(contextMenu.nodeId);
+                }}
+              >
+                <Play className="size-3.5 text-muted-foreground" />
+                <span>运行到此节点</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem

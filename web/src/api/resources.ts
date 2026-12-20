@@ -68,6 +68,18 @@ export type NodeType = S["NodeType"];
 export type NodeCategory = NodeType["category"];
 export type WorkflowDraft = S["WorkflowDraft"];
 export type WorkflowDraftState = S["WorkflowDraftState"];
+export type DryRunSourceKind = S["DryRunSourceKind"];
+export type DryRunStatus = S["DryRunStatus"];
+export type DryRunEventSample = S["DryRunEventSample"];
+export type DryRunEventSampleInput = S["DryRunEventSampleInput"];
+export type EventSamplesResponse = S["EventSamplesResponse"];
+export type DryRunPortMembers = S["DryRunPortMembers"];
+export type DryRunPreviewSkip = S["DryRunPreviewSkip"];
+export type DryRunPreviewCancel = S["DryRunPreviewCancel"];
+export type DryRunEntryReport = S["DryRunEntryReport"];
+export type DryRunResponse = S["DryRunResponse"];
+export type DryRunResetResult = S["DryRunResetResult"];
+export type DryRunRequest = S["DryRunRequest"];
 export type SaveDraft = S["SaveDraft"];
 export type Definition = S["Definition"];
 export type Preset = S["Preset"];
@@ -88,8 +100,8 @@ export type AvailableFieldsRequest = S["AvailableFieldsRequest"];
 export type AvailableFieldsResponse = S["AvailableFieldsResponse"];
 export type WatchlistLifetime = S["WatchlistLifetime"];
 export type WatchlistWriteOperation = S["WatchlistWriteOperation"];
-export type WatchlistSnapshotField = S["WatchlistSnapshotField"];
-export type WatchlistMember = S["WatchlistMember"];
+export type WatchlistSnapshotField = S["WatchlistSnapshotField-Output"];
+export type WatchlistMember = S["WatchlistMember-Output"];
 export type WatchlistSkippedMember = S["WatchlistSkippedMember"];
 export type Watchlist = S["Watchlist"];
 export type WatchlistDetail = S["WatchlistDetail"];
@@ -263,6 +275,16 @@ export const api = {
     ),
   validateGraph: (id: string, graph: GraphInput) =>
     write<S["Validation"]>("POST", `/workflows/${seg(id)}/validate`, graph),
+  dryRunWorkflow: (id: string, body: DryRunRequest) =>
+    write<DryRunResponse>("POST", `/workflows/${seg(id)}/dry-run`, body),
+  resetDryRunSession: (id: string, sessionId: string) =>
+    write<DryRunResetResult>("POST", `/workflows/${seg(id)}/dry-run/reset`, { session_id: sessionId }),
+  listEventSamples: (
+    id: string,
+    entryId: string,
+    query?: Record<string, string | number | boolean | undefined | null>,
+    signal?: AbortSignal,
+  ) => get<EventSamplesResponse>(`/workflows/${seg(id)}/entries/${seg(entryId)}/event-samples`, query, signal),
   listAvailableFields: (id: string, body: AvailableFieldsRequest) =>
     write<AvailableFieldsResponse>("POST", `/workflows/${seg(id)}/fields`, body),
   saveRevision: (id: string, body: SaveGraph) =>

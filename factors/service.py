@@ -168,6 +168,13 @@ class FormulaService:
         self.store.save_snapshot(tx, snap)
         return snap
 
+    def preview_snapshot(self, tx: ReadTx, run_id: str, use: FormulaUse) -> FormulaSnapshot:
+        """
+        在只读事务内构造试运行专用内存公式快照，不落盘且不影响正式快照表。
+        """
+        definition = self._require_definition(tx, use.formula_id)
+        return FormulaSnapshot(uuid4().hex, run_id, definition, use)
+
     def dependencies(self, definition: Definition, use: FormulaUse) -> Dependencies:
         """
         返回所选输出的字段闭包与历史根数；递推返回实际 W。

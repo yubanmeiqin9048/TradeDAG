@@ -10,6 +10,8 @@ from api.forms import (
     AvailableField,
     AvailableFieldsRequest,
     AvailableFieldsResponse,
+    DryRunRequest,
+    DryRunResetRequest,
     Name,
     NodeType,
     Permission,
@@ -19,7 +21,8 @@ from api.forms import (
     Validation,
 )
 from api.http import Key
-from contracts.common import EntryImpact, Page, PositionKey, Security
+from contracts.common import EntryImpact, Page, PositionKey, Security, Side
+from contracts.dry_run import DryRunResetResult, DryRunResponse, EventSamplesResponse
 from contracts.formulas import ConstantValue
 from contracts.workflows import (
     CancelNode,
@@ -27,6 +30,7 @@ from contracts.workflows import (
     ConditionGroup,
     Entry,
     EntryEvent,
+    EntryEventKind,
     EntryEventStatus,
     EntryOverview,
     Graph,
@@ -36,6 +40,8 @@ from contracts.workflows import (
     NodeConfig,
     NodeResult,
     OpenOrdersNode,
+    OrderEventKind,
+    OrderEventScope,
     PortResult,
     PositionsNode,
     Pricing,
@@ -54,6 +60,7 @@ from contracts.workflows import (
     TradeRule,
     TradeSizing,
     TriggerNode,
+    WatchlistEventChange,
     WatchlistNode,
     WatchlistWriteNode,
     Workflow,
@@ -62,6 +69,7 @@ from contracts.workflows import (
     default_trade_pricing,
     node_ports,
 )
+from scheduler.dry_run import DryRunEventInput
 from scheduler.fields import collect_available_fields
 from scheduler.service import WorkflowService
 
@@ -283,6 +291,76 @@ def list_entry_skips(
     service: WorkflowsDep, workflow_id: str, entry_id: str, offset: Offset = 0, limit: Limit = 50
 ) -> Page[ScheduleSkip]:
     return service.list_skips(workflow_id, entry_id, offset, limit)
+
+
+@router.post("/workflows/{workflow_id}/dry-run", operation_id="dry_run_workflow")
+def dry_run_workflow(service: WorkflowsDep, workflow_id: str, body: DryRunRequest) -> DryRunResponse:
+    sample_input = (
+        DryRunEventInput(
+            manual=body.event_sample.manual,
+            sample_id=body.event_sample.sample_id,
+            event_time=body.event_sample.event_time,
+            watchlist_event=body.event_sample.watchlist_event,
+            order_event=body.event_sample.order_event,
+        )
+        if body.event_sample is not None
+        else None
+    )
+    samples_map = {
+        eid: DryRunEventInput(
+            manual=s.manual,
+            sample_id=s.sample_id,
+            event_time=s.event_time,
+            watchlist_event=s.watchlist_event,
+            order_event=s.order_event,
+        )
+        for eid, s in body.event_samples.items()
+    }
+    return service.dry_run(
+        workflow_id,
+        body.graph,
+        source_kind=body.source_kind,
+        session_id=body.session_id,
+        entry_id=body.entry_id,
+        target_node_id=body.target_node_id,
+        event_sample=sample_input,
+        event_samples=samples_map,
+    )
+
+
+@router.post("/workflows/{workflow_id}/dry-run/reset", operation_id="reset_dry_run_session")
+def reset_dry_run_session(service: WorkflowsDep, workflow_id: str, body: DryRunResetRequest) -> DryRunResetResult:
+    return service.reset_dry_run_session(workflow_id, body.session_id)
+
+
+@router.get("/workflows/{workflow_id}/entries/{entry_id}/event-samples", operation_id="list_event_samples")
+def list_event_samples(
+    service: WorkflowsDep,
+    workflow_id: str,
+    entry_id: str,
+    event_type: EntryEventKind | None = None,
+    watchlist_id: str | None = None,
+    change: WatchlistEventChange | None = None,
+    event_kind: OrderEventKind | None = None,
+    scope: OrderEventScope | None = None,
+    side: Side | None = None,
+    unit_ids: Annotated[list[str] | None, Query()] = None,
+    node_ids: Annotated[list[str] | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> EventSamplesResponse:
+    return service.list_event_samples(
+        workflow_id,
+        entry_id,
+        event_type=event_type,
+        watchlist_id=watchlist_id,
+        change=change,
+        event_kind=event_kind,
+        scope=scope,
+        side=side,
+        unit_ids=tuple(unit_ids) if unit_ids is not None else None,
+        node_ids=tuple(node_ids) if node_ids is not None else None,
+        limit=limit,
+    )
 
 
 @router.get("/workflows/{workflow_id}/entries/{entry_id}/events", operation_id="list_entry_events")

@@ -398,6 +398,67 @@ class SourcePublicationService:
             True,
         )
 
+    def candidates_ephemeral(
+        self,
+        plugin_id: str,
+        strategy_id: str,
+        trading_date: date,
+        deadline: datetime,
+        ephemeral: dict[object, object],
+    ) -> SourceResult:
+        """
+        试运行专用选股读取：可复用正式完整快照；新增或推进观测仅写入调用方临时映射，不触及正式发布进度表。
+        """
+        if plugin_id != self.plugin_id:
+            raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}。"))
+        if (
+            strategy_id not in {s.strategy_id for s in self.strategies()}
+            or trading_date != self.clock.now().astimezone(BEIJING).date()
+        ):
+            raise Rejected(Problem("invalid", "策略或交易日期无效。"))
+        started_at = self.clock.now()
+        day_end = datetime.combine(trading_date + timedelta(days=1), time(), BEIJING)
+        caller_cutoff = min(deadline, day_end)
+        if started_at >= caller_cutoff:
+            raise Rejected(Problem("timeout", "来源获取已截止。"))
+        key: PublicationKey = (self.plugin_id, self._context, trading_date.isoformat(), strategy_id)
+        with self._lock:
+            if self._closed:
+                raise Rejected(Problem("read_failed", "来源已经关闭。"))
+            raw_state = ephemeral.get(key)
+            state: Publication | None = raw_state if isinstance(raw_state, Publication) else None
+            if state is None:
+                with self._uow.read() as tx:
+                    formal = self._store.get_publication(tx, key)
+                if formal is not None:
+                    state = formal
+                    ephemeral[key] = formal
+            now = self.clock.now()
+            window_cutoff = state.cutoff if state and state.cutoff is not None and now < state.cutoff else None
+            cutoff = min(caller_cutoff, window_cutoff) if window_cutoff is not None else caller_cutoff
+            if now >= cutoff:
+                raise Rejected(Problem("timeout", "来源获取已截止。"))
+            if state and state.snapshot_id:
+                return self._result(strategy_id, trading_date, cutoff, state)
+            prior_members = state.members if state is not None else ()
+            read_deadline = window_cutoff if window_cutoff is not None else day_end
+
+        with UntrustedBoundary() as boundary:
+            observation = self._reader.read(strategy_id, trading_date, read_deadline, observed=prior_members)
+            now = self.clock.now()
+            source_end = min(read_deadline, observation.cutoff) if observation.cutoff is not None else read_deadline
+            source_end = min(source_end, day_end)
+            next_read_at = observation.next_check_at or (now + timedelta(seconds=self._default_retry_seconds))
+            late = now >= source_end or (observation.received_at is not None and observation.received_at >= source_end)
+            prior = state or Publication((), None, now, plugin_id=self.plugin_id)
+            updated, _ = self._apply(prior, observation, now, next_read_at, late)
+        if boundary.failure is not None:
+            if isinstance(boundary.failure, Rejected):
+                raise boundary.failure
+            raise Rejected(Problem("read_failed", "来源响应无效，无法解析候选快照。"))
+        ephemeral[key] = updated
+        return self._result(strategy_id, trading_date, min(caller_cutoff, source_end), updated)
+
     def stop_accepting(self) -> None:
         """
         停止接收新的来源读取请求，不阻塞等待当前在途观测结束。

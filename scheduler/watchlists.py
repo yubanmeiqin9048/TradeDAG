@@ -209,6 +209,125 @@ class WatchlistService:
             members = self._store.list_members(tx, rec.watchlist_id, key)
             return _to_summary(rec, member_count=len(members), trading_date=day), members
 
+    def read_scope_snapshot(
+        self,
+        watchlist_id: str,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[Watchlist, str, tuple[WatchlistMember, ...]]:
+        """
+        只读读取股票池摘要、作用域键与当前正式成员快照，供试运行初始化临时股票池。
+        """
+        at = self._clock.now() if now is None else now
+        with self._uow.read() as tx:
+            rec = self._require(tx, watchlist_id)
+            key, day = _date_scope(rec.lifetime, at)
+            members = self._store.list_members(tx, rec.watchlist_id, key)
+            return _to_summary(rec, member_count=len(members), trading_date=day), key, members
+
+    def preview_write(
+        self,
+        watchlist_id: str,
+        operation: WatchlistWriteOperation,
+        entries: Sequence[WatchlistWriteEntry],
+        *,
+        existing_members: Sequence[WatchlistMember] | None = None,
+        update_existing: bool = False,
+        skipped: Sequence[WatchlistSkippedMember] = (),
+        now: datetime | None = None,
+        deadline: datetime | None = None,
+    ) -> tuple[WatchlistDiff, str, tuple[WatchlistMember, ...]]:
+        """
+        按 add/replace/remove 语义计算试运行股票池差异与更新后成员快照，绝不写入正式表也不派发事件。
+        """
+        at = self._clock.now() if now is None else now
+        by_sec: dict[Security, WatchlistWriteEntry] = {}
+        for entry in entries:
+            sec = _validate_security(entry.security)
+            by_sec[sec] = replace(entry, security=sec)
+        ordered_entries = tuple(by_sec[sec] for sec in sorted(by_sec, key=lambda s: (s.market, s.code)))
+
+        with self._uow.read() as tx:
+            rec = self._require(tx, watchlist_id)
+            key, day = _date_scope(rec.lifetime, at)
+            base_members = (
+                tuple(existing_members)
+                if existing_members is not None
+                else self._store.list_members(tx, watchlist_id, key)
+            )
+
+        current_map = {(m.security.market, m.security.code): m for m in base_members}
+        need_quote_entries: tuple[WatchlistWriteEntry, ...] = ()
+        if operation == "replace":
+            need_quote_entries = ordered_entries
+        elif operation == "add":
+            need_quote_entries = tuple(
+                e for e in ordered_entries if update_existing or (e.security.market, e.security.code) not in current_map
+            )
+
+        quotes_by_sec = self._fetch_entry_quotes(
+            tuple(e.security for e in need_quote_entries),
+            at,
+            deadline or (at + timedelta(seconds=10)),
+        )
+
+        joined: list[WatchlistMember] = []
+        removed: list[WatchlistMember] = []
+        updated: list[WatchlistMember] = []
+        unchanged: list[WatchlistMember] = []
+        next_map = dict(current_map)
+
+        if operation == "add":
+            for entry in ordered_entries:
+                sec_key = (entry.security.market, entry.security.code)
+                prev = current_map.get(sec_key)
+                if prev is None:
+                    member = self._build_member(entry, quotes_by_sec.get(entry.security), at)
+                    next_map[sec_key] = member
+                    joined.append(member)
+                elif update_existing:
+                    member = self._build_member(entry, quotes_by_sec.get(entry.security), at)
+                    next_map[sec_key] = member
+                    updated.append(member)
+                else:
+                    unchanged.append(prev)
+        elif operation == "remove":
+            for entry in ordered_entries:
+                sec_key = (entry.security.market, entry.security.code)
+                prev = current_map.get(sec_key)
+                if prev is not None:
+                    next_map.pop(sec_key, None)
+                    removed.append(prev)
+        else:
+            next_map = {}
+            for entry in ordered_entries:
+                sec_key = (entry.security.market, entry.security.code)
+                member = self._build_member(entry, quotes_by_sec.get(entry.security), at)
+                next_map[sec_key] = member
+                if sec_key in current_map:
+                    updated.append(member)
+                else:
+                    joined.append(member)
+            for sec_key, prev in sorted(current_map.items()):
+                if sec_key not in next_map:
+                    removed.append(prev)
+
+        diff = WatchlistDiff(
+            watchlist_id=rec.watchlist_id,
+            watchlist_name=rec.name,
+            lifetime=rec.lifetime,
+            trading_date=day,
+            operation=operation,
+            occurred_at=at,
+            joined=tuple(joined),
+            removed=tuple(removed),
+            updated=tuple(updated),
+            unchanged=tuple(unchanged),
+            skipped=tuple(skipped),
+        )
+        ordered_next = tuple(next_map[k] for k in sorted(next_map))
+        return diff, key, ordered_next
+
     def create(self, name: str, lifetime: WatchlistLifetime) -> Watchlist:
         """
         创建新的具名股票池；名称重复时拒绝。

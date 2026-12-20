@@ -152,6 +152,26 @@ class MultiSourceService:
             raise Rejected(Problem("read_failed", f"选股来源插件 {plugin_id} 不可用：{detail}"))
         raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择后重启"))
 
+    def candidates_ephemeral(
+        self,
+        plugin_id: str,
+        strategy_id: str,
+        trading_date: date,
+        deadline: datetime,
+        ephemeral: dict[object, object],
+    ) -> SourceResult:
+        """
+        试运行专用选股路由：允许读取正式完成快照，新增观测仅更新临时进度映射，不写入正式进度。
+        """
+        service = self._services.get(plugin_id)
+        if service is not None:
+            return service.candidates_ephemeral(plugin_id, strategy_id, trading_date, deadline, ephemeral)
+        unavailable = self._unavailable.get(plugin_id)
+        if unavailable is not None:
+            detail = unavailable.reason or "请检查插件状态后重启"
+            raise Rejected(Problem("read_failed", f"选股来源插件 {plugin_id} 不可用：{detail}"))
+        raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择后重启"))
+
     def stop_accepting(self) -> None:
         """
         停止全部子来源接收新的读取请求，不阻塞等待在途观测结束。
