@@ -22,6 +22,7 @@ from contracts.formulas import (
     FieldRefValue,
     FormulaOutputValue,
     FormulaUse,
+    SetStatValue,
     ValueSpec,
 )
 from contracts.workflows import (
@@ -166,6 +167,17 @@ def _operand_is_real(
             return not sel.deps.constant_only
         except Rejected:
             return False
+    if isinstance(op, SetStatValue):
+        if op.stat == "count":
+            return False
+        if op.stat in ("match_count", "match_ratio"):
+            return op.condition is not None and any(
+                _condition_lifts(
+                    cond, rank_data_backed, constant_uses, _EMPTY_CONST_OUTPUTS, computed_fields, for_other=False
+                )
+                for cond in iter_conditions(op.condition)
+            )
+        return op.target is not None and _operand_is_real(op.target, rank_data_backed, constant_uses, computed_fields)
     if op.namespace == "sort":
         return rank_data_backed
     if op.namespace == "computed":
@@ -358,6 +370,14 @@ def _iter_value_spec_uses(spec: ValueSpec) -> Iterator[FormulaUse]:
                 yield from _iter_value_spec_uses(param)
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
             yield from _iter_value_spec_uses(spec.fallback)
+    elif isinstance(spec, SetStatValue):
+        if spec.target is not None:
+            yield from _iter_value_spec_uses(spec.target)
+        if spec.condition is not None:
+            for cond in iter_conditions(spec.condition):
+                yield from _iter_condition_uses(cond)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_uses(spec.fallback)
     elif (
         isinstance(spec, (FieldRefValue, ExpressionValue))
         and spec.fallback is not None
@@ -434,21 +454,33 @@ def _iter_condition_operands(cond: Condition) -> Iterator[ValueSpec]:
         yield from _comparison_operands(comparison)
 
 
-def _iter_fixed_unit_ids(spec: ValueSpec) -> Iterator[str]:
+def _iter_value_spec_unit_ids(spec: ValueSpec) -> Iterator[str]:
     if isinstance(spec, FieldRefValue):
         if spec.unit_scope == "fixed" and spec.unit_id:
             yield spec.unit_id
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
-            yield from _iter_fixed_unit_ids(spec.fallback)
-    elif isinstance(spec, ExpressionValue):
+            yield from _iter_value_spec_unit_ids(spec.fallback)
+        return
+    if isinstance(spec, ExpressionValue):
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
-            yield from _iter_fixed_unit_ids(spec.fallback)
-    elif isinstance(spec, FormulaOutputValue):
+            yield from _iter_value_spec_unit_ids(spec.fallback)
+        return
+    if isinstance(spec, FormulaOutputValue):
         for param in spec.use.parameters.values():
             if not isinstance(param, (int, float)):
-                yield from _iter_fixed_unit_ids(param)
+                yield from _iter_value_spec_unit_ids(param)
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
-            yield from _iter_fixed_unit_ids(spec.fallback)
+            yield from _iter_value_spec_unit_ids(spec.fallback)
+        return
+    if isinstance(spec, SetStatValue):
+        if spec.target is not None:
+            yield from _iter_value_spec_unit_ids(spec.target)
+        if spec.condition is not None:
+            for cond in iter_conditions(spec.condition):
+                for op in _iter_condition_operands(cond):
+                    yield from _iter_value_spec_unit_ids(op)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_unit_ids(spec.fallback)
 
 
 def unit_ids(config: NodeConfig) -> tuple[str, ...]:
@@ -463,33 +495,33 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
         found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
         for spec in (trade_sizing_value(config.sizing), config.sizing.min_delta):
             if spec is not None:
-                found.extend(_iter_fixed_unit_ids(spec))
+                found.extend(_iter_value_spec_unit_ids(spec))
         return tuple(dict.fromkeys(found))
     if isinstance(config, RouteNode):
-        found: list[str] = list(config.unit_ids)
+        found = list(config.unit_ids)
         for rule in config.rules:
             for cond in iter_conditions(rule.condition):
                 for op in _iter_condition_operands(cond):
-                    found.extend(_iter_fixed_unit_ids(op))
+                    found.extend(_iter_value_spec_unit_ids(op))
         return tuple(dict.fromkeys(found))
     if isinstance(config, ComputeNode):
         found = []
         for item in config.fields:
             if isinstance(item, ComputedField):
-                found.extend(_iter_fixed_unit_ids(item.value))
+                found.extend(_iter_value_spec_unit_ids(item.value))
             else:
-                for p in item.use.parameters.values():
-                    if not isinstance(p, (int, float)):
-                        found.extend(_iter_fixed_unit_ids(p))
+                for param in item.use.parameters.values():
+                    if not isinstance(param, (int, float)):
+                        found.extend(_iter_value_spec_unit_ids(param))
                 if item.fallback is not None and not isinstance(item.fallback, (int, float)):
-                    found.extend(_iter_fixed_unit_ids(item.fallback))
+                    found.extend(_iter_value_spec_unit_ids(item.fallback))
         return tuple(dict.fromkeys(found))
     if isinstance(config, SortNode):
         found = []
         for term in config.terms:
-            spec = sort_term_value(term)
-            if spec is not None:
-                found.extend(_iter_fixed_unit_ids(spec))
+            val = sort_term_value(term)
+            if val is not None:
+                found.extend(_iter_value_spec_unit_ids(val))
         return tuple(dict.fromkeys(found))
     return ()
 
@@ -526,6 +558,8 @@ def _validate_fallback(
     computed_fields: tuple[ComputedFieldMeta, ...],
     local_node_id: str | None,
     signal_outputs: Mapping[str, AbstractSet[str]],
+    has_unit_scope: bool = False,
+    reject_unscoped_position: bool = False,
 ) -> None:
     if fallback is None:
         return
@@ -542,8 +576,10 @@ def _validate_fallback(
             has_strategy_hit_count=has_strategy_hit_count,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
+            has_unit_scope=has_unit_scope,
             signal_outputs=signal_outputs,
             allow_signal=False,
+            reject_unscoped_position=reject_unscoped_position,
         )
 
 
@@ -561,10 +597,69 @@ def _validate_operand(
     has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
     allow_signal: bool = True,
+    reject_unscoped_position: bool = False,
 ) -> None:
     if isinstance(op, ConstantValue):
         if isinstance(op.value, bool) or not isfinite(op.value):
             invalid("常量数值无效", "comparisons", node_id, port=port_id)
+        return
+    if isinstance(op, SetStatValue):
+        if op.stat == "count":
+            if op.target is not None or op.condition is not None:
+                invalid("成员数统计不需要目标值或条件", "stat", node_id, port=port_id)
+        elif op.stat in ("match_count", "match_ratio"):
+            if op.target is not None:
+                invalid("条件计数与占比统计不能指定数值目标", "target", node_id, port=port_id)
+            if op.condition is None:
+                invalid("条件计数与占比统计必须配置条件组", "condition", node_id, port=port_id)
+            _validate_condition_group(
+                op.condition,
+                node_id,
+                port_id or "out",
+                ranked=ranked,
+                scored=scored,
+                has_holdings=has_holdings,
+                has_strategy_hit_count=has_strategy_hit_count,
+                computed_fields=computed_fields,
+                local_node_id=local_node_id,
+                has_unit_scope=has_unit_scope,
+                signal_outputs=signal_outputs,
+                reject_unscoped_position=reject_unscoped_position,
+            )
+        else:
+            if op.condition is not None:
+                invalid("数值集合统计不能指定条件组", "condition", node_id, port=port_id)
+            if op.target is None:
+                invalid("数值集合统计必须指定目标值来源", "target", node_id, port=port_id)
+            _validate_operand(
+                op.target,
+                node_id,
+                port_id,
+                ranked=ranked,
+                scored=scored,
+                has_holdings=has_holdings,
+                has_strategy_hit_count=has_strategy_hit_count,
+                computed_fields=computed_fields,
+                local_node_id=local_node_id,
+                has_unit_scope=has_unit_scope,
+                signal_outputs=signal_outputs,
+                allow_signal=True,
+                reject_unscoped_position=reject_unscoped_position,
+            )
+        _validate_fallback(
+            op.fallback,
+            node_id,
+            port_id,
+            ranked=ranked,
+            scored=scored,
+            has_holdings=has_holdings,
+            has_strategy_hit_count=has_strategy_hit_count,
+            computed_fields=computed_fields,
+            local_node_id=local_node_id,
+            signal_outputs=signal_outputs,
+            has_unit_scope=has_unit_scope,
+            reject_unscoped_position=reject_unscoped_position,
+        )
         return
     if isinstance(op, FieldRefValue):
         if op.security is not None and not is_market_reference(op.security):
@@ -600,6 +695,13 @@ def _validate_operand(
                     invalid("固定引用单元时必须指定交易单元", "comparisons", node_id, port=port_id)
             elif op.unit_id is not None:
                 invalid("当前单元口径不能同时指定固定单元", "comparisons", node_id, port=port_id)
+            elif reject_unscoped_position:
+                invalid(
+                    "多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值",
+                    "terms",
+                    node_id,
+                    port=port_id,
+                )
             elif not (has_holdings or has_unit_scope):
                 invalid(
                     "当前输入缺少明确交易单元归属，请先接入持仓、在途委托或在筛选中指定交易单元",
@@ -689,6 +791,15 @@ def _validate_operand(
             raise Rejected(replace(exc.problem, node_id=node_id, port_id=port_id)) from exc
         if sel.deps.position_fields and not (has_holdings or has_unit_scope):
             invalid("当前路径缺少持仓归属，表达式不能引用持仓字段", "text", node_id, port=port_id)
+        if reject_unscoped_position and (
+            sel.deps.position_fields or any(v in {"持仓股数", "可卖股数"} for v in sel.deps.variable_fields)
+        ):
+            invalid(
+                "多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值",
+                "terms",
+                node_id,
+                port=port_id,
+            )
         _validate_fallback(
             op.fallback,
             node_id,
@@ -761,8 +872,10 @@ def _validate_comparison(
     has_holdings: bool = False,
     has_strategy_hit_count: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
+    local_node_id: str | None = None,
     has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+    reject_unscoped_position: bool = False,
 ) -> None:
     _validate_operand(
         comparison.threshold,
@@ -773,9 +886,11 @@ def _validate_comparison(
         has_holdings=has_holdings,
         has_strategy_hit_count=has_strategy_hit_count,
         computed_fields=computed_fields,
+        local_node_id=local_node_id,
         has_unit_scope=has_unit_scope,
         signal_outputs=signal_outputs,
         allow_signal=False,
+        reject_unscoped_position=reject_unscoped_position,
     )
     if comparison.operator == "between":
         if comparison.upper is None:
@@ -789,9 +904,11 @@ def _validate_comparison(
             has_holdings=has_holdings,
             has_strategy_hit_count=has_strategy_hit_count,
             computed_fields=computed_fields,
+            local_node_id=local_node_id,
             has_unit_scope=has_unit_scope,
             signal_outputs=signal_outputs,
             allow_signal=False,
+            reject_unscoped_position=reject_unscoped_position,
         )
         if (
             isinstance(comparison.threshold, ConstantValue)
@@ -813,8 +930,10 @@ def _validate_condition_group(
     has_holdings: bool = False,
     has_strategy_hit_count: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
+    local_node_id: str | None = None,
     has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+    reject_unscoped_position: bool = False,
 ) -> None:
     if not group.items:
         invalid("条件组至少需要一个条件或子条件组", "conditions", node_id, port=port_id)
@@ -829,8 +948,10 @@ def _validate_condition_group(
                 has_holdings=has_holdings,
                 has_strategy_hit_count=has_strategy_hit_count,
                 computed_fields=computed_fields,
+                local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
                 signal_outputs=signal_outputs,
+                reject_unscoped_position=reject_unscoped_position,
             )
             continue
         if isinstance(cond, FormulaCondition):
@@ -858,8 +979,11 @@ def _validate_condition_group(
                         has_holdings=has_holdings,
                         has_strategy_hit_count=has_strategy_hit_count,
                         computed_fields=computed_fields,
+                        local_node_id=local_node_id,
+                        has_unit_scope=has_unit_scope,
                         signal_outputs=signal_outputs,
                         allow_signal=False,
+                        reject_unscoped_position=reject_unscoped_position,
                     )
             for out_name, comparison in cond.comparisons.items():
                 if _is_signal_output(cond.use.formula_id, out_name, signal_outputs):
@@ -874,8 +998,10 @@ def _validate_condition_group(
                         has_holdings=has_holdings,
                         has_strategy_hit_count=has_strategy_hit_count,
                         computed_fields=computed_fields,
+                        local_node_id=local_node_id,
                         has_unit_scope=has_unit_scope,
                         signal_outputs=signal_outputs,
+                        reject_unscoped_position=reject_unscoped_position,
                     )
         elif isinstance(cond, CompareCondition):
             _validate_operand(
@@ -887,9 +1013,11 @@ def _validate_condition_group(
                 has_holdings=has_holdings,
                 has_strategy_hit_count=has_strategy_hit_count,
                 computed_fields=computed_fields,
+                local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
                 signal_outputs=signal_outputs,
                 allow_signal=True,
+                reject_unscoped_position=reject_unscoped_position,
             )
             if isinstance(cond.left, FormulaOutputValue) and (
                 cond.left.output is None
@@ -906,8 +1034,10 @@ def _validate_condition_group(
                     has_holdings=has_holdings,
                     has_strategy_hit_count=has_strategy_hit_count,
                     computed_fields=computed_fields,
+                    local_node_id=local_node_id,
                     has_unit_scope=has_unit_scope,
                     signal_outputs=signal_outputs,
+                    reject_unscoped_position=reject_unscoped_position,
                 )
 
 
@@ -1244,8 +1374,11 @@ def analyze(
                 )
                 port_eligibilities[ROUTE_INCOMPUTABLE_PORT_ID] = "restricted"
             elif isinstance(c, SortNode):
+                if c.top_n is not None and (isinstance(c.top_n, bool) or c.top_n < 0):
+                    invalid("截取数量不能为负", "top_n", k)
                 if not c.terms or (c.method == "single" and len(c.terms) != 1):
                     invalid("排序项、方向或权重无效", "terms", k)
+                reject_unscoped = len(holding_unit_ids) > 1
                 for t in c.terms:
                     if not isfinite(t.weight) or t.weight < 0:
                         invalid("排序项、方向或权重无效", "terms", k)
@@ -1265,6 +1398,7 @@ def analyze(
                         computed_fields=computed_fields,
                         signal_outputs=signal_outputs,
                         allow_signal=True,
+                        reject_unscoped_position=reject_unscoped,
                     )
                 if not any(t.weight > 0 for t in c.terms):
                     invalid("排序项、方向或权重无效", "terms", k)

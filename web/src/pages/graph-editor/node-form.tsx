@@ -79,6 +79,7 @@ import {
   isSignalOutput,
   marketForCode,
   scalarOperand,
+  setStatOperand,
   signalComparison,
   signalComparisonValue,
   sortTermValue,
@@ -133,6 +134,7 @@ import {
   FormulaParameterBindings,
   ReferenceSecurityPicker,
   SearchableFieldPicker,
+  SetStatSubEditor,
   useAvailableFields,
   ValueSpecEditor,
   type EditorContext,
@@ -2674,7 +2676,7 @@ function RouteForm({
   );
 }
 
-type OperandChoice = "constant" | "field" | "expression" | "formula" | "rank" | "score" | "strategy_hit_count";
+type OperandChoice = "constant" | "field" | "expression" | "formula" | "set_stat" | "rank" | "score" | "strategy_hit_count";
 
 function operandChoiceOf(op: NumericOperand): OperandChoice {
   const scalar = isScalarFieldRef(op);
@@ -2713,6 +2715,7 @@ function OperandEditor({
     ["field", "引用字段"],
     ["expression", "内联表达式"],
     ["formula", "公式输出"],
+    ["set_stat", "集合统计"],
     ...(hasStrategyHitCount || choice === "strategy_hit_count"
       ? ([["strategy_hit_count", "来源策略命中数"]] as [OperandChoice, string][])
       : []),
@@ -2741,6 +2744,8 @@ function OperandEditor({
       onChange(expressionOperand(""));
     } else if (nextKind === "formula") {
       onChange(formulaOperand());
+    } else if (nextKind === "set_stat") {
+      onChange(setStatOperand("match_ratio"));
     } else {
       onChange(scalarOperand(nextKind));
     }
@@ -2859,6 +2864,15 @@ function OperandEditor({
           onChange={(use) =>
             onChange(formulaOperand(use, use.outputs[0] ?? null))
           }
+        />
+      )}
+      {operand.kind === "set_stat" && (
+        <SetStatSubEditor
+          value={operand}
+          formulas={formulas}
+          fields={fields}
+          ariaPrefix={label}
+          onChange={onChange}
         />
       )}
       {scalarUnavailable && (
@@ -2980,9 +2994,9 @@ function ComparisonForm({
 }
 
 const METHOD_HINT = {
-  single: "按一个公式值排序",
-  lexicographic: "先比第一项，相同再比下一项；只产生名次，没有得分",
-  weighted: "各项归一化后按权重求和得到得分",
+  single: "按单个依据和方向排序，生成从 1 开始的连续名次",
+  lexicographic: "同值再比：先比第一项，相同再比下一项；只产生名次，没有综合分",
+  weighted: "加权评分：当前集合内各项归一化后按权重求和得到综合分",
 } as const;
 
 function sortTermForFormulaOutput(
@@ -3027,37 +3041,38 @@ function SortForm({
     });
   };
   const weighted = c.method === "weighted";
-  const single = c.method === "single";
+  const single = c.method === "single" && c.terms.length <= 1;
+  const showMethodSelector = c.terms.length >= 2 || c.method !== "single";
   const [open, setOpen] = useState<number | null>(
     c.terms.length === 1 ? 0 : null,
   );
   const dirSign = (d: Term["direction"]) => (d === "descending" ? "↓" : "↑");
   return (
     <>
-      <Section title="排序策略" aside={`${c.terms.length} 项`}>
-        <Field label="排序方式" hint={METHOD_HINT[c.method]}>
-          <Segmented
-            label="排序方式"
-            value={c.method}
-            options={[
-              ["single", "单项"],
-              ["lexicographic", "逐条件"],
-              ["weighted", "加权"],
-            ]}
-            onChange={(method) => {
-              const terms = method === "single" ? c.terms.slice(0, 1) : c.terms;
-              onChange({
-                ...c,
-                method,
-                terms:
-                  method === "weighted"
-                    ? terms
-                    : terms.map((t) => ({ ...t, weight: 1 })),
-              });
-            }}
-          />
-        </Field>
-      </Section>
+      {showMethodSelector && (
+        <Section title="多项排序方式" aside={`${c.terms.length} 项`}>
+          <Field label="排序方式" hint={METHOD_HINT[c.method]}>
+            <Segmented<"lexicographic" | "weighted">
+              label="排序方式"
+              value={c.method === "weighted" ? "weighted" : "lexicographic"}
+              options={[
+                ["lexicographic", "同值再比"],
+                ["weighted", "加权评分"],
+              ]}
+              onChange={(method) => {
+                onChange({
+                  ...c,
+                  method,
+                  terms:
+                    method === "weighted"
+                      ? c.terms
+                      : c.terms.map((t) => ({ ...t, weight: 1 })),
+                });
+              }}
+            />
+          </Field>
+        </Section>
+      )}
 
       <div className="flex flex-col gap-2">
         {c.terms.map((t, i) => {
@@ -3090,7 +3105,12 @@ function SortForm({
                 c.terms.length > 1
                   ? () => {
                       setOpen(shiftOpen(open, i));
-                      onChange({ ...c, terms: c.terms.filter((_, j) => j !== i) });
+                      const nextTerms = c.terms.filter((_, j) => j !== i);
+                      onChange({
+                        ...c,
+                        method: nextTerms.length <= 1 ? "single" : c.method,
+                        terms: nextTerms.length <= 1 ? nextTerms.map((x) => ({ ...x, weight: 1 })) : nextTerms,
+                      });
                     }
                   : undefined
               }
@@ -3182,24 +3202,52 @@ function SortForm({
         })}
       </div>
 
-      {c.method !== "single" && (
-        <AddButtonRow>
-          <AddButton
-            onClick={() => {
-              setOpen(c.terms.length);
-              onChange({
-                ...c,
-                terms: [
-                  ...c.terms,
-                  { use: emptyUse(), direction: "descending", weight: 1 },
-                ],
-              });
-            }}
-          >
-            添加排序项
-          </AddButton>
-        </AddButtonRow>
-      )}
+      <AddButtonRow>
+        <AddButton
+          onClick={() => {
+            setOpen(c.terms.length);
+            const nextMethod = c.method === "single" && c.terms.length >= 1 ? "lexicographic" : c.method;
+            onChange({
+              ...c,
+              method: nextMethod,
+              terms: [
+                ...c.terms,
+                { use: emptyUse(), direction: "descending", weight: 1 },
+              ],
+            });
+          }}
+        >
+          添加排序项
+        </AddButton>
+      </AddButtonRow>
+
+      <Section title="结果截取" aside={c.top_n != null ? `前 ${c.top_n} 只` : "全部保留"}>
+        <Check
+          label="仅保留前 N 只"
+          checked={c.top_n != null}
+          onChange={(checked) =>
+            onChange({
+              ...c,
+              top_n: checked ? (c.top_n ?? 10) : null,
+            })
+          }
+        />
+        <p className="text-2xs leading-relaxed text-muted-foreground">
+          等效于排序后立即截取；未知或不可计算成员不占前 N 名额
+        </p>
+        {c.top_n != null && (
+          <Field label="保留前几只" hint="填 0 输出空集；若后续筛选后再截取，请使用独立截取节点以保留原名次">
+            <div className="w-32">
+              <NumberInput
+                aria-label="仅保留前 N 只数量"
+                integer
+                value={c.top_n}
+                onChange={(v) => onChange({ ...c, top_n: v })}
+              />
+            </div>
+          </Field>
+        )}
+      </Section>
     </>
   );
 }
