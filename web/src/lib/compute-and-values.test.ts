@@ -16,7 +16,12 @@ import {
   type Edge,
   type Graph,
 } from "./graph";
-import { formatValueWithUnit, fromUnitDisplayValue, toUnitDisplayValue } from "./labels";
+import {
+  formatValueWithUnit,
+  fromUnitDisplayValue,
+  REFERENCE_INDICES,
+  toUnitDisplayValue,
+} from "./labels";
 import { nodeSummary } from "./node-summary";
 import { operandText } from "./route-rules";
 
@@ -141,6 +146,14 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
     expect(isMarketReferenceCode("SH", "000300")).toBe(true);
     expect(isMarketReferenceCode("SZ", "399006")).toBe(true);
     expect(isMarketReferenceCode("SH", "510300")).toBe(false);
+    for (const idx of REFERENCE_INDICES) {
+      expect(isMarketReferenceCode(idx.market, idx.code)).toBe(true);
+    }
+    const indexKeys = REFERENCE_INDICES.map((idx) => `${idx.market}.${idx.code}`);
+    expect(indexKeys).toContain("SH.000852");
+    expect(indexKeys).toContain("SH.000905");
+    expect(indexKeys).toContain("SH.000688");
+    expect(indexKeys).toContain("SZ.399303");
 
     const g: Graph = {
       nodes: [

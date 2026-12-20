@@ -357,7 +357,9 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       const op = WATCHLIST_OPERATION_LABEL[c.operation];
       const extra: string[] = [];
       if (c.operation === "add" && c.update_existing) extra.push("更新已有快照");
-      if ((c.capture_fields?.length ?? 0) > 0) extra.push(`捕获 ${c.capture_fields!.length} 字段`);
+      if (c.operation !== "remove" && (c.capture_fields?.length ?? 0) > 0) {
+        extra.push(`捕获 ${c.capture_fields!.length} 字段`);
+      }
       return extra.length ? `${op} → ${target} · ${extra.join(" · ")}` : `${op} → ${target}`;
     }
     case "trade": {

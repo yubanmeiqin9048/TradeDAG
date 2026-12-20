@@ -1599,6 +1599,11 @@ def analyze(
                     cleaned = [name.strip() for name in c.capture_fields]
                     if any(not name for name in cleaned) or len(cleaned) != len(set(cleaned)):
                         invalid("显式捕获字段名不能为空或重复", "capture_fields", k)
+                    elif c.operation != "remove":
+                        available_names = {meta.name for meta in computed_fields}
+                        missing = [name for name in cleaned if name not in available_names]
+                        if missing:
+                            invalid(f"上游不存在捕获字段「{'、'.join(missing)}」", "capture_fields", k)
             elif isinstance(c, TradeNode):
                 if trade_eligibility == "restricted":
                     invalid(

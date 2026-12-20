@@ -2152,6 +2152,12 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
       const cleaned = cap.map((name) => name.trim());
       if (cleaned.some((name) => !name) || new Set(cleaned).size !== cleaned.length) {
         at("显式捕获字段名不能为空或重复", "capture_fields");
+      } else if (c.operation !== "remove") {
+        const availableNames = new Set(prev.computedFields.map((item) => item.name));
+        const missing = cleaned.filter((name) => !availableNames.has(name));
+        if (missing.length) {
+          at(`上游不存在捕获字段「${missing.join("、")}」`, "capture_fields");
+        }
       }
     }
   } else if (c.kind === "trade") {

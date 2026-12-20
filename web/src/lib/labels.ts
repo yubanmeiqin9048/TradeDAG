@@ -267,6 +267,14 @@ export const REFERENCE_INDICES = [
   { market: "SH" as const, code: "000001", label: "上证指数（SH.000001）" },
   { market: "SZ" as const, code: "399001", label: "深证成指（SZ.399001）" },
   { market: "SZ" as const, code: "399006", label: "创业板指（SZ.399006）" },
+  { market: "SH" as const, code: "000688", label: "科创50（SH.000688）" },
+  { market: "SH" as const, code: "000016", label: "上证50（SH.000016）" },
+  { market: "SH" as const, code: "000510", label: "中证A500（SH.000510）" },
+  { market: "SH" as const, code: "000905", label: "中证500（SH.000905）" },
+  { market: "SH" as const, code: "000852", label: "中证1000（SH.000852）" },
+  { market: "SZ" as const, code: "399303", label: "国证2000（SZ.399303）" },
+  { market: "SH" as const, code: "000985", label: "中证全指（SH.000985）" },
+  { market: "SH" as const, code: "000922", label: "中证红利（SH.000922）" },
 ] as const;
 
 /**

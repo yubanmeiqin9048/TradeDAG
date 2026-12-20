@@ -1310,92 +1310,13 @@ export function NodeForm({
       );
     }
     case "watchlist_write": {
-      const list = catalog.watchlists ?? [];
-      const captureText = (c.capture_fields ?? []).join(", ");
       return (
-        <>
-          <Section title="写入目标与方式">
-            <Field label="目标股票池">
-              {list.length ? (
-                <Select
-                  ariaLabel="目标股票池"
-                  value={c.watchlist_id}
-                  placeholder="请选择股票池…"
-                  options={list.map((w) => [
-                    w.watchlist_id,
-                    `${w.name}（${w.lifetime === "trading_day" ? "当日有效" : "长期有效"}）`,
-                  ])}
-                  onChange={(watchlist_id) => onChange({ ...c, watchlist_id })}
-                />
-              ) : (
-                <Empty>
-                  尚无股票池，请先在{" "}
-                  <Link to="/watchlists" className="underline">
-                    股票池管理
-                  </Link>{" "}
-                  创建
-                </Empty>
-              )}
-            </Field>
-            <Field
-              label="写入方式"
-              hint={
-                c.operation === "add"
-                  ? "仅处理归属明确成员；已有成员默认保留首次入池快照"
-                  : c.operation === "replace"
-                    ? "采用本次名单与快照；正常空集清空原池，存在归属未知或上游读取失败时自动保留原池"
-                    : "仅移除归属明确的成员，不影响已有持仓；再次加入将重新计时"
-              }
-            >
-              <Segmented
-                label="写入方式"
-                value={c.operation}
-                options={[
-                  ["add", "添加"],
-                  ["replace", "覆盖"],
-                  ["remove", "移除"],
-                ]}
-                onChange={(operation) =>
-                  onChange({
-                    ...c,
-                    operation,
-                    update_existing: operation === "add" ? Boolean(c.update_existing) : false,
-                  })
-                }
-              />
-            </Field>
-            {c.operation === "add" && (
-              <Field label="已有成员处理" hint="勾选后，已存在于池中的股票将用本次报价、名次、评分及计算字段刷新快照">
-                <Check
-                  checked={Boolean(c.update_existing)}
-                  label="更新已有成员快照"
-                  onChange={(update_existing) => onChange({ ...c, update_existing })}
-                />
-              </Field>
-            )}
-          </Section>
-          {c.operation !== "remove" && (
-            <Section title="入池快照字段" aside="可选">
-              <Field
-                label="指定捕获字段（逗号分隔）"
-                hint="留空时自动保存上游全部命名计算字段；填写字段名则仅保存所列字段"
-              >
-                <Input
-                  aria-label="指定捕获字段"
-                  placeholder="例如：early_score, ma_bias（留空保存全部）"
-                  value={captureText}
-                  onChange={(e) => {
-                    const names = e.target.value
-                      .split(/[,，\s]+/)
-                      .map((s) => s.trim())
-                      .filter(Boolean);
-                    onChange({ ...c, capture_fields: names });
-                  }}
-                />
-              </Field>
-            </Section>
-          )}
-        </>
+        <WatchlistWriteForm
+          c={c}
+          watchlists={catalog.watchlists ?? []}
+          editorContext={editorContext}
+          onChange={onChange}
+        />
       );
     }
     case "compute":
@@ -1618,6 +1539,312 @@ export function NodeForm({
       );
     }
   }
+}
+
+interface DetectedComputedField {
+  name: string;
+  unit: ValueUnit;
+  collisionSources: string[];
+}
+
+function WatchlistWriteForm({
+  c,
+  watchlists,
+  editorContext,
+  onChange,
+}: {
+  c: Of<"watchlist_write">;
+  watchlists: Watchlist[];
+  editorContext?: EditorContext;
+  onChange: (next: Of<"watchlist_write">) => void;
+}) {
+  const availableFields = useAvailableFields(editorContext);
+
+  const detectedFields = useMemo<DetectedComputedField[]>(() => {
+    const map = new Map<string, DetectedComputedField>();
+    for (const field of availableFields) {
+      if (field.namespace !== "computed") continue;
+      const existing = map.get(field.field);
+      const source = field.source_label?.trim();
+      if (!existing) {
+        map.set(field.field, {
+          name: field.field,
+          unit: field.unit,
+          collisionSources: field.disambiguate_source && source ? [source] : [],
+        });
+      } else if (field.disambiguate_source && source && !existing.collisionSources.includes(source)) {
+        existing.collisionSources.push(source);
+      }
+    }
+    return [...map.values()];
+  }, [availableFields]);
+
+  const baseSnapshotItems = useMemo(() => {
+    const items = ["入池价格", "入池时间", "来源"];
+    if (availableFields.some((f) => f.namespace === "sort" && f.field === "rank")) {
+      items.push("排序名次");
+    }
+    if (availableFields.some((f) => f.namespace === "sort" && f.field === "score")) {
+      items.push("排序得分");
+    }
+    return items;
+  }, [availableFields]);
+
+  const selectedNames = useMemo(
+    () => (c.capture_fields ?? []).map((name) => name.trim()).filter(Boolean),
+    [c.capture_fields],
+  );
+  const detectedSet = useMemo(() => new Set(detectedFields.map((f) => f.name)), [detectedFields]);
+  const validSelected = useMemo(
+    () => selectedNames.filter((name) => detectedSet.has(name)),
+    [selectedNames, detectedSet],
+  );
+  const missingSelected = useMemo(
+    () => selectedNames.filter((name) => !detectedSet.has(name)),
+    [selectedNames, detectedSet],
+  );
+
+  const [captureMode, setCaptureMode] = useState<"all" | "selected">(
+    selectedNames.length > 0 ? "selected" : "all",
+  );
+  useEffect(() => {
+    setCaptureMode(selectedNames.length > 0 ? "selected" : "all");
+  }, [editorContext?.nodeId]);
+  useEffect(() => {
+    if (selectedNames.length > 0) {
+      setCaptureMode("selected");
+    }
+  }, [selectedNames.length]);
+
+  const effectiveMode: "all" | "selected" = selectedNames.length > 0 ? "selected" : captureMode;
+  const activeFieldNames = useMemo(
+    () => (effectiveMode === "selected" && selectedNames.length > 0 ? new Set(selectedNames) : detectedSet),
+    [effectiveMode, selectedNames, detectedSet],
+  );
+  const collidedFields = useMemo(
+    () => detectedFields.filter((f) => f.collisionSources.length > 1 && activeFieldNames.has(f.name)),
+    [detectedFields, activeFieldNames],
+  );
+
+  const snapshotAside =
+    detectedFields.length === 0 && missingSelected.length === 0
+      ? "基础快照"
+      : effectiveMode === "all"
+        ? `自动 · 全部 ${detectedFields.length} 项`
+        : selectedNames.length === 0
+          ? "未选（默认全部）"
+          : detectedFields.length > 0
+            ? `已选 ${selectedNames.length} / ${detectedFields.length} 项`
+            : `已选 ${selectedNames.length} 项`;
+
+  return (
+    <>
+      <Section title="写入目标与方式">
+        <Field label="目标股票池">
+          {watchlists.length ? (
+            <Select
+              ariaLabel="目标股票池"
+              value={c.watchlist_id}
+              placeholder="请选择股票池…"
+              options={watchlists.map((w) => [
+                w.watchlist_id,
+                `${w.name}（${w.lifetime === "trading_day" ? "当日有效" : "长期有效"}）`,
+              ])}
+              onChange={(watchlist_id) => onChange({ ...c, watchlist_id })}
+            />
+          ) : (
+            <Empty>
+              尚无股票池，请先在{" "}
+              <Link to="/watchlists" className="underline">
+                股票池管理
+              </Link>{" "}
+              创建
+            </Empty>
+          )}
+        </Field>
+        <Field
+          label="写入方式"
+          hint={
+            c.operation === "add"
+              ? "仅处理归属明确成员；已有成员默认保留首次入池快照"
+              : c.operation === "replace"
+                ? "采用本次名单与快照；正常空集清空原池，存在归属未知或上游读取失败时自动保留原池"
+                : "仅移除归属明确的成员，不影响已有持仓；再次加入将重新计时"
+          }
+        >
+          <Segmented
+            label="写入方式"
+            value={c.operation}
+            options={[
+              ["add", "添加"],
+              ["replace", "覆盖"],
+              ["remove", "移除"],
+            ]}
+            onChange={(operation) =>
+              onChange({
+                ...c,
+                operation,
+                update_existing: operation === "add" ? Boolean(c.update_existing) : false,
+              })
+            }
+          />
+        </Field>
+        {c.operation === "add" && (
+          <Field label="已有成员处理" hint="勾选后，已存在于池中的股票将用本次报价、名次、评分及计算字段刷新快照">
+            <Check
+              checked={Boolean(c.update_existing)}
+              label="更新已有成员快照"
+              onChange={(update_existing) => onChange({ ...c, update_existing })}
+            />
+          </Field>
+        )}
+      </Section>
+
+      {c.operation !== "remove" && (
+        <Section title="入池快照" aside={snapshotAside}>
+          <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+            <span className="shrink-0">自动保存：</span>
+            {baseSnapshotItems.map((label) => (
+              <Badge key={label}>{label}</Badge>
+            ))}
+          </div>
+
+          {detectedFields.length > 0 ? (
+            <>
+              <Field
+                label="上游计算字段捕获"
+                hint={
+                  effectiveMode === "all"
+                    ? "自动捕获到达本节点的全部命名计算字段；上游增删字段时自动同步"
+                    : "仅保存以下勾选的计算字段"
+                }
+              >
+                <Segmented
+                  label="计算字段捕获方式"
+                  value={effectiveMode}
+                  options={[
+                    ["all", "全部上游字段（自动）"],
+                    ["selected", "仅捕获所选字段"],
+                  ]}
+                  onChange={(mode) => {
+                    setCaptureMode(mode);
+                    if (mode === "all" && selectedNames.length > 0) {
+                      onChange({ ...c, capture_fields: [] });
+                    }
+                  }}
+                />
+              </Field>
+
+              {effectiveMode === "all" ? (
+                <div className="flex flex-wrap gap-1.5" aria-label="自动捕获的上游计算字段">
+                  {detectedFields.map((item) => (
+                    <span
+                      key={item.name}
+                      className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-card px-2 py-0.5 font-mono text-2xs text-foreground"
+                    >
+                      <span>{item.name}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-2xs text-faint">
+                      {selectedNames.length === 0
+                        ? "未勾选任何字段时，运行时将默认保存全部上游计算字段"
+                        : "按需勾选要冻结到入池快照的字段"}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-1.5 text-2xs"
+                        disabled={validSelected.length === detectedFields.length}
+                        onClick={() =>
+                          onChange({
+                            ...c,
+                            capture_fields: [...detectedFields.map((f) => f.name), ...missingSelected],
+                          })
+                        }
+                      >
+                        全选
+                      </Button>
+                      {validSelected.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-1.5 text-2xs"
+                          onClick={() => onChange({ ...c, capture_fields: [...missingSelected] })}
+                        >
+                          清空
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <CheckboxGroup
+                    aria-label="捕获计算字段"
+                    className="flex flex-wrap gap-1.5"
+                    value={validSelected}
+                    onValueChange={(picked) => {
+                      const pickedSet = new Set(picked);
+                      const orderedValid = detectedFields
+                        .map((f) => f.name)
+                        .filter((name) => pickedSet.has(name));
+                      onChange({ ...c, capture_fields: [...orderedValid, ...missingSelected] });
+                    }}
+                  >
+                    {detectedFields.map((item) => (
+                      <Label
+                        key={item.name}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-soft bg-card px-2.5 py-1 font-mono text-xs font-normal text-body transition-colors hover:border-input has-data-checked:border-primary/40 has-data-checked:bg-primary/10 has-data-checked:font-medium has-data-checked:text-foreground"
+                      >
+                        <Checkbox className="size-3.5" value={item.name} />
+                        <span>{item.name}</span>
+                      </Label>
+                    ))}
+                  </CheckboxGroup>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="rounded-lg border border-dashed border-border-soft bg-inset/30 px-2.5 py-2 text-2xs leading-snug text-faint">
+              未检测到上游命名计算字段；如需将均线、持仓占比等指标冻结入池，请先在上游添加计算节点。
+            </p>
+          )}
+
+          {missingSelected.length > 0 && (
+            <Banner tone="warn" variant="inline" className="flex-col items-stretch gap-2 rounded-lg px-2.5 py-2">
+              <div className="text-2xs leading-snug">
+                上游未检测到已选捕获字段：<span className="font-mono font-medium">{missingSelected.join("、")}</span>
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-2xs"
+                  onClick={() => {
+                    if (validSelected.length === 0) {
+                      setCaptureMode("all");
+                    }
+                    onChange({ ...c, capture_fields: validSelected });
+                  }}
+                >
+                  移除失效字段
+                </Button>
+              </div>
+            </Banner>
+          )}
+
+          {collidedFields.length > 0 && (
+            <p className="text-2xs leading-snug text-warn-fg">
+              上游多个计算节点输出了同名字段（{collidedFields.map((f) => f.name).join("、")}
+              ），入池快照按名称仅保留一份，建议在上游区分字段命名。
+            </p>
+          )}
+        </Section>
+      )}
+    </>
+  );
 }
 
 const BUY_SIZING_OPTIONS: [TradeSizing["mode"], string][] = [

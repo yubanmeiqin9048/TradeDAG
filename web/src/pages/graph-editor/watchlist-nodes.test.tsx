@@ -5,6 +5,7 @@ import type { Watchlist } from "@/api/resources";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   collectAvailableFieldsLocal,
+  defaultComputedField,
   defaultConfig,
   validate,
   type DraftNode,
@@ -119,7 +120,7 @@ describe("Watchlist & WatchlistWrite nodes", () => {
     );
   });
 
-  it("renders WatchlistWriteNode form and updates operation, update_existing, capture_fields, and summaries", () => {
+  it("auto-detects upstream computed fields in WatchlistWriteNode and toggles selection via checkboxes", () => {
     let config: NodeConfig = {
       kind: "watchlist_write",
       watchlist_id: "wl-1",
@@ -127,61 +128,128 @@ describe("Watchlist & WatchlistWrite nodes", () => {
       update_existing: false,
       capture_fields: [],
     };
+    const buildGraph = (wrConfig: NodeConfig): Graph => ({
+      nodes: [
+        makeNode("t1", defaultConfig("trigger")),
+        makeNode("src", { kind: "source", plugin_id: "p1", strategy_id: "s1" }),
+        makeNode("cmp", {
+          kind: "compute",
+          fields: [
+            defaultComputedField("early_strength"),
+            defaultComputedField("ma_bias"),
+          ],
+        }),
+        makeNode("wr", wrConfig),
+      ],
+      edges: [
+        { edge_id: "e1", source_node_id: "t1", source_port_id: "start", target_node_id: "src", target_port_id: "start", kind: "start" },
+        { edge_id: "e2", source_node_id: "src", source_port_id: "out", target_node_id: "cmp", target_port_id: "in", kind: "data" },
+        { edge_id: "e3", source_node_id: "cmp", source_port_id: "out", target_node_id: "wr", target_port_id: "in", kind: "data" },
+      ],
+    });
     const onChange = vi.fn((next: NodeConfig) => {
       config = next;
     });
-
-    const { rerender } = renderWithRouter(
+    const renderForm = () => (
       <TooltipProvider>
         <NodeForm
           config={config}
           catalog={CATALOG}
           inputs={[]}
+          editorContext={{ nodeId: "wr", graph: buildGraph(config) }}
           onChange={onChange}
         />
-      </TooltipProvider>,
+      </TooltipProvider>
     );
 
+    const { rerender } = renderWithRouter(renderForm());
+
     expect(nodeSummary(config, CATALOG)).toBe("添加 → 早盘观察池");
+    expect(screen.queryByLabelText("指定捕获字段")).toBeNull();
+    expect(screen.getByText("自动 · 全部 2 项")).toBeTruthy();
+    expect(screen.getByText("early_strength")).toBeTruthy();
+    expect(screen.getByText("ma_bias")).toBeTruthy();
 
     fireEvent.click(screen.getByText("更新已有成员快照"));
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: "watchlist_write", operation: "add", update_existing: true }),
     );
     expect(nodeSummary(config, CATALOG)).toBe("添加 → 早盘观察池 · 更新已有快照");
+    rerender(renderForm());
 
-    rerender(
-      <TooltipProvider>
-        <NodeForm
-          config={config}
-          catalog={CATALOG}
-          inputs={[]}
-          onChange={onChange}
-        />
-      </TooltipProvider>,
-    );
-
-    fireEvent.change(screen.getByLabelText("指定捕获字段"), { target: { value: "early_strength" } });
+    fireEvent.click(screen.getByRole("radio", { name: "仅捕获所选字段" }));
+    fireEvent.click(screen.getByText("early_strength"));
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ capture_fields: ["early_strength"] }),
     );
     expect(nodeSummary(config, CATALOG)).toBe("添加 → 早盘观察池 · 更新已有快照 · 捕获 1 字段");
+    rerender(renderForm());
 
-    rerender(
-      <TooltipProvider>
-        <NodeForm
-          config={config}
-          catalog={CATALOG}
-          inputs={[]}
-          onChange={onChange}
-        />
-      </TooltipProvider>,
+    fireEvent.click(screen.getByRole("button", { name: "全选" }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ capture_fields: ["early_strength", "ma_bias"] }),
     );
+    rerender(renderForm());
 
     fireEvent.click(screen.getByRole("radio", { name: "覆盖" }));
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ operation: "replace", update_existing: false }),
     );
-    expect(nodeSummary(config, CATALOG)).toBe("覆盖 → 早盘观察池 · 捕获 1 字段");
+    expect(nodeSummary(config, CATALOG)).toBe("覆盖 → 早盘观察池 · 捕获 2 字段");
+    rerender(renderForm());
+
+    fireEvent.click(screen.getByRole("radio", { name: "全部上游字段（自动）" }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ capture_fields: [] }),
+    );
+    expect(nodeSummary(config, CATALOG)).toBe("覆盖 → 早盘观察池");
+  });
+
+  it("warns and validates stale capture_fields when upstream computed fields are missing", () => {
+    let config: NodeConfig = {
+      kind: "watchlist_write",
+      watchlist_id: "wl-1",
+      operation: "add",
+      update_existing: false,
+      capture_fields: ["deleted_field"],
+    };
+    const buildGraph = (wrConfig: NodeConfig): Graph => ({
+      nodes: [
+        makeNode("t1", defaultConfig("trigger")),
+        makeNode("src", { kind: "source", plugin_id: "p1", strategy_id: "s1" }),
+        makeNode("wr", wrConfig),
+      ],
+      edges: [
+        { edge_id: "e1", source_node_id: "t1", source_port_id: "start", target_node_id: "src", target_port_id: "start", kind: "start" },
+        { edge_id: "e2", source_node_id: "src", source_port_id: "out", target_node_id: "wr", target_port_id: "in", kind: "data" },
+      ],
+    });
+    expect(validate(buildGraph(config))).toContainEqual(
+      expect.objectContaining({ node_id: "wr", field: "capture_fields" }),
+    );
+    expect(
+      validate(buildGraph({ ...config, operation: "remove" })),
+    ).toEqual([]);
+
+    const onChange = vi.fn((next: NodeConfig) => {
+      config = next;
+    });
+    renderWithRouter(
+      <TooltipProvider>
+        <NodeForm
+          config={config}
+          catalog={CATALOG}
+          inputs={[]}
+          editorContext={{ nodeId: "wr", graph: buildGraph(config) }}
+          onChange={onChange}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByText(/deleted_field/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "移除失效字段" }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ capture_fields: [] }),
+    );
   });
 });

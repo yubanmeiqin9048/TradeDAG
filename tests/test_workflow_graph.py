@@ -2056,3 +2056,73 @@ def test_expression_referencing_constant_computed_field_cannot_lift_incomputable
             ),
         )
     )
+
+
+def test_watchlist_write_capture_fields_must_exist_upstream():
+    compute_node = Node(
+        "c1",
+        200,
+        0,
+        True,
+        wf_contracts.ComputeNode(
+            "compute", (wf_contracts.ComputedField("early_strength", wf_contracts.FieldOperand("market", "last")),)
+        ),
+    )
+    base_nodes = (
+        Node("t", 0, 0, True, TRG),
+        Node("src", 100, 0, True, SRC),
+        compute_node,
+    )
+    base_edges = (
+        Edge("e1", "t", "start", "src", "start", "start"),
+        Edge("e2", "src", "out", "c1", "in", "data"),
+        Edge("e3", "c1", "out", "wr", "in", "data"),
+    )
+
+    valid = Graph(
+        (
+            *base_nodes,
+            Node(
+                "wr",
+                300,
+                0,
+                True,
+                wf_contracts.WatchlistWriteNode("watchlist_write", "wl-1", "add", False, ("early_strength",)),
+            ),
+        ),
+        base_edges,
+    )
+    analyze(valid)
+
+    missing_graph = Graph(
+        (
+            *base_nodes,
+            Node(
+                "wr",
+                300,
+                0,
+                True,
+                wf_contracts.WatchlistWriteNode("watchlist_write", "wl-1", "add", False, ("missing_field",)),
+            ),
+        ),
+        base_edges,
+    )
+    with pytest.raises(Rejected) as caught:
+        analyze(missing_graph)
+    assert (caught.value.problem.node_id, caught.value.problem.field) == ("wr", "capture_fields")
+    assert "missing_field" in caught.value.problem.message
+
+    remove_graph = Graph(
+        (
+            *base_nodes,
+            Node(
+                "wr",
+                300,
+                0,
+                True,
+                wf_contracts.WatchlistWriteNode("watchlist_write", "wl-1", "remove", False, ("missing_field",)),
+            ),
+        ),
+        base_edges,
+    )
+    analyze(remove_graph)
