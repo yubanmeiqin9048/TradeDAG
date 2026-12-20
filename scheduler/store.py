@@ -11,7 +11,7 @@ from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import Reference
 from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx
-from contracts.workflows import SubmissionPermissions
+from contracts.workflows import SortNode, SubmissionPermissions
 from scheduler.graph import analyze, dump, entry_scopes, unit_ids, uses
 from storage.workflows import WorkflowStore
 
@@ -59,7 +59,7 @@ class WorkflowReferences:
                     rev.workflow_id,
                     rev.revision_id,
                     s.node.node_id,
-                    s.context,
+                    "candidate" if isinstance(s.node.config, SortNode) and len(s.holding_unit_ids) > 1 else s.context,
                     u,
                     tuple(coverage.get(s.node.node_id, ())),
                 )

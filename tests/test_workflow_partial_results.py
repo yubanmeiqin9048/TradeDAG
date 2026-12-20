@@ -944,8 +944,10 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
     run = svc.trigger(wid, "entry", rev, "nested-incomp-no-leak")
     _finished(svc, run.run_id)
 
-    assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable").items] == [p_ok]
-    assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable", skipped=True).items] == [p_bad]
+    assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable").items] == [p_ok.security]
+    assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable", skipped=True).items] == [
+        p_bad.security
+    ]
     trace = svc.member_trace(run.run_id, p_bad)
     assert [(hop.node_id, hop.port_id) for hop in trace.hops if hop.node_kind == "route"] == [("r1", "incomputable")]
     execution.plan_batch.assert_called_once()
@@ -1051,8 +1053,8 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
 
     def evaluate_fn(snapshot, inputs):
-        if inputs.subject == p1:
-            raise Rejected(Problem("missing_input", "缺少报价", subject=p1))
+        if inputs.subject == p1.security:
+            raise Rejected(Problem("missing_input", "缺少报价", subject=p1.security))
         return {"out": -1}
 
     formulas.evaluate.side_effect = evaluate_fn
@@ -1092,9 +1094,9 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
     assert states["diff"].status == "partial"
     delivered = svc.members(states["diff"].result_id).items
     skipped = svc.members(states["diff"].result_id, skipped=True).items
-    assert [(m.subject, m.shares) for m in delivered] == [(p2, 300)]
+    assert [(m.subject, m.shares) for m in delivered] == [(p2.security, 300)]
     assert len(skipped) == 1
-    assert skipped[0].subject == p1 and skipped[0].shares == 200
+    assert skipped[0].subject == p1.security and skipped[0].shares == 200
     assert skipped[0].problem is not None and skipped[0].problem.code == "missing_input"
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
@@ -1102,15 +1104,28 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
 
 
 def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and_shares() -> None:
+    from contracts.workflows import MemberHolding
+
     pos = PositionKey("u1", SEC)
-    minuend = Member(PositionKey("u1", replace(SEC, name="浦发")), ("src-a",), {}, (), None, None, None, 200)
+    minuend = Member(
+        replace(SEC, name="浦发"),
+        ("src-a",),
+        {},
+        (),
+        None,
+        None,
+        None,
+        200,
+        holdings=(MemberHolding("u1", 200, 200, Decimal(10)),),
+    )
     sub_unknown = Member(
-        pos, ("src-b",), {}, (), None, None, None, None, Problem("missing_input", "减数缺价", subject=pos)
+        SEC, ("src-b",), {}, (), None, None, None, None, Problem("missing_input", "减数缺价", subject=pos)
     )
     out = combine(SetNode("set", "difference"), (("minuend", (minuend,)), ("subtrahend", (sub_unknown,))))
     assert len(out) == 1
-    assert out[0].subject == pos
+    assert out[0].subject == SEC
     assert out[0].shares == 200
+    assert [h.unit_id for h in out[0].holdings] == ["u1"]
     assert out[0].security.name == "浦发"
     assert "src-a" in out[0].source_ids
     assert out[0].problem is not None and out[0].problem.code == "missing_input"
@@ -1322,10 +1337,15 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
 
-    assert [m.subject for m in svc.port_members(run.run_id, "r_long", "r-long").items] == [p_u1]
-    assert [m.subject for m in svc.port_members(run.run_id, "r_long", "other").items] == [p_u2]
-    merged = svc.members(states["u_merge"].result_id).items
-    assert [(m.subject, m.shares) for m in merged] == [(p_u1, 100), (p_u2, 300)]
+    assert [
+        (m.subject, [h.unit_id for h in m.holdings]) for m in svc.port_members(run.run_id, "r_long", "r-long").items
+    ] == [(p_u1.security, ["u1"])]
+    assert [
+        (m.subject, [h.unit_id for h in m.holdings]) for m in svc.port_members(run.run_id, "r_long", "other").items
+    ] == [(p_u2.security, ["u2"])]
+    (merged,) = svc.members(states["u_merge"].result_id).items
+    assert merged.subject == p_u1.security and merged.shares == 400
+    assert [(h.unit_id, h.shares) for h in merged.holdings] == [("u1", 100), ("u2", 300)]
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
     assert [intent.position for intent in intents] == [p_u1, p_u2]
@@ -1445,12 +1465,12 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
 
-    assert [m.subject for m in svc.members(states["take2"].result_id).items] == [p1, p2]
-    assert [m.subject for m in svc.members(states["take2"].result_id, skipped=True).items] == [p0]
+    assert [m.subject for m in svc.members(states["take2"].result_id).items] == [p1.security, p2.security]
+    assert [m.subject for m in svc.members(states["take2"].result_id, skipped=True).items] == [p0.security]
     inter_members = svc.members(states["i_mixed"].result_id).items
-    assert [(m.subject, m.trade_restricted) for m in inter_members] == [(p0, True), (p1, False)]
+    assert [(m.subject, m.trade_restricted) for m in inter_members] == [(p0.security, True), (p1.security, False)]
     assert states["sell_inter"].status == "partial"
-    assert [m.subject for m in svc.members(states["sell_inter"].result_id).items] == [p1]
+    assert [m.subject for m in svc.members(states["sell_inter"].result_id).items] == [p1.security]
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
     by_node = {

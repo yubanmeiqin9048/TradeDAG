@@ -55,34 +55,30 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
     assert node_ports(TRG) == (PortDescriptor("start", "out", "start", "启动", (), min_edges=1, max_edges=None),)
     assert node_ports(SRC) == (
         PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
-        PortDescriptor("out", "out", "data", "候选输出", ("candidate",), min_edges=0, max_edges=None),
+        PortDescriptor("out", "out", "data", "股票集合", ("stocks",), min_edges=0, max_edges=None),
     )
     assert node_ports(POS) == (
         PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
-        PortDescriptor("out", "out", "data", "持仓输出", ("position",), min_edges=0, max_edges=None),
+        PortDescriptor("out", "out", "data", "股票集合", ("stocks",), min_edges=0, max_edges=None),
     )
     assert [p.port_id for p in node_ports(JOIN)] == ["in", "out"]
     assert node_ports(DIFF) == (
-        PortDescriptor("minuend", "in", "data", "被减数", ("candidate", "position"), min_edges=1, max_edges=1),
-        PortDescriptor("subtrahend", "in", "data", "减数", ("candidate", "position"), min_edges=1, max_edges=None),
-        PortDescriptor("out", "out", "data", "输出", ("candidate", "position"), min_edges=0, max_edges=None),
+        PortDescriptor("minuend", "in", "data", "保留名单", ("stocks",), min_edges=1, max_edges=1),
+        PortDescriptor("subtrahend", "in", "data", "排除名单", ("stocks",), min_edges=1, max_edges=None),
+        PortDescriptor("out", "out", "data", "输出", ("stocks",), min_edges=0, max_edges=None),
     )
     route_cfg = RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),), match_mode="exclusive")
     assert route_cfg.show_incomputable is False
     assert node_ports(route_cfg) == (
-        PortDescriptor("in", "in", "data", "输入", ("candidate", "position"), min_edges=1, max_edges=1),
-        PortDescriptor(
-            "rule-1", "out", "data", "满足", ("candidate", "position"), min_edges=0, max_edges=None, dynamic=True
-        ),
-        PortDescriptor(
-            "other", "out", "data", "其他", ("candidate", "position"), min_edges=0, max_edges=None, dynamic=False
-        ),
+        PortDescriptor("in", "in", "data", "输入", ("stocks",), min_edges=1, max_edges=1),
+        PortDescriptor("rule-1", "out", "data", "满足", ("stocks",), min_edges=0, max_edges=None, dynamic=True),
+        PortDescriptor("other", "out", "data", "其他", ("stocks",), min_edges=0, max_edges=None, dynamic=False),
         PortDescriptor(
             "incomputable",
             "out",
             "data",
             "不可计算",
-            ("candidate", "position"),
+            ("stocks",),
             min_edges=0,
             max_edges=None,
             dynamic=False,
@@ -95,19 +91,17 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
     assert route_type.name == "条件分流"
     assert [port.port_id for port in route_type.ports] == ["in", "rule-1", "other", "incomputable"]
     assert node_ports(BuyNode("buy", ("unit",), RULE)) == (
-        PortDescriptor("in", "in", "data", "候选输入", ("candidate",), min_edges=1, max_edges=1),
+        PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),
     )
     assert node_ports(SellNode("sell", RULE)) == (
-        PortDescriptor("in", "in", "data", "持仓输入", ("position",), min_edges=1, max_edges=1),
+        PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),
     )
 
 
 @pytest.mark.parametrize(
     ("configs", "connections", "node", "edge"),
     [
-        ((SRC, POS, JOIN), ((0, "out", 2, "in"), (1, "out", 2, "in")), "2", None),
         ((SRC, SellNode("sell", RULE)), ((0, "out", 1, "in"),), "1", "e0"),
-        ((POS, BuyNode("buy", ("unit",), RULE)), ((0, "out", 1, "in"),), "1", "e0"),
         ((SRC, BuyNode("buy", ("unit",), RULE), KEEP), ((0, "out", 1, "in"), (1, "out", 2, "in")), "1", "e1"),
         ((KEEP, KEEP), ((0, "out", 1, "in"), (1, "out", 0, "in")), "0", None),
         ((SRC, KEEP), ((0, "out", 1, "in"), (0, "out", 1, "in")), None, "e1"),
@@ -1641,3 +1635,133 @@ def test_signal_route_diagnostics_projects_to_discrete_boolean_domain():
     )
     dw = diagnose_route_rules("rt", equiv_dup, signal_outputs=signals)
     assert len(dw) == 1 and (dw[0].kind, dw[0].port_id, dw[0].related_port_id) == ("duplicate", "r2", "r1")
+
+
+def test_unified_stock_collection_ports_remove_strategy_hits_and_add_securities():
+    from contracts.common import Security
+
+    assert not hasattr(wf_contracts, "StrategyHitsNode")
+    assert hasattr(wf_contracts, "SecuritiesNode")
+    sec_cfg = wf_contracts.SecuritiesNode("securities", (Security("SZ", "000001"),))
+    assert node_ports(SRC) == (
+        PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
+        PortDescriptor("out", "out", "data", "股票集合", ("stocks",), min_edges=0, max_edges=None),
+    )
+    assert node_ports(POS) == (
+        PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
+        PortDescriptor("out", "out", "data", "股票集合", ("stocks",), min_edges=0, max_edges=None),
+    )
+    assert node_ports(sec_cfg) == (
+        PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
+        PortDescriptor("out", "out", "data", "股票集合", ("stocks",), min_edges=0, max_edges=None),
+    )
+    assert node_ports(DIFF) == (
+        PortDescriptor("minuend", "in", "data", "保留名单", ("stocks",), min_edges=1, max_edges=1),
+        PortDescriptor("subtrahend", "in", "data", "排除名单", ("stocks",), min_edges=1, max_edges=None),
+        PortDescriptor("out", "out", "data", "输出", ("stocks",), min_edges=0, max_edges=None),
+    )
+    palette = node_types()
+    kinds = {item.kind for item in palette}
+    assert "strategy_hits" not in kinds
+    assert "securities" in kinds
+
+
+def test_mixed_source_positions_and_securities_set_operations_and_field_validation():
+    from contracts.common import Security
+
+    sec_node = Node("manual", 0, 0, True, wf_contracts.SecuritiesNode("securities", (Security("SH", "600519"),)))
+    src1 = Node("s1", 0, 80, True, SourceNode("source", "niulai", "a"))
+    src2 = Node("s2", 0, 160, True, SourceNode("source", "niulai", "b"))
+    pos = Node("pos", 0, 240, True, PositionsNode("positions", ("u1", "u2")))
+    union = Node("u", 160, 80, True, SetNode("set", "union"))
+    diff = Node("d", 320, 80, True, SetNode("set", "difference"))
+    hits_route = Node(
+        "r",
+        480,
+        80,
+        True,
+        RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "two_plus",
+                    "至少两家",
+                    ConditionGroup(
+                        "all",
+                        (CompareCondition(ScalarOperand("strategy_hit_count"), Comparison("ge", ConstantOperand(2))),),
+                    ),
+                ),
+            ),
+            match_mode="exclusive",
+        ),
+    )
+    buy = Node("b", 640, 80, True, BuyNode("buy", ("u1",), RULE))
+
+    valid_graph = Graph(
+        (Node("t", -160, 80, True, TRG), sec_node, src1, src2, pos, union, diff, hits_route, buy),
+        (
+            Edge("ts0", "t", "start", "manual", "start", "start"),
+            Edge("ts1", "t", "start", "s1", "start", "start"),
+            Edge("ts2", "t", "start", "s2", "start", "start"),
+            Edge("tsp", "t", "start", "pos", "start", "start"),
+            Edge("e0", "manual", "out", "u", "in", "data"),
+            Edge("e1", "s1", "out", "u", "in", "data"),
+            Edge("e2", "s2", "out", "u", "in", "data"),
+            Edge("dm", "u", "out", "d", "minuend", "data"),
+            Edge("ds", "pos", "out", "d", "subtrahend", "data"),
+            Edge("dr", "d", "out", "r", "in", "data"),
+            Edge("rb", "r", "two_plus", "b", "in", "data"),
+        ),
+    )
+    steps = analyze(valid_graph)
+    union_step = next(s for s in steps if s.node.node_id == "u")
+    assert union_step.source_strategies == frozenset({"niulai/a", "niulai/b"})
+    assert union_step.has_strategy_hit_count is True
+
+    # strategy_hit_count without any upstream source must be rejected
+    no_source_graph = Graph(
+        (Node("t", -160, 0, True, TRG), sec_node, hits_route),
+        (
+            Edge("ts0", "t", "start", "manual", "start", "start"),
+            Edge("mr", "manual", "out", "r", "in", "data"),
+        ),
+    )
+    with pytest.raises(Rejected) as no_src_exc:
+        analyze(no_source_graph)
+    assert no_src_exc.value.problem.node_id == "r"
+
+    # sell node requires holding attribution (field-based wiring validation)
+    sell_no_holdings = Graph(
+        (Node("t", -160, 0, True, TRG), src1, Node("sell", 160, 0, True, SellNode("sell", RULE))),
+        (
+            Edge("ts1", "t", "start", "s1", "start", "start"),
+            Edge("ss", "s1", "out", "sell", "in", "data"),
+        ),
+    )
+    with pytest.raises(Rejected) as sell_exc:
+        analyze(sell_no_holdings)
+    assert sell_exc.value.problem.node_id == "sell" and sell_exc.value.problem.field == "edges"
+
+    # difference(minuend=positions, subtrahend=source) -> sell is valid because minuend carries holdings
+    sell_diff_ok = Graph(
+        (Node("t", -160, 0, True, TRG), pos, src1, diff, Node("sell", 480, 0, True, SellNode("sell", RULE))),
+        (
+            Edge("tsp", "t", "start", "pos", "start", "start"),
+            Edge("ts1", "t", "start", "s1", "start", "start"),
+            Edge("pm", "pos", "out", "d", "minuend", "data"),
+            Edge("ss", "s1", "out", "d", "subtrahend", "data"),
+            Edge("dsell", "d", "out", "sell", "in", "data"),
+        ),
+    )
+    analyze(sell_diff_ok)
+
+    # securities node rejects empty, invalid code/market, or duplicate (market, code)
+    for bad_secs in (
+        (),
+        (Security("SH", "000001"),),
+        (Security("SZ", "000001", "甲"), Security("SZ", "000001", "乙")),
+    ):
+        bad_graph = Graph((Node("bad", 0, 0, True, wf_contracts.SecuritiesNode("securities", bad_secs)),), ())
+        with pytest.raises(Rejected) as bad_exc:
+            analyze(bad_graph)
+        assert bad_exc.value.problem.node_id == "bad" and bad_exc.value.problem.field == "securities"

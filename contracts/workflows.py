@@ -18,7 +18,7 @@ from .runtime import ReadTx
 
 type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
 type PortDirection = Literal["in", "out"]
-type PortDataType = Literal["candidate", "position"]
+type PortDataType = Literal["stocks"]
 
 
 @dataclass(frozen=True)
@@ -114,7 +114,7 @@ class SourceNode:
 @dataclass(frozen=True)
 class PositionsNode:
     """
-    读取所选单元的持仓，保留原归属。
+    读取所选单元的持仓，按市场和代码汇聚并保留各单元归属。
     """
 
     kind: Literal["positions"]
@@ -122,13 +122,13 @@ class PositionsNode:
 
 
 @dataclass(frozen=True)
-class StrategyHitsNode:
+class SecuritiesNode:
     """
-    按完整来源策略快照计数，并交付达到最少命中数的证券。
+    手动指定的普通 A 股集合，按市场和代码确定身份。
     """
 
-    kind: Literal["strategy_hits"]
-    minimum_hits: Annotated[int, Field(ge=1, description="最少命中的不同策略数")] = 1
+    kind: Literal["securities"]
+    securities: Annotated[tuple[Security, ...], Field(description="手动指定的普通 A 股列表")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -158,10 +158,13 @@ class FormulaOperand:
 @dataclass(frozen=True)
 class ScalarOperand:
     """
-    本路径上游排序生成的原得分或原名次操作数。
+    本路径上游生成的标量字段操作数（排序得分、排序名次或来源策略命中数）。
     """
 
-    value: Annotated[Literal["score", "rank"], Field(description="本路径可用的排序得分或名次")]
+    value: Annotated[
+        Literal["score", "rank", "strategy_hit_count"],
+        Field(description="本路径可用的标量字段：排序得分、排序名次或来源策略命中数"),
+    ]
     kind: Literal["scalar"] = "scalar"
 
 
@@ -387,7 +390,7 @@ type NodeConfig = (
     TriggerNode
     | SourceNode
     | PositionsNode
-    | StrategyHitsNode
+    | SecuritiesNode
     | RouteNode
     | SetNode
     | SortNode
@@ -396,7 +399,7 @@ type NodeConfig = (
     | SellNode
 )
 
-_BOTH_DATA_TYPES: tuple[PortDataType, ...] = ("candidate", "position")
+_STOCKS_DATA_TYPES: tuple[PortDataType, ...] = ("stocks",)
 
 
 def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
@@ -409,42 +412,32 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
     """
     if isinstance(config, TriggerNode):
         return (PortDescriptor("start", "out", "start", "启动", (), min_edges=1, max_edges=None),)
-    if isinstance(config, SourceNode):
+    if isinstance(config, (SourceNode, PositionsNode, SecuritiesNode)):
         return (
             PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
-            PortDescriptor("out", "out", "data", "候选输出", ("candidate",), min_edges=0, max_edges=None),
-        )
-    if isinstance(config, PositionsNode):
-        return (
-            PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
-            PortDescriptor("out", "out", "data", "持仓输出", ("position",), min_edges=0, max_edges=None),
-        )
-    if isinstance(config, StrategyHitsNode):
-        return (
-            PortDescriptor("in", "in", "data", "来源策略", ("candidate",), min_edges=1, max_edges=None),
-            PortDescriptor("out", "out", "data", "命中数", ("candidate",), min_edges=0, max_edges=None),
+            PortDescriptor("out", "out", "data", "股票集合", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
     if isinstance(config, SetNode):
         if config.operation == "difference":
             return (
-                PortDescriptor("minuend", "in", "data", "被减数", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
-                PortDescriptor("subtrahend", "in", "data", "减数", _BOTH_DATA_TYPES, min_edges=1, max_edges=None),
-                PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+                PortDescriptor("minuend", "in", "data", "保留名单", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
+                PortDescriptor("subtrahend", "in", "data", "排除名单", _STOCKS_DATA_TYPES, min_edges=1, max_edges=None),
+                PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
             )
         return (
-            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=2, max_edges=None),
-            PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+            PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=2, max_edges=None),
+            PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
     if isinstance(config, RouteNode):
         return (
-            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
+            PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             *(
                 PortDescriptor(
                     rule.port_id,
                     "out",
                     "data",
                     rule.name.strip() or f"规则 {idx}",
-                    _BOTH_DATA_TYPES,
+                    _STOCKS_DATA_TYPES,
                     min_edges=0,
                     max_edges=None,
                     dynamic=True,
@@ -456,7 +449,7 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
                 "out",
                 "data",
                 "其他",
-                _BOTH_DATA_TYPES,
+                _STOCKS_DATA_TYPES,
                 min_edges=0,
                 max_edges=None,
                 dynamic=False,
@@ -466,7 +459,7 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
                 "out",
                 "data",
                 "不可计算",
-                _BOTH_DATA_TYPES,
+                _STOCKS_DATA_TYPES,
                 min_edges=0,
                 max_edges=None,
                 dynamic=False,
@@ -474,12 +467,12 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
         )
     if isinstance(config, (SortNode, TakeNode)):
         return (
-            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
-            PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
+            PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
+            PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
     if isinstance(config, BuyNode):
-        return (PortDescriptor("in", "in", "data", "候选输入", ("candidate",), min_edges=1, max_edges=1),)
-    return (PortDescriptor("in", "in", "data", "持仓输入", ("position",), min_edges=1, max_edges=1),)
+        return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
+    return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
 
 
 @dataclass(frozen=True)
@@ -785,10 +778,23 @@ class RuleEvaluation:
     condition: Annotated[ConditionEvaluation, Field(description="本规则根条件组的完整求值树")]
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class MemberHolding:
+    """
+    证券在单个交易单元下的持仓快照；跨分支汇合时按交易单元去重保留。
+    """
+
+    unit_id: Annotated[str, Field(description="所属交易单元标识")]
+    shares: Annotated[int, Field(ge=0, description="当前总持仓股数")]
+    sellable_shares: Annotated[int, Field(ge=0, description="当前可卖股数（已扣除预占）")]
+    cost_price: Annotated[Decimal, Field(description="当前含费持仓成本（元/股）")]
+
+
 @dataclass(frozen=True)
 class Member:
     """
-    节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
+    节点历史成员；按市场和代码确定证券身份，保存来源、各单元持仓、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
     """
 
     subject: Subject
@@ -818,7 +824,14 @@ class Member:
         RouteStopReason | None,
         Field(description="互斥匹配的停止原因，独立匹配为空"),
     ] = None
-    source_strategy_hits: Annotated[int | None, Field(description="同一证券命中的完整来源策略快照数")] = None
+    strategy_hit_count: Annotated[
+        int | None,
+        Field(description="按参与合并的不同外部策略完整原始快照统计的命中数；缺少必要快照时为空"),
+    ] = None
+    holdings: Annotated[
+        tuple[MemberHolding, ...],
+        Field(description="该证券在各交易单元下的持仓快照，按交易单元标识有序且不重复"),
+    ] = ()
 
     @property
     def security(self) -> Security:
@@ -879,8 +892,19 @@ class MemberTraceHop:
     ] = ()
     rank: Annotated[int | None, Field(description="成员在该节点携带的名次")] = None
     score: Annotated[float | None, Field(description="成员在该节点携带的评分")] = None
-    shares: Annotated[int | None, Field(description="持仓成员在该节点携带的股数")] = None
-    source_strategy_hits: Annotated[int | None, Field(description="同一证券命中的完整来源策略快照数")] = None
+    shares: Annotated[int | None, Field(description="成员在该节点携带的汇总持仓股数")] = None
+    strategy_hit_count: Annotated[
+        int | None,
+        Field(description="按参与合并的不同外部策略完整原始快照统计的命中数"),
+    ] = None
+    source_ids: Annotated[
+        tuple[str, ...],
+        Field(description="该证券在该节点携带的选股来源策略标识列表"),
+    ] = ()
+    holdings: Annotated[
+        tuple[MemberHolding, ...],
+        Field(description="该证券在该节点携带的各交易单元持仓快照（含成本、股数与可卖量）"),
+    ] = ()
     trade_restricted: Annotated[
         bool,
         Field(description="成员在该节点离开时是否仍受交易资格限制"),

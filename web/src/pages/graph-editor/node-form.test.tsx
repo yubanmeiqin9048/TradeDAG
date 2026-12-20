@@ -354,24 +354,24 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });
 
-it("集合运算差集表单按显式端口展示被减数与减数，不提供旧主输入下拉", () => {
+it("集合运算差集表单按显式端口展示保留名单与排除名单，不提供旧主输入下拉", () => {
   const onChange = vi.fn();
   render(
     <NodeForm
       config={{ kind: "set", operation: "difference" }}
       catalog={catalog}
       inputs={[
-        { targetPortId: "subtrahend", label: "选股来源 · 候选输出 (B)" },
-        { targetPortId: "minuend", label: "选股来源 · 候选输出 (A)" },
+        { targetPortId: "subtrahend", label: "选股来源 · 股票集合 (B)" },
+        { targetPortId: "minuend", label: "选股来源 · 股票集合 (A)" },
       ]}
       onChange={onChange}
     />,
   );
   expect(screen.queryByLabelText("主输入")).not.toBeInTheDocument();
-  expect(screen.getByText("被减数")).toBeInTheDocument();
-  expect(screen.getByText("选股来源 · 候选输出 (A)")).toBeInTheDocument();
-  expect(screen.getByText("减数")).toBeInTheDocument();
-  expect(screen.getByText("选股来源 · 候选输出 (B)")).toBeInTheDocument();
+  expect(screen.getByText("保留名单")).toBeInTheDocument();
+  expect(screen.getByText("选股来源 · 股票集合 (A)")).toBeInTheDocument();
+  expect(screen.getByText("排除名单")).toBeInTheDocument();
+  expect(screen.getByText("选股来源 · 股票集合 (B)")).toBeInTheDocument();
 });
 
 it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于所属条件组", async () => {
@@ -1222,4 +1222,47 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
   expect(screen.getByText("模拟")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: /模拟对照/ }));
   expect(savedPositions).toMatchObject({ kind: "positions", unit_ids: ["u-live", "u-sim"] });
+});
+
+it("指定股票表单支持添加、去重校验和移除，条件分流按上游来源能力开放来源策略命中数", () => {
+  let savedSec: NodeConfig = { kind: "securities", securities: [] };
+  function SecuritiesEditor() {
+    const [config, setConfig] = useState<NodeConfig>(savedSec);
+    savedSec = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  const { unmount } = render(<SecuritiesEditor />);
+  const input = screen.getByLabelText("添加证券代码");
+  fireEvent.change(input, { target: { value: "600519" } });
+  fireEvent.click(screen.getByRole("button", { name: "添加" }));
+  expect(savedSec).toEqual({ kind: "securities", securities: [{ market: "SH", code: "600519", name: null }] });
+
+  fireEvent.change(input, { target: { value: "600519" } });
+  fireEvent.click(screen.getByRole("button", { name: "添加" }));
+  expect(screen.getByText("已包含 SH.600519")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "移除 SH.600519" }));
+  expect(savedSec).toEqual({ kind: "securities", securities: [] });
+  unmount();
+
+  const compareCfg = routeCfg([
+    {
+      kind: "compare",
+      left: { kind: "constant", value: 1 },
+      comparison: { operator: "ge", threshold: constantOperand(2), upper: null },
+    },
+  ]);
+  render(
+    <NodeForm
+      config={compareCfg}
+      catalog={catalog}
+      inputs={[]}
+      routeContext={{ ranked: false, scored: false, hasStrategyHitCount: true }}
+      onChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  const trigger = screen.getByRole("combobox", { name: "左侧类型" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(screen.getAllByRole("option").map((el) => el.textContent ?? "")).toContain("来源策略命中数");
 });

@@ -835,7 +835,7 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         s.wait_run(sell_run["run_id"])
         sell_results = {r["node_id"]: r for r in s.call("GET", f"runs/{sell_run['run_id']}/results")["items"]}
         sell_members = s.call("GET", f"results/{sell_results['sell']['result_id']}/members")["items"]
-        assert [m["subject"]["security"]["code"] for m in sell_members] == ["000001"]
+        assert [m["subject"]["code"] for m in sell_members] == ["000001"]
 
 
 def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1176,8 +1176,8 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
 
         match_members = s.call("GET", f"results/{results['sell_match']['result_id']}/members")["items"]
         other_members = s.call("GET", f"results/{results['sell_other']['result_id']}/members")["items"]
-        assert [m["subject"]["security"]["code"] for m in match_members] == codes[:6]
-        assert [m["subject"]["security"]["code"] for m in other_members] == codes[6:]
+        assert [m["subject"]["code"] for m in match_members] == codes[:6]
+        assert [m["subject"]["code"] for m in other_members] == codes[6:]
 
         plans = s.call("GET", "plans")["items"]
         planned_codes = sorted(p["position"]["security"]["code"] for p in plans)

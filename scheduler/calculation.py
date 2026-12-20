@@ -35,6 +35,7 @@ from factors.holding import holding_peak
 from market.calendar import closed_session_cutoff
 from scheduler.collections import compare_value, not_evaluated_tree, rank
 from scheduler.commands import WorkflowCommands
+from scheduler.graph import uses
 from scheduler.store import dump, identity
 
 _LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount"})
@@ -64,9 +65,52 @@ class RoundCache:
     boards: dict[date, DragonBoard] = field(default_factory=dict)
 
 
-def _position_subject(subject: Subject) -> PositionKey:
-    assert isinstance(subject, PositionKey)
-    return subject
+def _position_subject(member: Member) -> PositionKey | None:
+    if isinstance(member.subject, PositionKey):
+        return member.subject
+    if len(member.holdings) == 1:
+        return PositionKey(member.holdings[0].unit_id, member.security)
+    return None
+
+
+def _route_uses_position_fields(
+    service: WorkflowCommands, config: RouteNode, snapshots: dict[str, FormulaSnapshot]
+) -> bool:
+    for use in uses(config):
+        snap = snapshots.get(dump(use))
+        if snap is None:
+            continue
+        dep = service.formulas.dependencies(snap.definition, snap.use)
+        if isinstance(dep, Dependencies) and dep.position_fields:
+            return True
+    return False
+
+
+def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
+    grouped: dict[Security, list[Member]] = {}
+    for member in members:
+        grouped.setdefault(member.security, []).append(member)
+    collapsed: list[Member] = []
+    for sec, items in grouped.items():
+        first = items[0]
+        by_unit = {}
+        for item in items:
+            for holding in item.holdings:
+                by_unit.setdefault(holding.unit_id, holding)
+        holdings = tuple(by_unit[uid] for uid in sorted(by_unit))
+        collapsed.append(
+            replace(
+                first,
+                subject=replace(sec, name=next((item.security.name for item in items if item.security.name), sec.name)),
+                holdings=holdings,
+                shares=sum(h.shares for h in holdings) if holdings else None,
+                source_ids=tuple(sorted({s for item in items for s in item.source_ids})),
+                outputs={k: v for item in items for k, v in item.outputs.items()},
+                trade_restricted=all(item.trade_restricted for item in items),
+                problem=replace(first.problem, subject=sec) if first.problem is not None else None,
+            )
+        )
+    return tuple(collapsed)
 
 
 def _params_key(use: FormulaUse) -> tuple[tuple[str, float], ...]:
@@ -192,11 +236,16 @@ class _BatchEvaluator:
     def _value_cache_key(
         self, eval_snap: FormulaSnapshot, output: str | None, subject: Subject, inputs: FormulaInputs
     ) -> tuple:
+        cache_subject: Subject = (
+            inputs.position.position
+            if inputs.position is not None
+            else (subject.security if isinstance(subject, PositionKey) else subject)
+        )
         return (
             *self._formula_key(eval_snap),
             eval_snap.use.inputs,
             output,
-            subject,
+            cache_subject,
             inputs.history.stamp.input_id if inputs.history else None,
             inputs.current.stamp.input_id if inputs.current else None,
             inputs.position,
@@ -287,7 +336,11 @@ class _BatchEvaluator:
             output=exc.problem.output or default_output,
         )
         if exc.problem.code in {"history_short", "warmup_short"} or (
-            exc.problem.code in {"missing_input", "expired"} and exc.problem.subject in (sub, sec)
+            exc.problem.code in {"missing_input", "expired"}
+            and (
+                exc.problem.subject in (sub, sec)
+                or (isinstance(exc.problem.subject, PositionKey) and exc.problem.subject.security == sec)
+            )
         ):
             return problem
         raise Rejected(problem) from exc
@@ -422,8 +475,18 @@ class _BatchEvaluator:
             if "main_net_inflow" in dep.current_fields and q.flow_stamp is not None:
                 proof.add(q.flow_stamp, self.ttl)
         if dep.position_fields:
+            pos_key = _position_subject(m)
+            if pos_key is None:
+                raise Rejected(
+                    Problem(
+                        "missing_input",
+                        "当前证券缺少明确持仓归属，无法计算持仓字段",
+                        node_id=self.node_id,
+                        subject=sub,
+                    )
+                )
             p = self._get_context(
-                _position_subject(sub),
+                pos_key,
                 q.last if q and needs_return else None,
                 "held_days" in dep.position_fields,
                 proof,
@@ -691,6 +754,19 @@ def _evaluate_operand(
         out: dict[Subject, _OperandResult] = {}
         for m in members:
             updated = evaluator.resolved_member(m)
+            if op.value == "strategy_hit_count":
+                val = m.strategy_hit_count
+                if val is None:
+                    prob = Problem(
+                        "missing_input",
+                        "缺少完整来源策略快照，无法计算来源策略命中数",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(val), data_backed=True)
+                continue
             val = m.rank if op.value == "rank" else m.score
             if val is None:
                 prob = Problem("missing_input", "缺少排序依据", node_id=evaluator.node_id, subject=m.subject)
@@ -1078,9 +1154,27 @@ def calculate_route(
     :param rank_data_backed: 上游携带的排序名次或评分是否基于非纯常量数据因子。
     :return: 各出口的确定和未知归属，以及本节点与上游的不可计算清单。
     """
-    evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
+    per_unit = _route_uses_position_fields(service, config, snapshots) and any(
+        m.problem is None and len(m.holdings) > 1 for m in rows
+    )
+    eval_rows: tuple[Member, ...]
+    if per_unit:
+        expanded: list[Member] = []
+        for m in rows:
+            if m.problem is None and len(m.holdings) > 1:
+                expanded.extend(
+                    replace(m, subject=PositionKey(h.unit_id, m.security), holdings=(h,), shares=h.shares)
+                    for h in m.holdings
+                )
+            else:
+                expanded.append(m)
+        eval_rows = tuple(expanded)
+    else:
+        eval_rows = rows
+
+    evaluator = _BatchEvaluator(service, node_id, eval_rows, cache, evidence, ttl, check)
     upstream_skipped = dict(evaluator.skipped)
-    undecided = [m for m in rows if m.subject not in upstream_skipped]
+    undecided = [m for m in eval_rows if m.subject not in upstream_skipped]
     decisions = {member.subject: _RouteDecision(member) for member in undecided}
     independent = config.match_mode == "independent"
     evaluation_order = {rule.port_id: index for index, rule in enumerate(config.rules)}
@@ -1130,7 +1224,7 @@ def calculate_route(
     skipped_list: list[Member] = []
     incomputable_list: list[Member] = []
     skipped_by_port: dict[str, list[Member]] = {port_id: [] if independent else skipped_list for port_id in routed}
-    for m in rows:
+    for m in eval_rows:
         sub = m.subject
         if sub in upstream_skipped:
             skipped_list.append(upstream_skipped[sub])
@@ -1180,6 +1274,14 @@ def calculate_route(
             and (proof := decision.matched_evidence or decision.fallback_evidence) is not None
         }
     evaluator.finalize_evidence(sub for sub, decision in decisions.items() if decision.matched_data_backed)
+    if per_unit:
+        return RouteCalculation(
+            by_port={port_id: _collapse_by_security(members) for port_id, members in routed.items()},
+            skipped=_collapse_by_security(skipped_list),
+            incomputable=_collapse_by_security(incomputable_list),
+            upstream_skipped=_collapse_by_security(upstream_skipped.values()),
+            skipped_by_port={port_id: _collapse_by_security(items) for port_id, items in skipped_by_port.items()},
+        )
     return RouteCalculation(
         by_port={port_id: tuple(members) for port_id, members in routed.items()},
         skipped=tuple(skipped_list),

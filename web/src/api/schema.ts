@@ -3406,7 +3406,7 @@ export interface components {
         };
         /**
          * Member
-         * @description 节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
+         * @description 节点历史成员；按市场和代码确定证券身份，保存来源、各单元持仓、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
          */
         Member: {
             subject: components["schemas"]["Subject-Output"];
@@ -3450,10 +3450,42 @@ export interface components {
             /** @description 互斥匹配的停止原因，独立匹配为空 */
             stop_reason?: components["schemas"]["RouteStopReason"] | null;
             /**
-             * Source Strategy Hits
-             * @description 同一证券命中的完整来源策略快照数
+             * Strategy Hit Count
+             * @description 按参与合并的不同外部策略完整原始快照统计的命中数；缺少必要快照时为空
              */
-            source_strategy_hits?: number | null;
+            strategy_hit_count?: number | null;
+            /**
+             * Holdings
+             * @description 该证券在各交易单元下的持仓快照，按交易单元标识有序且不重复
+             * @default []
+             */
+            holdings: components["schemas"]["MemberHolding"][];
+        };
+        /**
+         * MemberHolding
+         * @description 证券在单个交易单元下的持仓快照；跨分支汇合时按交易单元去重保留。
+         */
+        MemberHolding: {
+            /**
+             * Unit Id
+             * @description 所属交易单元标识
+             */
+            unit_id: string;
+            /**
+             * Shares
+             * @description 当前总持仓股数
+             */
+            shares: number;
+            /**
+             * Sellable Shares
+             * @description 当前可卖股数（已扣除预占）
+             */
+            sellable_shares: number;
+            /**
+             * Cost Price
+             * @description 当前含费持仓成本（元/股）
+             */
+            cost_price: string;
         };
         /**
          * MemberTrace
@@ -3565,14 +3597,26 @@ export interface components {
             score?: number | null;
             /**
              * Shares
-             * @description 持仓成员在该节点携带的股数
+             * @description 成员在该节点携带的汇总持仓股数
              */
             shares?: number | null;
             /**
-             * Source Strategy Hits
-             * @description 同一证券命中的完整来源策略快照数
+             * Strategy Hit Count
+             * @description 按参与合并的不同外部策略完整原始快照统计的命中数
              */
-            source_strategy_hits?: number | null;
+            strategy_hit_count?: number | null;
+            /**
+             * Source Ids
+             * @description 该证券在该节点携带的选股来源策略标识列表
+             * @default []
+             */
+            source_ids: string[];
+            /**
+             * Holdings
+             * @description 该证券在该节点携带的各交易单元持仓快照（含成本、股数与可卖量）
+             * @default []
+             */
+            holdings: components["schemas"]["MemberHolding"][];
             /**
              * Trade Restricted
              * @description 成员在该节点离开时是否仍受交易资格限制
@@ -3634,8 +3678,8 @@ export interface components {
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Output"];
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["StrategyHitsNode"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["StrategyHitsNode"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -5356,8 +5400,8 @@ export interface components {
              */
             directory_error?: string | null;
         };
-        /** @enum {string} */
-        PortDataType: "candidate" | "position";
+        /** @constant */
+        PortDataType: "stocks";
         /**
          * PortDescriptor
          * @description 工作流节点输入或输出端口的统一身份契约；固定端口与动态端口共用此声明。
@@ -5483,7 +5527,7 @@ export interface components {
         };
         /**
          * PositionsNode
-         * @description 读取所选单元的持仓，保留原归属。
+         * @description 读取所选单元的持仓，按市场和代码汇聚并保留各单元归属。
          */
         PositionsNode: {
             /**
@@ -6031,15 +6075,15 @@ export interface components {
         };
         /**
          * ScalarOperand
-         * @description 本路径上游排序生成的原得分或原名次操作数。
+         * @description 本路径上游生成的标量字段操作数（排序得分、排序名次或来源策略命中数）。
          */
         ScalarOperand: {
             /**
              * Value
-             * @description 本路径可用的排序得分或名次
+             * @description 本路径可用的标量字段：排序得分、排序名次或来源策略命中数
              * @enum {string}
              */
-            value: "score" | "rank";
+            value: "score" | "rank" | "strategy_hit_count";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -6089,6 +6133,38 @@ export interface components {
             start: components["schemas"]["BeijingTime"];
             /** @description 终点（不含），格式为 HH:MM:SS */
             end: components["schemas"]["BeijingTime"];
+        };
+        /**
+         * SecuritiesNode
+         * @description 手动指定的普通 A 股集合，按市场和代码确定身份。
+         */
+        "SecuritiesNode-Input": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "securities";
+            /**
+             * Securities
+             * @description 手动指定的普通 A 股列表
+             */
+            securities: components["schemas"]["Security-Input"][];
+        };
+        /**
+         * SecuritiesNode
+         * @description 手动指定的普通 A 股集合，按市场和代码确定身份。
+         */
+        "SecuritiesNode-Output": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "securities";
+            /**
+             * Securities
+             * @description 手动指定的普通 A 股列表
+             */
+            securities: components["schemas"]["Security-Output"][];
         };
         /**
          * Security
@@ -6626,23 +6702,6 @@ export interface components {
              * @default []
              */
             strategies: components["schemas"]["Strategy"][];
-        };
-        /**
-         * StrategyHitsNode
-         * @description 按完整来源策略快照计数，并交付达到最少命中数的证券。
-         */
-        StrategyHitsNode: {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "strategy_hits";
-            /**
-             * Minimum Hits
-             * @description 最少命中的不同策略数
-             * @default 1
-             */
-            minimum_hits: number;
         };
         "Subject-Input": components["schemas"]["Security-Input"] | components["schemas"]["PositionKey-Input"];
         "Subject-Output": components["schemas"]["Security-Output"] | components["schemas"]["PositionKey-Output"];

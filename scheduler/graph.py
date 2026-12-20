@@ -13,7 +13,7 @@ from typing import Literal, NoReturn
 
 from pydantic_core import to_jsonable_python
 
-from contracts.common import EntryImpact, Problem, Rejected
+from contracts.common import EntryImpact, Problem, Rejected, market_for
 from contracts.formulas import FormulaUse
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
@@ -38,11 +38,11 @@ from contracts.workflows import (
     RouteNode,
     RouteRule,
     ScalarOperand,
+    SecuritiesNode,
     SellNode,
     SetNode,
     SortNode,
     SourceNode,
-    StrategyHitsNode,
     TakeNode,
     TriggerNode,
     Workflow,
@@ -100,6 +100,8 @@ def _operand_is_real(op: NumericOperand, rank_data_backed: bool, constant_uses: 
         return False
     if isinstance(op, FormulaOperand):
         return dump(op.use) not in constant_uses
+    if op.value == "strategy_hit_count":
+        return True
     return rank_data_backed
 
 
@@ -209,7 +211,7 @@ class InputBinding:
 @dataclass(frozen=True)
 class PortState:
     """
-    端口在整图静态推导后携带的集合类型、排序能力与交易资格状态，供下游校验与多出口节点复用。
+    端口在整图静态推导后携带的可用字段能力、排序能力与交易资格状态，供下游按字段校验接线。
     """
 
     port: PortDescriptor
@@ -218,6 +220,10 @@ class PortState:
     scored: bool
     trade_eligibility: TradeEligibility = "eligible"
     rank_data_backed: bool = False
+    has_holdings: bool = False
+    holding_unit_ids: frozenset[str] = frozenset()
+    source_strategies: frozenset[str] = frozenset()
+    has_strategy_hit_count: bool = False
 
 
 @dataclass(frozen=True)
@@ -233,6 +239,10 @@ class Step:
     scored: bool
     inputs: tuple[InputBinding, ...] = ()
     output_ports: tuple[PortState, ...] = ()
+    has_holdings: bool = False
+    holding_unit_ids: frozenset[str] = frozenset()
+    source_strategies: frozenset[str] = frozenset()
+    has_strategy_hit_count: bool = False
 
     def output_port(self, port_id: str) -> PortState:
         """
@@ -317,6 +327,7 @@ def _validate_operand(
     *,
     ranked: bool,
     scored: bool,
+    has_strategy_hit_count: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
     allow_signal: bool = True,
 ) -> None:
@@ -325,6 +336,10 @@ def _validate_operand(
             invalid("常量数值无效", "comparisons", node_id, port=port_id)
         return
     if isinstance(op, ScalarOperand):
+        if op.value == "strategy_hit_count":
+            if not has_strategy_hit_count:
+                invalid("当前输入缺少来源策略命中数字段，须先接入选股来源", "value", node_id, port=port_id)
+            return
         if (op.value == "score" and not scored) or (op.value == "rank" and not ranked):
             invalid("须有本路径可用的排序依据", "value", node_id, port=port_id)
         return
@@ -343,6 +358,7 @@ def _validate_comparison(
     *,
     ranked: bool,
     scored: bool,
+    has_strategy_hit_count: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
 ) -> None:
     _validate_operand(
@@ -351,6 +367,7 @@ def _validate_comparison(
         port_id,
         ranked=ranked,
         scored=scored,
+        has_strategy_hit_count=has_strategy_hit_count,
         signal_outputs=signal_outputs,
         allow_signal=False,
     )
@@ -363,6 +380,7 @@ def _validate_comparison(
             port_id,
             ranked=ranked,
             scored=scored,
+            has_strategy_hit_count=has_strategy_hit_count,
             signal_outputs=signal_outputs,
             allow_signal=False,
         )
@@ -383,6 +401,7 @@ def _validate_condition_group(
     *,
     ranked: bool,
     scored: bool,
+    has_strategy_hit_count: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
 ) -> None:
     if not group.items:
@@ -395,6 +414,7 @@ def _validate_condition_group(
                 port_id,
                 ranked=ranked,
                 scored=scored,
+                has_strategy_hit_count=has_strategy_hit_count,
                 signal_outputs=signal_outputs,
             )
             continue
@@ -415,6 +435,7 @@ def _validate_condition_group(
                         port_id,
                         ranked=ranked,
                         scored=scored,
+                        has_strategy_hit_count=has_strategy_hit_count,
                         signal_outputs=signal_outputs,
                     )
         elif isinstance(cond, CompareCondition):
@@ -424,6 +445,7 @@ def _validate_condition_group(
                 port_id,
                 ranked=ranked,
                 scored=scored,
+                has_strategy_hit_count=has_strategy_hit_count,
                 signal_outputs=signal_outputs,
                 allow_signal=True,
             )
@@ -438,6 +460,7 @@ def _validate_condition_group(
                     port_id,
                     ranked=ranked,
                     scored=scored,
+                    has_strategy_hit_count=has_strategy_hit_count,
                     signal_outputs=signal_outputs,
                 )
 
@@ -549,7 +572,10 @@ def analyze(
             if port.max_edges is not None and len(connected) > port.max_edges:
                 invalid(f"端口「{port.label}」最多允许 {port.max_edges} 条连线", "edges", k, port=port.port_id)
 
-        context: Context = "candidate"
+        has_holdings = False
+        holding_unit_ids: frozenset[str] = frozenset()
+        source_strategies: frozenset[str] = frozenset()
+        has_strategy_hit_count = False
         ranked = scored = False
         trade_eligibility: TradeEligibility = "eligible"
         rank_data_backed = False
@@ -564,29 +590,32 @@ def analyze(
         elif isinstance(c, SourceNode):
             if not c.plugin_id.strip() or not c.strategy_id.strip():
                 invalid("须选择来源策略", "source", k)
+            source_strategies = frozenset({f"{c.plugin_id}/{c.strategy_id}"})
+            has_strategy_hit_count = True
         elif isinstance(c, PositionsNode):
-            context = "position"
             if not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids):
                 invalid("须明确选择不同的交易单元", "unit_ids", k)
-        elif isinstance(c, StrategyHitsNode):
-            strategies = set()
-            for binding in ins:
-                source = nodes[binding.source_node_id].config
-                if not isinstance(source, SourceNode):
-                    invalid("来源策略命中数只接受直接连接的选股来源", "edges", k, edge=binding.edge_id)
-                strategies.add((source.plugin_id, source.strategy_id))
-            if not 1 <= c.minimum_hits <= len(strategies):
-                invalid("最少命中数须在 1 与不同来源策略数之间", "minimum_hits", k)
+            has_holdings = True
+            holding_unit_ids = frozenset(c.unit_ids)
+        elif isinstance(c, SecuritiesNode):
+            if not c.securities:
+                invalid("须至少指定一只普通 A 股", "securities", k)
+            seen_securities: set[tuple[str, str]] = set()
+            for sec in c.securities:
+                if market_for(sec.code) != sec.market:
+                    invalid(f"证券 {sec.market}.{sec.code} 不是受支持的普通 A 股", "securities", k)
+                sec_key = (sec.market, sec.code)
+                if sec_key in seen_securities:
+                    invalid(f"指定股票包含重复证券 {sec.market}.{sec.code}", "securities", k)
+                seen_securities.add(sec_key)
         elif isinstance(c, SetNode):
             in_states = [steps[inp.source_node_id].output_port(inp.source_port_id) for inp in ins]
-            contexts = {st.context for st in in_states}
-            if len(contexts) != 1 or None in contexts:
-                invalid("集合运算须有多个同类型输入", "edges", k)
-            first_context = in_states[0].context
-            assert first_context is not None
-            context = first_context
             in_elig = [st.trade_eligibility for st in in_states]
             if c.operation == "union":
+                has_holdings = any(st.has_holdings for st in in_states)
+                holding_unit_ids = frozenset().union(*(st.holding_unit_ids for st in in_states))
+                source_strategies = frozenset().union(*(st.source_strategies for st in in_states))
+                has_strategy_hit_count = bool(source_strategies)
                 if all(e == "eligible" for e in in_elig):
                     trade_eligibility = "eligible"
                 elif all(e == "restricted" for e in in_elig):
@@ -594,6 +623,10 @@ def analyze(
                 else:
                     trade_eligibility = "mixed"
             elif c.operation == "intersection":
+                has_holdings = any(st.has_holdings for st in in_states)
+                holding_unit_ids = frozenset().union(*(st.holding_unit_ids for st in in_states))
+                source_strategies = frozenset().union(*(st.source_strategies for st in in_states))
+                has_strategy_hit_count = bool(source_strategies)
                 if any(e == "restricted" for e in in_elig):
                     trade_eligibility = "restricted"
                 elif any(e == "mixed" for e in in_elig):
@@ -602,25 +635,23 @@ def analyze(
                     trade_eligibility = "eligible"
             else:
                 minuend_binding = next(inp for inp in ins if inp.target_port_id == "minuend")
-                trade_eligibility = (
-                    steps[minuend_binding.source_node_id].output_port(minuend_binding.source_port_id).trade_eligibility
-                )
+                minuend_state = steps[minuend_binding.source_node_id].output_port(minuend_binding.source_port_id)
+                has_holdings = minuend_state.has_holdings
+                holding_unit_ids = minuend_state.holding_unit_ids
+                source_strategies = minuend_state.source_strategies
+                has_strategy_hit_count = minuend_state.has_strategy_hit_count
+                trade_eligibility = minuend_state.trade_eligibility
         else:
             prev_binding = ins[0]
             prev_port = steps[prev_binding.source_node_id].output_port(prev_binding.source_port_id)
-            assert prev_port.context is not None
-            context, ranked, scored = prev_port.context, prev_port.ranked, prev_port.scored
+            has_holdings = prev_port.has_holdings
+            holding_unit_ids = prev_port.holding_unit_ids
+            source_strategies = prev_port.source_strategies
+            has_strategy_hit_count = prev_port.has_strategy_hit_count
+            ranked, scored = prev_port.ranked, prev_port.scored
             trade_eligibility = prev_port.trade_eligibility
             rank_data_backed = prev_port.rank_data_backed
             target_port = declared[prev_binding.target_port_id]
-            if context not in target_port.data_types:
-                invalid(
-                    "买入须选单元并输入候选，卖出须输入持仓",
-                    "edges",
-                    k,
-                    prev_binding.edge_id,
-                    target_port.port_id,
-                )
             if isinstance(c, RouteNode):
                 if not c.show_incomputable and outgoing_by_port.get((k, ROUTE_INCOMPUTABLE_PORT_ID)):
                     invalid("已连接的「不可计算」出口不可隐藏", "show_incomputable", k, port=ROUTE_INCOMPUTABLE_PORT_ID)
@@ -642,6 +673,7 @@ def analyze(
                         rule.port_id,
                         ranked=ranked,
                         scored=scored,
+                        has_strategy_hit_count=has_strategy_hit_count,
                         signal_outputs=signal_outputs,
                     )
                     lifts_match = _rule_lifts_match(rule, rank_data_backed, constant_uses, constant_outputs)
@@ -671,6 +703,14 @@ def analyze(
                 if c.count < 0:
                     invalid("截取数量不能为负", "count", k)
             elif isinstance(c, (BuyNode, SellNode)):
+                if isinstance(c, SellNode) and not has_holdings:
+                    invalid(
+                        "当前输入缺少持仓归属，不能直接连接卖出节点",
+                        "edges",
+                        k,
+                        prev_binding.edge_id,
+                        target_port.port_id,
+                    )
                 if trade_eligibility == "restricted":
                     invalid(
                         "不可计算出口成员未经有效替代判断，不能直接连接交易节点",
@@ -700,6 +740,7 @@ def analyze(
                 elif p.rank is not None or p.price is not None or not p.offset_pct.is_finite() or p.offset_pct <= -100:
                     invalid("参考量偏移无效", "pricing", k)
 
+        context: Context = "position" if has_holdings else "candidate"
         output_ports = tuple(
             PortState(
                 port=port,
@@ -710,11 +751,27 @@ def analyze(
                 if port.edge_kind == "data"
                 else "eligible",
                 rank_data_backed=rank_data_backed if port.edge_kind == "data" else False,
+                has_holdings=has_holdings if port.edge_kind == "data" else False,
+                holding_unit_ids=holding_unit_ids if port.edge_kind == "data" else frozenset(),
+                source_strategies=source_strategies if port.edge_kind == "data" else frozenset(),
+                has_strategy_hit_count=has_strategy_hit_count if port.edge_kind == "data" else False,
             )
             for port in declared.values()
             if port.direction == "out"
         )
-        steps[k] = Step(n, tuple(parents[k]), context, ranked, scored, tuple(ins), output_ports)
+        steps[k] = Step(
+            n,
+            tuple(parents[k]),
+            context,
+            ranked,
+            scored,
+            tuple(ins),
+            output_ports,
+            has_holdings=has_holdings,
+            holding_unit_ids=holding_unit_ids,
+            source_strategies=source_strategies,
+            has_strategy_hit_count=has_strategy_hit_count,
+        )
         for child in children[k]:
             degree[child] -= 1
             if not degree[child]:

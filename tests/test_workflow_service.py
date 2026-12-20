@@ -149,7 +149,16 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
 def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, second, expected):
     from contracts.common import Security
     from contracts.sources import SourceResult
-    from contracts.workflows import StrategyHitsNode
+    from contracts.workflows import (
+        CompareCondition,
+        Comparison,
+        ConditionGroup,
+        ConstantOperand,
+        RouteNode,
+        RouteRule,
+        ScalarOperand,
+        SetNode,
+    )
 
     service, _, sources, _, _, _, _, clock = workflow_setup
     stock = Security("SZ", "000001")
@@ -166,13 +175,38 @@ def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, se
         Node(str(index), 0, 0, True, SourceNode("source", "niulai", strategy))
         for index, strategy in enumerate(("a", "a", "b"))
     )
-    edges = tuple(Edge(node.node_id, node.node_id, "out", "hits", "in", "data") for node in nodes)
-    graph = Graph((*nodes, Node("hits", 0, 0, True, StrategyHitsNode("strategy_hits", 2))), edges)
+    union = Node("union", 120, 0, True, SetNode("set", "union"))
+    route = Node(
+        "hits",
+        240,
+        0,
+        True,
+        RouteNode(
+            "route",
+            (
+                RouteRule(
+                    "two_plus",
+                    "至少两家",
+                    ConditionGroup(
+                        "all",
+                        (CompareCondition(ScalarOperand("strategy_hit_count"), Comparison("ge", ConstantOperand(2))),),
+                    ),
+                ),
+            ),
+            match_mode="exclusive",
+        ),
+    )
+    edges = tuple(Edge(node.node_id, node.node_id, "out", "union", "in", "data") for node in nodes) + (
+        Edge("union-hits", "union", "out", "hits", "in", "data"),
+    )
+    graph = Graph((*nodes, union, route), edges)
     workflow, revision = _ready(service, graph)
     run = service.trigger(workflow, "entry", revision, "count")
     assert _finished(service, run.run_id).status == "succeeded"
     result = service.results(run.run_id).items[-1]
-    assert [member.source_strategy_hits for member in service.members(result.result_id).items] == expected
+    assert [
+        member.strategy_hit_count for member in service.members(result.result_id, port_id="two_plus").items
+    ] == expected
 
 
 def test_observe_trade_and_historical_original_rank(workflow_setup):

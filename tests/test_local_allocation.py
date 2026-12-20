@@ -95,7 +95,7 @@ def test_planning_and_reading_use_local_positions_cash_and_market(tmp_path: Path
         rid = scene.run(*graph)
         result = next(item for item in scene.call("GET", f"runs/{rid}/results")["items"] if item["node_id"] == "sort")
         (member,) = scene.call("GET", f"results/{result['result_id']}/members")["items"]
-        assert member["subject"]["unit_id"] == unit and member["score"] == 8
+        assert [h["unit_id"] for h in member["holdings"]] == [unit] and member["score"] == 8
         plans = {plan["side"]: plan for plan in scene.call("GET", "plans")["items"]}
         assert {side: (plan["shares"], plan["limit_price"]) for side, plan in plans.items()} == {
             "buy": (200, "10"),

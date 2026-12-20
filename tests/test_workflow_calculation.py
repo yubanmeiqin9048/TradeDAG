@@ -23,6 +23,7 @@ from contracts.workflows import (
     FormulaOperand,
     Graph,
     Member,
+    MemberHolding,
     Node,
     PositionsNode,
     Pricing,
@@ -39,7 +40,7 @@ from contracts.workflows import (
 )
 from scheduler import calculation, runner
 from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
-from scheduler.collections import count_strategy_hits
+from scheduler.collections import combine
 from scheduler.store import WorkflowReferences, dump
 from storage.account_state import resource_revision
 from tests.test_execution import Clock
@@ -50,25 +51,103 @@ SKIP = replace(USE, formula_id="unused")
 SEC = Security("SH", "600000")
 
 
-def test_strategy_hit_count_deduplicates_each_complete_input_and_preserves_unknown():
+def test_combine_union_auto_counts_distinct_original_strategies_and_handles_missing_snapshot():
     other = Security("SZ", "000001")
-    a = Member(SEC, ("plugin/a",), {}, (), None, None, None, None)
+    a = Member(SEC, ("plugin/a",), {}, (), None, None, None, None, strategy_hit_count=1)
     b = replace(a, subject=replace(SEC, name="浦发银行"), source_ids=("plugin/b",))
-    first = (a, a)
-    second = (b, replace(b, subject=other))
-    result = count_strategy_hits((first, second, first))
-    assert [(member.subject, member.source_strategy_hits) for member in result] == [(SEC, 2), (other, 1)]
+    b_other = Member(other, ("plugin/b",), {}, (), None, None, None, None, strategy_hit_count=1)
+    snapshots = {
+        "plugin/a": frozenset({SEC}),
+        "plugin/b": frozenset({SEC, other}),
+        "plugin/c": frozenset(),
+    }
+    required = frozenset({"plugin/a", "plugin/b", "plugin/c"})
+    # Duplicate branch of plugin/a must only count once, empty complete snapshot plugin/c is valid
+    result = combine(
+        SetNode("set", "union"),
+        (("in", (a,)), ("in", (a,)), ("in", (b, b_other)), ("in", ())),
+        source_snapshots=snapshots,
+        required_sources=required,
+    )
+    assert [(m.subject, m.strategy_hit_count, m.source_ids) for m in result] == [
+        (SEC, 2, ("plugin/a", "plugin/b")),
+        (other, 1, ("plugin/b",)),
+    ]
     assert result[0].security.name == "浦发银行"
-    incomplete = replace(first[0], problem=Problem("missing_input", "缺少成员"))
-    uncertain = count_strategy_hits((first, (incomplete,)))[0]
-    assert uncertain.subject == SEC and uncertain.source_strategy_hits is None and uncertain.problem is not None
+
+    # Missing required snapshot -> strategy_hit_count is None (incomputable)
+    missing_snap = combine(
+        SetNode("set", "union"),
+        (("in", (a,)), ("in", (b,))),
+        source_snapshots={"plugin/a": frozenset({SEC})},
+        required_sources=frozenset({"plugin/a", "plugin/b"}),
+    )
+    assert missing_snap[0].subject == SEC and missing_snap[0].strategy_hit_count is None
+
+    # Only unknown membership in union -> stays skipped with strategy_hit_count=None
+    unknown_only = combine(
+        SetNode("set", "union"),
+        (("in", (replace(a, problem=Problem("missing_input", "未知")),)), ("in", ())),
+        source_snapshots=snapshots,
+        required_sources=required,
+    )
+    assert unknown_only[0].problem is not None and unknown_only[0].strategy_hit_count is None
 
 
-def test_strategy_hit_count_keeps_empty_complete_snapshot_and_excludes_failed_sources():
-    known = (Member(SEC, ("plugin/a",), {}, (), None, None, None, None),)
-    assert count_strategy_hits((known, ()))[0].source_strategy_hits == 1
-    failed = replace(known[0], source_ids=(), problem=Problem("read_failed", "来源失败"))
-    assert count_strategy_hits((known, (failed,)))[0].source_strategy_hits is None
+def test_combine_mixed_sources_deduplicates_holdings_and_preserves_difference_three_valued_roles():
+    sec_a = Security("SH", "600000", "浦发银行")
+    sec_b = Security("SZ", "000001", "平安银行")
+    h1 = MemberHolding("u1", 300, 200, Decimal("10.50"))
+    h2 = MemberHolding("u2", 500, 500, Decimal("11.00"))
+    src_a = Member(sec_a, ("plugin/a",), {}, (), None, None, None, None, strategy_hit_count=2)
+    src_b = Member(sec_b, ("plugin/a",), {}, (), None, None, None, None, strategy_hit_count=1)
+    pos_a_u1 = Member(sec_a, (), {}, (), None, None, None, 300, holdings=(h1,))
+    pos_a_both = Member(sec_a, (), {}, (), None, None, None, 800, holdings=(h1, h2))
+
+    # Union across duplicate holding branches keeps each unit's holding once
+    merged = combine(
+        SetNode("set", "union"),
+        (("in", (src_a,)), ("in", (pos_a_u1,)), ("in", (pos_a_both,))),
+        source_snapshots={"plugin/a": frozenset({sec_a})},
+        required_sources=frozenset({"plugin/a"}),
+    )
+    assert len(merged) == 1
+    assert merged[0].subject == sec_a
+    assert merged[0].holdings == (h1, h2)
+    assert merged[0].shares == 800
+    assert merged[0].source_ids == ("plugin/a",)
+
+    # Difference: minuend=sources, subtrahend=positions excludes held sec_a, keeps sec_b with strategy_hit_count
+    diff = combine(
+        SetNode("set", "difference"),
+        (("minuend", (src_a, src_b)), ("subtrahend", (pos_a_u1,))),
+    )
+    assert [(m.subject, m.strategy_hit_count) for m in diff] == [(sec_b, 1)]
+
+    # Difference with unknown subtrahend membership: neither excluded nor passed as valid
+    unknown_sub = replace(pos_a_u1, problem=Problem("missing_input", "归属未知"))
+    diff_unknown = combine(
+        SetNode("set", "difference"),
+        (("minuend", (src_a, src_b)), ("subtrahend", (unknown_sub,))),
+    )
+    by_sec = {m.subject: m for m in diff_unknown}
+    assert by_sec[sec_b].problem is None
+    problem_a = by_sec[sec_a].problem
+    assert problem_a is not None and problem_a.code == "missing_input"
+    assert by_sec[sec_a].holdings == ()
+
+    # Intersection of source and positions matches by (market, code) and carries both sources and holdings
+    inter = combine(
+        SetNode("set", "intersection"),
+        (("in", (src_a, src_b)), ("in", (pos_a_u1,))),
+        source_snapshots={"plugin/a": frozenset({sec_a, sec_b})},
+        required_sources=frozenset({"plugin/a"}),
+    )
+    assert len(inter) == 1
+    assert inter[0].subject == sec_a
+    assert inter[0].holdings == (h1,)
+    assert inter[0].source_ids == ("plugin/a",)
+    assert inter[0].strategy_hit_count == 1
 
 
 def _snap(tx, r, u):
@@ -99,8 +178,8 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
     now = clock.now()
     _setup_positions(ledger, clock)
     formulas.snapshot.side_effect = _snap
-    formulas.dependencies.return_value = Dependencies((), ("last",), ("return_pct",), 0)
-    formulas.evaluate.side_effect = lambda snap, i: {"out": float(i.position.return_pct)}
+    formulas.dependencies.return_value = Dependencies((), ("last",), (), 0)
+    formulas.evaluate.side_effect = lambda snap, i: {"out": float(i.current.last)}
     stamp = Stamp("q", now - timedelta(seconds=4), None, now.date(), "行情")
     market.quote.return_value = Quote(
         SEC,
@@ -152,20 +231,23 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         view = WorkflowReferences()
         assert view.unit_references(tx, "u1") == (wid,)
         (ref,) = view.references(tx, "unused")
-        assert (ref.revision_id, ref.node_id, ref.context) == (rev, "sort", "position")
+        assert (ref.revision_id, ref.node_id, ref.context) == (rev, "sort", "candidate")
     r = svc.trigger(wid, "entry", rev, "x")
     assert _finished(svc, r.run_id).status == "succeeded"
     states = {s.node_id: s for s in svc.results(r.run_id).items}
-    assert [m.shares for m in svc.members(states["intersection"].result_id).items] == [100]
-    assert [m.shares for m in svc.members(states["difference"].result_id).items] == [200]
-    assert [(m.rank, m.score, m.shares) for m in svc.members(states["sell"].result_id).items] == [
-        (1, 50, 100),
-        (2, 50, 200),
+    (inter_m,) = svc.members(states["intersection"].result_id).items
+    assert inter_m.subject == SEC and [(h.unit_id, h.shares) for h in inter_m.holdings] == [("u1", 100), ("u2", 200)]
+    assert svc.members(states["difference"].result_id).items == ()
+    (sell_m,) = svc.members(states["sell"].result_id).items
+    assert (sell_m.subject, sell_m.rank, sell_m.score, sell_m.shares) == (SEC, 1, 50, 300)
+    assert [(h.unit_id, h.shares, h.sellable_shares, h.cost_price) for h in sell_m.holdings] == [
+        ("u1", 100, 10, Decimal(5)),
+        ("u2", 200, 10, Decimal(5)),
     ]
     assert states["sell"].deadline == now + timedelta(seconds=56)
     assert states["sell"].submission_problem is None
     assert execution.plan_batch.call_count == 1
-    assert formulas.evaluate.call_count == 2
+    assert formulas.evaluate.call_count == 1
     assert {s.input_id for s in states["sell"].inputs} >= {"q"}
     svc.control(wid, "archive")
     with db.read() as tx:
@@ -462,12 +544,19 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
 
 def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
     svc, _, _, _, formulas, ledger, execution, _ = workflow_setup
-    _setup_positions(ledger, svc.clock)
+    sec2 = Security("SH", "600001")
+    ledger.units.side_effect = lambda tx, ids: tuple(
+        Unit(i, UnitConfig(i, 5, "equal_batch"), False, Decimal(1), Decimal(0), 0, ()) for i in ids
+    )
+    ledger.positions.side_effect = lambda tx, ids: (
+        Position(PositionKey("u1", SEC), 100, 10, 0, Decimal(5)),
+        Position(PositionKey("u2", sec2), 200, 10, 0, Decimal(5)),
+    )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
 
     def evaluate(snap, inputs):
-        if inputs.subject.unit_id == "u1":
+        if inputs.subject == SEC:
             raise Rejected(Problem("division_by_zero", "除数为零"))
         return {"out": 7}
 
@@ -490,7 +579,7 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
     assert _finished(svc, run.run_id).status == "partial"
     states = {n.node_id: n for n in svc.results(run.run_id).items}
     (member,) = svc.members(states["sell"].result_id).items
-    assert (member.subject.unit_id, member.rank, member.score) == ("u2", 1, 50)
+    assert (member.subject, [h.unit_id for h in member.holdings], member.rank, member.score) == (sec2, ["u2"], 1, 50)
     assert states["sell"].skipped_total == 1
     assert states["sell"].submission_problem is None
     assert execution.plan_batch.call_count == 1
@@ -882,8 +971,8 @@ def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_se
 
     (hit,) = svc.port_members(run.run_id, "route", "rule-1").items
     (other,) = svc.port_members(run.run_id, "route", "other").items
-    assert (hit.subject, hit.shares) == (PositionKey("u1", SEC), 100)
-    assert (other.subject, other.shares) == (PositionKey("u2", SEC), 300)
+    assert (hit.subject, [h.unit_id for h in hit.holdings], hit.shares) == (SEC, ["u1"], 100)
+    assert (other.subject, [h.unit_id for h in other.holdings], other.shares) == (SEC, ["u2"], 300)
     assert market.quote.call_count == 1
     assert formulas.evaluate.call_count == 2
 
@@ -1512,11 +1601,11 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
 
     run1 = svc.trigger(wid, "entry", rev1, "multi-tier-order-1")
     assert _finished(svc, run1.run_id).status == "succeeded"
-    assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-20").items] == [p25]
-    assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-10").items] == [p15]
-    assert [m.subject for m in svc.port_members(run1.run_id, "route", "other").items] == [p05]
-    assert [m.subject for m in svc.port_members(run1.run_id, "take_20", "out").items] == [p25]
-    assert [m.subject for m in svc.port_members(run1.run_id, "take_10", "out").items] == [p15]
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-20").items] == [p25.security]
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "tier-10").items] == [p15.security]
+    assert [m.subject for m in svc.port_members(run1.run_id, "route", "other").items] == [p05.security]
+    assert [m.subject for m in svc.port_members(run1.run_id, "take_20", "out").items] == [p25.security]
+    assert [m.subject for m in svc.port_members(run1.run_id, "take_10", "out").items] == [p15.security]
 
     g2 = Graph(
         (
@@ -1531,10 +1620,10 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
     rev2 = svc.save(wid, rev1, g2).revision_id
     run2 = svc.trigger(wid, "entry", rev2, "multi-tier-reordered")
     assert _finished(svc, run2.run_id).status == "succeeded"
-    assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-10").items] == [p15, p25]
+    assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-10").items] == [p15.security, p25.security]
     assert [m.subject for m in svc.port_members(run2.run_id, "route", "tier-20").items] == []
-    assert [m.subject for m in svc.port_members(run2.run_id, "route", "other").items] == [p05]
-    assert [m.subject for m in svc.port_members(run2.run_id, "take_10", "out").items] == [p15, p25]
+    assert [m.subject for m in svc.port_members(run2.run_id, "route", "other").items] == [p05.security]
+    assert [m.subject for m in svc.port_members(run2.run_id, "take_10", "out").items] == [p15.security, p25.security]
     assert [m.subject for m in svc.port_members(run2.run_id, "take_20", "out").items] == []
 
     g3 = Graph(
@@ -1549,10 +1638,10 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
     rev3 = svc.save(wid, rev2, g3).revision_id
     run3 = svc.trigger(wid, "entry", rev3, "multi-tier-disconnected-first")
     assert _finished(svc, run3.run_id).status == "succeeded"
-    assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-20").items] == [p25]
-    assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-10").items] == [p15]
-    assert [m.subject for m in svc.port_members(run3.run_id, "route", "other").items] == [p05]
-    assert [m.subject for m in svc.port_members(run3.run_id, "take_10", "out").items] == [p15]
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-20").items] == [p25.security]
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "tier-10").items] == [p15.security]
+    assert [m.subject for m in svc.port_members(run3.run_id, "route", "other").items] == [p05.security]
+    assert [m.subject for m in svc.port_members(run3.run_id, "take_10", "out").items] == [p15.security]
 
 
 def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_snapshot(workflow_setup):
@@ -2183,7 +2272,7 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
 def test_member_trace_distinguishes_position_units_and_records_union_and_blocked_hops(workflow_setup):
     from factors import FormulaService
 
-    svc, db, _, _, _, ledger, _, _ = workflow_setup
+    svc, db, _, _, _, ledger, execution, _ = workflow_setup
     formulas = FormulaService(db, WorkflowReferences())
     svc.formulas = formulas
 
@@ -2275,18 +2364,19 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
     sell_hop1 = next(h for h in tr1.hops if h.node_id == "sell")
     assert sell_hop1.member_kind == "delivered"
     assert sell_hop1.trade_restricted is False
+    assert [h.unit_id for h in sell_hop1.holdings] == ["u1"]
 
     tr2 = svc.member_trace(run.run_id, p_u2)
     assert tr2.subject == p_u2
-    assert set(tr2.node_ids) == {"pos", "r_days", "r_bad", "r_const", "u", "sell"}
+    assert set(tr2.node_ids) == {"pos", "r_days", "r_bad", "r_const"}
     assert "e_d_u" not in tr2.edge_ids
-    assert set(tr2.edge_ids) == {"e_p1", "e_p2", "e_b_inc", "e_c_u", "e_u_s"}
+    assert set(tr2.edge_ids) == {"e_p1", "e_p2", "e_b_inc"}
     days_hop2 = next(h for h in tr2.hops if h.node_id == "r_days")
     assert days_hop2.port_id == "other"
     assert days_hop2.stop_reason == "fallback_other"
-    sell_hop2 = next(h for h in tr2.hops if h.node_id == "sell")
-    assert sell_hop2.member_kind == "skipped"
-    assert sell_hop2.problem is not None and sell_hop2.problem.code == "blocked"
+    # u2 only arrived via restricted branch and was NOT promoted into sell intents
+    assert execution.plan_batch.call_count == 1
+    assert [intent.position for intent in execution.plan_batch.call_args.args[0].intents] == [p_u1]
 
 
 def test_route_preserves_original_rank_and_score_take_uses_current_position_and_resort_renumbers(
@@ -2827,16 +2917,21 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
     assert [p for p, _, _ in context_calls] == [p_u1, p_u2]
     assert eval_calls == [
         ("f_combo", ("ma",), p_u1, 5.0),
-        ("f_combo", ("ma",), p_u2, 5.0),
         ("f_pos", ("ret",), p_u1, None),
         ("f_pos", ("ret",), p_u2, None),
     ]
 
-    assert [m.subject for m in svc.port_members(run1.run_id, "r1", "r1_mid").items] == [p_u1]
-    assert [m.subject for m in svc.port_members(run1.run_id, "r2", "r2_ok").items] == [p_u1]
-    assert [m.subject for m in svc.port_members(run1.run_id, "sort", "out").items] == [p_u1]
+    assert [
+        (m.subject, [h.unit_id for h in m.holdings]) for m in svc.port_members(run1.run_id, "r1", "r1_mid").items
+    ] == [(SEC, ["u1"])]
+    assert [
+        (m.subject, [h.unit_id for h in m.holdings]) for m in svc.port_members(run1.run_id, "r2", "r2_ok").items
+    ] == [(SEC, ["u1"])]
+    assert [
+        (m.subject, [h.unit_id for h in m.holdings]) for m in svc.port_members(run1.run_id, "sort", "out").items
+    ] == [(SEC, ["u1"])]
     other_members = svc.port_members(run1.run_id, "r1", "other").items
-    assert [m.subject for m in other_members] == [p_u2]
+    assert [(m.subject, [h.unit_id for h in m.holdings]) for m in other_members] == [(SEC, ["u2"])]
     short_rule_eval = other_members[0].evaluations[2]
     assert short_rule_eval.port_id == "r1_short"
     assert short_rule_eval.status == "not_matched"
@@ -2858,7 +2953,7 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
     assert len(quote_calls) == 2
     assert len(facts_calls) == 2
     assert len(context_calls) == 4
-    assert len(eval_calls) == 8
+    assert len(eval_calls) == 6
 
 
 def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identical_results(workflow_setup):

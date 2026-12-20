@@ -413,6 +413,23 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
         _seed_sim_holding(s, sim1, "000002", 200, Decimal(9), date(2026, 11, 19))
 
         pnl_formula = s.formula("持仓收益率")
+        s.call(
+            "PUT",
+            "formulas/price_sort",
+            {
+                "formula_id": "price_sort",
+                "name": "现价排序",
+                "text": "值:DYNAINFO(7);",
+                "parameters": [],
+                "outputs": [{"name": "值", "kind": "number"}],
+            },
+        )
+        price_formula = {
+            "formula_id": "price_sort",
+            "outputs": ["值"],
+            "parameters": {},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+        }
         wf = s.call("POST", "workflows", {"name": "混选持仓与反向隔离"})
         wid, rev = wf["workflow_id"], wf["revision_id"]
 
@@ -489,7 +506,7 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
                     "config": {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": pnl_formula, "direction": "descending", "weight": 1}],
+                        "terms": [{"use": price_formula, "direction": "descending", "weight": 1}],
                     },
                 },
                 {"node_id": "take", "x": 0, "y": 0, "enabled": True, "config": {"kind": "take", "count": 3}},

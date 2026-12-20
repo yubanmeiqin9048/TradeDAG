@@ -29,11 +29,11 @@ from contracts.workflows import (
     Run,
     SavedRevision,
     ScheduleSkip,
+    SecuritiesNode,
     SellNode,
     SetNode,
     SortNode,
     SourceNode,
-    StrategyHitsNode,
     TakeNode,
     TradeRule,
     TriggerNode,
@@ -57,24 +57,24 @@ router = APIRouter(prefix="/api/workbench", tags=["P04"])
 
 @router.get("/node-types", operation_id="node_types")
 def node_types() -> tuple[NodeType, ...]:
-    both = ("candidate", "position")
+    stocks = ("stocks",)
     rule = TradeRule(1, Pricing("previous_close"))
     samples: tuple[tuple[str, str, tuple[str, ...], NodeConfig], ...] = (
         ("trigger", "触发入口", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual"))),
         ("source", "选股来源", (), SourceNode("source", "", "")),
         ("positions", "读取持仓", (), PositionsNode("positions", ())),
-        ("strategy_hits", "来源策略命中数", ("candidate",), StrategyHitsNode("strategy_hits")),
+        ("securities", "指定股票", (), SecuritiesNode("securities", ())),
         (
             "route",
             "条件分流",
-            both,
+            stocks,
             RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),), match_mode="exclusive"),
         ),
-        ("set", "集合运算", both, SetNode("set", "union")),
-        ("sort", "排序", both, SortNode("sort", "single", ())),
-        ("take", "截取", both, TakeNode("take", 5)),
-        ("buy", "买入", ("candidate",), BuyNode("buy", (), rule)),
-        ("sell", "卖出", ("position",), SellNode("sell", rule)),
+        ("set", "集合运算", stocks, SetNode("set", "union")),
+        ("sort", "排序", stocks, SortNode("sort", "single", ())),
+        ("take", "截取", stocks, TakeNode("take", 5)),
+        ("buy", "买入", stocks, BuyNode("buy", (), rule)),
+        ("sell", "卖出", stocks, SellNode("sell", rule)),
     )
     return tuple(NodeType(kind=k, name=n, input_types=ins, ports=node_ports(cfg)) for k, n, ins, cfg in samples)
 

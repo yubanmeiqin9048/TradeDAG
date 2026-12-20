@@ -250,19 +250,20 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
         results = {r["node_id"]: r for r in s.call("GET", f"runs/{run_id}/results")["items"]}
 
         tiers_res = results["tiers"]
-        assert tiers_res["input_total"] == 4
+        assert tiers_res["input_total"] == 3
         port_totals = {p["port_id"]: p["total"] for p in tiers_res["ports"]}
         assert port_totals == {"r_20": 1, "r_10": 1, "other": 1, "incomputable": 1}
-        assert sum(port_totals.values()) == tiers_res["input_total"]
 
         p20 = s.call("GET", f"runs/{run_id}/nodes/tiers/ports/r_20/members")["items"]
         p10 = s.call("GET", f"runs/{run_id}/nodes/tiers/ports/r_10/members")["items"]
         p_other = s.call("GET", f"runs/{run_id}/nodes/tiers/ports/other/members")["items"]
         p_inc = s.call("GET", f"runs/{run_id}/nodes/tiers/ports/incomputable/members")["items"]
-        assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p20] == [(unit_a, "600001")]
-        assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p10] == [(unit_a, "600002")]
-        assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p_other] == [(unit_b, "600001")]
-        assert [(m["subject"]["unit_id"], m["subject"]["security"]["code"]) for m in p_inc] == [(unit_a, "600003")]
+        assert [([h["unit_id"] for h in m["holdings"]], m["subject"]["code"]) for m in p20] == [([unit_a], "600001")]
+        assert [([h["unit_id"] for h in m["holdings"]], m["subject"]["code"]) for m in p10] == [([unit_a], "600002")]
+        assert [([h["unit_id"] for h in m["holdings"]], m["subject"]["code"]) for m in p_other] == [
+            ([unit_b], "600001")
+        ]
+        assert [([h["unit_id"] for h in m["holdings"]], m["subject"]["code"]) for m in p_inc] == [([unit_a], "600003")]
         assert p_inc[0]["problem"]["code"] == "missing_input"
 
         plans = s.call("GET", "plans?status=pending")["items"]

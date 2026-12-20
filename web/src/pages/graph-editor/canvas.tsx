@@ -14,6 +14,7 @@ import {
   Database,
   GitFork,
   GripVertical,
+  List,
   ListOrdered,
   Map as MapIcon,
   Maximize,
@@ -430,6 +431,7 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   trigger: { icon: Zap, tone: ENTRY_TONE },
   source: { icon: Database, tone: ENTRY_TONE },
   positions: { icon: Briefcase, tone: ENTRY_TONE },
+  securities: { icon: List, tone: ENTRY_TONE },
   route: { icon: GitFork, tone: NEUTRAL },
   set: { icon: Merge, tone: NEUTRAL },
   sort: { icon: ListOrdered, tone: NEUTRAL },
@@ -1488,15 +1490,19 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               {ins.map((port) => {
                 const topPx = portOffsetYForNode(n, port.port_id, "in", graph.edges, hasRunPorts);
                 const isConnected = connectedIn.has(port.port_id);
-                const validDrop = Boolean(
-                  link && canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas).ok,
-                );
+                const dropCheck = link
+                  ? canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas)
+                  : undefined;
+                const validDrop = Boolean(dropCheck?.ok);
+                const dropHint = dropCheck && !dropCheck.ok ? dropCheck.reason : port.label;
                 return (
                   <span
                     key={port.port_id}
                     data-port-node={n.node_id}
                     data-port-id={port.port_id}
                     data-port-direction="in"
+                    data-port-hint={dropCheck && !dropCheck.ok ? dropCheck.reason : undefined}
+                    title={dropHint}
                     aria-label={`输入端口 ${port.label}`}
                     style={{ top: topPx }}
                     className={cn(

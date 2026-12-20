@@ -1067,11 +1067,20 @@ class WorkflowStore:
                 "SELECT r.node, m.result, m.port, m.kind, m.data "
                 "FROM wf_members m JOIN wf_results r ON r.id = m.result "
                 "WHERE r.run=? "
-                "AND json_extract(m.data, '$.subject.security.market')=? "
+                "AND ((json_extract(m.data, '$.subject.security.market')=? "
                 "AND json_extract(m.data, '$.subject.security.code')=? "
-                "AND json_extract(m.data, '$.subject.unit_id')=? "
+                "AND json_extract(m.data, '$.subject.unit_id')=?) "
+                "OR (json_extract(m.data, '$.subject.market')=? "
+                "AND json_extract(m.data, '$.subject.code')=?)) "
                 "ORDER BY r.rowid, m.rowid",
-                (run_id, subject.security.market, subject.security.code, subject.unit_id),
+                (
+                    run_id,
+                    subject.security.market,
+                    subject.security.code,
+                    subject.unit_id,
+                    subject.security.market,
+                    subject.security.code,
+                ),
             ).fetchall()
         else:
             rows = conn.execute(
@@ -1086,7 +1095,12 @@ class WorkflowStore:
         found: list[RunMemberEntry] = []
         for node_id, result_id, port_id, kind, raw in rows:
             member = _load(Member, raw)
-            if member.subject == subject:
+            matched = member.subject == subject or (
+                isinstance(subject, PositionKey)
+                and member.security == subject.security
+                and any(h.unit_id == subject.unit_id for h in member.holdings)
+            )
+            if matched:
                 member_kind: MemberKind = "skipped" if kind == "skipped" else "delivered"
                 found.append(RunMemberEntry(str(node_id), str(result_id), str(port_id), member_kind, member))
         return tuple(found)

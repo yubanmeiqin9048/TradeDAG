@@ -2591,14 +2591,32 @@ function MemberTracePanel({
                         })}
                       </div>
                     )}
-                    {!routeCfg && (hop.rank != null || hop.score != null || hop.shares != null || hop.source_strategy_hits != null) && (
-                      <div className="flex flex-wrap gap-3 pl-7 font-mono text-2xs text-muted-foreground tabular-nums">
-                        {hop.rank != null && <span>名次 #{hop.rank}</span>}
-                        {hop.score != null && <span>评分 {num(hop.score)}</span>}
-                        {hop.source_strategy_hits != null && <span>命中 {hop.source_strategy_hits} 个策略</span>}
-                        {hop.shares != null && <span>股数 {shares(hop.shares)}</span>}
-                      </div>
-                    )}
+                    {!routeCfg &&
+                      (hop.rank != null ||
+                        hop.score != null ||
+                        hop.shares != null ||
+                        hop.strategy_hit_count != null ||
+                        (hop.source_ids?.length ?? 0) > 0 ||
+                        (hop.holdings?.length ?? 0) > 0) && (
+                        <div className="flex flex-wrap gap-3 pl-7 font-mono text-2xs text-muted-foreground tabular-nums">
+                          {hop.rank != null && <span>名次 #{hop.rank}</span>}
+                          {hop.score != null && <span>评分 {num(hop.score)}</span>}
+                          {hop.strategy_hit_count != null && <span>命中 {hop.strategy_hit_count} 个策略</span>}
+                          {(hop.source_ids?.length ?? 0) > 0 && (
+                            <span>来源 {(hop.source_ids ?? []).map((sid) => strategyLabel(sid, catalog)).join("、")}</span>
+                          )}
+                          {(hop.holdings?.length ?? 0) > 0 ? (
+                            (hop.holdings ?? []).map((h) => (
+                              <span key={h.unit_id}>
+                                {unitLabelWithType(h.unit_id, catalog)} 持仓 {shares(h.shares)} / 可卖{" "}
+                                {shares(h.sellable_shares)} / 成本 {h.cost_price}
+                              </span>
+                            ))
+                          ) : (
+                            hop.shares != null && <span>股数 {shares(hop.shares)}</span>
+                          )}
+                        </div>
+                      )}
                   </div>
                 );
               })}
@@ -2657,8 +2675,11 @@ function nodeConfigDetails(
         heading: "持仓范围",
         items: c.unit_ids.map((id) => unitLabelWithType(id, catalog)),
       };
-    case "strategy_hits":
-      return { heading: "来源策略命中数", items: [`至少命中 ${c.minimum_hits} 个策略`] };
+    case "securities":
+      return {
+        heading: "指定股票",
+        items: c.securities.map((sec) => (sec.name ? `${sec.market}.${sec.code} ${sec.name}` : `${sec.market}.${sec.code}`)),
+      };
     case "route": {
       const prefix = scopedToSwimlane ? [] : [routeSummary(c)];
       if (activePortId === ROUTE_OTHER_PORT_ID) {
@@ -2703,8 +2724,8 @@ function nodeConfigDetails(
         const subtrahends = edges
           .filter((e) => e.kind === "data" && e.target_node_id === node.node_id && e.target_port_id === "subtrahend")
           .map((e) => formatUpstream(e.source_node_id));
-        if (minuends.length) items.push(`被减数：${minuends.join("、")}`);
-        if (subtrahends.length) items.push(`减数：${subtrahends.join("、")}`);
+        if (minuends.length) items.push(`保留名单：${minuends.join("、")}`);
+        if (subtrahends.length) items.push(`排除名单：${subtrahends.join("、")}`);
       }
       return { heading: "集合规则", items };
     }
@@ -4227,7 +4248,7 @@ function memberTabLabel(
     trigger: "入口",
     source: "候选",
     positions: "持仓",
-    strategy_hits: "策略命中数",
+    securities: "指定股票",
     route: "已分流",
     set: "结果",
     sort: "已排序",
@@ -4347,7 +4368,6 @@ function Members({
   const nodeKind = node?.config.kind;
   const isRoute = nodeKind === "route";
   const isSort = nodeKind === "sort";
-  const isSet = nodeKind === "set";
   const isTrade = nodeKind === "buy" || nodeKind === "sell";
   const routeConfig = node?.config.kind === "route" ? node.config : undefined;
   const activeRouteRule =
@@ -4430,10 +4450,10 @@ function Members({
     conditions: isRoute && list.some((m) => m.evaluations.length > 0),
     rank: list.some((m) => m.rank !== null),
     score: sortConfig?.method !== "lexicographic" && list.some((m) => m.score !== null),
-    shares: list.some((m) => m.shares !== null),
-    sources:
-      (isSet || nodeKind === "source") &&
-      list.some((m) => m.source_ids.length > (nodeKind === "source" ? 1 : 0)),
+    hitCount: list.some((m) => m.strategy_hit_count != null),
+    holdings: list.some((m) => (m.holdings?.length ?? 0) > 0),
+    shares: list.some((m) => m.shares !== null && (m.holdings?.length ?? 0) === 0),
+    sources: list.some((m) => (m.source_ids?.length ?? 0) > 0),
     sequence: isTrade || nodeKind === "take",
   };
 
@@ -4660,6 +4680,7 @@ function Members({
                 {memberColumns.sequence && <th className="w-14 !text-left">顺位</th>}
                 <th className="!text-left">证券</th>
                 {memberColumns.sources && <th className="!text-left">来源策略</th>}
+                {memberColumns.hitCount && <th>策略命中数</th>}
                 {memberColumns.conditions && (
                   <th className="!text-center">
                     条件（{activeRouteRule?.condition.combine === "any" ? "任一" : "全部"}）
@@ -4714,6 +4735,7 @@ function Members({
                     </th>
                   );
                 })}
+                {memberColumns.holdings && <th className="!text-left">各单元持仓</th>}
                 {memberColumns.shares && <th>股数</th>}
                 {hasProblem && <th className="!text-left">原因</th>}
               </tr>
@@ -4758,6 +4780,11 @@ function Members({
                       {m.source_ids.length
                         ? m.source_ids.map((sid) => strategyLabel(sid, catalog)).join("、")
                         : "—"}
+                    </td>
+                  )}
+                  {memberColumns.hitCount && (
+                    <td className="font-mono font-medium text-foreground">
+                      {m.strategy_hit_count == null ? "—" : m.strategy_hit_count}
                     </td>
                   )}
                   {memberColumns.conditions && (
@@ -4882,6 +4909,21 @@ function Members({
                       </td>
                     );
                   })}
+                  {memberColumns.holdings && (
+                    <td className="!text-left text-2xs text-muted-foreground">
+                      {(m.holdings?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 font-mono tabular-nums">
+                          {(m.holdings ?? []).map((h) => (
+                            <span key={h.unit_id} className="rounded bg-inset px-1.5 py-0.5">
+                              {unitLabelWithType(h.unit_id, catalog)} · {shares(h.shares)}股(可卖{shares(h.sellable_shares)}) · 成本{h.cost_price}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
                   {memberColumns.shares && (
                     <td className="font-mono font-medium text-foreground">
                       {m.shares === null ? "—" : shares(m.shares)}

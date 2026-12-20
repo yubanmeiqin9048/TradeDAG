@@ -68,6 +68,7 @@ import {
   formulaOperand,
   isSignalOperand,
   isSignalOutput,
+  marketForCode,
   scalarOperand,
   signalComparison,
   signalComparisonValue,
@@ -685,6 +686,8 @@ export interface RouteEditorContext {
   ranked?: boolean;
   /** 本路径上游是否提供可用排序得分。 */
   scored?: boolean;
+  /** 本路径上游是否提供可用来源策略命中数。 */
+  hasStrategyHitCount?: boolean;
 }
 
 export function NodeForm({
@@ -892,22 +895,8 @@ export function NodeForm({
         </Section>
       );
     }
-    case "strategy_hits": {
-      const sources = inputs.filter((input) => input.targetPortId === "in");
-      return (
-        <Section title="来源策略命中数">
-          <Field label="最少命中数">
-            <NumberInput aria-label="最少命中数" integer value={c.minimum_hits ?? 1}
-              onChange={(value) => onChange({ ...c, minimum_hits: value })} />
-          </Field>
-          <Field label="计数范围">
-            <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-              {sources.map((source, index) => <span key={source.edgeId ?? index}>{source.label}</span>)}
-              {!sources.length && <span>连接至少一个选股来源节点</span>}
-            </div>
-          </Field>
-        </Section>
-      );
+    case "securities": {
+      return <SecuritiesForm c={c} onChange={onChange} />;
     }
     case "route":
       return (
@@ -931,10 +920,10 @@ export function NodeForm({
             label="运算方式"
             hint={
               c.operation === "union"
-                ? "出现在任一上游中的成员"
+                ? "合并任一上游中的证券，并按不同原始来源策略自动计算来源策略命中数"
                 : c.operation === "intersection"
-                  ? "同时出现在所有上游中的成员"
-                  : "保留「被减数」端口中、且不在任一「减数」端口中的成员"
+                  ? "同时出现在所有上游中的共同证券"
+                  : "保留「保留名单」端口中、且不在任一「排除名单」端口中的证券"
             }
           >
             <Segmented
@@ -951,7 +940,7 @@ export function NodeForm({
           {c.operation === "difference" && (
             <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/60 p-2.5 text-2xs">
               <div className="flex flex-col gap-1">
-                <span className="font-medium text-foreground">被减数</span>
+                <span className="font-medium text-foreground">保留名单</span>
                 {minuends.length > 0 ? (
                   minuends.map((item, idx) => (
                     <span key={item.edgeId ?? `m-${idx}`} className="truncate text-muted-foreground">
@@ -959,11 +948,11 @@ export function NodeForm({
                     </span>
                   ))
                 ) : (
-                  <span className="text-faint">未连接（拖线到画布左侧「被减数」端口）</span>
+                  <span className="text-faint">未连接（拖线到画布左侧「保留名单」端口）</span>
                 )}
               </div>
               <div className="flex flex-col gap-1">
-                <span className="font-medium text-foreground">减数</span>
+                <span className="font-medium text-foreground">排除名单</span>
                 {subtrahends.length > 0 ? (
                   subtrahends.map((item, idx) => (
                     <span key={item.edgeId ?? `s-${idx}`} className="truncate text-muted-foreground">
@@ -971,10 +960,10 @@ export function NodeForm({
                     </span>
                   ))
                 ) : (
-                  <span className="text-faint">未连接（拖线到画布左侧「减数」端口）</span>
+                  <span className="text-faint">未连接（拖线到画布左侧「排除名单」端口）</span>
                 )}
               </div>
-              <p className="text-faint">通过显式端口区分角色，连接次序不改变差集语义。</p>
+              <p className="text-faint">通过显式端口区分保留与排除角色，连接次序不改变差集语义。</p>
             </div>
           )}
           <p className="text-2xs leading-relaxed text-muted-foreground">
@@ -1075,12 +1064,98 @@ export function NodeForm({
   }
 }
 
+function SecuritiesForm({
+  c,
+  onChange,
+}: {
+  c: Of<"securities">;
+  onChange: (c: NodeConfig) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const handleAdd = () => {
+    const code = draft.trim().replace(/^(?:SH|SZ)\./i, "");
+    const market = marketForCode(code);
+    if (!market) {
+      setError("请输入受支持的 6 位沪深普通 A 股代码");
+      return;
+    }
+    if (c.securities.some((s) => s.market === market && s.code === code)) {
+      setError(`已包含 ${market}.${code}`);
+      return;
+    }
+    setError(null);
+    setDraft("");
+    onChange({ ...c, securities: [...c.securities, { market, code, name: null }] });
+  };
+  return (
+    <Section title="指定股票" aside={`已选 ${c.securities.length} 只`}>
+      <Field label="添加证券代码" hint="按市场和 6 位代码确定身份，例如 000001、600519">
+        <div className="flex items-center gap-1.5">
+          <Input
+            aria-label="添加证券代码"
+            placeholder="如 600519"
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (error) setError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                handleAdd();
+              }
+            }}
+          />
+          <Button type="button" size="sm" variant="secondary" onClick={handleAdd}>
+            添加
+          </Button>
+        </div>
+        {error && <p className="text-2xs text-fail-fg">{error}</p>}
+      </Field>
+      {c.securities.length ? (
+        <div className="flex flex-col gap-1">
+          {c.securities.map((sec) => (
+            <div
+              key={`${sec.market}.${sec.code}`}
+              className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-card px-2.5 py-1.5 text-xs"
+            >
+              <span className="font-mono text-foreground">
+                {sec.market}.{sec.code}
+                {sec.name ? ` ${sec.name}` : ""}
+              </span>
+              <button
+                type="button"
+                aria-label={`移除 ${sec.market}.${sec.code}`}
+                onClick={() =>
+                  onChange({
+                    ...c,
+                    securities: c.securities.filter(
+                      (item) => !(item.market === sec.market && item.code === sec.code),
+                    ),
+                  })
+                }
+                className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+              >
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Empty>尚未指定股票</Empty>
+      )}
+    </Section>
+  );
+}
+
 function ConditionGroupEditor({
   group,
   onChange,
   formulas,
   ranked = true,
   scored = true,
+  hasStrategyHitCount = false,
   depth = 0,
   pathLabel = "",
   actionsStickyAtPanelBottom = true,
@@ -1091,6 +1166,7 @@ function ConditionGroupEditor({
   formulas: Definition[];
   ranked?: boolean;
   scored?: boolean;
+  hasStrategyHitCount?: boolean;
   depth?: number;
   pathLabel?: string;
   actionsStickyAtPanelBottom?: boolean;
@@ -1162,6 +1238,7 @@ function ConditionGroupEditor({
                 formulas={formulas}
                 ranked={ranked}
                 scored={scored}
+                hasStrategyHitCount={hasStrategyHitCount}
                 depth={depth + 1}
                 pathLabel={itemPath}
                 onRemove={() => removeItem(i)}
@@ -1169,7 +1246,7 @@ function ConditionGroupEditor({
             );
           }
           const mode = item.kind;
-          const missingScalars = unavailableScalarsInCondition(item, ranked, scored);
+          const missingScalars = unavailableScalarsInCondition(item, ranked, scored, hasStrategyHitCount);
           const itemWarning = missingScalars.length
             ? `缺少${unavailableScalarsLabel(missingScalars)}`
             : undefined;
@@ -1290,6 +1367,7 @@ function ConditionGroupEditor({
                             formulas={formulas}
                             ranked={ranked}
                             scored={scored}
+                            hasStrategyHitCount={hasStrategyHitCount}
                             onChange={(comparison) =>
                               putItem(i, {
                                 ...item,
@@ -1314,6 +1392,7 @@ function ConditionGroupEditor({
                         formulas={formulas}
                         ranked={ranked}
                         scored={scored}
+                        hasStrategyHitCount={hasStrategyHitCount}
                         onChange={(left) => {
                           const nextLeftIsSignal = isSignalOperand(left, formulas);
                           let nextComparison = item.comparison;
@@ -1340,6 +1419,7 @@ function ConditionGroupEditor({
                           formulas={formulas}
                           ranked={ranked}
                           scored={scored}
+                          hasStrategyHitCount={hasStrategyHitCount}
                           onChange={(comparison) => putItem(i, { ...item, comparison })}
                         />
                       )}
@@ -1504,8 +1584,11 @@ function RouteForm({
 
   const ranked = routeContext?.ranked ?? true;
   const scored = routeContext?.scored ?? true;
+  const hasStrategyHitCount = routeContext?.hasStrategyHitCount ?? false;
   const missingByRule = new Map(
-    c.rules.map((r) => [r.port_id, unavailableScalarsInCondition(r.condition, ranked, scored)] as const),
+    c.rules.map(
+      (r) => [r.port_id, unavailableScalarsInCondition(r.condition, ranked, scored, hasStrategyHitCount)] as const,
+    ),
   );
   const affectedRules = c.rules
     .map((r) => ({ rule: r, missing: missingByRule.get(r.port_id) ?? [] }))
@@ -1765,6 +1848,7 @@ function RouteForm({
         formulas={formulas}
         ranked={routeContext?.ranked ?? true}
         scored={routeContext?.scored ?? true}
+        hasStrategyHitCount={routeContext?.hasStrategyHitCount ?? false}
         actionsStickyAtPanelBottom={false}
       />
       <div
@@ -1839,7 +1923,7 @@ function RouteForm({
   );
 }
 
-type OperandChoice = "constant" | "formula" | "rank" | "score";
+type OperandChoice = "constant" | "formula" | "rank" | "score" | "strategy_hit_count";
 
 function operandChoiceOf(op: NumericOperand): OperandChoice {
   if (op.kind === "scalar") return op.value;
@@ -1853,6 +1937,7 @@ function OperandEditor({
   formulas,
   ranked,
   scored,
+  hasStrategyHitCount = false,
   numericOnly = false,
   onChange,
 }: {
@@ -1862,6 +1947,7 @@ function OperandEditor({
   formulas: Definition[];
   ranked: boolean;
   scored: boolean;
+  hasStrategyHitCount?: boolean;
   numericOnly?: boolean;
   onChange: (next: NumericOperand) => void;
 }) {
@@ -1869,11 +1955,16 @@ function OperandEditor({
   const options: [OperandChoice, string][] = [
     ["constant", "常量"],
     ["formula", "公式输出"],
+    ...(hasStrategyHitCount || choice === "strategy_hit_count"
+      ? ([["strategy_hit_count", "来源策略命中数"]] as [OperandChoice, string][])
+      : []),
     ...(ranked || choice === "rank" ? ([["rank", "排序名次"]] as [OperandChoice, string][]) : []),
     ...(scored || choice === "score" ? ([["score", "排序得分"]] as [OperandChoice, string][]) : []),
   ];
   const scalarUnavailable =
-    (choice === "rank" && !ranked) || (choice === "score" && !scored);
+    (choice === "rank" && !ranked) ||
+    (choice === "score" && !scored) ||
+    (choice === "strategy_hit_count" && !hasStrategyHitCount);
 
   const switchKind = (nextKind: OperandChoice) => {
     if (nextKind === choice) return;
@@ -1918,7 +2009,9 @@ function OperandEditor({
       )}
       {scalarUnavailable && (
         <p className="text-2xs text-fail-fg">
-          上游未提供可用{choice === "rank" ? "排序名次" : "排序得分"}，请改选其他操作数或先接入排序节点。
+          {choice === "strategy_hit_count"
+            ? "上游未提供来源策略命中数，请先接入选股来源。"
+            : `上游未提供可用${choice === "rank" ? "排序名次" : "排序得分"}，请改选其他操作数或先接入排序节点。`}
         </p>
       )}
     </div>
@@ -1964,6 +2057,7 @@ function ComparisonForm({
   formulas,
   ranked,
   scored,
+  hasStrategyHitCount = false,
   onChange,
 }: {
   comparison: Comparison;
@@ -1971,6 +2065,7 @@ function ComparisonForm({
   formulas: Definition[];
   ranked: boolean;
   scored: boolean;
+  hasStrategyHitCount?: boolean;
   onChange: (value: Comparison) => void;
 }) {
   const between = comparison.operator === "between";
@@ -2003,6 +2098,7 @@ function ComparisonForm({
         formulas={formulas}
         ranked={ranked}
         scored={scored}
+        hasStrategyHitCount={hasStrategyHitCount}
         numericOnly
         onChange={(threshold) => onChange({ ...comparison, threshold })}
       />
@@ -2015,6 +2111,7 @@ function ComparisonForm({
             formulas={formulas}
             ranked={ranked}
             scored={scored}
+            hasStrategyHitCount={hasStrategyHitCount}
             numericOnly
             onChange={(upper) => onChange({ ...comparison, upper })}
           />

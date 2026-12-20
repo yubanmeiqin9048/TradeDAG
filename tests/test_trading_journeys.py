@@ -1182,7 +1182,7 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
 
         a = s.setup_unit("甲", 0, lot(300, 2400, "2026-11-18"))
         b = s.setup_unit("乙", 0, lot(200, 2200, "2026-11-19"))
-        use = s.formula("持仓成本价+持有交易日数")
+        use = s.formula("DYNAINFO(7)")
         wid, rev = s.graph(
             {
                 "positions": {"kind": "positions", "unit_ids": [a, b]},
@@ -1197,8 +1197,9 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
         )
         rid = s.run(wid, rev)
         state = next(v for v in s.call("GET", f"runs/{rid}/results")["items"] if v["node_id"] == "sort")
-        members = s.call("GET", "results/" + state["result_id"] + "/members")["items"]
-        assert [(v["subject"]["unit_id"], v["score"]) for v in members] == [(a, 10), (b, 12)]
+        (member,) = s.call("GET", "results/" + state["result_id"] + "/members")["items"]
+        assert member["rank"] == 1 and member["subject"]["code"] == "000001"
+        assert [(h["unit_id"], h["shares"]) for h in member["holdings"]] == sorted([(a, 300), (b, 200)])
         plans = {v["position"]["unit_id"]: v for v in s.call("GET", "plans")["items"]}
         assert (plans[a]["shares"], plans[b]["shares"]) == (300, 200)
         order = s.call("POST", "plans/" + plans[a]["plan_id"] + "/confirm")

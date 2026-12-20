@@ -30,6 +30,8 @@ from contracts.workflows import (
     Run,
     SavedRevision,
     ScheduleSkip,
+    SecuritiesNode,
+    SortNode,
     SourceNode,
     TriggerNode,
     Workflow,
@@ -124,6 +126,16 @@ class WorkflowCommands:
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, workflow_id=wid, node_id=n.node_id)) from exc
                 if isinstance(deps, Dependencies):
+                    if isinstance(n.config, SortNode) and deps.position_fields and len(step.holding_unit_ids) > 1:
+                        raise Rejected(
+                            Problem(
+                                "invalid",
+                                "多单元持仓排序不能直接引用未指定单元的持仓字段",
+                                wid,
+                                node_id=n.node_id,
+                                field="terms",
+                            )
+                        )
                     key = dump(u)
                     if deps.constant_only:
                         constant_uses.add(key)
@@ -729,7 +741,7 @@ class WorkflowCommands:
             if delivered_rows:
                 chosen_rows = delivered_rows
             elif skipped_rows and (
-                isinstance(node.config, (SourceNode, PositionsNode))
+                isinstance(node.config, (SourceNode, PositionsNode, SecuritiesNode))
                 or any(src in delivered_ports for src in incoming_data.get(node_id, ()))
             ):
                 chosen_rows = [skipped_rows[0]]
@@ -760,7 +772,9 @@ class WorkflowCommands:
                         rank=member.rank,
                         score=member.score,
                         shares=member.shares,
-                        source_strategy_hits=member.source_strategy_hits,
+                        strategy_hit_count=member.strategy_hit_count,
+                        source_ids=member.source_ids,
+                        holdings=member.holdings,
                         trade_restricted=member.trade_restricted,
                         problem=member.problem,
                     )

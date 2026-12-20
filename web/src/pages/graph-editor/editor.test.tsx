@@ -395,18 +395,18 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   expect(newEdgeGroup).not.toBeNull();
   expect(screen.getByRole("button", { name: "删除连线" })).toBeInTheDocument();
 
-  const issueBtn = screen.getByRole("button", { name: /减数.*至少需要 1 条连线/ });
+  const issueBtn = screen.getByRole("button", { name: /排除名单.*至少需要 1 条连线/ });
   fireEvent.click(issueBtn);
   const inspector = screen.getByLabelText("检查器");
   expect(inspector).toHaveTextContent("集合运算");
-  expect(inspector).toHaveTextContent("被减数");
-  expect(inspector).toHaveTextContent("减数");
+  expect(inspector).toHaveTextContent("保留名单");
+  expect(inspector).toHaveTextContent("排除名单");
 
   const src2Out = container.querySelector("[data-port-node='n-src2'][data-port-id='out']") as HTMLElement;
   fireEvent.pointerDown(src2Out, { button: 0, clientX: 370, clientY: 148 });
   fireEvent.pointerUp(subtrahendIn, { button: 0, clientX: 440, clientY: 88 });
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /减数.*至少需要 1 条连线/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /排除名单.*至少需要 1 条连线/ })).not.toBeInTheDocument();
 });
 
 it("节点库仅提供条件分流而不提供独立筛选，并支持创建、接线双出口、保存后重开", async () => {

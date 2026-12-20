@@ -2,12 +2,13 @@
 同轮集合、筛选与排序；这些操作不读取外部服务，也不改变原输入成员。
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from math import fsum
 from typing import Literal
 
-from contracts.common import PositionKey, Subject
+from contracts.common import PositionKey, Security, Subject
 from contracts.formulas import FormulaSnapshot
 from contracts.workflows import (
     ConditionEvaluation,
@@ -15,6 +16,7 @@ from contracts.workflows import (
     ConditionNode,
     FormulaCondition,
     Member,
+    MemberHolding,
     SetNode,
     SortNode,
 )
@@ -30,6 +32,39 @@ def order_key(subject: Subject) -> tuple[str, str, str]:
     return subject.market, subject.code, ""
 
 
+def _merge_holdings(members: Sequence[Member]) -> tuple[MemberHolding, ...]:
+    by_unit: dict[str, MemberHolding] = {}
+    for member in members:
+        for holding in member.holdings:
+            by_unit.setdefault(holding.unit_id, holding)
+    return tuple(by_unit[uid] for uid in sorted(by_unit))
+
+
+def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
+    indexed: dict[Security, Member] = {}
+    for member in rows:
+        sec = member.security
+        prev = indexed.get(sec)
+        if prev is None:
+            indexed[sec] = member
+            continue
+        if prev.problem is not None and member.problem is None:
+            indexed[sec] = member
+            continue
+        if prev.problem is None and member.problem is not None:
+            continue
+        holdings = _merge_holdings((prev, member))
+        indexed[sec] = replace(
+            prev,
+            subject=replace(sec, name=prev.security.name or member.security.name),
+            source_ids=tuple(sorted(set(prev.source_ids) | set(member.source_ids))),
+            holdings=holdings,
+            shares=sum(h.shares for h in holdings) if holdings else prev.shares,
+            trade_restricted=prev.trade_restricted and member.trade_restricted,
+        )
+    return indexed
+
+
 def _select_union_members(valid: list[Member], unknown: list[Member]) -> tuple[Member, list[Member], bool]:
     if not valid:
         return unknown[0], unknown, all(m.trade_restricted for m in unknown)
@@ -39,20 +74,33 @@ def _select_union_members(valid: list[Member], unknown: list[Member]) -> tuple[M
     return valid[0], valid, True
 
 
-def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tuple[Member, ...]:
+def combine(
+    c: SetNode,
+    inputs: Sequence[tuple[str, tuple[Member, ...]]],
+    *,
+    source_snapshots: Mapping[str, AbstractSet[Security]] | None = None,
+    required_sources: AbstractSet[str] = frozenset(),
+) -> tuple[Member, ...]:
     """
-    按确定存在、确定不存在、不可计算三种状态合并，不沿用分支评分。
-    并集有确定成员即可保留；交集缺任一输入即排除；差集按 minuend（被减数）与 subtrahend（减数）端口区分角色，
-    减数未知不能当不存在，连接次序不改变语义。
+    按市场和证券代码匹配并合并统一股票集合，区分确定存在、确定不存在、不可计算三种状态，不沿用分支评分与名次。
+    并集与交集按完整原始来源快照自动统计去重后的来源策略命中数，缺少必要快照时置空；跨分支的同一单元持仓只保留一次。
+    差集按 minuend（保留名单）与 subtrahend（排除名单）端口区分角色，减数未知不能当不存在，连接次序不改变语义。
 
     :param c: 集合运算节点配置。
     :param inputs: 每条输入连线对应的 `(target_port_id, members)` 序列。
-    :return: 按默认证券/持仓键有序返回的合并成员元组。
+    :param source_snapshots: 本轮各选股来源策略的完整原始证券快照映射（`plugin_id/strategy_id -> frozenset[Security]`）。
+    :param required_sources: 上游参与集合运算的不同选股来源策略集合。
+    :return: 按市场和代码有序返回的合并成员元组。
     """
     if not inputs:
         return ()
-    groups = [(port_id, {m.subject: m for m in rows}) for port_id, rows in inputs]
+    groups = [(port_id, _index_by_security(rows)) for port_id, rows in inputs]
     keys = set.union(*(set(g) for _, g in groups))
+    snapshots_complete = (
+        bool(required_sources)
+        and source_snapshots is not None
+        and all(ref in source_snapshots for ref in required_sources)
+    )
     rows = []
     for key in sorted(keys, key=order_key):
         if c.operation == "difference":
@@ -64,14 +112,16 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
             unknown_subs = [m for m in subtrahends if m.problem is not None]
             if primary.problem is not None:
                 chosen = primary
-                merged = [primary, *unknown_subs]
             elif unknown_subs:
                 chosen = replace(primary, problem=unknown_subs[0].problem)
-                merged = [primary, *unknown_subs]
             else:
                 chosen = primary
-                merged = [primary]
+            holdings = _merge_holdings((primary,))
+            source_ids = primary.source_ids
+            hit_count = primary.strategy_hit_count if chosen.problem is None else None
             restricted = primary.trade_restricted
+            subject: Subject = primary.security
+            outputs = dict(primary.outputs)
         else:
             matches = [g[key] for _, g in groups if key in g]
             valid = [m for m in matches if m.problem is None]
@@ -80,53 +130,47 @@ def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tup
                 if len(matches) != len(groups):
                     continue
                 chosen = unknown[0] if unknown else valid[0]
-                merged = unknown if unknown else valid
+                merged = matches if unknown else valid
                 restricted = any(m.trade_restricted for m in matches)
+                attr_members = merged
             else:
                 chosen, merged, restricted = _select_union_members(valid, unknown)
+                attr_members = merged
+            holdings = _merge_holdings(attr_members)
+            all_sources = {s for m in attr_members for s in m.source_ids}
+            if chosen.problem is not None:
+                hit_count = None
+            elif required_sources:
+                if snapshots_complete and source_snapshots is not None:
+                    hit_sources = tuple(sorted(ref for ref in required_sources if key in source_snapshots[ref]))
+                    hit_count = len(hit_sources)
+                    all_sources.update(hit_sources)
+                else:
+                    hit_count = None
+            else:
+                hit_count = None
+            source_ids = tuple(sorted(all_sources))
+            subject = next((m.security for m in attr_members if m.security.name), key)
+            outputs = {k: v for m in merged for k, v in m.outputs.items()}
         rows.append(
             replace(
                 chosen,
-                source_ids=tuple(sorted({s for m in merged for s in m.source_ids})),
-                outputs={k: v for m in merged for k, v in m.outputs.items()},
+                subject=subject,
+                source_ids=source_ids,
+                holdings=holdings,
+                shares=sum(h.shares for h in holdings) if holdings else None,
+                strategy_hit_count=hit_count,
+                outputs=outputs,
                 evaluations=(),
                 matched_port_id=None,
                 stop_reason=None,
                 score=None,
                 rank=None,
                 sort_node_id=None,
-                subject=next((m.subject for m in merged if m.security.name), chosen.subject),
                 trade_restricted=restricted,
             )
         )
     return tuple(rows)
-
-
-def count_strategy_hits(groups: Sequence[tuple[Member, ...]]) -> tuple[Member, ...]:
-    """
-    按完整来源策略输入计数，同一证券的重复策略身份只计一次。
-    """
-    known: dict[Subject, Member] = {}
-    unknown: dict[Subject, Member] = {}
-    hits: dict[Subject, set[str]] = {}
-    for group in groups:
-        for member in group:
-            target = known if member.problem is None else unknown
-            previous = target.get(member.subject)
-            if previous is None:
-                target[member.subject] = member
-            elif not previous.security.name and member.security.name:
-                target[member.subject] = replace(previous, subject=member.subject)
-            if member.problem is None:
-                hits.setdefault(member.subject, set()).update(member.source_ids)
-    result = []
-    for subject in sorted(known.keys() | unknown.keys(), key=order_key):
-        if subject in unknown:
-            result.append(unknown[subject])
-            continue
-        sources = tuple(sorted(hits[subject]))
-        result.append(replace(known[subject], source_ids=sources, source_strategy_hits=len(sources)))
-    return tuple(result)
 
 
 def compare_value(

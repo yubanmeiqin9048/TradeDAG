@@ -20,6 +20,7 @@ from contracts.workflows import (
     BuyNode,
     ConditionEvaluation,
     Member,
+    MemberHolding,
     Node,
     NodeResult,
     PortResult,
@@ -27,17 +28,17 @@ from contracts.workflows import (
     ResultStatus,
     RouteNode,
     Run,
+    SecuritiesNode,
     SellNode,
     SetNode,
     SortNode,
     SourceNode,
-    StrategyHitsNode,
     TakeNode,
 )
 from diagnostics import logger
 from market.calendar import closed_session_cutoff
 from scheduler.calculation import Evidence, RoundCache, calculate, calculate_route
-from scheduler.collections import combine, count_strategy_hits, order_key
+from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
 from scheduler.store import dump, identity
@@ -62,7 +63,7 @@ def _input_total(step: Step, rows: dict[tuple[str, str], tuple[Member, ...]]) ->
         for member in rows[inp.source_node_id, inp.source_port_id]
         if member.problem is None
     )
-    if isinstance(step.node.config, (SetNode, StrategyHitsNode)):
+    if isinstance(step.node.config, SetNode):
         return len(set(valid))
     return sum(1 for _ in valid)
 
@@ -104,14 +105,13 @@ def _rejudge_incomputable_delivery(delivery: PortDelivery) -> tuple[Member, ...]
 def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member) -> tuple[Intent, ...]:
     cfg = node.config
     if isinstance(cfg, BuyNode):
-        assert isinstance(member.subject, Security)
         return tuple(
             Intent(
                 identity(),
                 state.result_id,
                 node.node_id,
                 sequence,
-                PositionKey(uid, member.subject),
+                PositionKey(uid, member.security),
                 cfg.kind,
                 cfg.rule,
                 state.deadline,
@@ -119,18 +119,31 @@ def _trade_intents(node: Node, state: NodeResult, sequence: int, member: Member)
             for uid in cfg.unit_ids
         )
     assert isinstance(cfg, SellNode)
-    assert isinstance(member.subject, PositionKey)
-    return (
+    if isinstance(member.subject, PositionKey) and not member.holdings:
+        return (
+            Intent(
+                identity(),
+                state.result_id,
+                node.node_id,
+                sequence,
+                member.subject,
+                cfg.kind,
+                cfg.rule,
+                state.deadline,
+            ),
+        )
+    return tuple(
         Intent(
             identity(),
             state.result_id,
             node.node_id,
             sequence,
-            member.subject,
+            PositionKey(holding.unit_id, member.security),
             cfg.kind,
             cfg.rule,
             state.deadline,
-        ),
+        )
+        for holding in member.holdings
     )
 
 
@@ -274,6 +287,7 @@ class Round:
     wake: Event = field(default_factory=Event)
     source_deadlines: dict[str, datetime] = field(default_factory=dict)
     _rank_backed: dict[tuple[str, str], bool] = field(default_factory=dict)
+    _source_snapshots: dict[str, frozenset[Security]] = field(default_factory=dict)
 
     def _port_status(self, node_id: str, port_id: str) -> ResultStatus:
         state = self.states[node_id]
@@ -297,6 +311,7 @@ class Round:
         r = self.run
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         self._rank_backed.clear()
+        self._source_snapshots.clear()
         cache = RoundCache()
         plans = _RoundPlans(self.steps)
         next_read: dict[str, datetime] = {}
@@ -709,7 +724,33 @@ class Round:
         if isinstance(fetched, SourceResult):
             return fetched
         if isinstance(s.node.config, (BuyNode, SellNode)):
-            result = tuple(m for m in fetched if m.problem is None and not m.trade_restricted)
+            missing_holdings = (
+                tuple(
+                    replace(
+                        m,
+                        problem=Problem(
+                            "missing_input",
+                            "该证券无持仓归属，无法生成卖出意图",
+                            node_id=s.node.node_id,
+                            subject=m.subject,
+                        ),
+                    )
+                    for m in fetched
+                    if m.problem is None
+                    and not m.trade_restricted
+                    and not m.holdings
+                    and not isinstance(m.subject, PositionKey)
+                )
+                if isinstance(s.node.config, SellNode)
+                else ()
+            )
+            result = tuple(
+                m
+                for m in fetched
+                if m.problem is None
+                and not m.trade_restricted
+                and (not isinstance(s.node.config, SellNode) or bool(m.holdings) or isinstance(m.subject, PositionKey))
+            )
             restricted = tuple(
                 replace(
                     m,
@@ -723,12 +764,12 @@ class Round:
                 for m in fetched
                 if m.problem is None and m.trade_restricted
             )
-            skipped = tuple(m for m in fetched if m.problem is not None) + restricted
+            skipped = tuple(m for m in fetched if m.problem is not None) + restricted + missing_holdings
         else:
             skipped = tuple(m for m in fetched if m.problem is not None)
             result = tuple(m for m in fetched if m.problem is None)
         self._check(e)
-        if skipped and not result and not isinstance(s.node.config, (SetNode, StrategyHitsNode, TakeNode)):
+        if skipped and not result and not isinstance(s.node.config, (SetNode, TakeNode)):
             status = "not_computable"
             problem = skipped[0].problem
         else:
@@ -763,6 +804,12 @@ class Round:
                         "无法确认本次交易日" if trading == "unknown" else "今日不是交易日",
                     )
                 )
+        if isinstance(c, SecuritiesNode):
+            e.add(Stamp(identity(), now, None, day, "workflow.securities"))
+            return tuple(
+                Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or svc.market.cached_name(sec))
+                for sec in sorted(c.securities, key=order_key)
+            )
         if isinstance(c, SourceNode):
             result_deadline = self._apply_source_fetch_deadline(s.node.node_id, e)
             if now >= e.deadline:
@@ -785,40 +832,47 @@ class Round:
             e.deadline = result_deadline
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, data.plugin_id))
             source_ref = f"{data.plugin_id}/{c.strategy_id}"
+            unique_members = tuple(sorted(set(data.members), key=order_key))
+            self._source_snapshots[source_ref] = frozenset(unique_members)
             return tuple(
-                Member(sec, (source_ref,), {}, (), None, None, None, None).with_name(
+                Member(sec, (source_ref,), {}, (), None, None, None, None, strategy_hit_count=1).with_name(
                     sec.name or svc.market.cached_name(sec)
                 )
-                for sec in sorted(set(data.members), key=order_key)
+                for sec in unique_members
             )
         if isinstance(c, PositionsNode):
             with svc.uow.read() as tx:
                 positions = svc.ledger.positions(tx, c.unit_ids)
             e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
+            by_sec: dict[Security, list[MemberHolding]] = {}
+            names: dict[Security, str | None] = {}
+            for p in sorted(positions, key=lambda item: order_key(item.position)):
+                sec = p.position.security
+                by_sec.setdefault(sec, []).append(
+                    MemberHolding(p.position.unit_id, p.shares, p.sellable_shares, p.cost_price)
+                )
+                if sec not in names or (not names[sec] and sec.name):
+                    names[sec] = sec.name
             return tuple(
                 Member(
-                    p.position,
+                    replace(sec, name=names.get(sec)),
                     (),
                     {},
                     (),
                     None,
                     None,
                     None,
-                    p.shares,
-                ).with_name(p.position.security.name or svc.market.cached_name(p.position.security))
-                for p in sorted(positions, key=lambda p: order_key(p.position))
+                    sum(h.shares for h in holdings),
+                    holdings=tuple(holdings),
+                ).with_name(names.get(sec) or svc.market.cached_name(sec))
+                for sec, holdings in sorted(by_sec.items(), key=lambda pair: order_key(pair[0]))
             )
         if isinstance(c, SetNode):
             return combine(
                 c,
                 tuple((inp.target_port_id, rows[inp.source_node_id, inp.source_port_id]) for inp in s.inputs),
-            )
-        if isinstance(c, StrategyHitsNode):
-            groups = tuple(rows[inp.source_node_id, inp.source_port_id] for inp in s.inputs)
-            return tuple(
-                member
-                for member in count_strategy_hits(groups)
-                if member.source_strategy_hits is None or member.source_strategy_hits >= c.minimum_hits
+                source_snapshots=self._source_snapshots,
+                required_sources=s.source_strategies,
             )
         inp = s.inputs[0]
         members = rows[inp.source_node_id, inp.source_port_id]

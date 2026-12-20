@@ -381,8 +381,10 @@ describe("图本地校验", () => {
     expect(canConnectPorts(g, "src", "out", "diff", "missing").ok).toBe(false);
     expect(canConnectPorts(g, "take", "in", "diff", "subtrahend").ok).toBe(false);
     expect(canConnectPorts(g, "src", "out", "take", "out").ok).toBe(false);
-    expect(canConnectPorts(g, "src", "out", "sell", "in").ok).toBe(false);
-    expect(canConnectPorts(g, "pos", "out", "diff", "subtrahend").ok).toBe(false);
+    const sellCheck = canConnectPorts(g, "src", "out", "sell", "in");
+    expect(sellCheck.ok).toBe(false);
+    if (!sellCheck.ok) expect(sellCheck.reason).toContain("持仓归属");
+    expect(canConnectPorts(g, "pos", "out", "diff", "subtrahend")).toEqual({ ok: true, kind: "data" });
     expect(canConnectPorts(g, "take", "out", "diff", "subtrahend").ok).toBe(false);
     expect(canConnectPorts(g, "src", "out", "diff", "minuend").ok).toBe(false);
     expect(canConnectPorts(g, "src", "out", "diff", "subtrahend")).toEqual({ ok: true, kind: "data" });
@@ -695,7 +697,7 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
       edges: [edge("src", "rt")],
     };
     expect(validate(validGraph, formulas)).toEqual([]);
-    expect(routeInputCapabilities(validGraph, "rt")).toEqual({ ranked: false, scored: false });
+    expect(routeInputCapabilities(validGraph, "rt")).toEqual({ ranked: false, scored: false, hasStrategyHitCount: true });
 
     const badOperandGraph: Graph = {
       ...validGraph,
@@ -853,8 +855,8 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
         edge("take1", "rt_score"),
       ],
     };
-    expect(routeInputCapabilities(lexGraph, "rt_rank")).toEqual({ ranked: true, scored: false });
-    expect(routeInputCapabilities(lexGraph, "rt_score")).toEqual({ ranked: true, scored: false });
+    expect(routeInputCapabilities(lexGraph, "rt_rank")).toEqual({ ranked: true, scored: false, hasStrategyHitCount: true });
+    expect(routeInputCapabilities(lexGraph, "rt_score")).toEqual({ ranked: true, scored: false, hasStrategyHitCount: true });
     const lexIssues = validate(lexGraph, formulas);
     expect(lexIssues).toEqual([
       { message: "须有本路径可用的排序依据", field: "value", node_id: "rt_score", port_id: "rule-1" },
@@ -885,10 +887,10 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
         edge("sort2", "rt_resorted"),
       ],
     };
-    expect(routeInputCapabilities(pipeline, "rt1")).toEqual({ ranked: true, scored: true });
-    expect(routeInputCapabilities(pipeline, "rt2")).toEqual({ ranked: true, scored: true });
-    expect(routeInputCapabilities(pipeline, "rt_after_set")).toEqual({ ranked: false, scored: false });
-    expect(routeInputCapabilities(pipeline, "rt_resorted")).toEqual({ ranked: true, scored: true });
+    expect(routeInputCapabilities(pipeline, "rt1")).toEqual({ ranked: true, scored: true, hasStrategyHitCount: true });
+    expect(routeInputCapabilities(pipeline, "rt2")).toEqual({ ranked: true, scored: true, hasStrategyHitCount: true });
+    expect(routeInputCapabilities(pipeline, "rt_after_set")).toEqual({ ranked: false, scored: false, hasStrategyHitCount: true });
+    expect(routeInputCapabilities(pipeline, "rt_resorted")).toEqual({ ranked: true, scored: true, hasStrategyHitCount: true });
     expect(validate(pipeline, formulas)).toEqual([
       { message: "须有本路径可用的排序依据", field: "value", node_id: "rt_after_set", port_id: "rule-1" },
     ]);
@@ -1023,6 +1025,84 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     );
     expect(validate(withUnits(["  "]), formulas)).toContainEqual(
       expect.objectContaining({ node_id: "buy", field: "unit_ids" }),
+    );
+  });
+
+  it("统一股票集合支持指定股票、多来源混合集合与字段级接线约束", () => {
+    const formulas = [{ formula_id: "f", outputs: [{ name: "值", kind: "number" as const }] }];
+    const hitCond = {
+      kind: "compare" as const,
+      left: scalarOperand("strategy_hit_count"),
+      comparison: { operator: "ge" as const, threshold: constantOperand(2), upper: null },
+    };
+    const mixed: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+        node("sec", { kind: "securities", securities: [{ market: "SH", code: "600519" }] }),
+        node("pos", { kind: "positions", unit_ids: ["u1"] }),
+        node("uni", { kind: "set", operation: "union" }),
+        node("diff", { kind: "set", operation: "difference" }),
+        node("rt_hit", route([hitCond])),
+        node("buy", { ...defaultConfig("buy"), unit_ids: ["u1"] } as NodeConfig),
+      ],
+      edges: [
+        edge("src", "uni", "data", "out", "in"),
+        edge("sec", "uni", "data", "out", "in"),
+        edge("uni", "diff", "data", "out", "minuend"),
+        edge("pos", "diff", "data", "out", "subtrahend"),
+        edge("diff", "rt_hit"),
+        edge("rt_hit", "buy", "data", "rule-1", "in"),
+      ],
+    };
+    expect(validate(mixed, formulas)).toEqual([]);
+    expect(routeInputCapabilities(mixed, "rt_hit")).toEqual({
+      ranked: false,
+      scored: false,
+      hasStrategyHitCount: true,
+    });
+
+    const noSourceHit: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("sec", { kind: "securities", securities: [{ market: "SH", code: "600519" }] }),
+        node("rt_hit", route([hitCond])),
+      ],
+      edges: [edge("sec", "rt_hit")],
+    };
+    expect(routeInputCapabilities(noSourceHit, "rt_hit").hasStrategyHitCount).toBe(false);
+    expect(validate(noSourceHit, formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "rt_hit", field: "value" }),
+    );
+
+    const badSec: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("sec_empty", { kind: "securities", securities: [] }),
+        node("sec_dup", {
+          kind: "securities",
+          securities: [
+            { market: "SH", code: "600519" },
+            { market: "SH", code: "600519" },
+          ],
+        }),
+      ],
+      edges: [],
+    };
+    const secIssues = validate(badSec, formulas);
+    expect(secIssues).toContainEqual(expect.objectContaining({ node_id: "sec_empty", field: "securities" }));
+    expect(secIssues).toContainEqual(expect.objectContaining({ node_id: "sec_dup", field: "securities" }));
+
+    const sellNoHolding: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+        node("sell", defaultConfig("sell")),
+      ],
+      edges: [edge("src", "sell")],
+    };
+    expect(validate(sellNoHolding, formulas)).toContainEqual(
+      expect.objectContaining({ node_id: "sell", field: "edges" }),
     );
   });
 });

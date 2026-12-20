@@ -60,6 +60,9 @@ interface InputBinding {
 
 interface Step {
   context: Context;
+  hasHoldings: boolean;
+  holdingUnitIds: Set<string>;
+  hasStrategyHitCount: boolean;
   ranked: boolean;
   scored: boolean;
   rankDataBacked: boolean;
@@ -102,7 +105,7 @@ export function formulaOperand(use: FormulaUse = emptyUse(), output = ""): Formu
   return { kind: "formula", use, output };
 }
 
-export function scalarOperand(value: "score" | "rank"): ScalarOperand {
+export function scalarOperand(value: "score" | "rank" | "strategy_hit_count"): ScalarOperand {
   return { kind: "scalar", value };
 }
 
@@ -214,8 +217,8 @@ export function defaultConfig(
       return { kind, plugin_id: "", strategy_id: "" };
     case "positions":
       return { kind, unit_ids: [] };
-    case "strategy_hits":
-      return { kind, minimum_hits: 1 };
+    case "securities":
+      return { kind, securities: [] };
     case "route":
       return {
         kind,
@@ -246,10 +249,20 @@ export function isTerminal(kind: NodeKind): boolean {
 }
 
 export function isStart(kind: NodeKind): boolean {
-  return kind === "source" || kind === "positions";
+  return kind === "source" || kind === "positions" || kind === "securities";
 }
 
-const BOTH_DATA_TYPES: Array<"candidate" | "position"> = ["candidate", "position"];
+const STOCKS_DATA_TYPES: Array<"stocks"> = ["stocks"];
+
+/**
+ * 识别普通 A 股代码对应的沪深市场；非受支持代码返回 undefined。
+ */
+export function marketForCode(code: string): "SH" | "SZ" | undefined {
+  if (!/^\d{6}$/.test(code)) return undefined;
+  if (/^(?:600|601|603|605|688)/.test(code)) return "SH";
+  if (/^(?:000|001|002|003|300|301)/.test(code)) return "SZ";
+  return undefined;
+}
 
 /**
  * 返回指定节点配置声明的全部输入与输出端口。
@@ -271,29 +284,8 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
         },
       ];
     case "source":
-      return [
-        {
-          port_id: "start",
-          direction: "in",
-          edge_kind: "start",
-          label: "启动",
-          data_types: [],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: false,
-        },
-        {
-          port_id: "out",
-          direction: "out",
-          edge_kind: "data",
-          label: "候选输出",
-          data_types: ["candidate"],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: false,
-        },
-      ];
     case "positions":
+    case "securities":
       return [
         {
           port_id: "start",
@@ -309,17 +301,12 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           port_id: "out",
           direction: "out",
           edge_kind: "data",
-          label: "持仓输出",
-          data_types: ["position"],
+          label: "股票集合",
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 0,
           max_edges: null,
           dynamic: false,
         },
-      ];
-    case "strategy_hits":
-      return [
-        { port_id: "in", direction: "in", edge_kind: "data", label: "来源策略", data_types: ["candidate"], min_edges: 1, max_edges: null, dynamic: false },
-        { port_id: "out", direction: "out", edge_kind: "data", label: "命中数", data_types: ["candidate"], min_edges: 0, max_edges: null, dynamic: false },
       ];
     case "set":
       if (config.operation === "difference") {
@@ -328,8 +315,8 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
             port_id: "minuend",
             direction: "in",
             edge_kind: "data",
-            label: "被减数",
-            data_types: [...BOTH_DATA_TYPES],
+            label: "保留名单",
+            data_types: [...STOCKS_DATA_TYPES],
             min_edges: 1,
             max_edges: 1,
             dynamic: false,
@@ -338,8 +325,8 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
             port_id: "subtrahend",
             direction: "in",
             edge_kind: "data",
-            label: "减数",
-            data_types: [...BOTH_DATA_TYPES],
+            label: "排除名单",
+            data_types: [...STOCKS_DATA_TYPES],
             min_edges: 1,
             max_edges: null,
             dynamic: false,
@@ -349,7 +336,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
             direction: "out",
             edge_kind: "data",
             label: "输出",
-            data_types: [...BOTH_DATA_TYPES],
+            data_types: [...STOCKS_DATA_TYPES],
             min_edges: 0,
             max_edges: null,
             dynamic: false,
@@ -362,7 +349,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           direction: "in",
           edge_kind: "data",
           label: "输入",
-          data_types: [...BOTH_DATA_TYPES],
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 2,
           max_edges: null,
           dynamic: false,
@@ -372,7 +359,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           direction: "out",
           edge_kind: "data",
           label: "输出",
-          data_types: [...BOTH_DATA_TYPES],
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 0,
           max_edges: null,
           dynamic: false,
@@ -385,7 +372,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           direction: "in",
           edge_kind: "data",
           label: "输入",
-          data_types: [...BOTH_DATA_TYPES],
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 1,
           max_edges: 1,
           dynamic: false,
@@ -395,7 +382,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           direction: "out" as const,
           edge_kind: "data" as const,
           label: rule.name.trim() || `规则 ${idx + 1}`,
-          data_types: [...BOTH_DATA_TYPES],
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 0,
           max_edges: null,
           dynamic: true,
@@ -405,7 +392,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           direction: "out",
           edge_kind: "data",
           label: "其他",
-          data_types: [...BOTH_DATA_TYPES],
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 0,
           max_edges: null,
           dynamic: false,
@@ -415,7 +402,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           direction: "out",
           edge_kind: "data",
           label: "不可计算",
-          data_types: [...BOTH_DATA_TYPES],
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 0,
           max_edges: null,
           dynamic: false,
@@ -429,7 +416,7 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           direction: "in",
           edge_kind: "data",
           label: "输入",
-          data_types: [...BOTH_DATA_TYPES],
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 1,
           max_edges: 1,
           dynamic: false,
@@ -439,33 +426,21 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
           direction: "out",
           edge_kind: "data",
           label: "输出",
-          data_types: [...BOTH_DATA_TYPES],
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 0,
           max_edges: null,
           dynamic: false,
         },
       ];
     case "buy":
-      return [
-        {
-          port_id: "in",
-          direction: "in",
-          edge_kind: "data",
-          label: "候选输入",
-          data_types: ["candidate"],
-          min_edges: 1,
-          max_edges: 1,
-          dynamic: false,
-        },
-      ];
     case "sell":
       return [
         {
           port_id: "in",
           direction: "in",
           edge_kind: "data",
-          label: "持仓输入",
-          data_types: ["position"],
+          label: "股票输入",
+          data_types: [...STOCKS_DATA_TYPES],
           min_edges: 1,
           max_edges: 1,
           dynamic: false,
@@ -510,27 +485,47 @@ export function defaultInputPort(
   return candidates[0];
 }
 
-function inferNodeContexts(g: Pick<Graph, "nodes" | "edges">): Map<string, Context> {
+function inferNodeHoldings(g: Pick<Graph, "nodes" | "edges">): Map<string, boolean> {
   const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
-  const ctx = new Map<string, Context>();
-  for (const n of g.nodes) {
-    if (n.config.kind === "source") ctx.set(n.node_id, "candidate");
-    else if (n.config.kind === "positions") ctx.set(n.node_id, "position");
+  const incoming = new Map<string, Edge[]>();
+  for (const e of g.edges) {
+    if (e.kind !== "data") continue;
+    const list = incoming.get(e.target_node_id) ?? [];
+    list.push(e);
+    incoming.set(e.target_node_id, list);
   }
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const e of g.edges) {
-      if (e.kind !== "data") continue;
-      const srcCtx = ctx.get(e.source_node_id);
-      if (!srcCtx || ctx.has(e.target_node_id)) continue;
-      const target = byId.get(e.target_node_id);
-      if (!target || target.config.kind === "trigger" || isStart(target.config.kind)) continue;
-      ctx.set(e.target_node_id, srcCtx);
-      changed = true;
+  const memo = new Map<string, boolean>();
+  const visiting = new Set<string>();
+  const hasHoldings = (id: string): boolean => {
+    if (memo.has(id)) return memo.get(id)!;
+    if (visiting.has(id)) return false;
+    const node = byId.get(id);
+    if (!node) return false;
+    visiting.add(id);
+    let result = false;
+    const c = node.config;
+    if (c.kind === "positions") {
+      result = true;
+    } else if (c.kind === "source" || c.kind === "securities" || c.kind === "trigger") {
+      result = false;
+    } else if (c.kind === "set") {
+      const ins = incoming.get(id) ?? [];
+      if (c.operation === "difference") {
+        const min = ins.find((e) => e.target_port_id === "minuend");
+        result = min ? hasHoldings(min.source_node_id) : false;
+      } else {
+        result = ins.some((e) => hasHoldings(e.source_node_id));
+      }
+    } else {
+      const first = incoming.get(id)?.[0];
+      result = first ? hasHoldings(first.source_node_id) : false;
     }
-  }
-  return ctx;
+    visiting.delete(id);
+    memo.set(id, result);
+    return result;
+  };
+  for (const n of g.nodes) hasHoldings(n.node_id);
+  return memo;
 }
 
 function createsDataCycle(g: Pick<Graph, "edges">, sourceNodeId: string, targetNodeId: string): boolean {
@@ -608,20 +603,10 @@ export function canConnectPorts(
     if (!sourcePort.data_types.some((t) => targetPort.data_types.includes(t))) {
       return { ok: false, reason: "端口数据类型不匹配" };
     }
-    const contexts = inferNodeContexts(g);
-    const srcCtx = contexts.get(sourceNodeId);
-    if (srcCtx) {
-      if (!targetPort.data_types.includes(srcCtx)) {
-        return { ok: false, reason: "端口数据类型不匹配" };
-      }
-      if (targetNode.config.kind === "set") {
-        const existingCtxs = g.edges
-          .filter((e) => e.kind === "data" && e.target_node_id === targetNodeId)
-          .map((e) => contexts.get(e.source_node_id))
-          .filter((c): c is Context => !!c);
-        if (existingCtxs.some((c) => c !== srcCtx)) {
-          return { ok: false, reason: "集合运算须有多个同类型输入" };
-        }
+    if (targetNode.config.kind === "sell") {
+      const holdingsMap = inferNodeHoldings(g);
+      if (!holdingsMap.get(sourceNodeId)) {
+        return { ok: false, reason: "当前输入缺少持仓归属，不能直接连接卖出节点" };
       }
     }
     if (createsDataCycle(g, sourceNodeId, targetNodeId)) {
@@ -802,7 +787,6 @@ export function removeEdge(g: Graph, edgeId: string): Graph {
 }
 
 export function connectionKind(source: NodeKind, target: NodeKind): Edge["kind"] | undefined {
-  if (target === "strategy_hits" && source !== "source") return undefined;
   if (source === "trigger") return isStart(target) ? "start" : undefined;
   if (!isTerminal(source) && target !== "trigger" && !isStart(target)) return "data";
 }
@@ -910,7 +894,7 @@ function operandIsReal(
   formulas: ReadonlyMap<string, FormulaCatalogEntry>,
 ): boolean {
   if (op.kind === "constant") return false;
-  if (op.kind === "scalar") return rankDataBacked;
+  if (op.kind === "scalar") return op.value === "strategy_hit_count" ? true : rankDataBacked;
   return !isConstantOnlyFormulaUse(op.use, formulas);
 }
 
@@ -1081,6 +1065,9 @@ function createsIllegalRestrictedTrade(
 
     steps.set(k, {
       context: c.kind === "positions" ? "position" : "candidate",
+      hasHoldings: c.kind === "positions",
+      holdingUnitIds: new Set(),
+      hasStrategyHitCount: c.kind === "source",
       ranked: false,
       scored: false,
       rankDataBacked,
@@ -1141,6 +1128,12 @@ function validateOperand(
     return;
   }
   if (op.kind === "scalar") {
+    if (op.value === "strategy_hit_count") {
+      if (!prev.hasStrategyHitCount) {
+        at("当前输入缺少来源策略命中数字段，须先接入选股来源", "value", portId);
+      }
+      return;
+    }
     if ((op.value === "score" && !prev.scored) || (op.value === "rank" && !prev.ranked)) {
       at("须有本路径可用的排序依据", "value", portId);
     }
@@ -1245,38 +1238,60 @@ function validateConditionGroup(
 export function routeInputCapabilities(
   g: Pick<Graph, "nodes" | "edges">,
   nodeId: string,
-): { ranked: boolean; scored: boolean } {
+): { ranked: boolean; scored: boolean; hasStrategyHitCount: boolean } {
   const nodes = new Map(g.nodes.map((n) => [n.node_id, n]));
-  const incoming = new Map<string, string[]>();
+  const incoming = new Map<string, Edge[]>();
   for (const e of g.edges) {
     if (e.kind !== "data") continue;
     const list = incoming.get(e.target_node_id) ?? [];
-    list.push(e.source_node_id);
+    list.push(e);
     incoming.set(e.target_node_id, list);
   }
-  const memo = new Map<string, { ranked: boolean; scored: boolean }>();
+  type Caps = { ranked: boolean; scored: boolean; hasStrategyHitCount: boolean };
+  const memo = new Map<string, Caps>();
   const visiting = new Set<string>();
-  const outputOf = (id: string): { ranked: boolean; scored: boolean } => {
+  const outputOf = (id: string): Caps => {
     if (memo.has(id)) return memo.get(id)!;
-    if (visiting.has(id)) return { ranked: false, scored: false };
+    if (visiting.has(id)) return { ranked: false, scored: false, hasStrategyHitCount: false };
     const n = nodes.get(id);
-    if (!n) return { ranked: false, scored: false };
+    if (!n) return { ranked: false, scored: false, hasStrategyHitCount: false };
     visiting.add(id);
-    let res: { ranked: boolean; scored: boolean };
-    if (n.config.kind === "sort") {
-      res = { ranked: true, scored: n.config.method !== "lexicographic" };
+    let res: Caps;
+    if (n.config.kind === "source") {
+      res = { ranked: false, scored: false, hasStrategyHitCount: true };
+    } else if (n.config.kind === "set") {
+      const ins = incoming.get(id) ?? [];
+      if (n.config.operation === "difference") {
+        const min = ins.find((e) => e.target_port_id === "minuend");
+        const minCaps = min ? outputOf(min.source_node_id) : undefined;
+        res = { ranked: false, scored: false, hasStrategyHitCount: Boolean(minCaps?.hasStrategyHitCount) };
+      } else {
+        res = {
+          ranked: false,
+          scored: false,
+          hasStrategyHitCount: ins.some((e) => outputOf(e.source_node_id).hasStrategyHitCount),
+        };
+      }
+    } else if (n.config.kind === "sort") {
+      const parent = incoming.get(id)?.[0];
+      const parentCaps = parent ? outputOf(parent.source_node_id) : undefined;
+      res = {
+        ranked: true,
+        scored: n.config.method !== "lexicographic",
+        hasStrategyHitCount: Boolean(parentCaps?.hasStrategyHitCount),
+      };
     } else if (n.config.kind === "route" || n.config.kind === "take") {
       const parent = incoming.get(id)?.[0];
-      res = parent ? outputOf(parent) : { ranked: false, scored: false };
+      res = parent ? outputOf(parent.source_node_id) : { ranked: false, scored: false, hasStrategyHitCount: false };
     } else {
-      res = { ranked: false, scored: false };
+      res = { ranked: false, scored: false, hasStrategyHitCount: false };
     }
     visiting.delete(id);
     memo.set(id, res);
     return res;
   };
   const parent = incoming.get(nodeId)?.[0];
-  return parent ? outputOf(parent) : { ranked: false, scored: false };
+  return parent ? outputOf(parent.source_node_id) : { ranked: false, scored: false, hasStrategyHitCount: false };
 }
 
 function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: ReadonlyMap<string, FormulaCatalogEntry>) {
@@ -1320,8 +1335,8 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
     if (!Number.isInteger(c.count) || c.count < 0)
       at("截取数量不能为负", "count");
   } else if (c.kind === "buy" || c.kind === "sell") {
-    if ((c.kind === "buy" && prev.context !== "candidate") || (c.kind === "sell" && prev.context !== "position")) {
-      at("买入须选单元并输入候选，卖出须输入持仓", "edges");
+    if (c.kind === "sell" && !prev.hasHoldings) {
+      at("当前输入缺少持仓归属，不能直接连接卖出节点", "edges");
     }
     if (c.kind === "buy") {
       const ids = c.unit_ids;
@@ -1564,6 +1579,9 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
 
     let step: Step = {
       context: "candidate",
+      hasHoldings: false,
+      holdingUnitIds: new Set(),
+      hasStrategyHitCount: false,
       ranked: false,
       scored: false,
       rankDataBacked: false,
@@ -1611,11 +1629,12 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
           });
         }
       }
-    } else if (c.kind === "source" || c.kind === "positions") {
+    } else if (c.kind === "source" || c.kind === "positions" || c.kind === "securities") {
       if (c.kind === "source") {
         if (!c.plugin_id.trim() || !c.strategy_id.trim()) at("须选择来源策略", "source");
-      } else {
-        step = { ...step, context: "position" };
+        step = { ...step, hasStrategyHitCount: true };
+      } else if (c.kind === "positions") {
+        step = { ...step, context: "position", hasHoldings: true, holdingUnitIds: new Set(c.unit_ids) };
         const ids = c.unit_ids;
         if (
           !ids.length ||
@@ -1624,20 +1643,43 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
         ) {
           at("须明确选择不同的交易单元", "unit_ids");
         }
+      } else {
+        if (!c.securities.length) {
+          at("须至少指定一只普通 A 股", "securities");
+        }
+        const seen = new Set<string>();
+        for (const sec of c.securities) {
+          if (marketForCode(sec.code) !== sec.market) {
+            at(`证券 ${sec.market}.${sec.code} 不是受支持的普通 A 股`, "securities");
+          }
+          const key = `${sec.market}.${sec.code}`;
+          if (seen.has(key)) {
+            at(`指定股票包含重复证券 ${key}`, "securities");
+          }
+          seen.add(key);
+        }
       }
     } else if (c.kind === "set") {
-      const ctxs = new Set(ins.map((i) => steps.get(i.source_node_id)!.context));
-      if (ins.length > 0 && ctxs.size !== 1) at("集合运算须有多个同类型输入", "edges");
       if (ins.length) {
+        const inSteps = ins.map((i) => steps.get(i.source_node_id)!);
         const inElig = ins.map((inp) => portEligibilityOf(steps.get(inp.source_node_id), inp.source_port_id));
         let defaultEligibility: TradeEligibility = "eligible";
+        let hasHoldings = false;
+        const holdingUnitIds = new Set<string>();
+        let hasStrategyHitCount = false;
         if (c.operation === "union") {
+          hasHoldings = inSteps.some((s) => s.hasHoldings);
+          for (const s of inSteps) for (const u of s.holdingUnitIds) holdingUnitIds.add(u);
+          hasStrategyHitCount = inSteps.some((s) => s.hasStrategyHitCount);
           defaultEligibility = inElig.every((e) => e === "eligible")
             ? "eligible"
             : inElig.every((e) => e === "restricted")
               ? "restricted"
               : "mixed";
         } else if (c.operation === "intersection") {
+          hasHoldings = inSteps.some((s) => s.hasHoldings);
+          for (const s of inSteps) for (const u of s.holdingUnitIds) holdingUnitIds.add(u);
+          hasStrategyHitCount = inSteps.some((s) => s.hasStrategyHitCount);
           defaultEligibility = inElig.some((e) => e === "restricted")
             ? "restricted"
             : inElig.some((e) => e === "mixed")
@@ -1645,13 +1687,20 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
               : "eligible";
         } else {
           const minInp = ins.find((inp) => inp.target_port_id === "minuend");
+          const minStep = minInp ? steps.get(minInp.source_node_id) : undefined;
+          hasHoldings = Boolean(minStep?.hasHoldings);
+          if (minStep) for (const u of minStep.holdingUnitIds) holdingUnitIds.add(u);
+          hasStrategyHitCount = Boolean(minStep?.hasStrategyHitCount);
           defaultEligibility = minInp
             ? portEligibilityOf(steps.get(minInp.source_node_id), minInp.source_port_id)
             : "eligible";
         }
         step = {
           ...step,
-          context: steps.get(ins[0].source_node_id)!.context,
+          context: hasHoldings ? "position" : "candidate",
+          hasHoldings,
+          holdingUnitIds,
+          hasStrategyHitCount,
           defaultEligibility,
         };
       }
@@ -1665,17 +1714,6 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
         portEligibilities: new Map(),
       };
       step = { ...prev, portEligibilities: new Map() };
-      if (c.kind === "strategy_hits") {
-        const strategies = new Set<string>();
-        for (const input of ins) {
-          const source = nodes.get(input.source_node_id)?.config;
-          if (source?.kind === "source") strategies.add(JSON.stringify([source.plugin_id, source.strategy_id]));
-          else at("来源策略命中数只接受直接连接的选股来源", "edges");
-        }
-        const minimum = c.minimum_hits ?? 1;
-        if (!Number.isInteger(minimum) || minimum < 1 || minimum > strategies.size)
-          at("最少命中数须在 1 与不同来源策略数之间", "minimum_hits");
-      }
       configIssues(n, prev, out, byFormula);
       if (c.kind === "route") {
         if (c.show_other === false && (outgoingByPort.get(portKey(k, ROUTE_OTHER_PORT_ID))?.length ?? 0) > 0) {

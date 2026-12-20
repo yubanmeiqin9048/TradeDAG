@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { Graph } from "@/lib/graph";
+import { defaultConfig, type Graph } from "@/lib/graph";
 
 import { Canvas, nodeHeight, nodeWidth, resolveOverlayLayout, type Overlay } from "./canvas";
 
@@ -213,7 +213,7 @@ it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线�
   expect(screen.getByLabelText("画布小地图")).toBeInTheDocument();
 });
 
-it("差集节点渲染被减数与减数独立输入端口，并按具体端口提交连线", () => {
+it("差集节点渲染保留名单与排除名单独立输入端口，并按具体端口提交连线", () => {
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (cb(0), 0));
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
@@ -245,8 +245,8 @@ it("差集节点渲染被减数与减数独立输入端口，并按具体端口�
   expect(srcAOut).toBeTruthy();
   expect(minuendPort).toBeTruthy();
   expect(subtrahendPort).toBeTruthy();
-  expect(screen.getByText("被减数")).toBeInTheDocument();
-  expect(screen.getByText("减数")).toBeInTheDocument();
+  expect(screen.getByText("保留名单")).toBeInTheDocument();
+  expect(screen.getByText("排除名单")).toBeInTheDocument();
 
   fireEvent.pointerDown(srcBOut, { button: 0, clientX: 170, clientY: 140 });
   fireEvent.pointerUp(subtrahendPort, { button: 0, clientX: 260, clientY: 88 });
@@ -255,6 +255,63 @@ it("差集节点渲染被减数与减数独立输入端口，并按具体端口�
   fireEvent.pointerDown(srcAOut, { button: 0, clientX: 170, clientY: 28 });
   fireEvent.pointerUp(minuendPort, { button: 0, clientX: 260, clientY: 64 });
   expect(onConnect).toHaveBeenLastCalledWith("src-a", "out", "diff", "minuend");
+});
+
+it("拖线连接时在不可接端口展示字段缺失与容量提示，且允许持仓接入差集排除名单", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (cb(0), 0));
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+
+  const g: Graph = {
+    nodes: [
+      { node_id: "src", x: 40, y: 40, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
+      { node_id: "pos", x: 40, y: 160, enabled: true, config: { kind: "positions", unit_ids: ["u1"] } },
+      { node_id: "diff", x: 260, y: 80, enabled: true, config: { kind: "set", operation: "difference" } },
+      { node_id: "sell", x: 480, y: 80, enabled: true, config: defaultConfig("sell") },
+    ],
+    edges: [
+      {
+        edge_id: "e-min",
+        source_node_id: "src",
+        source_port_id: "out",
+        target_node_id: "diff",
+        target_port_id: "minuend",
+        kind: "data",
+      },
+    ],
+  };
+
+  const onConnect = vi.fn();
+  const { container } = render(
+    <Canvas
+      graph={g}
+      kindName={(k) => ({ source: "选股来源", positions: "持仓", set: "集合运算", sell: "卖出" }[k] ?? k)}
+      summary={() => ""}
+      selection={undefined}
+      onConnect={onConnect}
+    />,
+  );
+
+  const srcOut = container.querySelector("[data-port-node='src'][data-port-id='out']") as HTMLElement;
+  const posOut = container.querySelector("[data-port-node='pos'][data-port-id='out']") as HTMLElement;
+  const minuendIn = container.querySelector("[data-port-node='diff'][data-port-id='minuend']") as HTMLElement;
+  const subtrahendIn = container.querySelector("[data-port-node='diff'][data-port-id='subtrahend']") as HTMLElement;
+  const sellIn = container.querySelector("[data-port-node='sell'][data-port-id='in']") as HTMLElement;
+
+  fireEvent.pointerDown(srcOut, { button: 0, clientX: 160, clientY: 60 });
+  expect(sellIn.getAttribute("data-port-hint")).toContain("当前输入缺少持仓归属，不能直接连接卖出节点");
+  expect(sellIn.getAttribute("title")).toContain("当前输入缺少持仓归属，不能直接连接卖出节点");
+  expect(minuendIn.getAttribute("data-port-hint")).toContain("同一对端口不能重复连线");
+  expect(subtrahendIn.getAttribute("data-port-hint")).toBeNull();
+  fireEvent.pointerUp(window, { button: 0, clientX: 480, clientY: 100 });
+  expect(onConnect).not.toHaveBeenCalled();
+
+  fireEvent.pointerDown(posOut, { button: 0, clientX: 160, clientY: 180 });
+  expect(minuendIn.getAttribute("data-port-hint")).toContain("保留名单");
+  expect(subtrahendIn.getAttribute("data-port-hint")).toBeNull();
+  fireEvent.pointerUp(subtrahendIn, { button: 0, clientX: 260, clientY: 104 });
+  expect(onConnect).toHaveBeenLastCalledWith("pos", "out", "diff", "subtrahend");
 });
 
 it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接线点，支持点击定位、双击改名、拖动调序与特殊出口显隐", () => {

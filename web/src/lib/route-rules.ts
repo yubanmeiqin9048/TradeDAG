@@ -69,7 +69,10 @@ export function formulaText(use: FormulaUse, formulas: readonly Definition[]): s
 /** 单个数值操作数的可读摘要（常量、公式输出或排序名次/得分）。 */
 export function operandText(op: NumericOperand, formulas: readonly Definition[] = []): string {
   if (op.kind === "constant") return String(op.value);
-  if (op.kind === "scalar") return op.value === "score" ? "排序得分" : "排序名次";
+  if (op.kind === "scalar") {
+    if (op.value === "strategy_hit_count") return "来源策略命中数";
+    return op.value === "score" ? "排序得分" : "排序名次";
+  }
   if (!op.use.formula_id) return "未选公式";
   return formulaText(op.use, formulas);
 }
@@ -872,17 +875,19 @@ export function diagnoseGraph(
   return warnings;
 }
 
-/** 递归收集条件树中当前上游路径不支持的排序标量类型（名次/得分），按固定顺序去重返回。 */
+/** 递归收集条件树中当前上游路径不支持的标量字段类型（名次/得分/来源策略命中数），按固定顺序去重返回。 */
 export function unavailableScalarsInCondition(
   node: ConditionNode,
   ranked: boolean,
   scored: boolean,
-): ("rank" | "score")[] {
-  const missing = new Set<"rank" | "score">();
+  hasStrategyHitCount = true,
+): ("rank" | "score" | "strategy_hit_count")[] {
+  const missing = new Set<"rank" | "score" | "strategy_hit_count">();
   const checkOp = (op: NumericOperand | null | undefined) => {
     if (!op || op.kind !== "scalar") return;
     if (op.value === "rank" && !ranked) missing.add("rank");
     if (op.value === "score" && !scored) missing.add("score");
+    if (op.value === "strategy_hit_count" && !hasStrategyHitCount) missing.add("strategy_hit_count");
   };
   const checkComparison = (cmp: Comparison) => {
     checkOp(cmp.threshold);
@@ -903,13 +908,18 @@ export function unavailableScalarsInCondition(
     }
   };
   walk(node);
-  const ordered: ("rank" | "score")[] = [];
+  const ordered: ("rank" | "score" | "strategy_hit_count")[] = [];
   if (missing.has("rank")) ordered.push("rank");
   if (missing.has("score")) ordered.push("score");
+  if (missing.has("strategy_hit_count")) ordered.push("strategy_hit_count");
   return ordered;
 }
 
-/** 将缺失的排序标量能力列表格式化为面向用户的中文标签。 */
-export function unavailableScalarsLabel(missing: readonly ("rank" | "score")[]): string {
-  return missing.map((kind) => (kind === "rank" ? "排序名次" : "排序得分")).join("、");
+/** 将缺失的标量字段能力列表格式化为面向用户的中文标签。 */
+export function unavailableScalarsLabel(missing: readonly ("rank" | "score" | "strategy_hit_count")[]): string {
+  return missing
+    .map((kind) =>
+      kind === "rank" ? "排序名次" : kind === "score" ? "排序得分" : "来源策略命中数",
+    )
+    .join("、");
 }
