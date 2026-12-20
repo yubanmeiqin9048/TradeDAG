@@ -2581,7 +2581,7 @@ export interface components {
         };
         /**
          * DailySchedule
-         * @description 每个交易日在指定的北京时间整秒启动。
+         * @description 每个交易日在指定的北京时间整秒启动；可配置多个时刻，重复时刻按精确到秒去重，仅触发一次。
          */
         DailySchedule: {
             /**
@@ -2589,8 +2589,11 @@ export interface components {
              * @enum {string}
              */
             mode: "daily";
-            /** @description 北京时间，格式为 HH:MM:SS */
-            at: components["schemas"]["BeijingTime"];
+            /**
+             * Times
+             * @description 北京时间列表，每项格式为 HH:MM:SS，重复时刻按精确到秒仅触发一次
+             */
+            times: components["schemas"]["BeijingTime"][];
         };
         /**
          * Definition
@@ -3277,6 +3280,11 @@ export interface components {
              * @default live
              */
             environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Deadline Reason
+             * @description 意图继承截止时间的来源说明
+             */
+            deadline_reason?: string | null;
         };
         /**
          * IntervalSchedule
@@ -3682,6 +3690,11 @@ export interface components {
              * @default []
              */
             ports: components["schemas"]["PortResult"][];
+            /**
+             * Deadline Reason
+             * @description 当前生效截止时间的来源说明（如来源发布截止、本轮最长运行期限或实时结果有效期）
+             */
+            deadline_reason?: string | null;
         };
         /**
          * NodeType
@@ -5016,6 +5029,11 @@ export interface components {
              * @default live
              */
             environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Deadline Reason
+             * @description 固定计划生效截止时间的来源说明
+             */
+            deadline_reason?: string | null;
         };
         /**
          * PlanCancellationConflict
@@ -7027,7 +7045,7 @@ export interface components {
         };
         /**
          * Workflow
-         * @description 当前保存身份及控制状态；整图实盘与模拟提交授权及入口计数均为入口状态汇总。
+         * @description 当前保存身份及控制状态；整图运行状态、实盘与模拟提交授权及入口计数均为入口状态汇总。
          */
         Workflow: {
             /** Workflow Id */
@@ -7036,7 +7054,10 @@ export interface components {
             name: string;
             /** Revision Id */
             revision_id: string;
-            /** Paused */
+            /**
+             * Paused
+             * @description 是否无运行中入口（全部入口暂停、无入口或已归档）；仅用于汇总
+             */
             paused: boolean;
             /**
              * Live Authorized
@@ -7068,7 +7089,20 @@ export interface components {
              * @default 0
              */
             simulated_authorized_entries: number;
+            /**
+             * Running Entries
+             * @description 未暂停的触发入口数；仅用于汇总
+             * @default 0
+             */
+            running_entries: number;
+            /**
+             * @description 按入口汇总的运行状态：全部运行为 running，部分运行为 partial，全部暂停或无入口为 paused
+             * @default paused
+             */
+            run_state: components["schemas"]["WorkflowRunState"];
         };
+        /** @enum {string} */
+        WorkflowRunState: "running" | "partial" | "paused";
     };
     responses: never;
     parameters: never;

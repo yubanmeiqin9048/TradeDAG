@@ -61,7 +61,7 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             "wf-1", "测试图", "rev-1", paused=True, live_authorized=False, simulated_authorized=False, archived=False
         )
         rev = Revision("wf-1", "rev-1", graph)
-        entry_cfg = TriggerNode("trigger", "早盘入口", DailySchedule("daily", "09:35:00"))
+        entry_cfg = TriggerNode("trigger", "早盘入口", DailySchedule("daily", ("09:35:00",)))
 
         with uow.write() as tx:
             store.insert_workflow(tx, wf)
@@ -375,7 +375,7 @@ def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_f
     w = svc.create("原子回滚图")
     wid = w.workflow_id
     e1 = Node("e1", 0, 0, True, TriggerNode("trigger", "入口甲", ManualSchedule("manual")))
-    e2 = Node("e2", 0, 0, True, TriggerNode("trigger", "入口乙", DailySchedule("daily", "10:00:00")))
+    e2 = Node("e2", 0, 0, True, TriggerNode("trigger", "入口乙", DailySchedule("daily", ("10:00:00",))))
     src = Node("src", 10, 0, True, SourceNode("source", "niulai", "a"))
     first = svc.save(
         wid,
@@ -467,7 +467,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     try:
         w = svc.create("同秒双入口")
         wid = w.workflow_id
-        schedule = DailySchedule("daily", due.strftime("%H:%M:%S"))
+        schedule = DailySchedule("daily", (due.strftime("%H:%M:%S"),))
         bad_entry = Node("bad_entry", 0, 0, True, TriggerNode("trigger", "失败入口", schedule))
         good_entry = Node("good_entry", 0, 0, True, TriggerNode("trigger", "正常入口", schedule))
         src_bad = Node("src_bad", 10, 0, True, SourceNode("source", "niulai", "a"))
@@ -549,7 +549,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             0,
             0,
             True,
-            TriggerNode("trigger", "单独失败", DailySchedule("daily", due2.strftime("%H:%M:%S"))),
+            TriggerNode("trigger", "单独失败", DailySchedule("daily", (due2.strftime("%H:%M:%S"),))),
         )
         w2 = svc.create("单独失败图")
         svc.save(
@@ -645,7 +645,7 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
         wid = w["workflow_id"]
         path = f"workflows/{wid}"
         due = start + timedelta(seconds=10)
-        schedule = {"mode": "daily", "at": due.strftime("%H:%M:%S")}
+        schedule = {"mode": "daily", "times": [due.strftime("%H:%M:%S")]}
         graph = {
             "nodes": [
                 node("manual", {"kind": "trigger", "name": "手动下单"}),

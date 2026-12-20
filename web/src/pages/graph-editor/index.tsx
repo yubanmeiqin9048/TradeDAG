@@ -58,6 +58,7 @@ import {
   cloneSubgraph,
   connectionKind,
   defaultConfig,
+  entryHasTradePath,
   defaultInputPort,
   defaultOutputPort,
   downstreamNodes,
@@ -1231,6 +1232,7 @@ export function GraphEditor({
                       .map((e) => e.source_port_id),
                   )
                 }
+                hasTradePath={node.config.kind === "trigger" ? entryHasTradePath(graph, node.node_id) : true}
                 onChange={(config) => putNode(node.node_id, { config })}
                 routeContext={
                   node.config.kind === "route"

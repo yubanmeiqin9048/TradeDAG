@@ -48,13 +48,22 @@ export function trimZeroSeconds(clock: string): string {
   return /^(\d{2}:\d{2}):00$/.test(trimmed) ? trimmed.slice(0, 5) : trimmed;
 }
 
+/** 去重并按北京时间顺序排列每日指定时刻。 */
+export function uniqueSortedDailyTimes(times: readonly string[]): string[] {
+  return [...new Set(times.map((t) => t.trim()).filter(Boolean))].sort();
+}
+
 /** 紧凑调度规则文案，供画布触发节点与悬停速览使用。 */
 export function formatScheduleCompact(schedule: EntryOverview["schedule"]): string {
   switch (schedule.mode) {
     case "manual":
       return "仅手动";
-    case "daily":
-      return `交易日 ${trimZeroSeconds(schedule.at)}`;
+    case "daily": {
+      const unique = uniqueSortedDailyTimes(schedule.times);
+      if (unique.length === 0) return "交易日 未设";
+      if (unique.length <= 2) return `交易日 ${unique.map(trimZeroSeconds).join("、")}`;
+      return `交易日 ${trimZeroSeconds(unique[0]!)} 等 ${unique.length} 时刻`;
+    }
     case "interval":
       return `每 ${schedule.seconds} 秒 · ${schedule.windows
         .map((w) => `${trimZeroSeconds(w.start)}–${trimZeroSeconds(w.end)}`)
@@ -67,8 +76,10 @@ export function formatScheduleFull(schedule: EntryOverview["schedule"]): string 
   switch (schedule.mode) {
     case "manual":
       return "仅手动";
-    case "daily":
-      return `交易日 ${schedule.at}`;
+    case "daily": {
+      const unique = uniqueSortedDailyTimes(schedule.times);
+      return `交易日 ${unique.length > 0 ? unique.join("、") : "未设"}`;
+    }
     case "interval":
       return `交易日每 ${schedule.seconds} 秒 · ${schedule.windows.map((w) => `${w.start}–${w.end}`).join("、")}`;
   }
@@ -137,9 +148,9 @@ export interface EntryStateDescriptor {
 
 export function describeEntryState(
   entry: EntryOverview,
-  options: { workflowPaused: boolean; workflowArchived: boolean; now?: Date },
+  options: { workflowPaused?: boolean; workflowArchived: boolean; now?: Date },
 ): EntryStateDescriptor {
-  const { workflowPaused, workflowArchived, now = new Date() } = options;
+  const { workflowArchived, now = new Date() } = options;
   const scheduleCompact = formatScheduleCompact(entry.schedule);
   const next = formatNextTrigger(entry.next_scheduled_at, now);
 
@@ -167,14 +178,14 @@ export function describeEntryState(
       next: null,
     };
   }
-  if (workflowPaused || entry.paused) {
+  if (entry.paused) {
     return {
       kind: "paused",
       statusLabel: "已暂停",
       tone: "warn",
       pulse: false,
       scheduleCompact,
-      triggerLine: workflowPaused ? "工作流已暂停" : "入口已暂停",
+      triggerLine: "入口已暂停",
       hoverRightText: "已暂停",
       next: null,
     };
@@ -252,14 +263,14 @@ const SORT_PRIORITY: Record<EntryStatusKind, number> = {
 export function summarizeWorkflowEntries(
   entries: readonly EntryOverview[],
   options: {
-    workflowPaused: boolean;
+    workflowPaused?: boolean;
     workflowArchived: boolean;
     loading: boolean;
     error: boolean;
     now?: Date;
   },
 ): WorkflowTriggerSummary {
-  const { workflowPaused, workflowArchived, loading, error, now = new Date() } = options;
+  const { workflowArchived, loading, error, now = new Date() } = options;
 
   if (error && entries.length === 0) {
     return {
@@ -305,7 +316,7 @@ export function summarizeWorkflowEntries(
 
   const described = entries.map((entry) => ({
     entry,
-    state: describeEntryState(entry, { workflowPaused, workflowArchived, now }),
+    state: describeEntryState(entry, { workflowArchived, now }),
   }));
 
   const running = described.filter((item) => item.state.kind === "running");
@@ -339,7 +350,7 @@ export function summarizeWorkflowEntries(
 
   const cautionParts: string[] = [];
   if (blocked.length > 0) cautionParts.push(`${blocked.length} 个受阻`);
-  if (!workflowPaused && paused.length > 0 && paused.length < entries.length) {
+  if (paused.length > 0 && paused.length < entries.length) {
     cautionParts.push(`${paused.length} 个已暂停`);
   }
   const cautionNote = cautionParts.length > 0 ? cautionParts.join(" · ") : null;
@@ -371,20 +382,6 @@ export function summarizeWorkflowEntries(
       showPlayIcon: false,
       headline: `${running.length} 个入口执行中${batchHint}`,
       cautionNote,
-      nextBatchIds,
-      items: sortedItems,
-    };
-  }
-
-  if (workflowPaused) {
-    return {
-      capsuleLabel: "已暂停",
-      tabular: false,
-      tone: "warn",
-      pulse: false,
-      showPlayIcon: false,
-      headline: "工作流已暂停，所有入口暂不自动触发",
-      cautionNote: null,
       nextBatchIds,
       items: sortedItems,
     };

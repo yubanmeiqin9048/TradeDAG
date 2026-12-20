@@ -19,7 +19,10 @@ export interface SubmissionSummary {
 
 export function workflowScheduleState(w: Workflow): [string, Tone] {
   if (w.archived) return ["已归档", "mute"];
-  return w.paused ? ["已暂停", "warn"] : ["调度中", "ok"];
+  const state = w.run_state ?? (w.paused ? "paused" : "running");
+  if (state === "running") return ["运行中", "ok"];
+  if (state === "partial") return ["部分运行", "warn"];
+  return ["已暂停", "warn"];
 }
 
 export function workflowSubmissionSummary(

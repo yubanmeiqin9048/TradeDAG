@@ -899,7 +899,12 @@ function QueueRow({
             )}
           </span>
         </td>
-        <td className="font-mono text-body">{deadlineText(p.deadline, now)}</td>
+        <td className="font-mono text-body">
+          <div>{deadlineText(p.deadline, now)}</div>
+          {p.deadline_reason && (
+            <div className="font-sans text-2xs text-faint">{p.deadline_reason}</div>
+          )}
+        </td>
         <td>
           {isInvalid || item.kind === "submitted" ? (
             <span className="text-2xs text-faint">{isInvalid && left <= 0 ? "已到期" : "—"}</span>

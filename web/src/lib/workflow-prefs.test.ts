@@ -16,6 +16,8 @@ function wf(id: string, name: string, opts?: Partial<Workflow>): Workflow {
     entry_count: 1,
     live_authorized_entries: 0,
     simulated_authorized_entries: 0,
+    running_entries: opts?.paused || opts?.archived ? 0 : 1,
+    run_state: opts?.paused || opts?.archived ? "paused" : "running",
     ...opts,
   };
 }

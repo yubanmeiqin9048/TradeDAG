@@ -28,6 +28,8 @@ const WF: Workflow = {
   entry_count: 1,
   live_authorized_entries: 0,
   simulated_authorized_entries: 0,
+  running_entries: 0,
+  run_state: "paused",
 };
 
 const REV: Revision = {

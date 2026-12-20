@@ -161,7 +161,7 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(disk_workflow_se
         (old,) = reopened.list_runs(wid).items
         assert old.status == "interrupted" and not reopened.get_workflow(wid).paused
         (entry,) = reopened.list_entries(wid).items
-        assert not entry.paused and not entry.live_authorized and not entry.simulated_authorized
+        assert not entry.paused and entry.live_authorized and entry.simulated_authorized
         clock.now.return_value = now + timedelta(seconds=50)
         reopened.tick(clock.now())
         assert reopened.list_runs(wid).total == 1

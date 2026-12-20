@@ -1367,19 +1367,14 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: Readonly
   }
 }
 
-const LUNCH_START = 11 * 3600 + 30 * 60;
-const LUNCH_END = 13 * 3600;
+const BEIJING_CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 
-function clockSeconds(clock: string) {
-  const [hour, minute, second] = clock.split(":").map(Number);
-  return hour * 3600 + minute * 60 + second;
-}
-
-function hasTradingSlot(start: string, end: string, interval: number) {
-  const first = clockSeconds(start);
-  if (first < LUNCH_START || first >= LUNCH_END) return first < clockSeconds(end);
-  const afterLunch = first + Math.ceil((LUNCH_END - first) / interval) * interval;
-  return afterLunch < clockSeconds(end);
+/** 判断指定入口覆盖的路径是否包含交易执行节点；纯选股路径返回 false，以便隐藏计划期限。 */
+export function entryHasTradePath(g: Graph, entryId: string): boolean {
+  const covered = reachableNodes(g, [entryId]);
+  return g.nodes.some(
+    (n) => covered.has(n.node_id) && (n.config.kind === "buy" || n.config.kind === "sell"),
+  );
 }
 
 /** 返回全部问题；空数组表示本地校验通过。 */
@@ -1578,21 +1573,15 @@ export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []
       if (!n.enabled) at("请通过暂停控制停用入口", "enabled");
       const schedule = c.schedule;
       if (schedule.mode === "daily") {
-        const second = clockSeconds(schedule.at);
-        if (!schedule.at) at("请填写每日指定时刻", "schedule");
-        else if (second >= LUNCH_START && second < LUNCH_END) at("每日指定时刻不能在午休内", "schedule");
+        if (!schedule.times.length) at("至少填写一个每日指定时刻", "schedule");
+        else if (schedule.times.some((t) => !BEIJING_CLOCK_PATTERN.test(t))) {
+          at("请填写有效的北京时间时刻", "schedule");
+        }
       }
       if (schedule.mode === "interval") {
         if (!Number.isSafeInteger(schedule.seconds) || schedule.seconds < 1) at("间隔须为正整数秒", "schedule");
         const windows = [...schedule.windows].sort((a, b) => a.start.localeCompare(b.start));
         if (!windows.length) at("至少填写一个窗口", "schedule");
-        else if (
-          schedule.seconds > 0 &&
-          windows.every((w) => w.start && w.end > w.start) &&
-          !windows.some((w) => hasTradingSlot(w.start, w.end, schedule.seconds))
-        ) {
-          at("调度规则须有午休以外的预定时刻", "schedule");
-        }
         windows.forEach((w, i) => {
           if (!w.start || !w.end || w.end <= w.start) at("窗口结束时间须晚于开始时间", "schedule");
           if (i > 0 && w.start < windows[i - 1].end) at("同一入口的窗口不能重叠", "schedule");

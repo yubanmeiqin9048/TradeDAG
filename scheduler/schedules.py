@@ -7,12 +7,12 @@ from itertools import pairwise
 
 from contracts.common import BEIJING
 from contracts.data import MarketData
-from contracts.workflows import DailySchedule, EntrySchedule, IntervalSchedule, ManualSchedule
+from contracts.workflows import DailySchedule, EntrySchedule, ManualSchedule
 
 
 def slot_on_day(schedule: EntrySchedule, earliest: datetime) -> datetime | None:
     """
-    返回北京时间当日不早于给定整秒的首个预定时刻；交易日由调用方核验。
+    返回北京时间当日不早于给定整秒的首个预定时刻；调度时刻独立于交易时段，交易日由调用方核验。
     """
     if isinstance(schedule, ManualSchedule):
         return None
@@ -20,36 +20,39 @@ def slot_on_day(schedule: EntrySchedule, earliest: datetime) -> datetime | None:
     def local(value: str) -> datetime:
         return datetime.combine(earliest.date(), time.fromisoformat(value), BEIJING)
 
-    lunch_start, lunch_end = local("11:30:00"), local("13:00:00")
     if isinstance(schedule, DailySchedule):
-        at = local(schedule.at)
-        return at if at >= earliest and not lunch_start <= at < lunch_end else None
+        for at in sorted({local(value) for value in schedule.times}):
+            if at >= earliest:
+                return at
+        return None
     for window in sorted(schedule.windows, key=lambda window: window.start):
         start, end = local(window.start), local(window.end)
-        for left, right in ((start, min(end, lunch_start)), (max(start, lunch_end), end)):
-            candidate = max(left, earliest)
-            if candidate < right:
-                elapsed = int((candidate - start).total_seconds())
-                delay = -elapsed % schedule.seconds
-                if delay < (right - candidate).total_seconds():
-                    return candidate + timedelta(seconds=delay)
+        candidate = max(start, earliest)
+        if candidate < end:
+            elapsed = int((candidate - start).total_seconds())
+            delay = -elapsed % schedule.seconds
+            if delay < (end - candidate).total_seconds():
+                return candidate + timedelta(seconds=delay)
     return None
 
 
 def schedule_error(schedule: EntrySchedule) -> str | None:
     """
-    拒绝相互重叠或没有任何可运行格点的规则；间隔为正、至少一个窗口由合同字段约束。
+    拒绝空时刻、反转或相互重叠的窗口；调度时刻独立于交易时段。
     """
     if isinstance(schedule, ManualSchedule):
         return None
-    if isinstance(schedule, IntervalSchedule):
-        windows = sorted(schedule.windows, key=lambda window: window.start)
-        if any(w.start >= w.end for w in windows):
-            return "窗口结束时间须晚于开始时间"
-        if any(a.end > b.start for a, b in pairwise(windows)):
-            return "同一入口的窗口不能重叠"
+    if isinstance(schedule, DailySchedule):
+        if not schedule.times:
+            return "至少填写一个每日指定时刻"
+        return None
+    windows = sorted(schedule.windows, key=lambda window: window.start)
+    if any(w.start >= w.end for w in windows):
+        return "窗口结束时间须晚于开始时间"
+    if any(a.end > b.start for a, b in pairwise(windows)):
+        return "同一入口的窗口不能重叠"
     if slot_on_day(schedule, datetime(2000, 1, 1, tzinfo=BEIJING)) is None:
-        return "调度规则须有午休以外的预定时刻"
+        return "调度规则须至少包含一个有效预定时刻"
     return None
 
 

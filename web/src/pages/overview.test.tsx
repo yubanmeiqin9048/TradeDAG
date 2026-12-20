@@ -539,6 +539,8 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
       entry_count: 2,
       live_authorized_entries: 1,
       simulated_authorized_entries: 2,
+      running_entries: 2,
+      run_state: "running",
     },
   ];
   vi.spyOn(api, "workflows").mockResolvedValue({ items: workflows, total: 1, refreshed_at: NOW });

@@ -85,8 +85,8 @@ class WorkflowService(WorkflowCommands):
         entry = self.store.get_entry(tx, workflow_id, entry_id)
         if entry is None:
             raise Rejected(Problem("not_found", "未找到入口", workflow_id, entry_id=entry_id))
-        if w.archived or w.paused or entry.paused:
-            raise Rejected(Problem("paused", "工作流或入口已暂停或归档", workflow_id, entry_id=entry_id))
+        if w.archived or entry.paused:
+            raise Rejected(Problem("paused", "工作流已归档或入口已暂停", workflow_id, entry_id=entry_id))
         active_run_id = self.store.find_active_run_id(tx, workflow_id, entry_id)
         if active_run_id is not None:
             raise Rejected(
@@ -161,6 +161,7 @@ class WorkflowService(WorkflowCommands):
                 tuple(dict.fromkeys(keys)),
                 None,
                 ports=ports,
+                deadline_reason="本轮最长运行期限",
             )
             states[n] = state
             self.store.insert_result(tx, state)
@@ -304,14 +305,12 @@ class WorkflowService(WorkflowCommands):
 
     def recover(self) -> None:
         """
-        重启只恢复未来调度，重启所在整秒不补查；原单另由执行方核对。
+        重启保留入口暂停状态及实盘/模拟持久许可，中断活动轮次并失效未发送计划；重启所在整秒不补查，已发原单另由执行方核对。
         """
         with self._lock, self.uow.write() as tx:
             for w in self.store.list_all_workflows(tx):
                 self._interrupt(tx, w.workflow_id)
                 self.execution.invalidate_unsent(tx, w.workflow_id, "重启")
-                self.store.update_workflow(tx, replace(w, live_authorized=False, simulated_authorized=False))
-            self.store.clear_all_entries_authorized(tx)
             self.store.clear_all_runs_permitted(tx)
             self._last_tick = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
 

@@ -204,7 +204,7 @@ class WorkflowCommands:
             for record in records:
                 schedule = record.config.schedule
                 due, reason = (
-                    (None, None) if w.paused or w.archived or record.paused else next_slot(schedule, now, self.market)
+                    (None, None) if w.archived or record.paused else next_slot(schedule, now, self.market)
                 )
                 active_run_id = self.store.find_active_run_id(tx, wid, record.entry_id)
                 skip_items, skip_total = self.store.list_skips_page(tx, wid, record.entry_id, offset=0, limit=1)
@@ -364,7 +364,7 @@ class WorkflowCommands:
 
     def control(self, wid: str, action: Literal["pause", "resume", "archive", "restore"]) -> Workflow:
         """
-        更改运行控制状态；暂停或归档的中断、许可撤回与未发计划失效在同一事务内。
+        批量控制入口启停或归档/恢复工作流；暂停与归档的中断、轮次撤回与未发计划失效在同一事务内。
         """
         with self.uow.write() as tx:
             w = self._require_workflow(tx, wid)
@@ -374,18 +374,24 @@ class WorkflowCommands:
                 self._validate(tx, wid, self._require_revision(tx, wid, w.revision_id).graph)
                 w = replace(w, archived=False, paused=True, live_authorized=False, simulated_authorized=False)
                 self.store.reset_workflow_entries_on_restore(tx, wid)
+                self.store.update_workflow(tx, w)
             elif action == "resume":
-                w = replace(self._active(tx, wid), paused=False)
-            else:
-                if action == "pause":
-                    w = replace(self._active(tx, wid), paused=True)
-                else:
-                    w = replace(w, paused=True, archived=True, live_authorized=False, simulated_authorized=False)
-                    self.store.set_workflow_entries_authorized(tx, wid, False)
-                self.execution.invalidate_unsent(tx, wid, {"archive": "归档", "pause": "暂停"}[action])
+                self._active(tx, wid)
+                self.store.set_workflow_entries_paused(tx, wid, False)
+            elif action == "pause":
+                self._active(tx, wid)
+                self.store.set_workflow_entries_paused(tx, wid, True)
+                self.execution.invalidate_unsent(tx, wid, "暂停")
                 self.store.revoke_workflow_runs(tx, wid)
                 self._interrupt(tx, wid)
-            self.store.update_workflow(tx, w)
+            else:
+                w = replace(w, paused=True, archived=True, live_authorized=False, simulated_authorized=False)
+                self.store.set_workflow_entries_paused(tx, wid, True)
+                self.store.set_workflow_entries_authorized(tx, wid, False)
+                self.execution.invalidate_unsent(tx, wid, "归档")
+                self.store.revoke_workflow_runs(tx, wid)
+                self._interrupt(tx, wid)
+                self.store.update_workflow(tx, w)
             return self._require_workflow_summary(tx, wid)
 
     def _invalidate_revoked_run_plans(
@@ -434,7 +440,11 @@ class WorkflowCommands:
                         else Problem("blocked", "轮次因其他节点异常终止", r.workflow_id, node_id=result.node_id)
                     )
                 updated_ports = tuple(replace(port, status=status, total=0, skipped_total=0) for port in result.ports)
-                self.store.update_result(tx, replace(result, status=status, problem=problem, ports=updated_ports))
+                deadline_reason = "本轮最长运行期限" if status == "timed_out" else result.deadline_reason
+                self.store.update_result(
+                    tx,
+                    replace(result, status=status, problem=problem, ports=updated_ports, deadline_reason=deadline_reason),
+                )
         self.store.finish_run(tx, replace(r, status=status, ended_at=self.clock.now()))
 
     def get_workflow_in_tx(self, tx: ReadTx, wid: str) -> Workflow:
@@ -507,14 +517,14 @@ class WorkflowCommands:
 
     def workflow_activity_counts_in_tx(self, tx: ReadTx) -> tuple[int, int]:
         """
-        在已有只读事务内统计全部工作流中的未归档数与运行中（未归档且未暂停）数量。
+        在已有只读事务内统计全部工作流中的未归档数与运行中（至少有一个运行中入口）数量。
 
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :return: `(未归档工作流数, 运行中工作流数)`。
         """
-        all_workflows = self.store.list_all_workflows(tx)
+        all_workflows = self.store.list_all_workflow_summaries(tx)
         active = [w for w in all_workflows if not w.archived]
-        running = sum(1 for w in active if not w.paused)
+        running = sum(1 for w in active if w.run_state != "paused")
         return len(active), running
 
     def run_environments_in_tx(

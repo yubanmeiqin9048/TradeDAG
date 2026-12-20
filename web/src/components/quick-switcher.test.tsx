@@ -27,6 +27,8 @@ function wf(
     entry_count: 2,
     live_authorized_entries: 0,
     simulated_authorized_entries: 0,
+    running_entries: opts?.paused ? 0 : 2,
+    run_state: opts?.archived || opts?.paused ? "paused" : "running",
     ...opts,
   };
 }
@@ -101,7 +103,7 @@ it("左上浮空快切条展示槽位与许可微标，展开后支持搜索、�
   });
   expect(onChanged).toHaveBeenCalled();
 
-  await user.click(screen.getByRole("button", { name: /北向跟踪\s*调度中/ }));
+  await user.click(screen.getByRole("button", { name: /北向跟踪\s*运行中/ }));
   expect(onSelect).toHaveBeenCalledWith(list[4]);
 });
 

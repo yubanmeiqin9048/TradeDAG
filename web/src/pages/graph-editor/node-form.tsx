@@ -520,8 +520,12 @@ function scheduleSummary(schedule: Of<"trigger">["schedule"]): string {
   switch (schedule.mode) {
     case "manual":
       return "仅手动";
-    case "daily":
-      return `每日 ${schedule.at || "未设"}`;
+    case "daily": {
+      const unique = [...new Set(schedule.times.map((t) => t.trim()).filter(Boolean))].sort();
+      if (unique.length === 0) return "每日 未设";
+      if (unique.length === 1) return `每日 ${unique[0]}`;
+      return `每日 ${unique[0]} 等 ${unique.length} 时刻`;
+    }
     case "interval":
       return `每 ${schedule.seconds || "?"}s · ${schedule.windows.length} 个窗口`;
   }
@@ -536,7 +540,7 @@ function ScheduleForm({
 }) {
   return (
     <Section title="触发调度" aside={scheduleSummary(schedule)}>
-      <Field label="调度模式" hint="自动触发使用北京时间和沪深交易日历">
+      <Field label="调度模式" hint="自动触发使用北京时间和沪深交易日历，调度时刻独立于交易时段">
         <Select
           ariaLabel="调度模式"
           value={schedule.mode}
@@ -551,7 +555,7 @@ function ScheduleForm({
                 change({ mode: "manual" });
                 break;
               case "daily":
-                change({ mode: "daily", at: "09:30:00" });
+                change({ mode: "daily", times: ["09:30:00"] });
                 break;
               case "interval":
                 change({
@@ -569,16 +573,70 @@ function ScheduleForm({
       </Field>
 
       {schedule.mode === "daily" && (
-        <ClockField
-          label="每日指定时刻"
-          value={schedule.at}
-          change={(at) => change({ ...schedule, at })}
-        />
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+              <Clock aria-hidden className="size-3 text-faint" />
+              每日指定时刻（北京时间）
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2"
+              onClick={() => {
+                const candidate = schedule.times.includes("14:50:00") ? "09:30:00" : "14:50:00";
+                change({ ...schedule, times: [...schedule.times, candidate] });
+              }}
+            >
+              <Plus />
+              添加时刻
+            </Button>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {schedule.times.map((at, index) => (
+              <div
+                key={index}
+                className="flex items-center gap-1.5 rounded-lg border border-border-soft bg-card px-2 py-1.5"
+              >
+                <span className="w-8 flex-none text-2xs font-mono text-faint">#{index + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <ClockField
+                    compact
+                    label={`每日指定时刻 ${index + 1}`}
+                    value={at}
+                    change={(value) => {
+                      const next = schedule.times.map((item, idx) => (idx === index ? value : item));
+                      change({ ...schedule, times: next });
+                    }}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`删除时刻 ${index + 1}`}
+                  disabled={schedule.times.length <= 1}
+                  className="size-7 p-0 text-faint hover:text-fail-fg"
+                  onClick={() =>
+                    change({
+                      ...schedule,
+                      times: schedule.times.filter((_, idx) => idx !== index),
+                    })
+                  }
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </div>
+            ))}
+          </div>
+          {new Set(schedule.times).size < schedule.times.length && (
+            <p className="text-2xs text-muted-foreground">重复时刻按精确到秒去重，仅触发一次。</p>
+          )}
+        </div>
       )}
 
       {schedule.mode === "interval" && (
         <>
-          <Field label="间隔秒数" hint="从各窗口开始对齐，结束时刻和午休不触发">
+          <Field label="间隔秒数" hint="从各窗口开始对齐，结束时刻不触发且不截断已接纳轮次">
             <div className="w-32">
               <NumberInput
                 aria-label="间隔秒数"
@@ -694,6 +752,7 @@ export function NodeForm({
   inputs,
   connectedOutputPorts,
   routeContext,
+  hasTradePath = true,
 }: {
   config: NodeConfig;
   onChange: (c: NodeConfig) => void;
@@ -704,10 +763,19 @@ export function NodeForm({
   connectedOutputPorts?: ReadonlySet<string>;
   /** 条件分流节点的画布同步与安全删除上下文。 */
   routeContext?: RouteEditorContext;
+  /** 触发入口下游是否连接了交易执行节点；纯选股路径为 false，隐藏计划有效期。 */
+  hasTradePath?: boolean;
 }) {
+  const [deadlinesOpen, setDeadlinesOpen] = useState(false);
   const c = config;
   switch (c.kind) {
-    case "trigger":
+    case "trigger": {
+      const visibleDurations = hasTradePath
+        ? ENTRY_DURATIONS
+        : ENTRY_DURATIONS.filter((item) => item.key !== "plan_seconds");
+      const deadlineAside = hasTradePath
+        ? `${c.run_seconds}s / ${c.result_seconds}s / ${c.plan_seconds}s`
+        : `${c.run_seconds}s / ${c.result_seconds}s`;
       return (
         <>
           <Section title="入口标识">
@@ -726,37 +794,52 @@ export function NodeForm({
             change={(schedule) => onChange({ ...c, schedule })}
           />
 
-          <Section
-            title="执行期限"
-            aside={`${c.run_seconds}s / ${c.result_seconds}s / ${c.plan_seconds}s`}
-          >
-            <div className="grid grid-cols-1 gap-2.5">
-              {ENTRY_DURATIONS.map(({ key, label, hint }) => (
-                <div
-                  key={key}
-                  className="grid grid-cols-[minmax(0,1fr)_96px] items-center gap-2 rounded-lg border border-border-soft bg-card px-2.5 py-2"
-                >
-                  <div className="min-w-0">
-                    <span className="block text-xs font-medium text-foreground">
-                      {label}
-                    </span>
-                    <span className="block text-2xs leading-snug text-faint">
-                      {hint}
-                    </span>
-                  </div>
-                  <NumberInput
-                    aria-label={`${label}（秒）`}
-                    integer
-                    className="text-right"
-                    value={c[key]}
-                    onChange={(v) => onChange({ ...c, [key]: v })}
+          <Collapsible open={deadlinesOpen} onOpenChange={setDeadlinesOpen}>
+            <section className="rounded-xl border border-border-soft bg-inset/50">
+              <CollapsibleTrigger
+                className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left"
+                aria-label="展开或收起执行期限"
+              >
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <ChevronRight
+                    aria-hidden
+                    className={cn("size-3.5 text-faint transition-transform", deadlinesOpen && "rotate-90")}
                   />
+                  执行期限
+                </span>
+                <span className="font-mono text-2xs text-muted-foreground tabular-nums">{deadlineAside}</span>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="border-t border-border-soft px-3 py-2.5">
+                <div className="grid grid-cols-1 gap-2.5">
+                  {visibleDurations.map(({ key, label, hint }) => (
+                    <div
+                      key={key}
+                      className="grid grid-cols-[minmax(0,1fr)_96px] items-center gap-2 rounded-lg border border-border-soft bg-card px-2.5 py-2"
+                    >
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-foreground">
+                          {label}
+                        </span>
+                        <span className="block text-2xs leading-snug text-faint">
+                          {hint}
+                        </span>
+                      </div>
+                      <NumberInput
+                        aria-label={`${label}（秒）`}
+                        integer
+                        className="text-right"
+                        value={c[key]}
+                        onChange={(v) => onChange({ ...c, [key]: v })}
+                      />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </Section>
+              </CollapsibleContent>
+            </section>
+          </Collapsible>
         </>
       );
+    }
     case "source": {
       const ref = { plugin_id: c.plugin_id, strategy_id: c.strategy_id };
       const encoded = encodeSourceRef(c.plugin_id, c.strategy_id);
