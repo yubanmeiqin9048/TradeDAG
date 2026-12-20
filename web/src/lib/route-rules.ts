@@ -17,6 +17,7 @@ import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   ROUTE_RESERVED_PORT_IDS,
+  SET_STAT_LABELS,
   signalComparisonValue,
   type Comparison,
   type ConditionGroup,
@@ -139,6 +140,14 @@ export function operandText(op: NumericOperand, formulas: readonly Definition[] 
     const body = op.text.trim() || "未填表达式";
     const sec = op.security ? `@${op.security.market}.${op.security.code}` : "";
     return `${body}${sec}`;
+  }
+  if (op.kind === "set_stat") {
+    const statLabel = SET_STAT_LABELS[op.stat] ?? op.stat;
+    if (op.stat === "count") return statLabel;
+    if (op.stat === "match_count" || op.stat === "match_ratio") {
+      return op.condition ? `${statLabel}(${conditionSummary(op.condition, formulas)})` : statLabel;
+    }
+    return op.target ? `${statLabel}(${operandText(op.target, formulas)})` : statLabel;
   }
   if (!op.use.formula_id) return "未选公式";
   const base = formulaText(op.use, formulas);
@@ -648,6 +657,9 @@ function canonicalOperandKey(op: NumericOperand): string | null {
     if (!op.text.trim()) return null;
     const sec = op.security ? `${op.security.market}.${op.security.code}` : null;
     return JSON.stringify(["expression", op.text.trim(), sec, op.input_spec ?? null]);
+  }
+  if (op.kind === "set_stat") {
+    return JSON.stringify(["set_stat", op]);
   }
   if (!op.use.formula_id.trim()) return null;
   return canonicalFormulaOperandKey(op.use, op.output ?? "");

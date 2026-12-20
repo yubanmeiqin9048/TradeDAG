@@ -2,7 +2,6 @@
 P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关联不是 DAG 中的连线。
 """
 
-from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -13,12 +12,22 @@ from pydantic import ConfigDict, Field, with_config
 from .common import EntryImpact, PositionKey, Problem, Security, Subject
 from .data import Stamp
 from .formulas import (
+    CompareCondition,
+    Comparison,
+    Condition,
+    ConditionGroup,
+    ConditionNode,
     ConstantValue,
     FieldRefValue,
+    FormulaCondition,
     FormulaOutputValue,
     FormulaUse,
+    SetStatKind,
+    SetStatSummary,
+    SetStatValue,
     ValueSpec,
     ValueUnit,
+    iter_conditions,
 )
 from .ledger import TradingEnvironment
 from .runtime import ReadTx
@@ -176,85 +185,18 @@ FormulaOperand = FormulaOutputValue
 FieldOperand = FieldRefValue
 NumericOperand = ValueSpec
 
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class Comparison:
-    """
-    一项数值比较的运算符与右操作数（或闭区间下限、上限操作数）；仅 between 使用上限且包含两个端点。
-    """
-
-    operator: Annotated[Literal["eq", "ne", "gt", "ge", "lt", "le", "between"], Field(description="比较运算符")]
-    threshold: Annotated[
-        ValueSpec,
-        Field(description="右操作数（阈值或闭区间下限，可为常量、字段、表达式或公式输出）"),
-    ]
-    upper: Annotated[
-        ValueSpec | None,
-        Field(description="闭区间上限操作数；仅 between 运算符允许非空"),
-    ] = None
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class FormulaCondition:
-    """
-    命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
-    """
-
-    use: Annotated[FormulaUse, Field(description="共用参数与输入的公式引用")]
-    comparisons: Annotated[dict[str, Comparison], Field(description="输出名到比较规则；仅筛选公式为空")]
-    combine: Annotated[Literal["all", "any"], Field(description="所选输出全部或任一满足；仅筛选公式固定为 all")]
-    kind: Literal["formula"] = "formula"
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class CompareCondition:
-    """
-    统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式或公式输出。
-    """
-
-    left: Annotated[ValueSpec, Field(description="左侧数值操作数")]
-    comparison: Annotated[Comparison, Field(description="比较运算符与右侧（及闭区间上限）数值操作数")]
-    kind: Literal["compare"] = "compare"
-
-
-type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
-type ConditionNode = Annotated[
-    FormulaCondition | CompareCondition | ConditionGroup,
-    Field(discriminator="kind"),
-]
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class ConditionGroup:
-    """
-    可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
-    """
-
-    combine: Annotated[Literal["all", "any"], Field(description="组内各项全部满足（且）或任一满足（或）")] = "all"
-    items: Annotated[
-        tuple[ConditionNode, ...],
-        Field(description="按配置顺序排列的条件项或子条件组，至少一项"),
-    ] = ()
-    kind: Literal["group"] = "group"
-
-
-def iter_conditions(group: ConditionGroup) -> Iterator[Condition]:
-    """
-    按配置深度优先顺序遍历条件组及其全部嵌套子组中的叶子条件。
-
-    :param group: 待遍历的条件组。
-    :return: 按配置顺序产出的叶子条件迭代器。
-    """
-    for item in group.items:
-        if isinstance(item, ConditionGroup):
-            yield from iter_conditions(item)
-        else:
-            yield item
-
+__all_reexports__ = (
+    CompareCondition,
+    Comparison,
+    Condition,
+    ConditionGroup,
+    ConditionNode,
+    FormulaCondition,
+    SetStatKind,
+    SetStatSummary,
+    SetStatValue,
+    iter_conditions,
+)
 
 ROUTE_OTHER_PORT_ID = "other"
 ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
@@ -412,12 +354,16 @@ def sort_term_value(term: SortTerm) -> ValueSpec | None:
 @dataclass(frozen=True)
 class SortNode:
     """
-    单项、逐条件或当前完整集合归一化加权。
+    单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。
     """
 
     kind: Literal["sort"]
     method: Literal["single", "lexicographic", "weighted"]
     terms: tuple[SortTerm, ...]
+    top_n: Annotated[
+        int | None,
+        Field(description="可选内联截取前 N 只；为空表示保留全部有序成员，等效于排序后立即接截取节点"),
+    ] = None
 
 
 @dataclass(frozen=True)
@@ -886,6 +832,14 @@ class PortResult:
         int,
         Field(ge=0, description="本出口随带保留的不可计算成员数，用于下游三态集合运算，不计入有效成员"),
     ] = 0
+    input_total: Annotated[
+        int,
+        Field(ge=0, description="本节点全部输入成员总数（出口命中占比分母）"),
+    ] = 0
+    hit_ratio: Annotated[
+        float | None,
+        Field(description="本出口命中占比（total / input_total）；全部输入数为 0 或节点未成功发布时为空"),
+    ] = None
 
 
 @dataclass(frozen=True)
@@ -923,6 +877,10 @@ class NodeResult:
         WatchlistDiff | None,
         Field(description="写入股票池节点成功执行后记录的结构化成员变更差异"),
     ] = None
+    set_stats: Annotated[
+        tuple[SetStatSummary, ...],
+        Field(description="本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）"),
+    ] = ()
 
 
 type ConditionStatus = Literal["matched", "not_matched", "not_computable", "not_evaluated"]
@@ -941,6 +899,8 @@ class ComparisonMeasurement:
         None
     )
     upper_value: Annotated[float | None, Field(description="闭区间上限实测值；非 between 或未求值时为空")] = None
+    left_stat: Annotated[SetStatSummary | None, Field(description="左侧为集合统计时的有效数、缺失数与分母快照")] = None
+    right_stat: Annotated[SetStatSummary | None, Field(description="右侧为集合统计时的有效数、缺失数与分母快照")] = None
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1057,6 +1017,9 @@ class ComputedValue:
     unit: Annotated[ValueUnit, Field(description="展示单位提示")] = "number"
     computed_at: Annotated[datetime | None, Field(description="固定该结果的实际计算时刻")] = None
     problem: Annotated[Problem | None, Field(description="单股字段不可计算原因；成功时为空")] = None
+    stat_summary: Annotated[SetStatSummary | None, Field(description="集合统计字段的有效样本数、缺失数与分母快照")] = (
+        None
+    )
 
 
 @dataclass(frozen=True)

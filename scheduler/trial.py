@@ -19,7 +19,9 @@ from contracts.formulas import (
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
+    SetStatValue,
     ValueSpec,
+    iter_conditions,
 )
 from contracts.ledger import Ledger
 from contracts.workflows import (
@@ -108,6 +110,29 @@ def _collect_value_spec_uses(spec: ValueSpec) -> tuple[FormulaUse, ...]:
         for param in spec.use.parameters.values():
             if not isinstance(param, (int, float)):
                 found.extend(_collect_value_spec_uses(param))
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            found.extend(_collect_value_spec_uses(spec.fallback))
+    elif isinstance(spec, SetStatValue):
+        if spec.target is not None:
+            found.extend(_collect_value_spec_uses(spec.target))
+        if spec.condition is not None:
+            from contracts.formulas import CompareCondition, FormulaCondition
+
+            for cond in iter_conditions(spec.condition):
+                if isinstance(cond, FormulaCondition):
+                    found.append(cond.use)
+                    for param in cond.use.parameters.values():
+                        if not isinstance(param, (int, float)):
+                            found.extend(_collect_value_spec_uses(param))
+                    for comp in cond.comparisons.values():
+                        found.extend(_collect_value_spec_uses(comp.threshold))
+                        if comp.upper is not None:
+                            found.extend(_collect_value_spec_uses(comp.upper))
+                elif isinstance(cond, CompareCondition):
+                    found.extend(_collect_value_spec_uses(cond.left))
+                    found.extend(_collect_value_spec_uses(cond.comparison.threshold))
+                    if cond.comparison.upper is not None:
+                        found.extend(_collect_value_spec_uses(cond.comparison.upper))
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
             found.extend(_collect_value_spec_uses(spec.fallback))
     elif (

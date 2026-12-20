@@ -23,11 +23,18 @@ import {
   FIELD_LABEL_BY_KEY,
   fieldRefOperand,
   formulaOperand,
+  SET_STAT_LABELS,
+  setStatOperand,
+  type CompareCondition,
+  type Comparison,
+  type ConditionGroup,
   type ExpressionValue,
   type FieldRefValue,
   type FormulaOutputValue,
   type FormulaUse,
   type Graph,
+  type SetStatKind,
+  type SetStatValue,
   type ValueSpec,
 } from "@/lib/graph";
 import {
@@ -692,6 +699,8 @@ export function ValueSpecEditor({
       );
     } else if (nextKind === "expression") {
       onChange(expressionOperand(""));
+    } else if (nextKind === "set_stat") {
+      onChange(setStatOperand("count"));
     } else {
       const firstDef = formulas.find((f) => !f.archived && (allowSignal || f.outputs.some((o) => o.kind === "number")));
       if (firstDef) {
@@ -739,6 +748,7 @@ export function ValueSpecEditor({
             ["field", "引用字段"],
             ["expression", "内联表达式"],
             ["formula", "公式输出"],
+            ["set_stat", "集合统计"],
           ]}
           onChange={switchKind}
         />
@@ -853,6 +863,224 @@ export function ValueSpecEditor({
           showFallback={showFallback}
           defaultUnit={defaultUnit}
           onChange={onChange}
+        />
+      )}
+
+      {value.kind === "set_stat" && (
+        <SetStatSubEditor
+          value={value}
+          formulas={formulas}
+          fields={fields}
+          ariaPrefix={ariaPrefix}
+          showFallback={showFallback}
+          defaultUnit={defaultUnit}
+          onChange={onChange}
+        />
+      )}
+    </div>
+  );
+}
+
+const SET_STAT_OPTIONS: [SetStatKind, string][] = [
+  ["count", SET_STAT_LABELS.count],
+  ["match_count", SET_STAT_LABELS.match_count],
+  ["match_ratio", SET_STAT_LABELS.match_ratio],
+  ["sum", SET_STAT_LABELS.sum],
+  ["avg", SET_STAT_LABELS.avg],
+  ["max", SET_STAT_LABELS.max],
+  ["min", SET_STAT_LABELS.min],
+  ["share_of_sum", SET_STAT_LABELS.share_of_sum],
+];
+
+const SET_STAT_HINT: Record<SetStatKind, string> = {
+  count: "当前输入集合中归属确定的成员总数；空集返回 0",
+  match_count: "当前输入集合中明确满足条件的成员数；缺失样本单独计入缺失数",
+  match_ratio: "以有效明确判断数为分母（不含缺失样本），结果按比例存储",
+  sum: "当前输入集合有效样本之和；无有效样本时不可计算",
+  avg: "当前输入集合有效样本平均值；无有效样本时不可计算",
+  max: "当前输入集合有效样本最大值；无有效样本时不可计算",
+  min: "当前输入集合有效样本最小值；无有效样本时不可计算",
+  share_of_sum: "当前输入集合内各股占有效总和比例；在计算节点固定后不受下游过滤影响",
+};
+
+const COMPARE_OPS: [Comparison["operator"], string][] = [
+  ["gt", ">"],
+  ["ge", "≥"],
+  ["lt", "<"],
+  ["le", "≤"],
+  ["eq", "="],
+  ["ne", "≠"],
+  ["between", "区间"],
+];
+
+export function SetStatSubEditor({
+  value,
+  formulas,
+  fields,
+  ariaPrefix = "",
+  showFallback = true,
+  defaultUnit = "number",
+  onChange,
+}: {
+  value: SetStatValue;
+  formulas: readonly Definition[];
+  fields: readonly AvailableField[];
+  ariaPrefix?: string;
+  showFallback?: boolean;
+  defaultUnit?: ValueUnit;
+  onChange: (next: SetStatValue) => void;
+}) {
+  const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
+  const isConditionStat = value.stat === "match_count" || value.stat === "match_ratio";
+  const isTargetStat =
+    value.stat === "sum" ||
+    value.stat === "avg" ||
+    value.stat === "max" ||
+    value.stat === "min" ||
+    value.stat === "share_of_sum";
+
+  const conditionGroup: ConditionGroup = value.condition ?? {
+    kind: "group",
+    combine: "all",
+    items: [
+      {
+        kind: "compare",
+        left: fieldRefOperand("market", "change_pct"),
+        comparison: { operator: "gt", threshold: constantOperand(0, "percent"), upper: null },
+      },
+    ],
+  };
+
+  const firstCompare: CompareCondition | null =
+    conditionGroup.items[0]?.kind === "compare" ? conditionGroup.items[0] : null;
+
+  const updateFirstCompare = (nextCompare: CompareCondition) => {
+    const rest = conditionGroup.items.slice(1);
+    onChange({
+      ...value,
+      condition: {
+        ...conditionGroup,
+        items: [nextCompare, ...rest],
+      },
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-border/80 bg-muted/20 p-2">
+      <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+        统计类型
+        <SimpleSelect
+          ariaLabel={`${prefix}统计类型`}
+          value={value.stat}
+          options={SET_STAT_OPTIONS}
+          onChange={(nextStat) => {
+            const next = setStatOperand(nextStat, {
+              target: value.target,
+              condition: value.condition,
+              fallback: value.fallback,
+            });
+            onChange(next);
+          }}
+        />
+        <span className="text-[11px] leading-relaxed text-faint">{SET_STAT_HINT[value.stat]}</span>
+      </label>
+
+      {isTargetStat && (
+        <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
+          <span className="text-2xs font-medium text-muted-foreground">统计目标值</span>
+          <ValueSpecEditor
+            value={value.target ?? fieldRefOperand("market", "last")}
+            formulas={formulas}
+            fields={fields}
+            ariaPrefix={`${prefix}统计目标`}
+            defaultUnit={defaultUnit}
+            showFallback={false}
+            onChange={(target) => onChange({ ...value, target })}
+          />
+        </div>
+      )}
+
+      {isConditionStat && firstCompare && (
+        <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
+          <span className="text-2xs font-medium text-muted-foreground">统计条件</span>
+          <ValueSpecEditor
+            value={firstCompare.left}
+            formulas={formulas}
+            fields={fields}
+            ariaPrefix={`${prefix}条件左值`}
+            defaultUnit={defaultUnit}
+            showFallback={false}
+            onChange={(left) => updateFirstCompare({ ...firstCompare, left })}
+          />
+          <div className="grid grid-cols-[84px_minmax(0,1fr)] gap-2">
+            <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+              比较
+              <SimpleSelect
+                ariaLabel={`${prefix}条件比较符`}
+                value={firstCompare.comparison.operator}
+                options={COMPARE_OPS}
+                onChange={(operator) =>
+                  updateFirstCompare({
+                    ...firstCompare,
+                    comparison: {
+                      ...firstCompare.comparison,
+                      operator,
+                      upper: operator === "between" ? firstCompare.comparison.upper ?? constantOperand(0) : null,
+                    },
+                  })
+                }
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+              阈值
+              {firstCompare.comparison.threshold.kind === "constant" ? (
+                <NumberInput
+                  aria-label={`${prefix}条件阈值`}
+                  value={toUnitDisplayValue(
+                    firstCompare.comparison.threshold.value,
+                    firstCompare.comparison.threshold.unit,
+                  )}
+                  onChange={(display) => {
+                    const unit =
+                      firstCompare.comparison.threshold.kind === "constant"
+                        ? firstCompare.comparison.threshold.unit
+                        : "number";
+                    updateFirstCompare({
+                      ...firstCompare,
+                      comparison: {
+                        ...firstCompare.comparison,
+                        threshold: constantOperand(fromUnitDisplayValue(display, unit), unit),
+                      },
+                    });
+                  }}
+                />
+              ) : (
+                <ValueSpecEditor
+                  value={firstCompare.comparison.threshold}
+                  formulas={formulas}
+                  fields={fields}
+                  ariaPrefix={`${prefix}条件阈值`}
+                  showFallback={false}
+                  onChange={(threshold) =>
+                    updateFirstCompare({
+                      ...firstCompare,
+                      comparison: { ...firstCompare.comparison, threshold },
+                    })
+                  }
+                />
+              )}
+            </label>
+          </div>
+        </div>
+      )}
+
+      {showFallback && (
+        <MissingFallbackEditor
+          fallback={value.fallback}
+          fields={fields}
+          ariaPrefix={ariaPrefix}
+          unit={defaultUnit}
+          onChange={(fallback) => onChange({ ...value, fallback })}
         />
       )}
     </div>

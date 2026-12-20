@@ -406,6 +406,8 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
             "left_value": 18.0,
             "right_value": 16.0,
             "upper_value": None,
+            "left_stat": None,
+            "right_stat": None,
         }
         assert rm_hop["evaluations"][1]["condition"]["items"][0]["measurement"] is None
         assert rm_hop["evaluations"][2]["condition"]["items"][0]["measurement"] is None
