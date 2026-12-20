@@ -67,7 +67,7 @@ from contracts.workflows import (
     trade_sizing_value,
 )
 from factors.language import IDENT, RESERVED
-from factors.validation import compile_expression
+from factors.validation import Selection, compile_expression
 from scheduler.diagnostics import diagnose_graph, diagnose_route_rules
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
@@ -151,6 +151,32 @@ def _comparison_operands(comparison: Comparison) -> Iterator[ValueSpec]:
         yield comparison.upper
 
 
+def _expression_has_non_variable_data(sel: Selection) -> bool:
+    deps = sel.deps
+    if (
+        deps.history_fields
+        or deps.current_fields
+        or deps.position_fields
+        or deps.fact_fields
+        or deps.event_days
+        or deps.board_days
+        or deps.needs_sealed
+        or deps.dynamic_parameters
+    ):
+        return True
+    seen: set[int] = set()
+    todo = [sel.root]
+    while todo:
+        node = todo.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if node.op in ("BARSCOUNT", "BARSLASTCOUNT") or node.op.startswith("CODELIKE:"):
+            return True
+        todo.extend(node.args)
+    return False
+
+
 def _operand_is_real(
     op: ValueSpec,
     rank_data_backed: bool,
@@ -171,7 +197,19 @@ def _operand_is_real(
         try:
             ext = {meta.name for meta in computed_fields} | set(BUILTIN_EXPRESSION_FIELD_MAP)
             sel = compile_expression(op.text, op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC, external_variables=ext)
-            return not sel.deps.constant_only
+            if sel.deps.constant_only:
+                return False
+            if _expression_has_non_variable_data(sel):
+                return True
+            for var in sel.deps.variable_fields:
+                if var in BUILTIN_EXPRESSION_FIELD_MAP:
+                    ns, _ = BUILTIN_EXPRESSION_FIELD_MAP[var]
+                    if ns != "sort" or rank_data_backed:
+                        return True
+                    continue
+                if any(meta.data_backed for meta in computed_fields if meta.name == var):
+                    return True
+            return False
         except Rejected:
             return False
     if isinstance(op, SetStatValue):
@@ -463,6 +501,9 @@ def _iter_condition_operands(cond: Condition) -> Iterator[ValueSpec]:
         yield cond.left
         yield from _comparison_operands(cond.comparison)
         return
+    for param in cond.use.parameters.values():
+        if not isinstance(param, (int, float)):
+            yield param
     for comparison in cond.comparisons.values():
         yield from _comparison_operands(comparison)
 

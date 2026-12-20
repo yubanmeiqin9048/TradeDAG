@@ -113,6 +113,10 @@ _SIDE_LABELS: dict[Side, str] = {"buy": "买入", "sell": "卖出"}
 
 @dataclass(frozen=True)
 class DryRunEventInput:
+    """
+    试运行事件触发入口的事件样本输入；支持选用已有真实事件样本或提供手动构造的事件载荷。
+    """
+
     manual: bool = False
     sample_id: str | None = None
     event_time: datetime | None = None
@@ -122,6 +126,10 @@ class DryRunEventInput:
 
 @dataclass
 class DryRunSession:
+    """
+    单个试运行会话的内存隔离态；保存临时股票池、来源快照与条件历史，不写入正式存储。
+    """
+
     watchlists: dict[tuple[str, str], tuple[WatchlistMember, ...]] = field(default_factory=dict)
     source_publications: dict[object, object] = field(default_factory=dict)
     condition_history: dict[tuple[str, str, str, date], dict[tuple[str, Security], ConditionHistoryRecord]] = field(
@@ -564,7 +572,7 @@ def _resolve_event_sample_for_entry(
             )
         )
 
-    # OrderEventSchedule
+    assert isinstance(schedule, OrderEventSchedule)
     if sample_input is not None and sample_input.manual:
         oe = sample_input.order_event
         if oe is None:
@@ -871,7 +879,7 @@ class _DryRunExecutor:
         for rule in config.rules:
             if not rule_is_stateful(rule):
                 continue
-            fp = condition_fingerprint(config, rule, self.snapshots)
+            fp = condition_fingerprint(config, rule, self.snapshots, steps=self.steps, node_id=node_id)
             hist_map = self._get_ephemeral_route_history(node_id, rule.port_id, fp, trading_day)
             for k, h in list(hist_map.items()):
                 hist_map[k] = replace(
@@ -1197,7 +1205,7 @@ class _DryRunExecutor:
             observed_at = self.fetched_at
             trading_day = observed_at.astimezone(BEIJING).date()
             fingerprints = {
-                rule.port_id: condition_fingerprint(cfg, rule, self.snapshots)
+                rule.port_id: condition_fingerprint(cfg, rule, self.snapshots, steps=self.steps, node_id=s.node.node_id)
                 for rule in cfg.rules
                 if rule_is_stateful(rule)
             }
@@ -1816,6 +1824,30 @@ class _DryRunExecutor:
         return (), ()
 
 
+def _capture_formal_watchlist_baseline(
+    service: WorkflowCommands,
+    graph: Graph,
+    fetched_at: datetime,
+) -> DryRunSession:
+    baseline = DryRunSession()
+    if service.watchlists is None:
+        return baseline
+    wl_ids = sorted(
+        {
+            n.config.watchlist_id
+            for n in graph.nodes
+            if isinstance(n.config, (WatchlistNode, WatchlistWriteNode)) and n.config.watchlist_id
+        }
+    )
+    for wid_item in wl_ids:
+        try:
+            _, scope_key, formal_members = service.watchlists.read_scope_snapshot(wid_item, now=fetched_at)
+            baseline.watchlists[(wid_item, scope_key)] = formal_members
+        except Rejected:
+            continue
+    return baseline
+
+
 def execute_dry_run(
     service: WorkflowCommands,
     manager: DryRunManager,
@@ -1939,19 +1971,9 @@ def execute_dry_run(
     continuous_session = manager.get_or_create(workflow_id, session_id) if mode == "single" else None
     reports: list[DryRunEntryReport] = []
 
-    # In "all" mode, pre-capture formal watchlist snapshots once so every entry starts from the exact same formal state.
-    all_mode_baseline = DryRunSession()
-    if mode == "all" and service.watchlists is not None:
-        wl_ids: set[str] = set()
-        for n in graph.nodes:
-            if isinstance(n.config, (WatchlistNode, WatchlistWriteNode)) and n.config.watchlist_id:
-                wl_ids.add(n.config.watchlist_id)
-        for wid_item in sorted(wl_ids):
-            try:
-                _, scope_key, formal_members = service.watchlists.read_scope_snapshot(wid_item, now=fetched_at)
-                all_mode_baseline.watchlists[(wid_item, scope_key)] = formal_members
-            except Rejected:
-                continue
+    all_mode_baseline = (
+        _capture_formal_watchlist_baseline(service, graph, fetched_at) if mode == "all" else DryRunSession()
+    )
 
     for entry_node in selected_entries:
         eid = entry_node.node_id

@@ -47,7 +47,7 @@ def trigger_names_for(rules: tuple[ChangeRule, ...]) -> tuple[str, ...]:
 
 def install_change_table(conn: Connection) -> None:
     """
-    在新库初始化事务内创建主题版本表并写入全部 7 类主题的初始版本 0。
+    在新库初始化事务内创建主题版本表并写入全部 8 类主题的初始版本 0。
 
     :param conn: 初始化事务内的底层 SQLite 连接。
     """

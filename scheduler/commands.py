@@ -44,6 +44,7 @@ from contracts.workflows import (
     PositionsNode,
     RetentionSettings,
     Revision,
+    RouteNode,
     Run,
     SavedRevision,
     ScheduleSkip,
@@ -61,7 +62,7 @@ from contracts.workflows import (
 )
 from scheduler.diagnostics import diagnose_graph
 from scheduler.fields import WatchlistFieldMeta, collect_available_fields
-from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses, watchlist_ids
+from scheduler.graph import Step, analyze, entry_scopes, revision_impact, unit_ids, uses, watchlist_ids
 from scheduler.schedules import next_slot
 from scheduler.store import dump, identity
 from scheduler.watchlists import WatchlistService
@@ -387,6 +388,16 @@ class WorkflowCommands:
             items, total = self.store.list_entry_events_page(tx, wid, eid, status=status, offset=offset, limit=limit)
             return Page(items, total, self.clock.now())
 
+    def _interrupt_entry_condition_streaks(self, tx: WriteTx, wid: str, entry_id: str) -> None:
+        workflow = self._require_workflow(tx, wid)
+        graph = self._require_revision(tx, wid, workflow.revision_id).graph
+        scope = entry_scopes(graph, analyze(graph)).get(entry_id)
+        if scope is None:
+            return
+        for step in scope[1]:
+            if isinstance(step.node.config, RouteNode):
+                self.store.interrupt_condition_streaks(tx, workflow_id=wid, node_id=step.node.node_id)
+
     def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"]) -> Entry:
         """
         暂停只中断该入口的活动轮次；重复请求只是再次写入相同状态。
@@ -402,7 +413,7 @@ class WorkflowCommands:
             if paused:
                 self._revoke_entry(tx, wid, entry_id, "入口已暂停")
                 self._interrupt(tx, wid, entry_id)
-                self.store.interrupt_condition_streaks(tx, workflow_id=wid)
+                self._interrupt_entry_condition_streaks(tx, wid, entry_id)
                 self.store.expire_queued_events(
                     tx,
                     now=self.clock.now(),
@@ -451,7 +462,7 @@ class WorkflowCommands:
             copied = Graph(
                 tuple(replace(n, node_id=entries[n.node_id]) if n.node_id in entries else n for n in graph.nodes),
                 tuple(
-                    replace(e, source_node_id=entries[e.source_node_id]) if e.kind == "start" else e
+                    replace(e, source_node_id=entries[e.source_node_id]) if e.source_node_id in entries else e
                     for e in graph.edges
                 ),
             )

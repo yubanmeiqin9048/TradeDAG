@@ -103,23 +103,18 @@ def test_consecutive_count_first_match_rising_edge_and_exclusive_no_fallthrough(
         po = [m.security.code for m in svc.port_members(run.run_id, "route", "other").items]
         return p1, p2, po
 
-    # 1st & 2nd match: still confirming -> NOT delivered on r1, AND exclusive does NOT fall through to r2 or other!
     assert run_once("t1") == ([], [], [])
     clock.now.return_value += timedelta(seconds=10)
     assert run_once("t2") == ([], [], [])
-    # 3rd match: passes once! (first_match includes initially-matching item)
     clock.now.return_value += timedelta(seconds=10)
     assert run_once("t3") == (["000001"], [], [])
-    # 4th match: already passed -> NOT delivered on r1, AND STILL does NOT fall through to r2 or other!
     clock.now.return_value += timedelta(seconds=10)
     assert run_once("t4") == ([], [], [])
 
-    # Explicit not_matched re-arms first_match (and falls to r2 since price=8 >= 5)
     prices[SEC_A] = Decimal(8)
     clock.now.return_value += timedelta(seconds=10)
     assert run_once("t5-false") == ([], ["000001"], [])
 
-    # After re-arm, 3 consecutive matches pass again once
     prices[SEC_A] = Decimal(15)
     clock.now.return_value += timedelta(seconds=10)
     assert run_once("t6") == ([], [], [])
@@ -128,7 +123,6 @@ def test_consecutive_count_first_match_rising_edge_and_exclusive_no_fallthrough(
     clock.now.return_value += timedelta(seconds=10)
     assert run_once("t8") == (["000001"], [], [])
 
-    # Rising edge requires prior explicit not_matched
     rising_rule = RouteRule(
         "re",
         "严格穿越",
@@ -151,15 +145,12 @@ def test_consecutive_count_first_match_rising_edge_and_exclusive_no_fallthrough(
         assert _finished(svc, run.run_id).status == "succeeded"
         return [m.security.code for m in svc.port_members(run.run_id, "route", "re").items]
 
-    # Initially matching: blocked even after 2+ matches!
     assert run_re("re1") == []
     clock.now.return_value += timedelta(seconds=10)
     assert run_re("re2") == []
-    # Explicit not_matched arms rising_edge
     prices[SEC_A] = Decimal(8)
     clock.now.return_value += timedelta(seconds=10)
     assert run_re("re3-false") == []
-    # Now 2 consecutive matches pass once, then 3rd is blocked
     prices[SEC_A] = Decimal(12)
     clock.now.return_value += timedelta(seconds=10)
     assert run_re("re4") == []
@@ -187,7 +178,6 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
         p, s, day, "ready", tuple(active_list), clock.now(), snapshot_id=f"snap-{clock.now().isoformat()}"
     )
 
-    # Duration seconds shared across two entries of same workflow
     dur_rule = RouteRule(
         "dur",
         "持续30秒首次",
@@ -220,19 +210,15 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
         assert _finished(svc, run.run_id).status in ("succeeded", "partial")
         return [m.security.code for m in svc.port_members(run.run_id, "route", "dur").items]
 
-    # Entry 1 at 10:00:00 (0s), Entry 2 at 10:00:20 (20s), Entry 1 at 10:00:30 (30s -> passes!)
     assert trigger_entry("e1", "d1") == []
     clock.now.return_value = datetime(2026, 6, 1, 10, 0, 20, tzinfo=BEIJING)
     assert trigger_entry("e2", "d2") == []
     clock.now.return_value = datetime(2026, 6, 1, 10, 0, 30, tzinfo=BEIJING)
     assert trigger_entry("e1", "d3") == ["000001"]
 
-    # Lunch break interrupts streak but preserves passed_in_streak!
-    # Re-arm first with explicit not_matched at 11:20
     prices[SEC_A] = Decimal(5)
     clock.now.return_value = datetime(2026, 6, 1, 11, 20, 0, tzinfo=BEIJING)
     assert trigger_entry("e1", "rearm-am") == []
-    # Match at 11:29:40 (0s), then after lunch at 13:00:20 -> lunch interrupted streak, so 0s again!
     prices[SEC_A] = Decimal(15)
     clock.now.return_value = datetime(2026, 6, 1, 11, 29, 40, tzinfo=BEIJING)
     assert trigger_entry("e1", "pre-lunch") == []
@@ -241,8 +227,6 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
     clock.now.return_value = datetime(2026, 6, 1, 13, 0, 50, tzinfo=BEIJING)
     assert trigger_entry("e1", "post-lunch-30s") == ["000001"]
 
-    # Absence, unknown, pause, and recover interrupt streaks while preserving passed_in_streak!
-    # First: SEC_A already passed -> pause/recover/absence do NOT re-arm passed_in_streak!
     svc.control_entry(wid, "e1", "pause")
     svc.control_entry(wid, "e1", "resume")
     svc.recover()
@@ -251,22 +235,18 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
     clock.now.return_value = datetime(2026, 6, 1, 13, 5, 40, tzinfo=BEIJING)
     assert trigger_entry("e1", "still-passed-40") == []
 
-    # Re-arm via explicit not_matched, then test absence interrupts streak
     prices[SEC_A] = Decimal(5)
     clock.now.return_value = datetime(2026, 6, 1, 13, 10, 0, tzinfo=BEIJING)
     assert trigger_entry("e1", "rearm-2") == []
     prices[SEC_A] = Decimal(15)
     clock.now.return_value = datetime(2026, 6, 1, 13, 11, 0, tzinfo=BEIJING)
     assert trigger_entry("e1", "abs-start") == []
-    # Stock absent from input
     active_list[:] = [SEC_B]
     clock.now.return_value = datetime(2026, 6, 1, 13, 11, 20, tzinfo=BEIJING)
     assert trigger_entry("e1", "abs-gone") == []
-    # Stock returns at 13:11:40 -> streak was reset by absence, so 0s (not 40s)!
     active_list[:] = [SEC_A]
     clock.now.return_value = datetime(2026, 6, 1, 13, 11, 40, tzinfo=BEIJING)
     assert trigger_entry("e1", "abs-back-0") == []
-    # Unknown (incomputable) interrupts streak
     prices[SEC_A] = Problem("missing_input", "缺行情", subject=SEC_A)
     clock.now.return_value = datetime(2026, 6, 1, 13, 12, 0, tzinfo=BEIJING)
     assert trigger_entry("e1", "unknown-break") == []
@@ -276,14 +256,11 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
     clock.now.return_value = datetime(2026, 6, 1, 13, 12, 50, tzinfo=BEIJING)
     assert trigger_entry("e1", "after-unknown-30") == ["000001"]
 
-    # New Beijing trading day resets completely (even without explicit not_matched)
     clock.now.return_value = datetime(2026, 6, 2, 10, 0, 0, tzinfo=BEIJING)
     assert trigger_entry("e1", "day2-0") == []
     clock.now.return_value = datetime(2026, 6, 2, 10, 0, 30, tzinfo=BEIJING)
     assert trigger_entry("e1", "day2-30") == ["000001"]
 
-    # Rename/move preserves history; substantive edit resets!
-    # Currently SEC_A already passed on day2. Rename node/rule & move (x,y) -> STILL passed!
     moved_rule = RouteRule(
         "dur",
         "改名后规则",
@@ -306,7 +283,6 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
     clock.now.return_value = datetime(2026, 6, 2, 10, 5, 40, tzinfo=BEIJING)
     assert trigger_entry("e1", "after-rename-40") == []
 
-    # Substantive threshold edit resets history -> passes after 30s!
     edited_rule = RouteRule(
         "dur",
         "改阈值",
@@ -331,7 +307,6 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
     clock.now.return_value = datetime(2026, 6, 2, 10, 10, 30, tzinfo=BEIJING)
     assert trigger_entry("e1", "edited-30") == ["000001"]
 
-    # Per-unit condition history isolates uA vs uB
     ledger.units.side_effect = lambda tx, uids: tuple(
         SimpleNamespace(unit_id=u, archived=False, environment="live") for u in uids
     )
@@ -358,18 +333,15 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
             (Edge("e1", "secs", "out", "r", "in", "data"),),
         ),
     )
-    # Round 1: both uA and uB flat (1/2)
     run_pu1 = svc.trigger(wid_pu, "entry", rev_pu, "pu-1")
     assert _finished(svc, run_pu1.run_id).status == "succeeded"
     assert svc.port_members(run_pu1.run_id, "r", "flat2").total == 0
-    # Round 2: uA now holds SEC_A (not_matched), uB still flat (2/2 -> passes ONLY uB!)
     held.add(("uA", SEC_A))
     run_pu2 = svc.trigger(wid_pu, "entry", rev_pu, "pu-2")
     assert _finished(svc, run_pu2.run_id).status == "succeeded"
     (passed_m,) = svc.port_members(run_pu2.run_id, "r", "flat2").items
     assert (passed_m.security, passed_m.unit_ids) == (SEC_A, ("uB",))
 
-    # Downstream trade failure does NOT refund first_match opportunity
     execution.plan_batch.side_effect = Rejected(Problem("blocked", "规划失败"))
     wid_tf, rev_tf = _ready(
         svc,
@@ -437,7 +409,6 @@ def test_late_old_formula_run_does_not_pollute_new_formula_progress(workflow_set
     formulas.validate_use.return_value = Dependencies((), (), (), 0)
     formulas.snapshot.side_effect = snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
-    # Old body returns 0 (not_matched), new body returns 20 (matched)!
     formulas.evaluate.side_effect = lambda sn, inp: {"v": 20.0 if "20" in sn.definition.text else 0.0}
 
     release_slow = Event()
@@ -473,11 +444,9 @@ def test_late_old_formula_run_does_not_pollute_new_formula_progress(workflow_set
         (
             Edge("es1", "e_slow", "start", "s_slow", "start", "start"),
             Edge("es2", "e_fast", "start", "s_fast", "start", "start"),
-            # Use two separate sources? Route takes 1 input, so share one source node with slow/fast or check via entry_id!
             Edge("d1", "s_slow", "out", "r", "in", "data"),
         ),
     )
-    # Better: share ONE source node started by BOTH e_slow and e_fast, toggling slow vs fast per call!
     g = Graph(
         (
             _n("e_slow", TriggerNode("trigger", "慢入口", ManualSchedule("manual"))),
@@ -511,14 +480,11 @@ def test_late_old_formula_run_does_not_pollute_new_formula_progress(workflow_set
     rev = svc.save(wid, w.revision_id, g).revision_id
     svc.control(wid, "resume")
 
-    # Start slow run with OLD formula (body "v:1;" -> evaluates to 0 = not_matched!)
     slow_run = svc.trigger(wid, "e_slow", rev, "slow-old")
     assert entered_slow.wait(2)
 
-    # Update formula to NEW body ("v:20;" -> evaluates to 20 = matched!)
     current_body["text"] = "v:20;"
 
-    # Fast entry accumulates 2 matches under NEW formula
     r_fast1 = svc.trigger(wid, "e_fast", rev, "fast-1")
     assert _finished(svc, r_fast1.run_id).status == "succeeded"
     assert svc.port_members(r_fast1.run_id, "r", "hit").total == 0
@@ -527,13 +493,11 @@ def test_late_old_formula_run_does_not_pollute_new_formula_progress(workflow_set
     assert _finished(svc, r_fast2.run_id).status == "succeeded"
     assert svc.port_members(r_fast2.run_id, "r", "hit").total == 0
 
-    # Now release slow run (OLD formula) which evaluates to not_matched!
     clock.now.return_value = datetime(2026, 6, 1, 10, 0, 6, tzinfo=BEIJING)
     release_slow.set()
     assert _finished(svc, slow_run.run_id).status == "succeeded"
     assert svc.port_members(slow_run.run_id, "r", "other").total == 1
 
-    # Fast entry 3rd match under NEW formula MUST STILL PASS (old formula run did NOT pollute new progress)!
     r_fast3 = svc.trigger(wid, "e_fast", rev, "fast-3")
     assert _finished(svc, r_fast3.run_id).status == "succeeded"
     assert [m.security.code for m in svc.port_members(r_fast3.run_id, "r", "hit").items] == ["000001"]
@@ -572,26 +536,21 @@ def test_upstream_failure_interrupts_streak_and_busy_retry_consumes_once(workflo
         ),
     )
 
-    # Match 1/2
     run1 = svc.trigger(wid, "entry", rev, "up-1")
     assert _finished(svc, run1.run_id).status == "succeeded"
     assert svc.port_members(run1.run_id, "route", "r2").total == 0
 
-    # Upstream fails -> route becomes blocked -> interrupts streak!
     fail_source["fail"] = True
     clock.now.return_value += timedelta(seconds=10)
     run_fail = svc.trigger(wid, "entry", rev, "up-fail")
     assert _finished(svc, run_fail.run_id).status == "failed"
 
-    # Next match starts back at 1/2 (NOT 2/2)
     fail_source["fail"] = False
     clock.now.return_value += timedelta(seconds=10)
     run2 = svc.trigger(wid, "entry", rev, "up-2")
     assert _finished(svc, run2.run_id).status == "succeeded"
     assert svc.port_members(run2.run_id, "route", "r2").total == 0
 
-    # Inject a transient SQLite busy error on publish_node_result during the 2nd consecutive match:
-    # retry must roll back the failed attempt and consume the opportunity exactly once (delivering SEC_A)!
     orig_publish = svc.store.publish_node_result
     busy_once = {"fired": False}
 
@@ -610,8 +569,192 @@ def test_upstream_failure_interrupts_streak_and_busy_retry_consumes_once(workflo
     assert busy_once["fired"] is True
     assert [m.security.code for m in svc.port_members(run3.run_id, "route", "r2").items] == ["000001"]
 
-    # 3rd match is blocked because first_match was consumed once
     clock.now.return_value += timedelta(seconds=10)
     run4 = svc.trigger(wid, "entry", rev, "up-4")
     assert _finished(svc, run4.run_id).status == "succeeded"
     assert svc.port_members(run4.run_id, "route", "r2").total == 0
+
+
+def test_pausing_one_entry_does_not_interrupt_disjoint_entry_streaks(workflow_setup) -> None:
+    svc, _uow, sources, market, _formulas, _ledger, _execution, clock = workflow_setup
+    clock.now.return_value = datetime(2026, 6, 1, 10, 0, 0, tzinfo=BEIJING)
+    market.quote.side_effect = lambda sec, _dl: _quote(sec, clock.now(), Decimal(15))
+    sources.candidates.side_effect = lambda p, s, day, _dl: SourceResult(
+        p, s, day, "ready", (SEC_A,), clock.now(), snapshot_id=f"s-{s}-{clock.now().isoformat()}"
+    )
+    rule = RouteRule(
+        "c2",
+        "连续2次",
+        ConditionGroup(
+            "all",
+            (CompareCondition(FieldOperand("market", "last"), Comparison("ge", ConstantOperand(10))),),
+        ),
+        confirmation=ConfirmationRule("consecutive_count", count=2),
+        pass_mode="every_match",
+    )
+    w = svc.create("双入口独立条件历史")
+    wid = w.workflow_id
+    graph = Graph(
+        (
+            Node("e1", 0, 0, True, TriggerNode("trigger", "入口一", ManualSchedule("manual"))),
+            Node("e2", 0, 200, True, TriggerNode("trigger", "入口二", ManualSchedule("manual"))),
+            Node("src1", 100, 0, True, SecuritiesNode("securities", (SEC_A,))),
+            Node("src2", 100, 200, True, SecuritiesNode("securities", (SEC_A,))),
+            Node("route1", 200, 0, True, RouteNode("route", (rule,))),
+            Node("route2", 200, 200, True, RouteNode("route", (rule,))),
+        ),
+        (
+            Edge("s1-st", "e1", "start", "src1", "start", "start"),
+            Edge("s1-d", "src1", "out", "route1", "in", "data"),
+            Edge("s2-st", "e2", "start", "src2", "start", "start"),
+            Edge("s2-d", "src2", "out", "route2", "in", "data"),
+        ),
+    )
+    rev = svc.save(wid, w.revision_id, graph).revision_id
+    svc.control_entry(wid, "e1", "resume")
+    svc.control_entry(wid, "e2", "resume")
+
+    r1a = svc.trigger(wid, "e1", rev, "e1-1")
+    assert _finished(svc, r1a.run_id).status == "succeeded"
+    assert svc.port_members(r1a.run_id, "route1", "c2").total == 0
+
+    r2a = svc.trigger(wid, "e2", rev, "e2-1")
+    assert _finished(svc, r2a.run_id).status == "succeeded"
+    assert svc.port_members(r2a.run_id, "route2", "c2").total == 0
+
+    svc.control_entry(wid, "e1", "pause")
+
+    clock.now.return_value += timedelta(seconds=10)
+    r2b = svc.trigger(wid, "e2", rev, "e2-2")
+    assert _finished(svc, r2b.run_id).status == "succeeded"
+    assert [m.security.code for m in svc.port_members(r2b.run_id, "route2", "c2").items] == ["000001"]
+
+    svc.control_entry(wid, "e1", "resume")
+    clock.now.return_value += timedelta(seconds=10)
+    r1b = svc.trigger(wid, "e1", rev, "e1-2")
+    assert _finished(svc, r1b.run_id).status == "succeeded"
+    assert svc.port_members(r1b.run_id, "route1", "c2").total == 0
+
+
+def test_condition_fingerprint_tracks_nested_formula_uses_and_fallbacks() -> None:
+    from contracts.formulas import ExpressionValue, FormulaOutputValue, SetStatValue
+    from scheduler.condition_history import condition_fingerprint
+    from scheduler.store import dump
+
+    def _snap(fid: str, text: str) -> FormulaSnapshot:
+        defn = Definition(fid, fid, text, (), (Output("v", "number"),))
+        use = FormulaUse(fid, ("v",), {}, INPUT_SPEC)
+        return FormulaSnapshot(f"snap-{fid}", "r1", defn, use)
+
+    inner_use = FormulaUse("f_inner", ("v",), {}, INPUT_SPEC)
+    fallback_use = FormulaUse("f_fb", ("v",), {}, INPUT_SPEC)
+    stat_use = FormulaUse("f_stat", ("v",), {}, INPUT_SPEC)
+    outer_use = FormulaUse("f_outer", ("v",), {"p": FormulaOutputValue(inner_use, "v")}, INPUT_SPEC)
+
+    fc = FormulaCondition(outer_use, {"v": Comparison("gt", ConstantOperand(0))}, "all")
+    expr_with_fb = CompareCondition(
+        ExpressionValue("close", fallback=FormulaOutputValue(fallback_use, "v")),
+        Comparison("gt", SetStatValue("avg", target=FormulaOutputValue(stat_use, "v"))),
+    )
+    rule = RouteRule("r1", "嵌套公式", ConditionGroup("all", (fc, expr_with_fb)))
+    cfg = RouteNode("route", (rule,))
+
+    base_snaps = {
+        dump(outer_use): _snap("f_outer", "v := close"),
+        dump(inner_use): _snap("f_inner", "v := 1"),
+        dump(fallback_use): _snap("f_fb", "v := 2"),
+        dump(stat_use): _snap("f_stat", "v := 3"),
+    }
+    fp_base = condition_fingerprint(cfg, rule, base_snaps)
+
+    snaps_inner_changed = {**base_snaps, dump(inner_use): _snap("f_inner", "v := 10")}
+    snaps_fb_changed = {**base_snaps, dump(fallback_use): _snap("f_fb", "v := 20")}
+    snaps_stat_changed = {**base_snaps, dump(stat_use): _snap("f_stat", "v := 30")}
+
+    assert condition_fingerprint(cfg, rule, snaps_inner_changed) != fp_base
+    assert condition_fingerprint(cfg, rule, snaps_fb_changed) != fp_base
+    assert condition_fingerprint(cfg, rule, snaps_stat_changed) != fp_base
+
+
+def test_editing_upstream_compute_node_or_its_formula_resets_condition_history(workflow_setup) -> None:
+    from contracts.formulas import ExpressionValue, FormulaOutputValue
+    from contracts.workflows import ComputedField, ComputeNode
+
+    svc, _uow, _sources, market, formulas, _ledger, _execution, clock = workflow_setup
+    clock.now.return_value = datetime(2026, 6, 1, 10, 0, 0, tzinfo=BEIJING)
+    market.quote.side_effect = lambda sec, _dl: _quote(sec, clock.now(), Decimal(15))
+
+    formula_text = {"text": "v := close"}
+    use_f = FormulaUse("f_base", ("v",), {}, INPUT_SPEC)
+
+    def _snapshot(tx, run_id: str, u: FormulaUse) -> FormulaSnapshot:
+        defn = Definition(
+            u.formula_id,
+            "基准公式",
+            formula_text["text"],
+            (),
+            (Output("v", "number"),),
+        )
+        return FormulaSnapshot(f"snap-{run_id}-{formula_text['text']}", run_id, defn, u)
+
+    dep = Dependencies((), ("last",), (), 0)
+    formulas.validate_use.return_value = dep
+    formulas.snapshot.side_effect = _snapshot
+    formulas.dependencies.return_value = dep
+    formulas.evaluate.side_effect = lambda _sn, _inp: {"v": 15.0}
+
+    rule = RouteRule(
+        "c2",
+        "连续2次",
+        ConditionGroup(
+            "all",
+            (CompareCondition(FieldOperand("computed", "derived"), Comparison("ge", ConstantOperand(20))),),
+        ),
+        confirmation=ConfirmationRule("consecutive_count", count=2),
+        pass_mode="every_match",
+    )
+
+    def _graph(c2_expr: str) -> Graph:
+        return Graph(
+            (
+                Node("entry", 0, 0, True, TriggerNode("trigger", "入口", ManualSchedule("manual"))),
+                Node("secs", 100, 0, True, SecuritiesNode("securities", (SEC_A,))),
+                Node(
+                    "c1", 200, 0, True, ComputeNode("compute", (ComputedField("base", FormulaOutputValue(use_f, "v")),))
+                ),
+                Node("c2", 300, 0, True, ComputeNode("compute", (ComputedField("derived", ExpressionValue(c2_expr)),))),
+                Node("route", 400, 0, True, RouteNode("route", (rule,))),
+            ),
+            (
+                Edge("e0", "entry", "start", "secs", "start", "start"),
+                Edge("e1", "secs", "out", "c1", "in", "data"),
+                Edge("e2", "c1", "out", "c2", "in", "data"),
+                Edge("e3", "c2", "out", "route", "in", "data"),
+            ),
+        )
+
+    w = svc.create("上游计算指纹图")
+    wid = w.workflow_id
+    rev = svc.save(wid, w.revision_id, _graph("base * 2")).revision_id
+    svc.control_entry(wid, "entry", "resume")
+
+    r1 = svc.trigger(wid, "entry", rev, "run-1")
+    assert _finished(svc, r1.run_id).status == "succeeded"
+    assert svc.port_members(r1.run_id, "route", "c2").total == 0
+
+    formula_text["text"] = "v := close + 1"
+    clock.now.return_value += timedelta(seconds=10)
+    r2 = svc.trigger(wid, "entry", rev, "run-2-formula-edited")
+    assert _finished(svc, r2.run_id).status == "succeeded"
+    assert svc.port_members(r2.run_id, "route", "c2").total == 0
+
+    rev2 = svc.save(wid, rev, _graph("base * 3")).revision_id
+    clock.now.return_value += timedelta(seconds=10)
+    r3 = svc.trigger(wid, "entry", rev2, "run-3-compute-edited")
+    assert _finished(svc, r3.run_id).status == "succeeded"
+    assert svc.port_members(r3.run_id, "route", "c2").total == 0
+
+    clock.now.return_value += timedelta(seconds=10)
+    r4 = svc.trigger(wid, "entry", rev2, "run-4-confirm")
+    assert _finished(svc, r4.run_id).status == "succeeded"
+    assert [m.security.code for m in svc.port_members(r4.run_id, "route", "c2").items] == ["000001"]

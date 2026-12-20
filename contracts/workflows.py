@@ -622,7 +622,10 @@ class TradeNode:
         Field(description="unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选"),
     ] = ()
     sizing: Annotated[TradeSizing, Field(description="交易数量设置")] = TradeSizing("fixed_shares", 100)
-    rule: TradeRule = TradeRule()
+    rule: Annotated[
+        TradeRule,
+        Field(description="交易委托规则：含优先级、报价方式、确认方式及集合竞价与预提交开关"),
+    ] = TradeRule()
     max_buy_count: Annotated[
         int | None,
         Field(description="本次最多买入证券数（仅买入生效）；为空表示不限，规划阶段按原输入顺序递补"),

@@ -915,7 +915,6 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
     monkeypatch.setattr(scene, "source", observe)
 
     with scene.open() as s:
-        # Formula starts returning 20 (matches >= 10)
         assert s.http.put(
             "formulas/f_cond",
             json={
@@ -950,7 +949,6 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
                 edge("src_fast", "rt", "data"),
             ],
         }
-        # Share ONE source node ("morning_star") between e_fast and e_slow; use pending_once only during slow run!
         graph = {
             "nodes": [
                 node("e_fast", {"kind": "trigger", "name": "快入口", "schedule": {"mode": "manual"}}),
@@ -976,13 +974,11 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
                 m["subject"]["code"] for m in s.call("GET", f"runs/{run['run_id']}/nodes/rt/ports/hit/members")["items"]
             ]
 
-        # 1st, 2nd held; 3rd passes ONCE; 4th still matching is BLOCKED!
         assert trigger_fast() == []
         assert trigger_fast() == []
         assert trigger_fast() == ["000001"]
         assert trigger_fast() == []
 
-    # Reopen workbench: already-passed first_match record MUST persist (5th match still blocked)!
     with scene.open() as s2:
 
         def trigger_fast_http() -> list[str]:
@@ -995,7 +991,6 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
 
         assert trigger_fast_http() == []
 
-        # Edit formula to v2 (text "值:25;") -> resets fingerprint! Accumulate 2 matches, then reopen!
         assert s2.http.put(
             "formulas/f_cond",
             json={
@@ -1010,7 +1005,6 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
         assert trigger_fast_http() == []
         assert trigger_fast_http() == []
 
-    # Reopen mid-streak (2/3): restart interrupts streak -> next match is 1/3 (NOT 3/3), needs 3 full matches!
     with scene.open() as s3:
 
         def fast_hits() -> list[str]:
@@ -1025,7 +1019,6 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
         assert fast_hits() == []
         assert fast_hits() == ["000001"]
 
-        # Late old-formula run isolation on a fresh trading day (no cached source publication yet):
         s3.clock.at += timedelta(days=3 if s3.clock.at.weekday() == 4 else 1)
         assert s3.http.put(
             "formulas/f_cond",
@@ -1044,7 +1037,6 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
         slow_run = s3.call("POST", f"{wf_path}/entries/e_slow/runs", {"revision_id": rev})
         assert entered_slow.wait(5)
 
-        # Update formula to v4 (returns 30 = matched), accumulate 2 matches on e_fast
         assert s3.http.put(
             "formulas/f_cond",
             json={
@@ -1059,13 +1051,11 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
         assert fast_hits() == []
         assert fast_hits() == []
 
-        # Release slow old-formula run (v3 -> not_matched) so it finishes late
         s3.clock.at += timedelta(seconds=1)
         release_slow.set()
         s3.wait_run(slow_run["run_id"], expected_status="succeeded")
         assert s3.call("GET", f"runs/{slow_run['run_id']}/nodes/rt/ports/other/members")["total"] == 1
 
-        # 3rd match on e_fast under v4 MUST STILL PASS (old v3 run did NOT pollute v4 streak)!
         assert fast_hits() == ["000001"]
 
 
@@ -1102,7 +1092,6 @@ def test_http_per_unit_flat_filtering_and_incomputable_trading_guard(tmp_path: P
                 }
             ],
         )
-        # Increase max_holdings to 5 so each unit can plan 2 new buys on top of its existing holding
         s.call("PUT", f"units/{unit_a}", {"name": "单元甲", "max_holdings": 5})
         s.call("PUT", f"units/{unit_b}", {"name": "单元乙", "max_holdings": 5})
 
@@ -1138,7 +1127,7 @@ def test_http_per_unit_flat_filtering_and_incomputable_trading_guard(tmp_path: P
                     "rt",
                     {"kind": "route", "match_mode": "exclusive", "unit_ids": [unit_a, unit_b], "rules": [flat_rule]},
                 ),
-                node("buy", trade([unit_a, unit_b], priority=1)),
+                node("buy", {**trade([unit_a, unit_b], priority=1), "unit_scope": "inherit", "unit_ids": []}),
             ],
             "edges": [
                 edge("entry", "secs", "start"),
@@ -1172,7 +1161,6 @@ def test_http_per_unit_flat_filtering_and_incomputable_trading_guard(tmp_path: P
             unit_b: {"600001", "600003"},
         }
 
-        # Verify incomputable trading guard via HTTP /validate
         illegal_graph = {
             "nodes": [
                 node("entry", {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}}),
@@ -1217,7 +1205,6 @@ def test_http_per_unit_flat_filtering_and_incomputable_trading_guard(tmp_path: P
         assert resp.status_code == 422
         assert resp.json()["node_id"] == "buy"
 
-        # Independent valid market condition lifts incomputable trade restriction
         legal_graph = {
             **illegal_graph,
             "nodes": [

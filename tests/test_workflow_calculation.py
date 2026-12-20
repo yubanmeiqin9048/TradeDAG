@@ -69,7 +69,6 @@ def test_combine_union_auto_counts_distinct_original_strategies_and_handles_miss
         "plugin/c": frozenset(),
     }
     required = frozenset({"plugin/a", "plugin/b", "plugin/c"})
-    # Duplicate branch of plugin/a must only count once, empty complete snapshot plugin/c is valid
     result = combine(
         SetNode("set", "union"),
         (("in", (a,)), ("in", (a,)), ("in", (b, b_other)), ("in", ())),
@@ -82,7 +81,6 @@ def test_combine_union_auto_counts_distinct_original_strategies_and_handles_miss
     ]
     assert result[0].security.name == "浦发银行"
 
-    # Missing required snapshot -> strategy_hit_count is None (incomputable)
     missing_snap = combine(
         SetNode("set", "union"),
         (("in", (a,)), ("in", (b,))),
@@ -91,7 +89,6 @@ def test_combine_union_auto_counts_distinct_original_strategies_and_handles_miss
     )
     assert missing_snap[0].subject == SEC and missing_snap[0].strategy_hit_count is None
 
-    # Only unknown membership in union -> stays skipped with strategy_hit_count=None
     unknown_only = combine(
         SetNode("set", "union"),
         (("in", (replace(a, problem=Problem("missing_input", "未知")),)), ("in", ())),
@@ -111,7 +108,6 @@ def test_combine_mixed_sources_deduplicates_holdings_and_preserves_difference_th
     pos_a_u1 = Member(sec_a, (), {}, (), None, None, None, 300, holdings=(h1,))
     pos_a_both = Member(sec_a, (), {}, (), None, None, None, 800, holdings=(h1, h2))
 
-    # Union across duplicate holding branches keeps each unit's holding once
     merged = combine(
         SetNode("set", "union"),
         (("in", (src_a,)), ("in", (pos_a_u1,)), ("in", (pos_a_both,))),
@@ -124,14 +120,12 @@ def test_combine_mixed_sources_deduplicates_holdings_and_preserves_difference_th
     assert merged[0].shares == 800
     assert merged[0].source_ids == ("plugin/a",)
 
-    # Difference: minuend=sources, subtrahend=positions excludes held sec_a, keeps sec_b with strategy_hit_count
     diff = combine(
         SetNode("set", "difference"),
         (("minuend", (src_a, src_b)), ("subtrahend", (pos_a_u1,))),
     )
     assert [(m.subject, m.strategy_hit_count) for m in diff] == [(sec_b, 1)]
 
-    # Difference with unknown subtrahend membership: neither excluded nor passed as valid
     unknown_sub = replace(pos_a_u1, problem=Problem("missing_input", "归属未知"))
     diff_unknown = combine(
         SetNode("set", "difference"),
@@ -143,7 +137,6 @@ def test_combine_mixed_sources_deduplicates_holdings_and_preserves_difference_th
     assert problem_a is not None and problem_a.code == "missing_input"
     assert by_sec[sec_a].holdings == ()
 
-    # Intersection of source and positions matches by (market, code) and carries both sources and holdings
     inter = combine(
         SetNode("set", "intersection"),
         (("in", (src_a, src_b)), ("in", (pos_a_u1,))),
@@ -2426,7 +2419,6 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
     days_hop2 = next(h for h in tr2.hops if h.node_id == "r_days")
     assert days_hop2.port_id == "other"
     assert days_hop2.stop_reason == "fallback_other"
-    # u2 only arrived via restricted branch and was NOT promoted into sell intents
     assert execution.plan_batch.call_count == 1
     assert [intent.position for intent in execution.plan_batch.call_args.args[0].intents] == [p_u1]
 
@@ -3459,7 +3451,6 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
         for sec in secs
     }
 
-    # 1. Unit A holds A, Unit B holds B, input A/B/C, filter shares == 0 -> A gets B,C; B gets A,C
     flat_rule = RouteRule(
         "flat",
         "空仓",
@@ -3484,8 +3475,8 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
                 TradeNode(
                     "trade",
                     "buy",
-                    "fixed",
-                    ("uA", "uB"),
+                    "inherit",
+                    (),
                     TradeSizing("fixed_shares", 100),
                     TradeRule(0, Pricing("ask", rank=1)),
                 ),
@@ -3501,7 +3492,6 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
     run = svc.trigger(wid, "entry", rev, "flat-per-unit")
     assert _finished(svc, run.run_id).status == "succeeded"
 
-    # Pure market condition preserves passing unit attributions
     mkt_members = {m.security.code: m.unit_ids for m in svc.port_members(run.run_id, "r_mkt", "mkt").items}
     assert mkt_members == {
         "000001": ("uB",),
@@ -3515,7 +3505,6 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
         by_unit[it.position.unit_id].add(it.position.security.code)
     assert by_unit == {"uA": {"000002", "000003"}, "uB": {"000001", "000003"}}
 
-    # 2. Confirmed flat: sellable_shares == 0 is computable, cost_price/return_pct/held_days are incomputable
     sellable_zero = RouteRule(
         "s0",
         "可卖为零",
@@ -3569,7 +3558,6 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
         assert svc.port_members(run2.run_id, nid, "other").total == 0
         assert [m.security.code for m in svc.port_members(run2.run_id, nid, "incomputable").items] == ["000003"]
 
-    # 3. Fixed reference to Unit A is unaffected by downstream BuyNode(uB)
     execution.plan_batch.reset_mock()
     fixed_rule = RouteRule(
         "a_flat",
@@ -3608,11 +3596,9 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
     wid3, rev3 = _ready(svc, g_fixed, authorized=True)
     run3 = svc.trigger(wid3, "entry", rev3, "fixed-unit-ref")
     assert _finished(svc, run3.run_id).status == "succeeded"
-    # uA holds A and is flat on B -> only B passes, and BuyNode(uB) buys B for uB
     intents3 = execution.plan_batch.call_args.args[0].intents
     assert [(it.position.unit_id, it.position.security.code) for it in intents3] == [("uB", "000002")]
 
-    # 4. Ledger read failure is distinguished from confirmed flat (read_failed, NOT treated as 0)
     ledger.positions.side_effect = Rejected(Problem("read_failed", "持仓读取失败"))
     run4 = svc.trigger(wid, "entry", rev, "flat-read-failed")
     assert _finished(svc, run4.run_id).status in ("failed", "partial")
@@ -3620,3 +3606,129 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
     assert r_flat_state.status == "read_failed"
     assert r_flat_state.problem is not None and r_flat_state.problem.code == "read_failed"
     assert svc.port_members(run4.run_id, "r_flat", "flat").total == 0
+
+
+def test_trade_member_units_fixed_scope_ignores_upstream_unit_attribution() -> None:
+    from scheduler.calculation import trade_member_units
+
+    sec = Security("SZ", "000001", "平安银行")
+    member_with_ua = Member(sec, (), {}, (), None, None, None, 100, unit_ids=("uA",))
+    fixed_buy_ub = TradeNode(
+        "trade",
+        "buy",
+        "fixed",
+        ("uB",),
+        TradeSizing("fixed_shares", 100),
+        TradeRule(0, Pricing("ask", rank=1)),
+    )
+    fixed_buy_both = TradeNode(
+        "trade",
+        "buy",
+        "fixed",
+        ("uA", "uB"),
+        TradeSizing("fixed_shares", 100),
+        TradeRule(0, Pricing("ask", rank=1)),
+    )
+    inherit_buy = TradeNode(
+        "trade",
+        "buy",
+        "inherit",
+        (),
+        TradeSizing("fixed_shares", 100),
+        TradeRule(0, Pricing("ask", rank=1)),
+    )
+
+    assert trade_member_units(fixed_buy_ub, member_with_ua) == ("uB",)
+    assert trade_member_units(fixed_buy_both, member_with_ua) == ("uA", "uB")
+    assert trade_member_units(inherit_buy, member_with_ua) == ("uA",)
+
+
+def test_combine_index_by_security_merges_open_orders_and_unit_ids() -> None:
+    from datetime import datetime
+
+    from contracts.common import BEIJING
+    from contracts.workflows import MemberOpenOrder
+
+    sec = Security("SZ", "000001", "平安银行")
+    order_u1 = MemberOpenOrder(
+        order_id="ord-1",
+        plan_id="p-1",
+        workflow_id="wf-1",
+        source_node_id="buy",
+        unit_id="u1",
+        environment="live",
+        side="buy",
+        order_price=Decimal("10.00"),
+        order_shares=200,
+        filled_shares=0,
+        remaining_shares=200,
+        status="open",
+        submitted_at=datetime(2026, 11, 20, 9, 35, tzinfo=BEIJING),
+        wait_seconds=12.0,
+    )
+    order_u2 = MemberOpenOrder(
+        order_id="ord-2",
+        plan_id="p-2",
+        workflow_id="wf-1",
+        source_node_id="sell",
+        unit_id="u2",
+        environment="live",
+        side="sell",
+        order_price=Decimal("10.50"),
+        order_shares=300,
+        filled_shares=100,
+        remaining_shares=200,
+        status="open",
+        submitted_at=datetime(2026, 11, 20, 9, 36, tzinfo=BEIJING),
+        wait_seconds=6.0,
+    )
+    row_1 = Member(sec, (), {}, (), None, None, None, None, open_orders=(order_u1,))
+    row_2 = Member(sec, (), {}, (), None, None, None, None, open_orders=(order_u2,))
+
+    merged = combine(SetNode("set", "union"), (("in", (row_1, row_2)),))
+    assert len(merged) == 1
+    assert merged[0].open_orders == (order_u1, order_u2)
+    assert merged[0].unit_ids == ("u1", "u2")
+
+
+def test_route_uses_position_fields_detects_formula_condition_parameters(workflow_setup) -> None:
+    from contracts.data import InputSpec
+    from contracts.formulas import FormulaOutputValue, FormulaUse
+    from contracts.workflows import ConstantOperand, FieldOperand, FormulaCondition
+    from scheduler.calculation import _route_uses_position_fields
+
+    svc, _uow, _sources, _market, _formulas, _ledger, _execution, _clock = workflow_setup
+    direct_fc = FormulaCondition(
+        FormulaUse(
+            "f_param",
+            ("v",),
+            {"p": FieldOperand("position", "shares", unit_scope="current")},
+            InputSpec("day", "none", False, 1),
+        ),
+        {"v": Comparison("gt", ConstantOperand(0))},
+        "all",
+    )
+    nested_fc = FormulaCondition(
+        FormulaUse(
+            "f_outer",
+            ("v",),
+            {
+                "p": FormulaOutputValue(
+                    FormulaUse(
+                        "f_inner",
+                        ("x",),
+                        {"inner_p": FieldOperand("position", "shares", unit_scope="current")},
+                        InputSpec("day", "none", False, 1),
+                    ),
+                    "x",
+                )
+            },
+            InputSpec("day", "none", False, 1),
+        ),
+        {"v": Comparison("gt", ConstantOperand(0))},
+        "all",
+    )
+    direct_route = RouteNode("route", (RouteRule("r1", "直参", ConditionGroup("all", (direct_fc,))),))
+    nested_route = RouteNode("route", (RouteRule("r2", "嵌套参", ConditionGroup("all", (nested_fc,))),))
+    assert _route_uses_position_fields(svc, direct_route, {}) is True
+    assert _route_uses_position_fields(svc, nested_route, {}) is True

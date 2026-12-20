@@ -29,9 +29,17 @@ STOCK = Security("SH", "600000", "浦发银行")
 RULE = FeeRule(D("0.00025"), D(5), D("0.00001"), D("0.0005"))
 
 
+class _FixedTimeEvidence(Evidence):
+    def __init__(self, db: WorkbenchDatabase, now: datetime) -> None:
+        super().__init__(db)
+        self._now = now
+
+    def now(self) -> datetime:
+        return self._now
+
+
 def _open_ledger(db: WorkbenchDatabase, now: datetime) -> tuple[WorkbenchLedger, AccountService, Evidence]:
-    facts = Evidence(db)
-    facts.now = lambda: now  # type: ignore[method-assign]
+    facts = _FixedTimeEvidence(db, now)
     ledger = WorkbenchLedger(db, cast(MarketData, facts), facts)
     account = AccountService(db, ledger, facts)
     wire_fixture_reconciliation(account, ledger, lambda deadline: facts.account(deadline))
@@ -72,14 +80,12 @@ def test_day_start_baseline_persists_across_intraday_reopen_and_isolates_units_a
     )
     confirm_allocation_fixture(account, alloc_b.allocation_id)
 
-    # Before any fill on DAY2: day-start equals current shares for each unit
     with db.read() as tx:
         before = ledger.day_start_positions(tx, (live_a.unit_id, live_b.unit_id, sim_a.unit_id), as_of=DAY2)
     assert before[PositionKey(live_a.unit_id, STOCK)] == 1000
     assert before[PositionKey(live_b.unit_id, STOCK)] == 500
     assert before.get(PositionKey(sim_a.unit_id, STOCK), 0) == 0
 
-    # First sell fill on live_a: sells 300 shares, leaving 700; day-start MUST stay 1000
     sell_plan = replace(
         plan(live_a.unit_id, "sell", shares=300), plan_id="plan-live-sell", limit_price=D("10.50"), fee_rule=RULE
     )
@@ -100,7 +106,6 @@ def test_day_start_baseline_persists_across_intraday_reopen_and_isolates_units_a
             D(1050),
         )
 
-    # Buy fill on sim_a (from 0 -> 400): day-start for sim_a MUST stay 0
     sim_buy_plan = replace(
         plan(sim_a.unit_id, "buy", shares=400),
         plan_id="plan-sim-buy",
@@ -119,7 +124,6 @@ def test_day_start_baseline_persists_across_intraday_reopen_and_isolates_units_a
             D(0),
         )
 
-    # Reopen workbench intraday -> day-start MUST survive restart!
     reopened_db = replace(WorkbenchDatabase.open(root), synchronous="OFF")
     reopened_ledger, _, _ = _open_ledger(reopened_db, datetime(2026, 11, 23, 13, 5, tzinfo=BJ))
 
@@ -135,7 +139,6 @@ def test_day_start_baseline_persists_across_intraday_reopen_and_isolates_units_a
     assert after_reopen[PositionKey(live_b.unit_id, STOCK)] == 500
     assert after_reopen[PositionKey(sim_a.unit_id, STOCK)] == 0
 
-    # Next trading day: day-start rolls over to new start-of-day holdings (700 for live_a, 400 for sim_a)
     next_day = date(2026, 11, 24)
     with reopened_db.read() as tx:
         next_day_baseline = reopened_ledger.day_start_positions(
@@ -145,7 +148,6 @@ def test_day_start_baseline_persists_across_intraday_reopen_and_isolates_units_a
     assert next_day_baseline[PositionKey(live_b.unit_id, STOCK)] == 500
     assert next_day_baseline[PositionKey(sim_a.unit_id, STOCK)] == 400
 
-    # Reset simulation cycle on sim_a: isolated from old cycle's day-start snapshot!
     assert sim_a.cycle_id is not None
     reopened_ledger.reset_simulation(sim_a.unit_id, sim_a.cycle_id, D(100000))
     with reopened_db.read() as tx:

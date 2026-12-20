@@ -98,7 +98,6 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
             entries={"t_sell": ["sec_a"], "t_buy": ["sec_b"]},
         )
 
-        # Submit sell order on 600001 and buy order on 000002 at 09:35
         s.run(wf1_id, rev1, entry="t_sell", advance_clock=False)
         s.run(wf1_id, rev1, entry="t_buy", advance_clock=False)
         plans = s.call("GET", "plans?status=pending")["items"]
@@ -109,7 +108,6 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
         sell_contract = sell_order["external_order_id"]
         buy_contract = buy_order["external_order_id"]
 
-        # First partial fill on sell: 100 @ 10.50 at 09:40
         s.clock.at = datetime(2026, 11, 20, 9, 40, tzinfo=BEIJING)
         s.window.orders = (
             order_fact(
@@ -154,7 +152,6 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
         )
         s.call("POST", f"orders/{sell_order['order_id']}/query")
 
-        # Second partial fill on sell: 100 @ 10.60 + remainder cancelled at 09:42; buy order cancelled with ZERO fills
         s.clock.at = datetime(2026, 11, 20, 9, 42, tzinfo=BEIJING)
         s.window.orders = (
             order_fact(
@@ -212,7 +209,6 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
         s.call("POST", f"orders/{sell_order['order_id']}/query")
         s.call("POST", f"orders/{buy_order['order_id']}/query")
 
-    # Reopen workbench intraday at 10:00 (18 minutes = 1080s after last sell fill at 09:42)
     scene.clock.at = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     with scene.open() as s:
         wf2 = s.call("POST", "workflows", {"name": "交易事实核验"})
@@ -660,7 +656,6 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
             entries={"t2": ["sec_a"]},
         )
 
-        # Submit both orders; keep both open & unfilled
         s.run(wf1_id, rev1, entry="t_buy", advance_clock=False)
         s.run(wf2_id, rev2, entry="t2", advance_clock=False)
         plans = s.call("GET", "plans?status=pending")["items"]
@@ -698,11 +693,9 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
             ),
         )
 
-        # Advance clock 60s so wait_seconds == 60 >= 30
         s.clock.at += timedelta(seconds=60)
         cancel_cmds_before = [cmd for cmd in s.window.commands if cmd.startswith("cancel")]
 
-        # 1) Permission OFF on t_cancel_wf -> OpenOrdersNode finds unfilled buy order & CancelNode PREVIEWS ONLY
         run_preview = s.run(wf1_id, rev1, entry="t_cancel_wf", advance_clock=False)
         oo_members = _node_members(s, run_preview, "oo_wf")
         assert len(oo_members) == 1
@@ -720,7 +713,6 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
         assert cancel_preview_members[0]["cancel_actions"][0]["outcome"] == "preview"
         assert [cmd for cmd in s.window.commands if cmd.startswith("cancel")] == cancel_cmds_before
 
-        # 2) Turn live permission ON on t_cancel_wf -> submits cancel ONLY for Workflow 1's order
         s.call(
             "PUT",
             f"workflows/{wf1_id}/entries/t_cancel_wf/authorization",
@@ -737,14 +729,12 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
         ord2_untouched = s.call("GET", f"orders/{ord2['order_id']}")
         assert ord2_untouched["cancel_state"] == "none"
 
-        # 3) While cancel-pending, a new buy trigger on (live_unit, 000002) MUST still be BLOCKED by ord1
         run_blocked = s.run(wf1_id, rev1, entry="t_buy", advance_clock=False)
         batches = s.call("GET", f"batches?run_id={run_blocked}")["items"]
         assert len(batches) == 1
         skips = s.call("GET", f"batches/{batches[0]['batch_id']}/skips")["items"]
         assert any(sk["blocking_order_id"] == ord1["order_id"] for sk in skips)
 
-        # 4) Terminal reconciliation with 100 partial fill + remainder_cancelled -> books 100 shares & unblocks
         s.window.orders = (
             order_fact(
                 "000002",
@@ -799,7 +789,6 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
         new_plans = s.call("GET", "plans?status=pending")["items"]
         assert any(p["position"]["security"]["code"] == "000002" for p in new_plans)
 
-        # 5) Explicit unit_managed scope cancels Workflow 2's open order in live_unit (when permission ON)
         s.call(
             "PUT",
             f"workflows/{wf1_id}/entries/t_cancel_all/authorization",
@@ -809,7 +798,6 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
         ord2_after = s.call("GET", f"orders/{ord2['order_id']}")
         assert ord2_after["cancel_state"] == "requested"
 
-        # 6) Manual cancel in order management works even when workflow permissions are OFF
         s.call("PUT", f"workflows/{wf2_id}/authorization", {"environment": "live", "authorized": False})
         s.call("POST", f"orders/{ord2['order_id']}/cancel")
 
@@ -1025,7 +1013,6 @@ def test_simulated_cancel_preview_vs_confirm_and_route_sort_using_trading_facts(
         )
         s.call("POST", f"workflows/{wf_id}/entries/t_cancel/resume")
 
-        # Create 2 pending plans and confirm at different timestamps (t+0s and t+20s)
         s.run(wf_id, rev, entry="t_buy", advance_clock=False)
         plans = s.call("GET", "plans?status=pending")["items"]
         p_a = next(p for p in plans if p["position"]["security"]["code"] == "600001")
@@ -1035,7 +1022,6 @@ def test_simulated_cancel_preview_vs_confirm_and_route_sort_using_trading_facts(
         ord_b = s.call("POST", f"plans/{p_b['plan_id']}/confirm")
         s.clock.at += timedelta(seconds=10)
 
-        # Simulated permission OFF on t_cancel -> preview only, sorted by wait_seconds desc (ord_a waited 30s > ord_b 10s)
         run_prev = s.run(wf_id, rev, entry="t_cancel", advance_clock=False)
         sorted_members = _node_members(s, run_prev, "srt")
         assert [m["subject"]["code"] for m in sorted_members] == ["600001", "000002"]
@@ -1044,11 +1030,9 @@ def test_simulated_cancel_preview_vs_confirm_and_route_sort_using_trading_facts(
         assert s.call("GET", f"orders/{ord_a['order_id']}")["reconciliation"] == "tracking"
         assert s.call("GET", f"orders/{ord_b['order_id']}")["reconciliation"] == "tracking"
 
-        # RouteNode with has_inflight_buy == 0 filters out BOTH stocks while open!
         run_check = s.run(wf_id, rev, entry="t_buy", advance_clock=False)
         assert _node_members(s, run_check, "rt_unit", "ok") == []
 
-        # Simulated permission ON -> cancels both immediately and reconciles!
         s.call(
             "PUT",
             f"workflows/{wf_id}/entries/t_cancel/authorization",
@@ -1060,6 +1044,5 @@ def test_simulated_cancel_preview_vs_confirm_and_route_sort_using_trading_facts(
         assert s.call("GET", f"orders/{ord_a['order_id']}")["reconciliation"] == "reconciled"
         assert s.call("GET", f"orders/{ord_b['order_id']}")["reconciliation"] == "reconciled"
 
-        # Now has_inflight_buy == 0 passes BOTH stocks again!
         run_after = s.run(wf_id, rev, entry="t_buy", advance_clock=False)
         assert len(_node_members(s, run_after, "rt_unit", "ok")) == 2

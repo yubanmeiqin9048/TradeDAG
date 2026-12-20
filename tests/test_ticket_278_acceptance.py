@@ -430,7 +430,6 @@ def test_partial_dry_run_validates_only_target_and_dependencies_and_selects_entr
         wf = client.post("/api/workbench/workflows", json={"name": "试运行局部调试"}).json()
         wid = wf["workflow_id"]
 
-        # Draft with a broken downstream trade node (empty unit_ids)
         broken_downstream_graph = {
             "nodes": [
                 _manual_trigger("t1", "主入口"),
@@ -464,8 +463,6 @@ def test_partial_dry_run_validates_only_target_and_dependencies_and_selects_entr
             ],
         }
 
-        # 1. Partial dry run targeting flt1 succeeds even though tr_broken is invalid;
-        #    unique covering entry t1 is auto-selected when entry_id is omitted.
         resp = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={
@@ -495,7 +492,6 @@ def test_partial_dry_run_validates_only_target_and_dependencies_and_selects_entr
         assert [m["subject"]["code"] for m in flt_ports["r1"]["members"]] == ["600519"]
         assert [m["subject"]["code"] for m in flt_ports["other"]["members"]] == ["000001"]
 
-        # 2. Targeting a join node missing its second required input MUST fail validation
         broken_join_graph = {
             "nodes": [
                 _manual_trigger("t1"),
@@ -526,7 +522,6 @@ def test_partial_dry_run_validates_only_target_and_dependencies_and_selects_entr
         assert resp_bad_join.status_code == 422
         assert resp_bad_join.json()["code"] == "invalid"
 
-        # 3. Shared node covered by two entries: omitting entry_id rejects; selecting one succeeds
         shared_graph = {
             "nodes": [
                 _manual_trigger("t1", "入口一"),
@@ -564,7 +559,6 @@ def test_partial_dry_run_validates_only_target_and_dependencies_and_selects_entr
         assert resp_chosen.status_code == 200, resp_chosen.text
         assert resp_chosen.json()["reports"][0]["entry_id"] == "t2"
 
-        # 4. Formal runs table remains completely empty (strict isolation)
         runs = client.get(f"/api/workbench/workflows/{wid}/runs").json()
         assert runs["total"] == 0
 
@@ -588,7 +582,6 @@ def test_continuous_session_ephemeral_watchlist_condition_history_source_progres
         wl = client.post("/api/workbench/watchlists", json={"name": "试运行观察池", "lifetime": "trading_day"}).json()
         wl_id = wl["watchlist_id"]
 
-        # Create a second formal workflow listening to watchlist joined events to verify zero formal event leakage
         listener_wf = client.post("/api/workbench/workflows", json={"name": "正式监听工作流"}).json()
         listener_wid = listener_wf["workflow_id"]
         listener_graph = {
@@ -671,7 +664,6 @@ def test_continuous_session_ephemeral_watchlist_condition_history_source_progres
             ],
         }
 
-        # Step A1: first dry run of t_write observes pending batch [SEC_A] only into ephemeral source progress
         r_pending = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={"graph": graph, "source_kind": "draft", "session_id": "sess-cont", "entry_id": "t_write"},
@@ -682,8 +674,6 @@ def test_continuous_session_ephemeral_watchlist_condition_history_source_progres
         assert src_res_p["status"] == "waiting"
         assert sources_cap.calls[-1] == ("s1", ())
 
-        # Step A2: second dry run of t_write carries ephemeral observed=('600519',) and completes [SEC_A, SEC_B],
-        #          writing ephemeral watchlist wl_id and returning WatchlistDiff
         clock.advance(5)
         r_done = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
@@ -697,14 +687,12 @@ def test_continuous_session_ephemeral_watchlist_condition_history_source_progres
         assert len(rep_d["watchlist_diffs"]) == 1
         assert [m["security"]["code"] for m in rep_d["watchlist_diffs"][0]["joined"]] == ["600519", "000001"]
 
-        # Wake scheduler and verify ZERO formal watchlist / event / run mutations
         wake.set()
         formal_wl = client.get(f"/api/workbench/watchlists/{wl_id}").json()
         assert formal_wl["members"] == []
         listener_events = client.get(f"/api/workbench/workflows/{listener_wid}/entries/t_ev/events").json()
         assert listener_events["total"] == 0
 
-        # Step B: 4 consecutive dry runs of t_read reproduce 3-consecutive + first_match using ephemeral watchlist
         passed_counts: list[int] = []
         for _ in range(4):
             clock.advance(10)
@@ -719,7 +707,6 @@ def test_continuous_session_ephemeral_watchlist_condition_history_source_progres
             passed_counts.append(pass_port["total"])
         assert passed_counts == [0, 0, 1, 0]
 
-        # Step C: Reset ephemeral session discards ephemeral watchlist, source progress, and condition history
         reset_resp = client.post(
             f"/api/workbench/workflows/{wid}/dry-run/reset",
             json={"session_id": "sess-cont"},
@@ -727,7 +714,6 @@ def test_continuous_session_ephemeral_watchlist_condition_history_source_progres
         assert reset_resp.status_code == 200, reset_resp.text
         assert reset_resp.json()["cleared"] is True
 
-        # After reset, t_read reads formal watchlist (0 members)
         r_after_reset = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={"graph": graph, "source_kind": "draft", "session_id": "sess-cont", "entry_id": "t_read"},
@@ -736,7 +722,6 @@ def test_continuous_session_ephemeral_watchlist_condition_history_source_progres
         wl_r_res = next(nr for nr in r_after_reset.json()["reports"][0]["node_results"] if nr["node_id"] == "wl_r")
         assert wl_r_res["total"] == 0
 
-        # Verify formal source publication was untouched: a brand-new session sees formal empty progress (observed=())
         calls_before = len(sources_cap.calls)
         r_fresh = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
@@ -751,7 +736,6 @@ def test_all_entries_preview_runs_from_same_formal_snapshot_and_does_not_pollute
     with _open_env(tmp_path) as (client, _clock, _market, _sources, _control):
         wl = client.post("/api/workbench/watchlists", json={"name": "全入口隔离池", "lifetime": "permanent"}).json()
         wl_id = wl["watchlist_id"]
-        # Seed formal watchlist with SEC_C only
         add_formal = client.post(
             f"/api/workbench/watchlists/{wl_id}/members",
             json={"securities": [_sec(SEC_C)], "update_existing": False},
@@ -796,14 +780,12 @@ def test_all_entries_preview_runs_from_same_formal_snapshot_and_does_not_pollute
             ],
         }
 
-        # Populate continuous session 'sess-mix' with ephemeral watchlist = [SEC_D]
         r_seed = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={"graph": graph_seed_d, "source_kind": "draft", "session_id": "sess-mix", "entry_id": "t_write"},
         )
         assert r_seed.status_code == 200, r_seed.text
 
-        # Now run entry_id='all' with a draft where t_write writes [SEC_A, SEC_B]
         graph_ab = dict(graph_seed_d)
         graph_ab["nodes"] = [
             _securities_node("sec_in", (SEC_A, SEC_B)) if n["node_id"] == "sec_in" else n for n in graph_seed_d["nodes"]
@@ -821,16 +803,13 @@ def test_all_entries_preview_runs_from_same_formal_snapshot_and_does_not_pollute
         assert by_entry["t_write"]["ephemeral_state_updated"] is False
         assert by_entry["t_read"]["ephemeral_state_updated"] is False
 
-        # t_write diff is against FORMAL [SEC_C] -> joined [SEC_A, SEC_B], removed [SEC_C]
         diff_w = by_entry["t_write"]["watchlist_diffs"][0]
         assert sorted(m["security"]["code"] for m in diff_w["joined"]) == ["000001", "600519"]
         assert [m["security"]["code"] for m in diff_w["removed"]] == ["000002"]
 
-        # t_read ALSO reads FORMAL [SEC_C] (neither t_write's [SEC_A, SEC_B] nor sess-mix's [SEC_D])
         read_members = by_entry["t_read"]["port_members"]["wl_r"][0]["members"]
         assert [m["subject"]["code"] for m in read_members] == ["000002"]
 
-        # Continuous session 'sess-mix' was NOT polluted by entry_id='all': single-entry t_read still sees [SEC_D]!
         r_cont = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={"graph": graph_ab, "source_kind": "draft", "session_id": "sess-mix", "entry_id": "t_read"},
@@ -839,7 +818,6 @@ def test_all_entries_preview_runs_from_same_formal_snapshot_and_does_not_pollute
         cont_members = r_cont.json()["reports"][0]["port_members"]["wl_r"][0]["members"]
         assert [m["subject"]["code"] for m in cont_members] == ["600036"]
 
-        # Formal watchlist STILL contains only SEC_C
         formal_wl = client.get(f"/api/workbench/watchlists/{wl_id}").json()
         assert [m["security"]["code"] for m in formal_wl["members"]] == ["000002"]
 
@@ -890,7 +868,6 @@ def test_event_samples_real_default_switch_manual_fallback_and_both_timestamps(t
         )
         assert save_res.status_code == 200, save_res.text
 
-        # 1. No real event yet -> event-samples returns empty list; dry run without sample fails with missing_input
         empty_samples = client.get(f"/api/workbench/workflows/{wid}/entries/t_wl/event-samples").json()
         assert empty_samples["event_type"] == "watchlist_event"
         assert empty_samples["samples"] == []
@@ -902,7 +879,6 @@ def test_event_samples_real_default_switch_manual_fallback_and_both_timestamps(t
         assert no_sample_resp.status_code == 422
         assert no_sample_resp.json()["code"] == "missing_input"
 
-        # 2. Manual sample fallback when no real record exists -> succeeds, tagged manual=True, shows both timestamps
         manual_event_time = NOW - timedelta(minutes=10)
         clock.advance(30)
         fetched_time_manual = clock.now()
@@ -942,7 +918,6 @@ def test_event_samples_real_default_switch_manual_fallback_and_both_timestamps(t
         flt_ports = {pm["port_id"]: pm for pm in m_rep["port_members"]["flt1"]}
         assert [m["subject"]["code"] for m in flt_ports["r1"]["members"]] == ["600519"]
 
-        # 3. Create two real watchlist joined events at T1 (SEC_A) and T2 (SEC_B)
         clock.advance(60)
         t1 = clock.now()
         assert (
@@ -962,7 +937,6 @@ def test_event_samples_real_default_switch_manual_fallback_and_both_timestamps(t
             == 200
         )
 
-        # Advance to T3 and raise SEC_B live price from 10.00 -> 80.00 so it now passes last > 50
         clock.advance(120)
         t3 = clock.now()
         market_cap.prices[SEC_B] = Decimal("80.00")
@@ -973,7 +947,6 @@ def test_event_samples_real_default_switch_manual_fallback_and_both_timestamps(t
         assert samples_resp["samples"][0]["event_time"] == t2.isoformat()
         assert samples_resp["samples"][1]["event_time"] == t1.isoformat()
 
-        # 4. Default dry run selects latest matching real record (T2, SEC_B) and combines with live price at T3
         default_resp = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={"graph": graph, "source_kind": "revision", "session_id": "s-ev", "entry_id": "t_wl"},
@@ -987,7 +960,6 @@ def test_event_samples_real_default_switch_manual_fallback_and_both_timestamps(t
         d_ports = {pm["port_id"]: pm for pm in d_rep["port_members"]["flt1"]}
         assert [m["subject"]["code"] for m in d_ports["r1"]["members"]] == ["000001"]
 
-        # 5. Switch to older real record (T1, SEC_A) by sample_id
         older_id = samples_resp["samples"][1]["sample_id"]
         older_resp = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
@@ -1017,9 +989,6 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
         ).json()
         sim_id = sim["unit_id"]
 
-        # Formal workflow with two entries:
-        # 1) Buy SEC_A at 100.00 (fills immediately in simulated matching)
-        # 2) Buy SEC_B at fixed 9.50 (below ask 10.00 -> stays open in-flight!)
         wf = client.post("/api/workbench/workflows", json={"name": "委托预览隔离工作流"}).json()
         wid = wf["workflow_id"]
         formal_graph = {
@@ -1094,7 +1063,6 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
                 json={"environment": "simulated", "authorized": True},
             )
 
-        # Trigger and confirm SEC_A buy -> filled!
         assert (
             client.post(
                 f"/api/workbench/workflows/{wid}/entries/t_fill/runs",
@@ -1125,7 +1093,6 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
             desc="SEC_A filled",
         )
 
-        # Trigger and confirm SEC_B buy at 9.50 (ask is 10.00) -> stays open in-flight!
         client.post(
             f"/api/workbench/workflows/{wid}/entries/t_open/runs",
             json={"revision_id": rev_id},
@@ -1169,7 +1136,6 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
 
         before = formal_snapshot()
 
-        # Draft adding an order_event(all_filled) -> buy 200 shares AND a cancel entry for open orders
         draft_graph = {
             "nodes": [
                 *formal_graph["nodes"],
@@ -1246,7 +1212,6 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
                 _edge("e_c2", "oo1", "out", "cxl1", "in", "data"),
             ],
         }
-        # Autosave draft so list_event_samples can find t_ord_ev in the draft
         assert (
             client.put(
                 f"/api/workbench/workflows/{wid}/draft",
@@ -1255,11 +1220,9 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
             == 200
         )
 
-        # Advance clock before dry run so fetched_at != event_time
         clock.advance(60)
         fetched_at = clock.now()
 
-        # 1. list_event_samples discovers real filled order for SEC_A even though t_ord_ev is still an unsaved draft!
         ord_samples = client.get(f"/api/workbench/workflows/{wid}/entries/t_ord_ev/event-samples").json()
         assert ord_samples["event_type"] == "order_event"
         assert len(ord_samples["samples"]) >= 1
@@ -1268,7 +1231,6 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
         assert latest_sample["order_event"]["order_id"] == ord_a["order_id"]
         assert latest_sample["order_event"]["security"]["code"] == "600519"
 
-        # 2. Dry run t_ord_ev -> previews buying 200 shares (status='preview') with both timestamps
         dr_ord = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={"graph": draft_graph, "source_kind": "draft", "session_id": "s-tr", "entry_id": "t_ord_ev"},
@@ -1284,7 +1246,6 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
         assert rep_ord["preview_plans"][0]["shares"] == 200
         assert rep_ord["preview_plans"][0]["position"]["security"]["code"] == "600519"
 
-        # 3. Dry run t_cancel -> previews cancelling open order ord_b (remaining_shares=100) without sending cancel
         dr_cxl = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={"graph": draft_graph, "source_kind": "draft", "session_id": "s-tr", "entry_id": "t_cancel"},
@@ -1298,7 +1259,6 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
         assert pc["remaining_shares"] == 100
         assert pc["security"]["code"] == "000001"
 
-        # 4. Also verify preview_skips when attempting to buy SEC_B while ord_b is already in-flight
         dr_skip = client.post(
             f"/api/workbench/workflows/{wid}/dry-run",
             json={"graph": draft_graph, "source_kind": "draft", "session_id": "s-tr", "entry_id": "t_open"},
@@ -1309,17 +1269,21 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
         assert len(rep_skip["preview_skips"]) == 1
         assert rep_skip["preview_skips"][0]["blocking_order_id"] == ord_b["order_id"]
 
-        # 5. Wake scheduler and compare ENTIRE formal snapshot BEFORE vs AFTER -> 100% identical!
         clock.advance(5)
+        sync_target = clock.now().isoformat()
         wake.set()
-        sleep(0.1)
+        _wait_until(
+            lambda: any(
+                svc["service"] == "scheduler" and (svc.get("checked_at") or "") >= sync_target
+                for svc in client.get("/api/workbench/status").json()
+            ),
+            desc="scheduler tick synchronized before snapshot check",
+        )
         after = formal_snapshot()
         assert after == before
-        # Confirm open order was NOT cancelled
         ord_b_after = client.get(f"/api/workbench/orders/{ord_b['order_id']}").json()
         assert ord_b_after["termination"] == "open"
         assert ord_b_after["cancel_state"] == "none"
-        # Confirm draft-only entry was never created formally and formal entries have zero event records
         ev_draft = client.get(f"/api/workbench/workflows/{wid}/entries/t_ord_ev/events")
         assert ev_draft.status_code == 404
         ev_formal = client.get(f"/api/workbench/workflows/{wid}/entries/t_fill/events").json()

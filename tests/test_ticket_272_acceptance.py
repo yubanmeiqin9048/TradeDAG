@@ -1016,7 +1016,6 @@ def test_http_watchlist_write_semantics_add_remove_replace_integrity(tmp_path) -
                 ],
             }
 
-        # 1. replace with unknown membership (SEC_C has missing quote -> unknown on flt:pass) MUST preserve original pool
         _, by_node = _save_and_run(_filtered_write_graph("replace"), "rep-unknown")
         assert by_node["wr"]["status"] == "failed"
         assert by_node["wr"]["problem"]["code"] == "insufficient_evidence"
@@ -1024,7 +1023,6 @@ def test_http_watchlist_write_semantics_add_remove_replace_integrity(tmp_path) -
         pool_now = _request(client, "GET", f"/watchlists/{wid_pool}")
         assert {m["security"]["code"] for m in pool_now["members"]} == {"600519", "000002"}
 
-        # 2. add with update_existing=False processes definite members (600519 unchanged, 000001 joined) and skips unknown (000002)
         clock.advance(60)
         market_cap.prices[SEC_A] = Decimal("108.00")
         _, by_node = _save_and_run(_filtered_write_graph("add", update_existing=False), "add-keep")
@@ -1038,7 +1036,6 @@ def test_http_watchlist_write_semantics_add_remove_replace_integrity(tmp_path) -
         assert a_snap["entered_at"] == initial_a_entered
         assert Decimal(str(a_snap["entry_price"])) == Decimal("100.00")
 
-        # 3. add with update_existing=True & capture_fields=["f1"] updates snapshot and only captures f1
         clock.advance(60)
         market_cap.prices[SEC_A] = Decimal("112.00")
         _, by_node = _save_and_run(
@@ -1052,7 +1049,6 @@ def test_http_watchlist_write_semantics_add_remove_replace_integrity(tmp_path) -
         assert Decimal(str(a_snap["entry_price"])) == Decimal("112.00")
         assert [f["name"] for f in a_snap["snapshot_fields"]] == ["f1"]
 
-        # 4. remove only removes definite members (600519, 000001); unknown (000002) stays in pool!
         _, by_node = _save_and_run(_filtered_write_graph("remove"), "remove-partial")
         assert by_node["wr"]["status"] == "partial"
         diff = by_node["wr"]["watchlist_diff"]
@@ -1061,7 +1057,6 @@ def test_http_watchlist_write_semantics_add_remove_replace_integrity(tmp_path) -
         pool_now = _request(client, "GET", f"/watchlists/{wid_pool}")
         assert [m["security"]["code"] for m in pool_now["members"]] == ["000002"]
 
-        # 5. replace when dependent public market read fails MUST preserve original pool
         market_cap.fail_all = True
         try:
             _, by_node = _save_and_run(_filtered_write_graph("replace"), "rep-market-fail")
@@ -1072,7 +1067,6 @@ def test_http_watchlist_write_semantics_add_remove_replace_integrity(tmp_path) -
         pool_now = _request(client, "GET", f"/watchlists/{wid_pool}")
         assert [m["security"]["code"] for m in pool_now["members"]] == ["000002"]
 
-        # 6. replace with legitimate empty set CLEARS pool
         direct_replace = {
             "nodes": [
                 {

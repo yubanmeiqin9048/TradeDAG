@@ -769,7 +769,9 @@ class Round:
                     for rule in interrupt_route.rules:
                         if not rule_is_stateful(rule):
                             continue
-                        fp = condition_fingerprint(interrupt_route, rule, self.snapshots)
+                        fp = condition_fingerprint(
+                            interrupt_route, rule, self.snapshots, steps=self.steps, node_id=state.node_id
+                        )
                         self.service.store.interrupt_condition_streaks(
                             tx,
                             workflow_id=self.run.workflow_id,
@@ -800,7 +802,9 @@ class Round:
         config = step.node.config
         assert isinstance(config, RouteNode)
         fingerprints = {
-            rule.port_id: condition_fingerprint(config, rule, self.snapshots)
+            rule.port_id: condition_fingerprint(
+                config, rule, self.snapshots, steps=self.steps, node_id=step.node.node_id
+            )
             for rule in config.rules
             if rule_is_stateful(rule)
         }

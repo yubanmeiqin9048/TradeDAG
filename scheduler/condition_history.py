@@ -6,32 +6,53 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic_core import to_jsonable_python
 
-from contracts.common import BEIJING, PositionKey, Problem, Security, Subject
-from contracts.formulas import FormulaSnapshot
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject
+from contracts.data import InputSpec
+from contracts.formulas import (
+    ExpressionValue,
+    FieldRefValue,
+    FormulaOutputValue,
+    FormulaSnapshot,
+    FormulaUse,
+    SetStatValue,
+    ValueSpec,
+)
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
     CompareCondition,
+    ComputedField,
+    ComputedFormulaOutputs,
+    ComputeFieldSpec,
+    ComputeNode,
+    Condition,
     ConditionHistoryRecord,
     FormulaCondition,
-    FormulaOperand,
     Member,
     RouteNode,
     RouteRule,
     RuleEvaluation,
     iter_conditions,
 )
+from factors.validation import compile_expression
+from scheduler.fields import BUILTIN_EXPRESSION_FIELD_MAP
 from scheduler.store import dump
+
+if TYPE_CHECKING:
+    from scheduler.graph import Step
 
 _LUNCH_START = time(11, 30)
 _LUNCH_END = time(13, 0)
+_DEFAULT_EXPRESSION_INPUT_SPEC = InputSpec("day", "none", False, 120)
 
 
 def rule_is_stateful(rule: RouteRule) -> bool:
@@ -54,41 +75,215 @@ def has_stateful_rules(config: RouteNode) -> bool:
     return any(rule_is_stateful(rule) for rule in config.rules)
 
 
+def _iter_value_spec_formula_uses(spec: ValueSpec) -> Iterator[FormulaUse]:
+    if isinstance(spec, FormulaOutputValue):
+        yield spec.use
+        for param in spec.use.parameters.values():
+            if not isinstance(param, (int, float)):
+                yield from _iter_value_spec_formula_uses(param)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_formula_uses(spec.fallback)
+    elif isinstance(spec, SetStatValue):
+        if spec.target is not None:
+            yield from _iter_value_spec_formula_uses(spec.target)
+        if spec.condition is not None:
+            for cond in iter_conditions(spec.condition):
+                yield from _iter_condition_formula_uses(cond)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_formula_uses(spec.fallback)
+    elif (
+        isinstance(spec, (FieldRefValue, ExpressionValue))
+        and spec.fallback is not None
+        and not isinstance(spec.fallback, (int, float))
+    ):
+        yield from _iter_value_spec_formula_uses(spec.fallback)
+
+
+def _iter_condition_formula_uses(cond: Condition) -> Iterator[FormulaUse]:
+    if isinstance(cond, FormulaCondition):
+        yield cond.use
+        for param in cond.use.parameters.values():
+            if not isinstance(param, (int, float)):
+                yield from _iter_value_spec_formula_uses(param)
+        for comp in cond.comparisons.values():
+            yield from _iter_value_spec_formula_uses(comp.threshold)
+            if comp.upper is not None:
+                yield from _iter_value_spec_formula_uses(comp.upper)
+        return
+    if isinstance(cond, CompareCondition):
+        yield from _iter_value_spec_formula_uses(cond.left)
+        yield from _iter_value_spec_formula_uses(cond.comparison.threshold)
+        if cond.comparison.upper is not None:
+            yield from _iter_value_spec_formula_uses(cond.comparison.upper)
+
+
+def _iter_value_spec_computed_refs(
+    spec: ValueSpec, known_computed_names: AbstractSet[str]
+) -> Iterator[tuple[str | None, str]]:
+    if isinstance(spec, FieldRefValue):
+        if spec.namespace == "computed":
+            yield (spec.source_node_id, spec.field)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_computed_refs(spec.fallback, known_computed_names)
+    elif isinstance(spec, ExpressionValue):
+        if known_computed_names:
+            ext = set(known_computed_names) | set(BUILTIN_EXPRESSION_FIELD_MAP)
+            try:
+                sel = compile_expression(
+                    spec.text,
+                    spec.input_spec or _DEFAULT_EXPRESSION_INPUT_SPEC,
+                    external_variables=ext,
+                )
+            except Rejected:
+                sel = None
+            if sel is not None:
+                for var in sel.deps.variable_fields:
+                    if var in known_computed_names:
+                        yield (None, var)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_computed_refs(spec.fallback, known_computed_names)
+    elif isinstance(spec, FormulaOutputValue):
+        for param in spec.use.parameters.values():
+            if not isinstance(param, (int, float)):
+                yield from _iter_value_spec_computed_refs(param, known_computed_names)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_computed_refs(spec.fallback, known_computed_names)
+    elif isinstance(spec, SetStatValue):
+        if spec.target is not None:
+            yield from _iter_value_spec_computed_refs(spec.target, known_computed_names)
+        if spec.condition is not None:
+            for cond in iter_conditions(spec.condition):
+                yield from _iter_condition_computed_refs(cond, known_computed_names)
+        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_computed_refs(spec.fallback, known_computed_names)
+
+
+def _iter_condition_computed_refs(
+    cond: Condition, known_computed_names: AbstractSet[str]
+) -> Iterator[tuple[str | None, str]]:
+    if isinstance(cond, FormulaCondition):
+        for param in cond.use.parameters.values():
+            if not isinstance(param, (int, float)):
+                yield from _iter_value_spec_computed_refs(param, known_computed_names)
+        for comp in cond.comparisons.values():
+            yield from _iter_value_spec_computed_refs(comp.threshold, known_computed_names)
+            if comp.upper is not None:
+                yield from _iter_value_spec_computed_refs(comp.upper, known_computed_names)
+        return
+    if isinstance(cond, CompareCondition):
+        yield from _iter_value_spec_computed_refs(cond.left, known_computed_names)
+        yield from _iter_value_spec_computed_refs(cond.comparison.threshold, known_computed_names)
+        if cond.comparison.upper is not None:
+            yield from _iter_value_spec_computed_refs(cond.comparison.upper, known_computed_names)
+
+
 def _rule_formula_uses(rule: RouteRule) -> tuple[str, ...]:
-    keys: list[str] = []
-    for cond in iter_conditions(rule.condition):
-        if isinstance(cond, FormulaCondition):
-            keys.append(dump(cond.use))
-            for comp in cond.comparisons.values():
-                if isinstance(comp.threshold, FormulaOperand):
-                    keys.append(dump(comp.threshold.use))
-                if isinstance(comp.upper, FormulaOperand):
-                    keys.append(dump(comp.upper.use))
-        elif isinstance(cond, CompareCondition):
-            keys.extend(
-                dump(op.use)
-                for op in (cond.left, cond.comparison.threshold, cond.comparison.upper)
-                if isinstance(op, FormulaOperand)
-            )
+    keys = [dump(use) for cond in iter_conditions(rule.condition) for use in _iter_condition_formula_uses(cond)]
     return tuple(dict.fromkeys(keys))
+
+
+def _upstream_compute_nodes(steps: Sequence[Step], node_id: str | None) -> dict[str, ComputeNode]:
+    if not steps:
+        return {}
+    by_id = {step.node.node_id: step for step in steps}
+    if node_id is None or node_id not in by_id:
+        return {step.node.node_id: step.node.config for step in steps if isinstance(step.node.config, ComputeNode)}
+    ancestors: dict[str, ComputeNode] = {}
+    queue: deque[str] = deque(by_id[node_id].parents)
+    visited: set[str] = set()
+    while queue:
+        cur_id = queue.popleft()
+        if cur_id in visited:
+            continue
+        visited.add(cur_id)
+        step = by_id.get(cur_id)
+        if step is None:
+            continue
+        if isinstance(step.node.config, ComputeNode):
+            ancestors[cur_id] = step.node.config
+        queue.extend(step.parents)
+    return ancestors
+
+
+def _collect_upstream_compute_basis(
+    rule: RouteRule,
+    steps: Sequence[Step],
+    node_id: str | None,
+) -> tuple[dict[str, object], tuple[str, ...]]:
+    upstream_computes = _upstream_compute_nodes(steps, node_id)
+    if not upstream_computes:
+        return {}, ()
+    defs_by_key: dict[tuple[str, str], ComputeFieldSpec] = {}
+    nodes_by_field: dict[str, list[str]] = {}
+    for cid in sorted(upstream_computes):
+        for item in upstream_computes[cid].fields:
+            if isinstance(item, ComputedField):
+                defs_by_key[(cid, item.name)] = item
+                nodes_by_field.setdefault(item.name, []).append(cid)
+            elif isinstance(item, ComputedFormulaOutputs):
+                for out_name in item.use.outputs:
+                    exported = item.aliases.get(out_name, out_name)
+                    defs_by_key[(cid, exported)] = item
+                    nodes_by_field.setdefault(exported, []).append(cid)
+    known_names = set(nodes_by_field)
+    pending: deque[tuple[str | None, str]] = deque(
+        ref for cond in iter_conditions(rule.condition) for ref in _iter_condition_computed_refs(cond, known_names)
+    )
+    visited: set[tuple[str, str]] = set()
+    compute_defs: dict[str, object] = {}
+    extra_use_keys: list[str] = []
+    while pending:
+        src_nid, fname = pending.popleft()
+        targets = (
+            [(src_nid, fname)]
+            if src_nid is not None and (src_nid, fname) in defs_by_key
+            else [(cid, fname) for cid in nodes_by_field.get(fname, ())]
+        )
+        for key in targets:
+            if key in visited:
+                continue
+            visited.add(key)
+            cid, resolved_name = key
+            item = defs_by_key[key]
+            compute_defs[f"{cid}:{resolved_name}"] = to_jsonable_python(item)
+            if isinstance(item, ComputedField):
+                extra_use_keys.extend(dump(u) for u in _iter_value_spec_formula_uses(item.value))
+                pending.extend(_iter_value_spec_computed_refs(item.value, known_names))
+            elif isinstance(item, ComputedFormulaOutputs):
+                extra_use_keys.append(dump(item.use))
+                for param in item.use.parameters.values():
+                    if not isinstance(param, (int, float)):
+                        extra_use_keys.extend(dump(u) for u in _iter_value_spec_formula_uses(param))
+                        pending.extend(_iter_value_spec_computed_refs(param, known_names))
+                if item.fallback is not None and not isinstance(item.fallback, (int, float)):
+                    extra_use_keys.extend(dump(u) for u in _iter_value_spec_formula_uses(item.fallback))
+                    pending.extend(_iter_value_spec_computed_refs(item.fallback, known_names))
+    return compute_defs, tuple(dict.fromkeys(extra_use_keys))
 
 
 def condition_fingerprint(
     config: RouteNode,
     rule: RouteRule,
     snapshots: Mapping[str, FormulaSnapshot],
+    *,
+    steps: Sequence[Step] = (),
+    node_id: str | None = None,
 ) -> str:
     """
     计算单条规则判断依据的规范 SHA-256 指纹；仅包含条件树、确认与放行设置、
-    依赖公式的实际内容与节点显式单元范围，不包含展示名称、画布坐标与其他分支。
+    依赖公式的实际内容、引用的上游计算字段定义与节点显式单元范围，不包含展示名称、画布坐标与其他分支。
 
     :param config: 所属条件分流节点配置。
     :param rule: 目标普通规则。
     :param snapshots: 本轮固定的公式引用键到快照的映射。
+    :param steps: 可选当前入口拓扑步骤，用于追踪上游计算节点的传递定义与公式依赖。
+    :param node_id: 可选当前条件分流节点标识，用于限定上游计算节点范围。
     :return: 64 位小写十六进制指纹字符串。
     """
+    compute_defs, compute_formula_uses = _collect_upstream_compute_basis(rule, steps, node_id)
+    all_use_keys = sorted(set(_rule_formula_uses(rule)) | set(compute_formula_uses))
     formula_contents: dict[str, object] = {}
-    for use_key in sorted(_rule_formula_uses(rule)):
+    for use_key in all_use_keys:
         snap = snapshots.get(use_key)
         if snap is None:
             continue
@@ -105,13 +300,15 @@ def condition_fingerprint(
         "count": conf.count if conf.mode == "consecutive_count" else 1,
         "seconds": conf.seconds if conf.mode == "duration_seconds" else 0,
     }
-    payload = {
+    payload: dict[str, object] = {
         "condition": to_jsonable_python(rule.condition),
         "confirmation": conf_basis,
         "pass_mode": rule.pass_mode,
         "unit_ids": sorted(config.unit_ids),
         "formulas": formula_contents,
     }
+    if compute_defs:
+        payload["computed_fields"] = compute_defs
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 

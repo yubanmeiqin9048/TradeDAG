@@ -277,16 +277,16 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
     clock = FakeClock(NOW)
     fail_flag = {"fail": False}
     quotes: dict[Security, Quote | Problem] = {
-        SEC_A: _make_quote(SEC_A, 11.0, 10.0),  # +10%
-        SEC_B: _make_quote(SEC_B, 9.8, 10.0),  # -2%
-        SEC_C: _make_quote(SEC_C, 10.6, 10.0),  # +6% (will have short history!)
-        SEC_D: _make_quote(SEC_D, None, 10.0),  # missing last
-        HS300: _make_quote(HS300, 10.2, 10.0),  # +2%
+        SEC_A: _make_quote(SEC_A, 11.0, 10.0),
+        SEC_B: _make_quote(SEC_B, 9.8, 10.0),
+        SEC_C: _make_quote(SEC_C, 10.6, 10.0),
+        SEC_D: _make_quote(SEC_D, None, 10.0),
+        HS300: _make_quote(HS300, 10.2, 10.0),
     }
     histories: dict[Security, History | Problem] = {
         SEC_A: _make_history(SEC_A, [10.0] * 10),
         SEC_B: _make_history(SEC_B, [10.0] * 10),
-        SEC_C: _make_history(SEC_C, [10.0, 10.0, 10.0]),  # only 3 bars -> history_short for MA(C, 5)
+        SEC_C: _make_history(SEC_C, [10.0, 10.0, 10.0]),
         SEC_D: _make_history(SEC_D, [10.0] * 10),
         HS300: _make_history(HS300, [10.0] * 10),
     }
@@ -325,13 +325,11 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
             headers={"Origin": "http://127.0.0.1:9001"},
         )
 
-        # 1. Node types exposes compute under process
         nt_resp = client.get("/api/workbench/node-types")
         assert nt_resp.status_code == 200
         kinds = {item["kind"]: item["category"] for item in nt_resp.json()}
         assert kinds["compute"] == "process"
 
-        # 2. Create workflow and inspect searchable available fields + collision disambiguation
         wf = client.post("/api/workbench/workflows", json={"name": "计算与指数验收"}).json()
         wf_id = wf["workflow_id"]
         rev_id = wf["revision_id"]
@@ -444,7 +442,6 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
         assert all(item["disambiguate_source"] is True for item in found_scores)
         assert {item["source_label"] for item in found_scores} == {"早盘打分", "盘中打分"}
 
-        # Non-colliding field does NOT show source label
         fields_ca = client.post(
             f"/api/workbench/workflows/{wf_id}/fields",
             json={"graph": collision_graph, "node_id": "r1", "query": "涨跌幅"},
@@ -454,7 +451,6 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
         assert fields_ca[0]["disambiguate_source"] is False
         assert fields_ca[0]["source_label"] is None
 
-        # 3. Save & run workflow with ComputeNode (sequential fields + dynamic formula param + HS300 index + fallback) -> Route -> Sort
         run_graph = {
             "nodes": [
                 {
@@ -656,14 +652,13 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
             f"/api/workbench/results/{by_node['c1']['result_id']}/members",
             params={"port_id": "out", "kind": "delivered"},
         ).json()["items"]
-        assert len(c1_members) == 3  # HS300 is NOT added to the stock collection!
+        assert len(c1_members) == 3
         d_member = next(m for m in c1_members if m["subject"]["code"] == "600036")
         d_fields = {f["name"]: f["value"] for f in d_member["computed_fields"]}
-        assert d_fields["安全现价"] == pytest.approx(10.0)  # fallback to previous_close!
-        assert d_fields["均线偏离"] == pytest.approx(0.0)  # fallback to 0.0!
+        assert d_fields["安全现价"] == pytest.approx(10.0)
+        assert d_fields["均线偏离"] == pytest.approx(0.0)
         assert d_fields["大盘涨幅"] == pytest.approx(0.02)
 
-        # 4. Batch formula trial: security, holding, and collection (distinguishing matched / not_matched / history_short / missing_input)
         trial_sec = client.post(
             "/api/workbench/formulas/trial-batch",
             json={
@@ -677,7 +672,6 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
         assert t_data["total"] == 1 and t_data["succeeded"] == 1
         assert t_data["items"][0]["outputs"]["结果"] == pytest.approx(0.02)
 
-        # Collection trial against draft node with 4 stocks covering matched, not_matched, history_short, missing_input
         trial_col = client.post(
             "/api/workbench/formulas/trial-batch",
             json={
@@ -714,7 +708,6 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
         assert col_items["600036"]["status"] == "not_computable"
         assert col_items["600036"]["problem"]["code"] == "missing_input"
 
-        # Draft-node collection trial reads upstream ComputeNode fields in isolated read-only mode
         trial_draft = client.post(
             "/api/workbench/formulas/trial-batch",
             json={
@@ -730,7 +723,6 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
         assert draft_items["600519"]["outputs"]["结果"] == pytest.approx(0.08)
         assert draft_items["000001"]["outputs"]["结果"] == pytest.approx(-0.04)
 
-        # 5. Public market failure returns error instead of masking as missing_input
         clock.advance(10)
         fail_flag["fail"] = True
         fail_trial = client.post(

@@ -155,6 +155,38 @@ def _holding_member(ledger: Ledger, uow: object, position: PositionKey) -> Membe
     return Member(position, (), {}, (), None, None, None, shares, holdings=tuple(holdings))
 
 
+def _upstream_ancestors(target_node_id: str, incoming: dict[str, list[tuple[str, str, str]]]) -> set[str]:
+    ancestors: set[str] = set()
+    queue: deque[str] = deque([target_node_id])
+    while queue:
+        cur = queue.popleft()
+        for src_id, _, _ in incoming[cur]:
+            if src_id not in ancestors:
+                ancestors.add(src_id)
+                queue.append(src_id)
+    return ancestors
+
+
+def _topological_order(ancestors: set[str], incoming: dict[str, list[tuple[str, str, str]]]) -> list[str]:
+    indeg = {nid: 0 for nid in ancestors}
+    children: dict[str, list[str]] = {nid: [] for nid in ancestors}
+    for nid in ancestors:
+        for src_id, _, _ in incoming[nid]:
+            if src_id in ancestors:
+                indeg[nid] += 1
+                children[src_id].append(nid)
+    ready = deque(sorted(nid for nid, d in indeg.items() if d == 0))
+    order: list[str] = []
+    while ready:
+        nid = ready.popleft()
+        order.append(nid)
+        for ch in children[nid]:
+            indeg[ch] -= 1
+            if indeg[ch] == 0:
+                ready.append(ch)
+    return order
+
+
 def _resolve_draft_input_members(
     graph: Graph,
     target_node_id: str,
@@ -178,33 +210,8 @@ def _resolve_draft_input_members(
         if edge.source_node_id in nodes and edge.target_node_id in nodes and edge.kind == "data":
             incoming[edge.target_node_id].append((edge.source_node_id, edge.source_port_id, edge.target_port_id))
 
-    # Gather upstream ancestors of target_node_id
-    ancestors: set[str] = set()
-    q: deque[str] = deque([target_node_id])
-    while q:
-        cur = q.popleft()
-        for src_id, _, _ in incoming[cur]:
-            if src_id not in ancestors:
-                ancestors.add(src_id)
-                q.append(src_id)
-
-    # Topological sort over ancestors
-    indeg = {nid: 0 for nid in ancestors}
-    children: dict[str, list[str]] = {nid: [] for nid in ancestors}
-    for nid in ancestors:
-        for src_id, _, _ in incoming[nid]:
-            if src_id in ancestors:
-                indeg[nid] += 1
-                children[src_id].append(nid)
-    ready = deque(sorted(nid for nid, d in indeg.items() if d == 0))
-    order: list[str] = []
-    while ready:
-        nid = ready.popleft()
-        order.append(nid)
-        for ch in children[nid]:
-            indeg[ch] -= 1
-            if indeg[ch] == 0:
-                ready.append(ch)
+    ancestors = _upstream_ancestors(target_node_id, incoming)
+    order = _topological_order(ancestors, incoming)
 
     proxy_service = SimpleNamespace(
         clock=clock,

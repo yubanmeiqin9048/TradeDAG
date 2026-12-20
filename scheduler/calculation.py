@@ -180,6 +180,9 @@ def _route_uses_position_fields(
                 if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
                     return True
             else:
+                for p in cond.use.parameters.values():
+                    if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
+                        return True
                 for comp in cond.comparisons.values():
                     if _value_spec_uses_position(comp.threshold):
                         return True
@@ -3566,7 +3569,7 @@ def trade_member_units(config: TradeNode, member: Member) -> tuple[str, ...]:
     确定交易节点针对单个输入成员的目标交易单元列表，供节点求值与意图展开共用。
     """
     if config.unit_scope == "fixed":
-        return tuple(uid for uid in config.unit_ids if uid in member.unit_ids) if member.unit_ids else config.unit_ids
+        return config.unit_ids
     if member.unit_ids:
         return member.unit_ids
     if member.holdings:

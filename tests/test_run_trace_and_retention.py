@@ -242,13 +242,11 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
             {"environment": "simulated", "authorized": True},
         )
         run1_id = s.run(wid, rev1, advance_clock=False)
-        # Wait deterministically for auto-submitted simulated order
         _wait_for(
             s,
             lambda: len(s.call("GET", f"runs/{run1_id}/trace?query=000001")["matches"][0]["units"][0]["orders"]) == 1,
         )
 
-        # Rename nodes and edit formula to V2 in a new revision
         s.call(
             "PUT",
             "formulas/trace_metric",
@@ -266,7 +264,6 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
         }
         s.call("POST", f"workflows/{wid}/revisions", {"expected_revision_id": rev1, "graph": graph_v2})
 
-    # Reopen workbench and verify trace still renders frozen V1 revision & formula snapshot
     with scene.open() as s2:
         by_name = s2.call("GET", f"runs/{run1_id}/trace?query=平安")
         by_code = s2.call("GET", f"runs/{run1_id}/trace?query=000001")
@@ -275,17 +272,14 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
         assert by_name["revision_id"] == rev1
         assert by_name["details_pruned"] is False
 
-        # Frozen node names & set_stat denominators preserved
         node_counts = {n["node_id"]: n for n in by_name["node_counts"]}
         assert node_counts["route"]["node_name"] == "双路分流V1"
         assert node_counts["calc"]["node_name"] == "指标计算V1"
         assert any(stat["valid_count"] == 2 for stat in node_counts["calc"]["set_stats"])
 
-        # Frozen formula snapshot preserved with V1 text
         assert len(by_name["formula_snapshots"]) >= 1
         assert by_name["formula_snapshots"][0]["definition"]["text"] == "价:DYNAINFO(7);"
 
-        # Matched stock traversed both branch_a and branch_b and has simulated unit plan/order
         assert len(by_name["matches"]) == 1
         match = by_name["matches"][0]
         assert match["security"]["code"] == "000001"
@@ -303,13 +297,11 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
         assert len(unit_trace["orders"]) == 1
         assert match["protected"] is True
 
-        # Non-matching stock in unpruned run returns detail_state="empty"
         missing = s2.call("GET", f"runs/{run1_id}/trace?query=600999")
         assert missing["detail_state"] == "empty"
         assert missing["matches"] == []
         assert len(missing["node_counts"]) == len(by_name["node_counts"])
 
-        # Corrupt / delete an expected formula snapshot -> explicit read_failed (503)
         with sqlite3.connect(scene.path / DATABASE_NAME) as conn:
             conn.execute("DELETE FROM formula_snapshot WHERE run_id=?", (run1_id,))
             conn.commit()
@@ -423,7 +415,6 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
                         "rule": {
                             "priority": 10,
-                            # Limit price 9.10 stays resting/unfilled since offline market has empty book/last=10
                             "pricing": {"mode": "fixed", "price": "9.10"},
                             "confirmation": "auto",
                             "shortage_policy": "best_effort",
@@ -450,7 +441,6 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
             {"environment": "simulated", "authorized": True},
         )
         run_trade_id = s.run(wid, rev, advance_clock=False)
-        # Wait deterministically for auto-submitted resting unfilled order
         _wait_for(
             s,
             lambda: (
@@ -458,7 +448,6 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
             ),
         )
 
-        # Confirm 000001 has a submitted-but-unfilled order and 000002 has no trade
         t1 = s.call("GET", f"runs/{run_trade_id}/trace?query=000001")
         assert t1["detail_state"] == "available"
         assert len(t1["matches"][0]["units"][0]["orders"]) == 1
@@ -467,24 +456,20 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
         assert t2["detail_state"] == "available"
         assert t2["matches"][0]["protected"] is False
 
-        # Second run on next trading day (Monday 2026-11-23) with genuinely empty source output
         scene.clock.at = datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING)
         source_mode["empty"] = True
         run_empty_id = s.run(wid, rev, advance_clock=False)
 
-    # Reopen after 2 days (Wed 2026-11-25, < 7 days retention): nothing pruned yet
     scene.clock.at = datetime(2026, 11, 25, 10, 0, tzinfo=BEIJING)
     with scene.open() as s_early:
         assert s_early.call("GET", f"runs/{run_trade_id}/trace?query=000002")["detail_state"] == "available"
 
-    # Reopen after > 7 days (Mon 2026-12-07): automatic pruning runs on startup
     scene.clock.at = datetime(2026, 12, 7, 10, 0, tzinfo=BEIJING)
     with scene.open() as s_pruned:
         run_summary = s_pruned.call("GET", f"runs/{run_trade_id}")
         assert run_summary["details_pruned"] is True
         assert run_summary["details_pruned_at"] is not None
 
-        # Non-protected stock 000002 is pruned, while node counts, exit stats & set_stats denominators remain intact!
         pruned_trace = s_pruned.call("GET", f"runs/{run_trade_id}/trace?query=000002")
         assert pruned_trace["detail_state"] == "pruned"
         assert pruned_trace["details_pruned"] is True
@@ -497,7 +482,6 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
         assert route_ports["other"]["total"] == 1
         assert route_ports["low_price"]["input_total"] == 2
 
-        # Protected stock 000001 (submitted-but-unfilled order!) retains full path, rank, plan & order!
         protected_trace = s_pruned.call("GET", f"runs/{run_trade_id}/trace?query=000001")
         assert protected_trace["detail_state"] == "available"
         assert len(protected_trace["matches"]) == 1
@@ -508,13 +492,11 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
         assert len(match["units"][0]["plans"]) == 1
         assert len(match["units"][0]["orders"]) == 1
 
-        # Genuinely empty run remains detail_state="empty", NOT "pruned"!
         empty_run = s_pruned.call("GET", f"runs/{run_empty_id}")
         assert empty_run["details_pruned"] is False
         empty_trace = s_pruned.call("GET", f"runs/{run_empty_id}/trace?query=000002")
         assert empty_trace["detail_state"] == "empty"
 
-        # Now set retention to permanent (None) and create a non-protected run; advance 45 days -> NOT pruned!
         s_pruned.call("PUT", "settings/retention", {"detail_retention_days": None})
         source_mode["empty"] = False
         s_pruned.call(
@@ -550,13 +532,11 @@ def test_v20_init_reopen_backup_isolated_restore_and_legacy_db_byte_preservation
         restored = s.call("POST", f"backups/{backup['backup_id']}/restore", {"directory": str(restore_dir)})
         assert Path(restored["directory"]).resolve() == restore_dir.resolve()
 
-    # Open restored directory in isolation and verify retention setting & workflow persisted
     with scene.open(path=restore_dir) as s_restored:
         assert s_restored.call("GET", "settings/retention") == {"detail_retention_days": 15}
         workflows = s_restored.call("GET", "workflows")["items"]
         assert any(item["workflow_id"] == wf["workflow_id"] for item in workflows)
 
-    # Legacy v19 database raises explicit FormatError and keeps original files byte-for-byte untouched
     legacy_dir = tmp_path / "legacy_v19"
     WorkbenchDatabase.initialize(legacy_dir)
     with sqlite3.connect(legacy_dir / DATABASE_NAME) as conn:
@@ -575,7 +555,6 @@ def test_v20_init_reopen_backup_isolated_restore_and_legacy_db_byte_preservation
         WorkbenchDatabase.open(legacy_dir)
     assert _hashes(legacy_dir) == before_legacy
 
-    # Corrupt/unreadable DB bytes raise explicit FormatError and remain byte-for-byte untouched
     corrupt_dir = tmp_path / "corrupt_db"
     corrupt_dir.mkdir()
     (corrupt_dir / CONFIG_NAME).write_text((legacy_dir / CONFIG_NAME).read_text(encoding="utf-8"), encoding="utf-8")

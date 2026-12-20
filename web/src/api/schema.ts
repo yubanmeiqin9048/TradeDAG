@@ -9405,6 +9405,7 @@ export interface components {
              */
             sizing: components["schemas"]["TradeSizing-Input"];
             /**
+             * @description 交易委托规则：含优先级、报价方式、确认方式及集合竞价与预提交开关
              * @default {
              *       "priority": 0,
              *       "pricing": {
@@ -9461,6 +9462,7 @@ export interface components {
              */
             sizing: components["schemas"]["TradeSizing-Output"];
             /**
+             * @description 交易委托规则：含优先级、报价方式、确认方式及集合竞价与预提交开关
              * @default {
              *       "priority": 0,
              *       "pricing": {

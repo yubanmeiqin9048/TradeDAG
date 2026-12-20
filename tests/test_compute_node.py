@@ -135,7 +135,6 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
             ),
         ),
     )
-    # Build proper sequential reference: define 基准涨幅 before 相对沪深300
     compute_cfg = ComputeNode(
         "compute",
         (
@@ -146,9 +145,9 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
         ),
     )
     quotes = {
-        SEC_A: _quote(SEC_A, 11.0, 10.0),  # +10%
-        SEC_B: _quote(SEC_B, 9.5, 10.0),  # -5%
-        HS300: _quote(HS300, 10.2, 10.0),  # +2%
+        SEC_A: _quote(SEC_A, 11.0, 10.0),
+        SEC_B: _quote(SEC_B, 9.5, 10.0),
+        HS300: _quote(HS300, 10.2, 10.0),
     }
     histories = {
         SEC_A: _history(SEC_A, [10.0] * 10),
@@ -176,7 +175,6 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
     assert by_sec[SEC_B]["均线偏离"].value == pytest.approx(-0.05)
     assert by_sec[SEC_B]["超额涨幅"].value == pytest.approx(-0.07)
 
-    # Downstream RouteNode references computed field directly
     route_cfg = RouteNode(
         "route",
         (
@@ -195,7 +193,6 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
     assert [m.security for m in routed.by_port["strong"]] == [SEC_A]
     assert [m.security for m in routed.by_port["other"]] == [SEC_B]
 
-    # Downstream SortNode sorts by computed field descending
     sort_cfg = SortNode(
         "sort", "single", (SortTerm(value=FieldRefValue("computed", "均线偏离"), direction="descending", weight=1.0),)
     )
@@ -271,7 +268,6 @@ def test_same_source_dedup_and_different_source_disambiguation_in_graph_and_runt
     )
     analyze(Graph((trig, secs, comp_a, comp_b, union, disambiguated_route), edges))
 
-    # Diamond merge from SAME compute node deduplicates without collision!
     r_left = Node(
         "rl",
         250,
@@ -360,7 +356,6 @@ def test_explicit_fallback_handles_missing_field_while_public_failure_propagates
     assert by_sec[SEC_A] == pytest.approx(12.0)
     assert by_sec[SEC_B] == pytest.approx(10.0)
 
-    # Public failure must NOT be masked by fallback!
     service.market.quote_many.side_effect = Rejected(Problem("read_failed", "行情源不可用"))
     with pytest.raises(Rejected) as public_err:
         calculate_compute(

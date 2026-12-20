@@ -94,6 +94,7 @@ import {
   type Graph,
   type NodeConfig,
   type NodeKind,
+  type TriggerPreset,
   type PortDescriptor,
   type TradeAction,
 } from "@/lib/graph";
@@ -409,7 +410,12 @@ export function GraphEditor({
     formulas: formulaDefinitions ?? [],
     watchlists: watchlists.data ?? [],
   };
-  const kindName = (kind: string) => nodeTypes.find((t) => t.kind === kind)?.name ?? kind;
+  const kindName = (kind: string) =>
+    kind === "trigger"
+      ? "触发入口"
+      : kind === "trade"
+        ? "交易"
+        : (nodeTypes.find((t) => t.kind === kind)?.name ?? kind);
   const issues = useMemo(
     () => validate(structuralSnapshot.graph, formulaDefinitions),
     [structuralSnapshot, formulaDefinitions],
@@ -592,6 +598,18 @@ export function GraphEditor({
     opts?: InsertNodeOpts,
     preset?: string | null,
   ) => {
+    if (kind === "trigger") {
+      const triggerMode: TriggerPreset =
+        preset === "daily" ||
+        preset === "interval" ||
+        preset === "watchlist_event" ||
+        preset === "order_event" ||
+        preset === "manual"
+          ? preset
+          : "manual";
+      insertNode(defaultConfig("trigger", triggerMode), pos, opts);
+      return;
+    }
     if (kind === "trade") {
       const action: TradeAction =
         preset === "sell" || preset === "rebalance" || preset === "buy" ? preset : "buy";

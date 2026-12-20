@@ -177,7 +177,6 @@ def test_sort_node_top_n_and_multi_unit_field_validation_and_set_clears_order() 
     )
     assert set(unit_ids(agg_compute.config)) == {"u1", "u2"}
 
-    # SetNode clears rank/score so downstream referencing sort.rank without re-sorting is rejected
     s1 = Node("s1", 200, 0, True, SortNode("sort", "single", (SortTerm(value=FieldRefValue("market", "amount")),)))
     s2 = Node("s2", 200, 100, True, SecuritiesNode("securities", (SEC_B,)))
     union = Node("u", 300, 0, True, SetNode("set", "union"))
@@ -215,7 +214,6 @@ def test_sort_node_top_n_and_multi_unit_field_validation_and_set_clears_order() 
         )
     assert exc_rank.value.problem.node_id == "r"
 
-    # TakeNode preserves rank capability downstream
     take = Node("t", 300, 0, True, TakeNode("take", 2))
     ok_route = Node(
         "r_ok",
@@ -312,11 +310,10 @@ def test_set_stat_runtime_all_stats_empty_zero_denom_and_public_failure() -> Non
     now = datetime(2026, 11, 20, 14, 0, tzinfo=BEIJING)
     svc = _mock_service(
         {
-            SEC_A: _quote(SEC_A, 10.3, 10.0),  # +3%
-            SEC_B: _quote(SEC_B, 10.2, 10.0),  # +2%
-            sec_c: _quote(sec_c, 10.1, 10.0),  # +1%
-            sec_d: _quote(sec_d, 9.9, 10.0),  # -1%
-            # sec_e missing quote!
+            SEC_A: _quote(SEC_A, 10.3, 10.0),
+            SEC_B: _quote(SEC_B, 10.2, 10.0),
+            sec_c: _quote(sec_c, 10.1, 10.0),
+            sec_d: _quote(sec_d, 9.9, 10.0),
         }
     )
 
@@ -397,7 +394,6 @@ def test_set_stat_runtime_all_stats_empty_zero_denom_and_public_failure() -> Non
     assert by_sec[SEC_B]["budget"].value == pytest.approx(3000.0)
     assert by_sec[sec_c]["budget"].value == pytest.approx(1000.0)
 
-    # Empty set: count=0, match_count=0, numeric stats & zero-denom ratios incomputable
     empty_calc = calculate_compute_detailed(
         svc, "c1", "空集", cfg, (), {}, RoundCache(), Evidence(now + timedelta(minutes=1)), 60, lambda: None
     )
@@ -409,7 +405,6 @@ def test_set_stat_runtime_all_stats_empty_zero_denom_and_public_failure() -> Non
     assert empty_stats["sum_s"].value is None and empty_stats["sum_s"].problem is not None
     assert empty_stats["weight"].value is None and empty_stats["weight"].problem is not None
 
-    # Zero-sum share_of_sum is incomputable
     zero_rows = (_member_with_score(SEC_A, 0.0), _member_with_score(SEC_B, 0.0))
     zero_calc = calculate_compute_detailed(
         svc,
@@ -427,7 +422,6 @@ def test_set_stat_runtime_all_stats_empty_zero_denom_and_public_failure() -> Non
     assert zero_calc.set_stats[0].problem is not None
     assert zero_calc.set_stats[0].problem.code == "division_by_zero"
 
-    # Public read failure must propagate (not turn into missing_count)
     fail_svc = _mock_service({})
     fail_svc.market.quote_many.side_effect = Rejected(Problem("read_failed", "行情源不可用"))
     with pytest.raises(Rejected) as exc_pub:
@@ -461,7 +455,6 @@ def test_sort_runtime_top_n_skips_unknowns_and_blocks_when_all_incomputable() ->
             SEC_A: _quote(SEC_A, 10.0),
             SEC_B: _quote(SEC_B, 30.0),
             sec_c: _quote(sec_c, 20.0),
-            # sec_d missing quote -> unknown must NOT steal a top-2 slot
         }
     )
     rows = tuple(Member(s, (), {}, (), None, None, None, None) for s in (SEC_A, SEC_B, sec_c, sec_d))
@@ -477,7 +470,6 @@ def test_sort_runtime_top_n_skips_unknowns_and_blocks_when_all_incomputable() ->
     assert [(m.security, m.rank) for m in delivered] == [(SEC_B, 1), (sec_c, 2)]
     assert [m.security for m in skipped] == [sec_d]
 
-    # All items incomputable on non-empty input -> all_incomputable=True
     all_miss_svc = _mock_service({})
     res_block = calculate_sort(
         all_miss_svc, "s1", sort_cfg, rows[:2], {}, RoundCache(), Evidence(now + timedelta(minutes=1)), 60, lambda: None

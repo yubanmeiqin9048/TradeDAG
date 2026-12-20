@@ -86,15 +86,24 @@ def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
         if prev.problem is None and member.problem is not None:
             continue
         holdings = _merge_holdings((prev, member))
+        open_orders = _merge_open_orders((prev, member))
         computed = _merge_computed_fields((prev, member))
         wl_snap = _merge_watchlist_snapshot((prev, member))
         ord_evt = _merge_order_event((prev, member))
-        merged_units = tuple(sorted(set(prev.unit_ids) | set(member.unit_ids) | {h.unit_id for h in holdings}))
+        merged_units = tuple(
+            sorted(
+                set(prev.unit_ids)
+                | set(member.unit_ids)
+                | {h.unit_id for h in holdings}
+                | {o.unit_id for o in open_orders}
+            )
+        )
         indexed[sec] = replace(
             prev,
             subject=replace(sec, name=prev.security.name or member.security.name),
             source_ids=tuple(sorted(set(prev.source_ids) | set(member.source_ids))),
             holdings=holdings,
+            open_orders=open_orders,
             computed_fields=computed,
             unit_ids=merged_units,
             watchlist_snapshot=wl_snap,

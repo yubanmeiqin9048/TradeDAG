@@ -83,7 +83,6 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch) -> N
     scene = Scene(tmp_path / "five_step")
     scene.clock.at = datetime(2026, 11, 20, 9, 29, 55, tzinfo=BEIJING)
 
-    # 12 stocks: 11 have change_pct < 5% (0.05), 1 has change_pct = 8% (excluded)
     securities = tuple(Security("SZ", f"0000{i:02d}", f"样本股{i:02d}") for i in range(1, 13))
     quote_map: dict[str, tuple[Decimal, Decimal]] = {
         f"0000{i:02d}": (
@@ -108,7 +107,6 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch) -> N
         wf = s.call("POST", "workflows", {"name": "五步最短选股"})
         wid, rev0 = wf["workflow_id"], wf["revision_id"]
 
-        # Exactly 5 nodes: daily trigger -> source -> route -> sort(top_n=10) -> trade(equal_batch)
         graph = {
             "nodes": [
                 _node(
@@ -197,7 +195,6 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch) -> N
             {"environment": "simulated", "authorized": True},
         )
 
-        # Advance clock to 09:30:00 Beijing time -> daily entry triggers automatically
         s.advance(datetime(2026, 11, 20, 9, 30, 0, tzinfo=BEIJING))
         _wait_for(
             s,
@@ -208,19 +205,16 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch) -> N
         run = s.call("GET", f"workflows/{wid}/runs")["items"][0]
         run_id = run["run_id"]
 
-        # Verify 11 passed filter (000012 at +8% excluded), top 10 by amount desc selected (000011..000002)
         sorted_members = s.call("GET", f"runs/{run_id}/nodes/n4_sort/ports/out/members")["items"]
         assert [m["subject"]["code"] for m in sorted_members] == [f"0000{i:02d}" for i in range(11, 1, -1)]
         assert [m["rank"] for m in sorted_members] == list(range(1, 11))
 
-        # Verify 10 equal-batch buy plans were created (50% of 200k = 100k -> 10k per stock)
         batch = s.call("GET", f"batches?run_id={run_id}")["items"][0]
         plans = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
         assert len(plans) == 10
         assert all(p["side"] == "buy" and p["action"] == "buy" and p["status"] == "pending" for p in plans)
-        assert len({p["shares"] for p in plans}) == 1  # equal batch shares across identical prices
+        assert len({p["shares"] for p in plans}) == 1
 
-        # Trace top-ranked stock and filtered-out stock via public HTTP trace
         top_trace = s.call("GET", f"runs/{run_id}/trace?query=样本股11")
         assert top_trace["detail_state"] == "available"
         assert top_trace["matches"][0]["security"]["code"] == "000011"
@@ -280,7 +274,6 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(tmp_path: 
 
         graph = {
             "nodes": [
-                # Path 1: Morning entry -> source -> compute score -> sort desc -> watchlist_write(replace)
                 _node(
                     "e_morning",
                     {"kind": "trigger", "name": "早盘选股", "schedule": {"mode": "manual"}},
@@ -325,7 +318,6 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(tmp_path: 
                     {"kind": "watchlist_write", "watchlist_id": wl_id, "operation": "replace"},
                     name="覆盖观察池",
                 ),
-                # Path 2: Intraday entry -> read watchlist -> route (deep 400 vs shallow 200) -> buy_only rebalance
                 _node(
                     "e_intraday",
                     {"kind": "trigger", "name": "盘中跟踪", "schedule": {"mode": "manual"}},
@@ -463,7 +455,6 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(tmp_path: 
             {"environment": "live", "authorized": True},
         )
 
-        # Step 1: Run morning entry (trading permission is OFF on morning entry, watchlist write still succeeds!)
         s.run(wid, rev, entry="e_morning", advance_clock=False)
         wl_detail = s.call("GET", f"watchlists/{wl_id}")
         members_by_code = {m["security"]["code"]: m for m in wl_detail["members"]}
@@ -471,7 +462,6 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(tmp_path: 
         assert members_by_code["000002"]["entry_rank"] == 2
         assert Decimal(members_by_code["000001"]["entry_price"]) == Decimal("10.00")
 
-        # Step 2: Intraday prices drop: 000001 -> 9.70 (-3%, shallow 200), 000002 -> 9.40 (-6%, deep 400)
         scene.clock.at = datetime(2026, 11, 20, 10, 5, 0, tzinfo=BEIJING)
         prices["000001"] = Decimal("9.70")
         prices["000002"] = Decimal("9.40")
@@ -486,7 +476,6 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(tmp_path: 
         assert plans1["000002"]["shares"] == 400
         assert plans1["000002"]["target_shares"] == 400
 
-        # Confirm 000001 buy 200 -> terminal fills ONLY 100 and cancels remainder 100
         p1_000001 = plans1["000001"]
         order1 = s.call("POST", f"plans/{p1_000001['plan_id']}/confirm")
         oid1 = order1["order_id"]
@@ -527,13 +516,11 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(tmp_path: 
         assert reconciled["termination"] == "remainder_cancelled"
         assert reconciled["filled_shares"] == 100
 
-        # Step 3: Next intraday round (still at 9.70 -> shallow 200 tier): MUST top up ONLY 100 shares!
         scene.clock.at = datetime(2026, 11, 20, 10, 6, 0, tzinfo=BEIJING)
         run_i2 = s.run(wid, rev, entry="e_intraday", advance_clock=False)
         trace_i2 = s.call("GET", f"runs/{run_i2}/trace?query=000001")
         assert trace_i2["detail_state"] == "available"
         match = trace_i2["matches"][0]
-        # Verify morning snapshot, intraday branch decision, and actual delta (+100) in one public trace!
         wl_hops = [h for h in match["hops"] if h["node_id"] == "read_wl"]
         assert wl_hops and wl_hops[0]["watchlist_snapshot"] is not None
         assert wl_hops[0]["watchlist_snapshot"]["entry_rank"] == 1
@@ -590,7 +577,6 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
 
         graph = {
             "nodes": [
-                # Entry 1: sell 300 shares
                 _node(
                     "e_sell", {"kind": "trigger", "name": "高抛入口", "schedule": {"mode": "manual"}}, name="高抛入口"
                 ),
@@ -616,7 +602,6 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
                     },
                     name="卖出300股",
                 ),
-                # Entry 2: workflow cancel node via open_orders
                 _node(
                     "e_cancel", {"kind": "trigger", "name": "撤余入口", "schedule": {"mode": "manual"}}, name="撤余入口"
                 ),
@@ -636,7 +621,6 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
                     },
                     name="撤销卖单余量",
                 ),
-                # Entry 3: order_event(cancelled_remainder) -> rebalance back to position.day_start_shares!
                 _node(
                     "e_buyback",
                     {
@@ -678,7 +662,6 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
                     },
                     name="调回日初持仓",
                 ),
-                # Entry 4: sell all (to test T+1 sellable cap after buy-first)
                 _node(
                     "e_sell_all",
                     {"kind": "trigger", "name": "测试可卖上限", "schedule": {"mode": "manual"}},
@@ -728,7 +711,6 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
                 {"environment": "live", "authorized": True},
             )
 
-        # 1. Sell 300 shares -> confirm -> partially fills 100, 200 still open
         run_sell = s.run(wid, rev, entry="e_sell", advance_clock=False)
         batch_sell = s.call("GET", f"batches?run_id={run_sell}")["items"][0]
         sell_plan = s.call("GET", f"plans?batch_id={batch_sell['batch_id']}")["items"][0]
@@ -770,13 +752,11 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
         assert s.call("GET", f"orders/{sell_oid}")["filled_shares"] == 100
         assert s.call("GET", f"orders/{sell_oid}")["termination"] == "open"
 
-        # 2. While partial fill is still open, another trigger on same stock MUST be blocked (serial execution)
         run_blocked1 = s.run(wid, rev, entry="e_sell", advance_clock=False)
         trace_blocked1 = s.call("GET", f"runs/{run_blocked1}/trace?query=000001")
         assert trace_blocked1["matches"][0]["units"][0]["plans"] == []
         assert trace_blocked1["matches"][0]["units"][0]["skips"][0]["blocking_order_id"] == sell_oid
 
-        # 3. Workflow cancel node cancels remainder -> while cancel is pending, concurrent order STILL blocked!
         run_cancel = s.run(wid, rev, entry="e_cancel", advance_clock=False)
         cancel_trace = s.call("GET", f"runs/{run_cancel}/trace?query=000001")
         cancel_hops = [h for h in cancel_trace["matches"][0]["hops"] if h["node_id"] == "do_cancel"]
@@ -788,7 +768,6 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
         assert trace_blocked2["matches"][0]["units"][0]["plans"] == []
         assert trace_blocked2["matches"][0]["units"][0]["skips"][0]["blocking_order_id"] == sell_oid
 
-        # 4. Terminal cancel reconciliation -> automatically triggers e_buyback (order_event: cancelled_remainder)!
         scene.window.orders = (
             order_fact(
                 "000001",
@@ -815,7 +794,6 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
         )
         buyback_run = next(r for r in s.call("GET", f"workflows/{wid}/runs")["items"] if r["entry_id"] == "e_buyback")
 
-        # 5. Verify order_event facts, day_start_shares=1000, current=900, rebalance target=1000, buy ONLY 100!
         bb_trace = s.call("GET", f"runs/{buyback_run['run_id']}/trace?query=000001")
         assert bb_trace["detail_state"] == "available"
         bb_match = bb_trace["matches"][0]
@@ -831,8 +809,6 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
         assert bb_plan["delta_shares"] == 100
         assert bb_plan["shares"] == 100
 
-        # 6. Confirm buyback of 100 shares -> fills 100 (bought today = NOT sellable under T+1!)
-        # Now total shares = 1000, sellable = 900 -> sell_all MUST cap at 900 shares (T+1)!
         bb_order = s.call("POST", f"plans/{bb_plan['plan_id']}/confirm")
         bb_oid = bb_order["order_id"]
         bb_ext = bb_order["external_order_id"]
@@ -873,7 +849,7 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
         sa_trace = s.call("GET", f"runs/{run_sell_all}/trace?query=000001")
         sa_plan = sa_trace["matches"][0]["units"][0]["plans"][0]
         assert sa_plan["side"] == "sell"
-        assert sa_plan["shares"] == 900  # T+1 strictly caps sellable at 900 (today's 100 not sellable!)
+        assert sa_plan["shares"] == 900
 
 
 def test_e2e_grid_resting_limit_order_and_unknown_outcome_serial_blocking(tmp_path: Path, monkeypatch) -> None:
@@ -934,7 +910,6 @@ def test_e2e_grid_resting_limit_order_and_unknown_outcome_serial_blocking(tmp_pa
         s.call("POST", f"workflows/{wid}/entries/e_grid/resume")
         s.call("PUT", f"workflows/{wid}/entries/e_grid/authorization", {"environment": "live", "authorized": True})
 
-        # First leg: simulate unknown send outcome after dispatch
         orig_send = scene.window.send
 
         def send_unknown(request, gate):
@@ -956,13 +931,11 @@ def test_e2e_grid_resting_limit_order_and_unknown_outcome_serial_blocking(tmp_pa
         assert orders[0]["send_state"] == "possibly_sent"
         assert orders[0]["termination"] == "unknown"
 
-        # While send outcome is unknown, next trigger on same stock MUST be blocked (no concurrent order!)
         run2 = s.run(wid, rev, entry="e_grid", advance_clock=False)
         trace2 = s.call("GET", f"runs/{run2}/trace?query=000001")
         assert trace2["matches"][0]["units"][0]["plans"] == []
         assert trace2["matches"][0]["units"][0]["skips"][0]["blocking_order_id"] == unknown_oid
 
-        # Reconcile unknown order with manual broker evidence (confirmed filled!)
         s.call(
             "POST",
             f"orders/{unknown_oid}/evidence",
@@ -991,7 +964,6 @@ def test_e2e_grid_resting_limit_order_and_unknown_outcome_serial_blocking(tmp_pa
         )
         assert s.call("GET", f"orders/{unknown_oid}")["termination"] == "filled"
 
-        # Restore normal send and run next independent trigger -> now cleanly plans next grid leg!
         monkeypatch.setattr(scene.window, "send", orig_send)
         run3 = s.run(wid, rev, entry="e_grid", advance_clock=False)
         trace3 = s.call("GET", f"runs/{run3}/trace?query=000001")

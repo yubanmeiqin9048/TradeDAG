@@ -736,8 +736,12 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
     scene.auction_codes = ["000002", "600000"]
     scene.window.holdings = (position_fact("000001", "SZ", "200", "200"),)
     with scene.open() as s:
-        node_types = {item["kind"]: item for item in s.call("GET", "node-types")}
-        assert [p["port_id"] for p in node_types["trigger"]["ports"]] == ["start"]
+        raw_node_types = s.call("GET", "node-types")
+        node_types = {item["kind"]: item for item in raw_node_types}
+        trigger_by_preset = {item["preset"]: item for item in raw_node_types if item["kind"] == "trigger"}
+        assert [p["port_id"] for p in trigger_by_preset["manual"]["ports"]] == ["start"]
+        assert [p["port_id"] for p in trigger_by_preset["watchlist_event"]["ports"]] == ["out", "start"]
+        assert [p["port_id"] for p in trigger_by_preset["order_event"]["ports"]] == ["out", "start"]
         assert [p["port_id"] for p in node_types["source"]["ports"]] == ["start", "out"]
         assert [p["port_id"] for p in node_types["trade"]["ports"]] == ["in"]
 

@@ -365,6 +365,16 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         assert by_kind["set"] == "process"
         assert by_kind["sort"] == "process"
         assert by_kind["take"] == "process"
+        trigger_entries = [
+            (item["kind"], item["name"], item["preset"]) for item in items if item["category"] == "trigger"
+        ]
+        assert trigger_entries == [
+            ("trigger", "手动", "manual"),
+            ("trigger", "定时", "daily"),
+            ("trigger", "间隔", "interval"),
+            ("trigger", "股票池变化", "watchlist_event"),
+            ("trigger", "委托事件", "order_event"),
+        ]
         action_entries = [
             (item["kind"], item["name"], item["preset"]) for item in items if item["category"] == "action"
         ]

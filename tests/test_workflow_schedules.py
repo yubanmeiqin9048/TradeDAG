@@ -337,7 +337,6 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
         assert run_statuses(False, True) == {"live": "preview", "simulated": "pending"}
         assert run_statuses(True, True) == {"live": "pending", "simulated": "pending"}
 
-        # Turning off only live invalidates only unsent live plan; turning live back on affects only subsequent runs
         rid_both = s.run(wid, rev)
         (batch_both,) = s.call("GET", f"batches?run_id={rid_both}")["items"]
         plans_both = {p["environment"]: p for p in s.call("GET", f"plans?batch_id={batch_both['batch_id']}")["items"]}
@@ -349,7 +348,6 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
         assert s.call("GET", f"plans/{plans_both['live']['plan_id']}")["status"] == "invalid"
         s.call("POST", f"plans/{plans_both['simulated']['plan_id']}/cancel")
 
-        # Formula edit, unit edit, workflow trade param edit, pause/resume, and day crossing preserve permissions
         s.call(
             "PUT",
             "formulas/f_perm",
@@ -371,13 +369,11 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
         (entry_before_restart,) = s.call("GET", f"{path}/entries")["items"]
         assert entry_before_restart["live_authorized"] and entry_before_restart["simulated_authorized"]
 
-        # Create an unsent plan before restart
         rid_pre = s.run(wid, rev)
         (batch_pre,) = s.call("GET", f"batches?run_id={rid_pre}")["items"]
         pre_plans = s.call("GET", f"plans?batch_id={batch_pre['batch_id']}")["items"]
         assert all(p["status"] == "pending" for p in pre_plans)
 
-    # Restart workbench: unsent plans invalidated, permissions PRESERVED
     with scene.open() as s:
         (entry_after_restart,) = s.call("GET", f"{path}/entries")["items"]
         wf_after_restart = s.call("GET", path)
@@ -388,13 +384,11 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
         for p in pre_plans:
             assert s.call("GET", f"plans/{p['plan_id']}")["status"] == "invalid"
 
-        # New run immediately produces pending plans without re-authorizing
         rid_post = s.run(wid, rev)
         (batch_post,) = s.call("GET", f"batches?run_id={rid_post}")["items"]
         post_plans = s.call("GET", f"plans?batch_id={batch_post['batch_id']}")["items"]
         assert {p["environment"]: p["status"] for p in post_plans} == {"live": "pending", "simulated": "pending"}
 
-        # Explicitly turning off permissions persists across restart
         s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": False})
         s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "simulated", "authorized": False})
 
@@ -468,7 +462,6 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
         s.call("POST", f"{path}/entries/entry/resume")
         s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
 
-        # Admitted at 09:29:41 (window ends at 09:29:45)
         s.advance(start + timedelta(seconds=1))
         (run,) = s.call("GET", f"{path}/runs")["items"]
         rid = run["run_id"]
@@ -484,7 +477,6 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
         assert waiting_src["deadline"] == cutoff.isoformat()
         assert waiting_src["deadline_reason"] == "来源发布截止"
 
-        # Advance past window end (09:29:45 -> 09:29:51): admitted run is NOT truncated!
         s.auction_codes.append("000002")
         s.clock.at = start + timedelta(seconds=11)
         s.wake_scheduler()
@@ -500,7 +492,6 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
         assert all(p["deadline_reason"] == "当前交易时段截止" for p in plans)
         assert all(p["deadline"] == start.replace(hour=9, minute=30, second=0).isoformat() for p in plans)
 
-        # Manual trigger works OUTSIDE automatic window (09:30:10 is outside 09:29:41..09:29:45)
         for p in plans:
             s.call("POST", f"plans/{p['plan_id']}/cancel")
         s.clock.at = start + timedelta(seconds=30)
@@ -512,7 +503,6 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
         assert all(p["deadline_reason"] == "计划有效期" for p in manual_plans)
         assert all(p["deadline"] == (start + timedelta(seconds=45)).isoformat() for p in manual_plans)
 
-        # Switching trigger mode interval -> daily (multi-time, duplicate dedup, lunch hour) keeps entry_id & permissions
         entry_node: dict[str, Any] = graph["nodes"][0]
         entry_config: dict[str, Any] = entry_node["config"]
         entry_config["schedule"] = {
@@ -526,7 +516,6 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
         assert switched["schedule"] == {"mode": "daily", "times": ["12:00:00", "12:00:00", "12:05:00"]}
         assert switched["next_scheduled_at"] == start.replace(hour=12, minute=0, second=0).isoformat()
 
-        # Both 12:00:00 and 12:05:00 fire once each (even during lunch break)
         s.advance(start.replace(hour=12, minute=0, second=0))
         runs_at_noon = s.call("GET", f"{path}/runs")["items"]
         assert runs_at_noon[0]["scheduled_at"] == start.replace(hour=12, minute=0, second=0).isoformat()
@@ -537,3 +526,52 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
         assert runs_at_1205[0]["scheduled_at"] == start.replace(hour=12, minute=5, second=0).isoformat()
         s.wait_run(runs_at_1205[0]["run_id"], advance_clock=False)
         assert s.call("GET", f"{path}/runs")["total"] == 4
+
+
+def test_copy_rewrites_event_trigger_direct_data_edges(workflow_setup) -> None:
+    from contracts.workflows import (
+        CompareCondition,
+        Comparison,
+        ConditionGroup,
+        ConstantOperand,
+        FieldOperand,
+        OrderEventSchedule,
+        RouteNode,
+        RouteRule,
+    )
+
+    service, _uow, _sources, _market, _formulas, _ledger, _execution, _clock = workflow_setup
+    wf = service.create("事件入口图")
+    rule = RouteRule(
+        "r1",
+        "现价过滤",
+        ConditionGroup(
+            "all",
+            (CompareCondition(FieldOperand("market", "last"), Comparison("gt", ConstantOperand(1))),),
+        ),
+    )
+    graph = Graph(
+        (
+            Node(
+                "ev_entry",
+                0,
+                0,
+                True,
+                TriggerNode("trigger", "成交事件", OrderEventSchedule("order_event", "each_fill")),
+            ),
+            Node("route", 200, 0, True, RouteNode("route", (rule,))),
+        ),
+        (Edge("e_data", "ev_entry", "out", "route", "in", "data"),),
+    )
+    service.save(wf.workflow_id, wf.revision_id, graph)
+
+    copied = service.copy(wf.workflow_id, "事件入口复制图")
+    copied_rev = service.get_revision(copied.workflow_id, copied.revision_id)
+    trigger_ids = {n.node_id for n in copied_rev.graph.nodes if isinstance(n.config, TriggerNode)}
+    assert len(trigger_ids) == 1
+    new_entry_id = next(iter(trigger_ids))
+    assert new_entry_id != "ev_entry"
+    assert len(copied_rev.graph.edges) == 1
+    assert copied_rev.graph.edges[0].kind == "data"
+    assert copied_rev.graph.edges[0].source_node_id == new_entry_id
+    assert copied_rev.graph.edges[0].target_node_id == "route"

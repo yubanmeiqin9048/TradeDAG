@@ -133,7 +133,6 @@ def test_http_source_filter_equal_batch_and_validation(tmp_path) -> None:
         assert by_code["000002"]["shares"] == 4000
         assert Decimal(by_code["000001"]["planned_budget"]) == Decimal("40000.00")
 
-        # Validate that max_buy_count on sell node is rejected
         bad_graph = {
             "nodes": [
                 {
@@ -188,7 +187,6 @@ def test_http_source_filter_equal_batch_and_validation(tmp_path) -> None:
         val_resp = s.http.post(f"workflows/{wid}/validate", json=bad_graph)
         assert val_resp.status_code == 422 and val_resp.json()["field"] == "max_buy_count"
 
-        # Available fields on fixed-unit TradeNode include position fields
         fields = s.call("POST", f"workflows/{wid}/fields", {"graph": bad_graph, "node_id": "t1"})["fields"]
         assert any(f["namespace"] == "position" and f["field"] == "shares" for f in fields)
 
@@ -267,7 +265,6 @@ def test_http_fixed_per_stock_budget_immutable_on_suspension_and_formula_sizing(
         intents_by_id = {i["intent_id"]: i for i in batch["intents"]}
 
         by_code = {p["position"]["security"]["code"]: p for p in plans}
-        # 000001: budget 6000 @ 10 -> 600 shares; 000002: suspended; 000003: budget 1000 @ 30 -> < 100 shares -> skipped!
         assert set(by_code) == {"000001"}
         assert by_code["000001"]["shares"] == 600
         assert Decimal(by_code["000001"]["planned_budget"]) == Decimal("6000.00")
@@ -275,7 +272,6 @@ def test_http_fixed_per_stock_budget_immutable_on_suspension_and_formula_sizing(
         assert "停牌" in skip_by_code["000002"]
         assert "预算" in skip_by_code["000003"] or "不足" in skip_by_code["000003"]
 
-        # Direct formula output in TradeSizing.value (uses formula snapshot in TradeNode!)
         sim_direct = _zero_fee_sim_unit(s, "公式直连模拟", "50000")
         nodes_direct = {
             "sec": {"kind": "securities", "securities": [{"market": "SZ", "code": "000001"}]},
@@ -393,7 +389,6 @@ def test_http_equal_weight_rebalance_scale_down_and_min_delta_and_shortage_skip(
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
         plans = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
         by_code = {p["position"]["security"]["code"]: p for p in plans}
-        # 000009 untouched! 000001 needs 30k, 000002 needs 10k, cash 20k -> 15k (1500) & 5k (500)!
         assert set(by_code) == {"000001", "000002"}
         assert by_code["000001"]["shares"] == 1500
         assert Decimal(by_code["000001"]["planned_budget"]) == Decimal("15000.00")
@@ -403,8 +398,6 @@ def test_http_equal_weight_rebalance_scale_down_and_min_delta_and_shortage_skip(
         for p in plans:
             s.call("POST", f"plans/{p['plan_id']}/cancel")
 
-        # min_delta full-delta trigger (target 12% = 12k, 000001=10%, diff 2% >= 1.5% -> full 200 shares!)
-        # and 000002=30%, target 31%, diff 1% < 1.5% -> skipped!
         nodes2 = {
             "sec": {
                 "kind": "securities",
@@ -441,7 +434,6 @@ def test_http_equal_weight_rebalance_scale_down_and_min_delta_and_shortage_skip(
         assert "可用资金不足" in skip_reasons2["000001"]
         assert "最小调整阈值" in skip_reasons2["000002"]
 
-        # Positive min_delta full-delta trigger: target 32% (32k), 000002 holds 30% (30k), threshold 1.5% -> diff 2% >= 1.5% -> buys FULL 200 shares!
         nodes3 = {
             "sec": {"kind": "securities", "securities": [{"market": "SZ", "code": "000002"}]},
             "reb": {

@@ -1750,7 +1750,6 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
     assert union_step.source_strategies == frozenset({"niulai/a", "niulai/b"})
     assert union_step.has_strategy_hit_count is True
 
-    # strategy_hit_count without any upstream source must be rejected
     no_source_graph = Graph(
         (Node("t", -160, 0, True, TRG), sec_node, hits_route),
         (
@@ -1762,7 +1761,6 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
         analyze(no_source_graph)
     assert no_src_exc.value.problem.node_id == "r"
 
-    # sell node requires holding attribution (field-based wiring validation)
     sell_no_holdings = Graph(
         (
             Node("t", -160, 0, True, TRG),
@@ -1778,7 +1776,6 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
         analyze(sell_no_holdings)
     assert sell_exc.value.problem.node_id == "sell" and sell_exc.value.problem.field == "edges"
 
-    # difference(minuend=positions, subtrahend=source) -> sell is valid because minuend carries holdings
     sell_diff_ok = Graph(
         (
             Node("t", -160, 0, True, TRG),
@@ -1797,7 +1794,6 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
     )
     analyze(sell_diff_ok)
 
-    # securities node rejects empty, invalid code/market, or duplicate (market, code)
     for bad_secs in (
         (),
         (Security("SH", "000001"),),
@@ -1830,7 +1826,6 @@ def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
     assert default_route.show_incomputable is False
     assert default_route.unit_ids == ()
 
-    # Invalid confirmation parameters rejected
     bad_count_rule = RouteRule(
         "r1",
         "连续0次",
@@ -1853,7 +1848,6 @@ def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
             analyze(bad_graph)
         assert exc.value.problem.node_id == "r" and exc.value.problem.port_id == "r1"
 
-    # Current-unit position field rejected on plain stock list without RouteNode.unit_ids
     flat_cond = ConditionGroup(
         "all",
         (CompareCondition(wf_contracts.FieldOperand("position", "shares"), Comparison("eq", ConstantOperand(0))),),
@@ -1868,7 +1862,6 @@ def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
         )
     assert no_unit_exc.value.problem.node_id == "r"
 
-    # Accepted with explicit RouteNode.unit_ids and exposes units via unit_ids(config)
     scoped_route = RouteNode("route", (RouteRule("flat", "空仓", flat_cond),), unit_ids=("u1", "u2"))
     steps = analyze(
         Graph(
@@ -1882,7 +1875,6 @@ def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
     assert wf_contracts.node_ports(scoped_route)[1].port_id == "flat"
     assert set(unit_ids(scoped_route)) == {"u1", "u2"}
 
-    # Fixed unit reference works on plain stock list without RouteNode.unit_ids
     fixed_cond = ConditionGroup(
         "all",
         (
@@ -1904,7 +1896,6 @@ def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
     )
     assert unit_ids(fixed_route) == ("u1",)
 
-    # FieldOperand lifts incomputable trade restriction, whereas pure constant cannot
     inc_route = RouteNode("route", (default_rule,), show_incomputable=True)
     const_rule = RouteRule(
         "c",
@@ -1957,6 +1948,111 @@ def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
                 Edge("sr", "secs", "out", "r1", "in", "data"),
                 Edge("inc", "r1", "incomputable", "r2", "in", "data"),
                 Edge("rb", "r2", "ok", "buy", "in", "data"),
+            ),
+        )
+    )
+
+
+def test_unit_ids_collects_fixed_unit_from_formula_condition_parameters() -> None:
+    from scheduler.graph import unit_ids
+
+    inp = InputSpec("day", "none", False, 1)
+    nested_param = wf_contracts.FormulaOutputValue(
+        FormulaUse(
+            "inner",
+            ("v",),
+            {"nested_pos": wf_contracts.FieldOperand("position", "shares", unit_scope="fixed", unit_id="u_nested")},
+            inp,
+        ),
+        "v",
+    )
+    fc = wf_contracts.FormulaCondition(
+        FormulaUse(
+            "outer",
+            ("score",),
+            {
+                "direct_pos": wf_contracts.FieldOperand("position", "shares", unit_scope="fixed", unit_id="u_direct"),
+                "nested": nested_param,
+            },
+            inp,
+        ),
+        {"score": Comparison("gt", ConstantOperand(0))},
+        "all",
+    )
+    route = RouteNode("route", (RouteRule("p", "动态参数固定单元", ConditionGroup("all", (fc,))),))
+    assert set(unit_ids(route)) == {"u_direct", "u_nested"}
+
+
+def test_expression_referencing_constant_computed_field_cannot_lift_incomputable_guard() -> None:
+    from contracts.common import Security
+    from contracts.formulas import ExpressionValue
+    from contracts.workflows import ComputedField, ComputeNode
+
+    sec_node = Node("secs", 0, 0, True, wf_contracts.SecuritiesNode("securities", (Security("SZ", "000001"),)))
+    default_rule = RouteRule(
+        "m",
+        "现价",
+        ConditionGroup(
+            "all",
+            (CompareCondition(wf_contracts.FieldOperand("market", "last"), Comparison("gt", ConstantOperand(5))),),
+        ),
+    )
+    inc_route = RouteNode("route", (default_rule,), show_incomputable=True)
+    expr_rule = RouteRule(
+        "e",
+        "表达式重判",
+        ConditionGroup("all", (CompareCondition(ExpressionValue("k + 1"), Comparison("gt", ConstantOperand(0))),)),
+    )
+    buy_node = Node(
+        "buy", 640, 0, True, TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), RULE)
+    )
+
+    const_compute = Node("c1", 320, 0, True, ComputeNode("compute", (ComputedField("k", ConstantOperand(42)),)))
+    with pytest.raises(Rejected) as exc:
+        analyze(
+            Graph(
+                (
+                    Node("t", -160, 0, True, TRG),
+                    sec_node,
+                    Node("r1", 160, 0, True, inc_route),
+                    const_compute,
+                    Node("r2", 480, 0, True, RouteNode("route", (expr_rule,))),
+                    buy_node,
+                ),
+                (
+                    Edge("ts", "t", "start", "secs", "start", "start"),
+                    Edge("sr", "secs", "out", "r1", "in", "data"),
+                    Edge("rc", "r1", "incomputable", "c1", "in", "data"),
+                    Edge("cr", "c1", "out", "r2", "in", "data"),
+                    Edge("rb", "r2", "e", "buy", "in", "data"),
+                ),
+            )
+        )
+    assert exc.value.problem.node_id == "buy"
+
+    real_compute = Node(
+        "c1",
+        320,
+        0,
+        True,
+        ComputeNode("compute", (ComputedField("k", wf_contracts.FieldOperand("market", "last")),)),
+    )
+    analyze(
+        Graph(
+            (
+                Node("t", -160, 0, True, TRG),
+                sec_node,
+                Node("r1", 160, 0, True, inc_route),
+                real_compute,
+                Node("r2", 480, 0, True, RouteNode("route", (expr_rule,))),
+                buy_node,
+            ),
+            (
+                Edge("ts", "t", "start", "secs", "start", "start"),
+                Edge("sr", "secs", "out", "r1", "in", "data"),
+                Edge("rc", "r1", "incomputable", "c1", "in", "data"),
+                Edge("cr", "c1", "out", "r2", "in", "data"),
+                Edge("rb", "r2", "e", "buy", "in", "data"),
             ),
         )
     )

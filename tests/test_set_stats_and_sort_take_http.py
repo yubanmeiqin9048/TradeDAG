@@ -65,11 +65,10 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
         del deadline, fields, stop
         now = scene.clock.now()
         table = {
-            "000001": (10.30, 10.0, 60_0000),  # +3%
-            "000002": (10.20, 10.0, 30_0000),  # +2%
-            "000003": (10.10, 10.0, 10_0000),  # +1%
-            "000004": (9.90, 10.0, 5_0000),  # -1%
-            # 000005 missing quote!
+            "000001": (10.30, 10.0, 60_0000),
+            "000002": (10.20, 10.0, 30_0000),
+            "000003": (10.10, 10.0, 10_0000),
+            "000004": (9.90, 10.0, 5_0000),
         }
         out = {}
         for sec in securities:
@@ -162,7 +161,6 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
                         "rules": [{"port_id": "up", "name": "上涨", "condition": up_cond}],
                     },
                 ),
-                # On the 3 rising stocks (amounts 60w, 30w, 10w), compute fixed share_of_sum & budget 10000
                 _node(
                     "budget_node",
                     {
@@ -188,7 +186,6 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
                     },
                     name="固定预算",
                 ),
-                # Downstream filter removes stock B (000002, last == 10.20) -> A and C keep 6000 and 1000!
                 _node(
                     "drop_b",
                     {
@@ -216,7 +213,6 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
                         ],
                     },
                 ),
-                # Clean input for true empty set test (0 valid, 0 skipped)
                 _node(
                     "secs_clean",
                     {
@@ -224,7 +220,6 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
                         "securities": [{"market": "SZ", "code": "000001", "name": "股000001"}],
                     },
                 ),
-                # Empty set downstream branch: filter change_pct > 0.5 (none match) -> ComputeNode on empty set
                 _node(
                     "rt_empty",
                     {
@@ -302,7 +297,6 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
 
         results = {r["node_id"]: r for r in s.call("GET", f"runs/{run['run_id']}/results")["items"]}
 
-        # 1) Condition match_ratio = 3 / 4 = 0.75 (75%), valid_count = 4, missing_count = 1
         stats_map = {st["label"]: st for st in results["stats_node"]["set_stats"]}
         assert stats_map["member_cnt"]["value"] == pytest.approx(5.0)
         assert (stats_map["member_cnt"]["valid_count"], stats_map["member_cnt"]["missing_count"]) == (5, 0)
@@ -314,7 +308,6 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
         assert stats_map["avg_last"]["valid_count"] == 4
         assert stats_map["avg_last"]["missing_count"] == 1
 
-        # 2) Route exit hit_ratio = 3 / 5 = 0.60 (60%), denominator = total input (5)
         rt_ports = {p["port_id"]: p for p in results["rt_up"]["ports"]}
         assert rt_ports["up"]["total"] == 3
         assert rt_ports["up"]["input_total"] == 5
@@ -324,12 +317,10 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
         assert rt_ports["incomputable"]["total"] == 1
         assert rt_ports["incomputable"]["hit_ratio"] == pytest.approx(0.20)
 
-        # Also check single-port endpoint
         up_port = s.call("GET", f"runs/{run['run_id']}/nodes/rt_up/ports/up")
         assert up_port["hit_ratio"] == pytest.approx(0.60)
         assert up_port["input_total"] == 5
 
-        # 3) Fixed per-stock weights survive downstream filtering of stock B!
         kept_members = s.call("GET", f"runs/{run['run_id']}/nodes/drop_b/ports/keep/members")["items"]
         assert [m["subject"]["code"] for m in kept_members] == ["000001", "000003"]
         by_code = {
@@ -343,7 +334,6 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
         assert by_code["000003"]["score_weight"]["value"] == pytest.approx(0.10)
         assert by_code["000003"]["budget"]["value"] == pytest.approx(1000.0)
 
-        # 4) Empty set: count=0, avg & match_ratio incomputable
         empty_stats = {st["label"]: st for st in results["empty_stats"]["set_stats"]}
         assert empty_stats["empty_cnt"]["value"] == pytest.approx(0.0)
         assert empty_stats["empty_cnt"]["problem"] is None
@@ -362,12 +352,6 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
         now = scene.clock.now()
         if fail_all["enabled"]:
             return {sec: Problem("missing_input", f"{sec.code} 缺失行情", subject=sec) for sec in securities}
-        # 5 stocks:
-        # 000001: last=50, amount=100
-        # 000002: last=40, amount=400
-        # 000003: last=30, amount=500
-        # 000004: last=30, amount=200  (ties with 000003 on last, broken by amount!)
-        # 000005: last=10, amount=100
         spec = {
             "000001": (50.0, 100.0),
             "000002": (40.0, 400.0),
@@ -411,7 +395,6 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
                         ],
                     },
                 ),
-                # Lexicographic sort: primary last desc, tie-break amount desc -> 1, 2, 3, 4, 5
                 _node(
                     "sort_lex",
                     {
@@ -431,7 +414,6 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
                         ],
                     },
                 ),
-                # Delete rank #2 (000002) then TakeNode(count=3) -> yields original ranks #1, #3, #4!
                 _node(
                     "drop_r2",
                     {
@@ -460,7 +442,6 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
                     },
                 ),
                 _node("take3", {"kind": "take", "count": 3}),
-                # Inline top_n=3 on weighted sort (weights 3 on amount, 1 on last)
                 _node(
                     "sort_weighted_top3",
                     {
@@ -481,7 +462,6 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
                         ],
                     },
                 ),
-                # Equivalent weighted sort without top_n followed by TakeNode(3)
                 _node(
                     "sort_weighted_full",
                     {
@@ -525,7 +505,6 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
         )
         assert _wait_run_done(s, run1["run_id"])["status"] == "succeeded"
 
-        # Verify lexicographic tie-break (000003 before 000004) & score is None
         lex_members = s.call("GET", f"runs/{run1['run_id']}/nodes/sort_lex/ports/out/members")["items"]
         assert [(m["subject"]["code"], m["rank"], m["score"]) for m in lex_members] == [
             ("000001", 1, None),
@@ -535,7 +514,6 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
             ("000005", 5, None),
         ]
 
-        # Verify TakeNode after deleting rank #2 yields original ranks #1, #3, #4!
         taken = s.call("GET", f"runs/{run1['run_id']}/nodes/take3/ports/out/members")["items"]
         assert [(m["subject"]["code"], m["rank"]) for m in taken] == [
             ("000001", 1),
@@ -543,24 +521,17 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
             ("000004", 4),
         ]
 
-        # Verify weighted sort with inline top_n=3 matches weighted sort + immediate TakeNode(3)
         w_inline = s.call("GET", f"runs/{run1['run_id']}/nodes/sort_weighted_top3/ports/out/members")["items"]
         w_take = s.call("GET", f"runs/{run1['run_id']}/nodes/take3_weighted/ports/out/members")["items"]
         assert [(m["subject"]["code"], m["rank"], round(m["score"], 6)) for m in w_inline] == [
             (m["subject"]["code"], m["rank"], round(m["score"], 6)) for m in w_take
         ]
-        # Weighted score check:
-        # 000003: amount=(500-100)/400=1.0 (w=3), last=(30-10)/40=0.5 (w=1) => (3*1 + 1*0.5)/4 * 100 = 87.5
-        # 000002: amount=0.75 (w=3), last=0.75 (w=1) => 75.0
-        # 000004: amount=0.25 (w=3), last=0.5 (w=1) => 31.25
-        # 000001: amount=0.0 (w=3), last=1.0 (w=1) => 25.0
         assert [(m["subject"]["code"], m["rank"], pytest.approx(m["score"])) for m in w_inline] == [
             ("000003", 1, 87.5),
             ("000002", 2, 75.0),
             ("000004", 3, 31.25),
         ]
 
-        # All-incomputable non-empty input blocks sort cleanly!
         fail_all["enabled"] = True
         run2 = s.call(
             "POST",

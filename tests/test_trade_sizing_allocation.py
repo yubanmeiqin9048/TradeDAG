@@ -1,14 +1,60 @@
+from __future__ import annotations
+
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal as D
 
-from contracts.common import PositionKey, Problem, Rejected, Security
-from contracts.data import BookLevel
+from contracts.common import PositionKey, Problem, Rejected, Security, Side
+from contracts.data import BookLevel, Quote, SecurityFacts
 from contracts.execution import Batch, Intent
 from contracts.formulas import ConstantValue
 from contracts.ledger import FeeRule, Position, UnitConfig
+from contracts.runtime import ReadTx
 from contracts.workflows import Pricing, TradeAction, TradeRule, TradeSizing
-from tests.test_execution import Scene
+from execution_rules import WorkbenchExecution
+from tests.test_execution import Books, Clock, Market, Scene
+
+
+class _SizingMarket(Market):
+    def __init__(self, clock: Clock, scene: _SizingScene) -> None:
+        super().__init__(clock)
+        self._scene = scene
+
+    def quote(self, security: Security, deadline: datetime) -> Quote:
+        if security.code in self._scene.missing_quote_codes:
+            raise Rejected(Problem("missing_input", "行情缺失"))
+        base = super().quote(security, deadline)
+        px = self._scene.price_by_code.get(security.code)
+        last_px = self._scene.last_by_code.get(security.code, px)
+        if px is None and last_px is None:
+            return base
+        eff_px = px if px is not None else D(10)
+        eff_last = last_px if last_px is not None else eff_px
+        levels = tuple(BookLevel(i, eff_px + D("0.01") * (i - 1), D(5000)) for i in range(1, 6))
+        bid_levels = tuple(BookLevel(i, max(D("0.01"), eff_px - D("0.01") * (i - 1)), D(5000)) for i in range(1, 6))
+        return replace(
+            base,
+            last=eff_last,
+            previous_close=eff_last,
+            upper_limit=eff_px * 2,
+            lower_limit=D("0.01"),
+            asks=levels,
+            bids=bid_levels,
+        )
+
+    def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
+        base = super().facts(security, deadline, financial=financial)
+        if security.code in self._scene.suspended_codes:
+            return replace(base, suspended=True)
+        return base
+
+
+class _ZeroFeeBooks(Books):
+    def fee_rule(self, tx: ReadTx) -> FeeRule:
+        return FeeRule(D(0), D(0), D(0), D(0))
+
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
+        return D(0)
 
 
 class _SizingScene(Scene):
@@ -18,42 +64,19 @@ class _SizingScene(Scene):
         self.missing_quote_codes: set[str] = set()
         self.price_by_code: dict[str, D] = {}
         self.last_by_code: dict[str, D] = {}
-        orig_quote = self.market.quote
-        orig_facts = self.market.facts
-
-        def quote(security: Security, deadline):
-            if security.code in self.missing_quote_codes:
-                raise Rejected(Problem("missing_input", "行情缺失"))
-            base = orig_quote(security, deadline)
-            px = self.price_by_code.get(security.code)
-            last_px = self.last_by_code.get(security.code, px)
-            if px is None and last_px is None:
-                return base
-            eff_px = px if px is not None else D(10)
-            eff_last = last_px if last_px is not None else eff_px
-            levels = tuple(BookLevel(i, eff_px + D("0.01") * (i - 1), D(5000)) for i in range(1, 6))
-            bid_levels = tuple(BookLevel(i, max(D("0.01"), eff_px - D("0.01") * (i - 1)), D(5000)) for i in range(1, 6))
-            return replace(
-                base,
-                last=eff_last,
-                previous_close=eff_last,
-                upper_limit=eff_px * 2,
-                lower_limit=D("0.01"),
-                asks=levels,
-                bids=bid_levels,
-            )
-
-        def facts(security: Security, deadline, *, financial: bool = False):
-            base = orig_facts(security, deadline, financial=financial)
-            if security.code in self.suspended_codes:
-                return replace(base, suspended=True)
-            return base
-
-        self.market.quote = quote  # type: ignore[method-assign]
-        self.market.facts = facts  # type: ignore[method-assign]
+        self.market = _SizingMarket(self.clock, self)
         if zero_fee:
-            self.books.fee_rule = lambda tx: FeeRule(D(0), D(0), D(0), D(0))  # type: ignore[method-assign]
-            self.books.cumulative_fee = lambda rule, side, amount: D(0)  # type: ignore[method-assign]
+            self.books = _ZeroFeeBooks(record_events=True)
+        self.execution = WorkbenchExecution(
+            self.db,
+            self.gate,
+            self.books,
+            self.market,
+            self.terminal,
+            self.clock,
+            submission_resources=self.submission_resources,
+            account_submission_check=lambda tx, plan: None,
+        )
 
 
 def _intent(
@@ -123,13 +146,11 @@ def test_buy_fixed_amount_fee_inclusive_and_budget_immutable_on_suspension() -> 
     plans = scene.execution.plan_batch(Batch("b-fixed-amt", "w", "r1", intents))
     by_code = {p.position.security.code: p for p in plans}
     assert set(by_code) == {"600001"}
-    # 6000 budget at price 10 with 0.1% min 5 fee: 600 shares costs 6006 > 6000 -> 500 shares (5005 <= 6000)
     assert by_code["600001"].shares == 500
     assert by_code["600001"].planned_budget == D(6000)
     with scene.db.read() as tx:
         skips = {s.intent_id: s.reason for s in scene.execution.batch_skips_in_tx(tx, "b-fixed-amt")}
     assert "停牌" in skips[intents[1].intent_id]
-    # C still has fixed budget 1000 (no redistribution from B's 3000); 100 shares @ 10 + 5 fee = 1005 > 1000 -> skipped!
     assert "预算" in skips[intents[2].intent_id] or "不足" in skips[intents[2].intent_id]
 
 
@@ -155,7 +176,6 @@ def test_buy_available_cash_pct_and_total_assets_pct_use_unified_batch_baseline(
     for p in plans:
         scene.execution.cancel_plan(p.plan_id)
 
-    # total_assets_pct: cash 60k + holding 4000 shares @ 10 = 100k total assets -> 25% = 25k budget
     scene.books.cash = D(60_000)
     scene.books.holdings = (Position(PositionKey("u", Security("SH", "600009")), 4000, 4000, 0, D(10)),)
     (plan_assets,) = scene.execution.plan_batch(
@@ -207,7 +227,6 @@ def test_buy_equal_batch_and_remaining_quota_new_opening_only() -> None:
     for p in eq_plans:
         scene.execution.cancel_plan(p.plan_id)
 
-    # remaining_quota: max_holdings=5, 1 held -> remaining_quota=4 -> 100k / 4 = 25k ONLY for new openings!
     scene.books.holdings = (Position(PositionKey("u", Security("SH", "600001")), 500, 500, 0, D(10)),)
     rq_intents = (
         _intent(scene, "600001", "n_rq", sizing=TradeSizing("remaining_quota"), sequence=1),
@@ -229,7 +248,6 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
     pos = PositionKey("u", Security("SH", "600001"))
     scene.books.holdings = (Position(pos, 1000, 400, 600, D(10)),)
 
-    # fixed_amount: 3000 yuan at bid 1 = 10 -> 300 shares (fee deducted separately, NOT reducing share count)
     (plan_amt,) = scene.execution.plan_batch(
         Batch(
             "b-sell-amt",
@@ -251,7 +269,6 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
     assert plan_amt.estimated_fee > 0
     scene.execution.cancel_plan(plan_amt.plan_id)
 
-    # position_pct: 50% of 1000 = 500 desired, T+1 sellable=400 -> best_effort sells 400 with shortage_note
     (plan_pos_be,) = scene.execution.plan_batch(
         Batch(
             "b-sell-pos-be",
@@ -273,7 +290,6 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
     assert plan_pos_be.shortage_note and "400" in plan_pos_be.shortage_note
     scene.execution.cancel_plan(plan_pos_be.plan_id)
 
-    # position_pct with shortage_policy="skip": 500 > 400 sellable -> skipped
     assert (
         scene.execution.plan_batch(
             Batch(
@@ -295,7 +311,6 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
         == ()
     )
 
-    # sellable_pct: 50% of 400 sellable = 200 shares
     (plan_sellable,) = scene.execution.plan_batch(
         Batch(
             "b-sell-able",
@@ -316,7 +331,6 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
     assert plan_sellable.shares == 200
     scene.execution.cancel_plan(plan_sellable.plan_id)
 
-    # Odd-lot clearance & non-clearance floor (ADR-0026: 350 -> target 200 sells 100; 50 -> all clears 50)
     scene.books.holdings = (Position(pos, 350, 350, 0, D(10)),)
     (plan_350,) = scene.execution.plan_batch(
         Batch(
@@ -361,7 +375,6 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
 
 def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> None:
     scene = _SizingScene(zero_fee=True)
-    # Valuation last=10, ask limit=11 -> target_value uses valuation price 10, NOT limit price 11
     scene.last_by_code["600001"] = D(10)
     scene.price_by_code["600001"] = D(11)
     scene.books.cash = D(100_000)
@@ -371,7 +384,6 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
         Position(pos1, 1000, 1000, 0, D(10)),
         Position(pos_outside, 1000, 1000, 0, D(10)),
     )
-    # Total assets = 100k cash + 10k(600001) + 10k(600099) = 120k
     (plan_val,) = scene.execution.plan_batch(
         Batch(
             "b-reb-val",
@@ -389,17 +401,13 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
             ),
         )
     )
-    # (15000 - 10000) / val_price(10) = 500 shares; outside holding 600099 untouched!
     assert (plan_val.side, plan_val.target_shares, plan_val.shares) == ("buy", 1500, 500)
     scene.execution.cancel_plan(plan_val.plan_id)
 
-    # ADR-0026 min_delta example: total assets 100k, target 20%, threshold 1% (0.01)
     scene.price_by_code["600001"] = D(10)
     scene.last_by_code["600001"] = D(10)
-    # Current 2150 shares @ 10 = 21.5% (21500 / 100000) -> diff 1.5% >= 1% -> sells FULL 1.5% = 150 -> floored 100 shares!
-    # Use 200k total assets so 1.5% = 300 shares (exact lots!)
     scene.books.cash = D(157_000)
-    scene.books.holdings = (Position(pos1, 4300, 4300, 0, D(10)),)  # 43k / 200k = 21.5%
+    scene.books.holdings = (Position(pos1, 4300, 4300, 0, D(10)),)
     (plan_full,) = scene.execution.plan_batch(
         Batch(
             "b-min-delta-hit",
@@ -422,7 +430,6 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
             ),
         )
     )
-    # Full delta = 4300 - 4000 = 300 shares (NOT 300 - 200 = 100!)
     assert (plan_full.side, plan_full.target_shares, plan_full.delta_shares, plan_full.shares) == (
         "sell",
         4000,
@@ -431,7 +438,6 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
     )
     scene.execution.cancel_plan(plan_full.plan_id)
 
-    # Below min_delta: 20.5% (4100 shares / 200k) -> diff 0.5% < 1% -> skipped!
     scene.books.cash = D(159_000)
     scene.books.holdings = (Position(pos1, 4100, 4100, 0, D(10)),)
     assert (
@@ -463,7 +469,6 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
         (skip,) = scene.execution.batch_skips_in_tx(tx, "b-min-delta-miss")
     assert "最小调整阈值" in skip.reason
 
-    # Direction restriction: buy_only skips sell need; sell_only skips buy need
     assert (
         scene.execution.plan_batch(
             Batch(
@@ -512,13 +517,6 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
 
 def test_rebalance_equal_weight_batch_proportional_scale_down_30k_10k_with_20k() -> None:
     scene = _SizingScene(zero_fee=True)
-    # Total assets = 100k:
-    # - 600001 holds 1000 @ 10 = 10k
-    # - 600002 holds 3000 @ 10 = 30k
-    # - 600099 (outside input!) holds 4000 @ 10 = 40k
-    # - Available cash = 20k
-    # Equal weight batch 80% across [600001, 600002] -> 40k each!
-    # Needs: 600001 = +30k (3000 shares), 600002 = +10k (1000 shares); cash = 20k -> 15k (1500) & 5k (500)!
     scene.books.cash = D(20_000)
     scene.books.config = UnitConfig("调仓单元", max_holdings=5)
     scene.books.holdings = (
@@ -546,7 +544,6 @@ def test_max_buy_count_planning_backfill_and_no_backfill_after_cancel() -> None:
     scene = _SizingScene(zero_fee=True)
     scene.books.cash = D(100_000)
     scene.books.config = UnitConfig("主仓", max_holdings=10)
-    # 600001 already held (add-on still counts once!), 600002 suspended (does NOT occupy slot!)
     scene.books.holdings = (Position(PositionKey("u", Security("SH", "600001")), 100, 100, 0, D(10)),)
     scene.suspended_codes.add("600002")
 
@@ -562,7 +559,6 @@ def test_max_buy_count_planning_backfill_and_no_backfill_after_cancel() -> None:
     assert "停牌" in skips[intents[1].intent_id]
     assert "最多买入 3 只" in skips[intents[4].intent_id]
 
-    # Cancelling a formed plan does NOT backfill 600005 in the same round
     scene.execution.cancel_plan(plans[0].plan_id)
     with scene.db.read() as tx:
         all_plans = scene.execution.store.list_plans(tx)
@@ -573,7 +569,6 @@ def test_max_buy_count_backfills_past_unaffordable_and_isolates_per_node_and_uni
     scene = _SizingScene(zero_fee=True)
     scene.books.cash = D(2500)
     scene.books.config = UnitConfig("主仓", max_holdings=10)
-    # 600002 costs 100/share -> min lot 10000 > cash 2500 -> cannot form legal lot, must NOT consume slot!
     scene.price_by_code["600002"] = D(100)
     sizing = TradeSizing("fixed_shares", value=ConstantValue(100.0, "shares"))
     intents = tuple(
@@ -590,7 +585,6 @@ def test_max_buy_count_backfills_past_unaffordable_and_isolates_per_node_and_uni
     for p in plans:
         scene.execution.cancel_plan(p.plan_id)
 
-    # Independent counts across two units (u1, u2) and two buy nodes (n_a, n_b)
     scene.books.cash = D(100_000)
     scene.price_by_code.clear()
     base_units = scene.books.units

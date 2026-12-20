@@ -433,7 +433,6 @@ def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
         val_res = client.post(f"/api/workbench/workflows/{wid}/validate", json=graph_order)
         assert val_res.status_code == 200, val_res.text
 
-        # Event trigger with NO outgoing edge (neither out nor start) must fail validation
         bad_graph = replace_graph = {
             "nodes": [
                 {
@@ -453,7 +452,6 @@ def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
         bad_res = client.post(f"/api/workbench/workflows/{wid}/validate", json=replace_graph)
         assert bad_res.status_code == 422
 
-        # Event trigger can expose both out (data) and start simultaneously
         dual_graph = {
             "nodes": [
                 bad_graph["nodes"][0],
@@ -526,14 +524,12 @@ def test_watchlist_replace_abc_to_bcd_manual_and_snapshot_only_events(tmp_path) 
         wl = client.post("/api/workbench/watchlists", json={"name": "观察池", "lifetime": "permanent"}).json()
         wl_id = wl["watchlist_id"]
 
-        # Seed [A, B, C] manually first (before listener workflow is resumed)
         r_seed = client.post(
             f"/api/workbench/watchlists/{wl_id}/members",
             json={"securities": [_sec_dict(SEC_A), _sec_dict(SEC_B), _sec_dict(SEC_C)]},
         )
         assert r_seed.status_code == 200
 
-        # Listener workflow: one entry for joined (direct out + start securities), one for removed (direct out)
         wf_listen = client.post("/api/workbench/workflows", json={"name": "股票池监听流"}).json()
         wid_listen = wf_listen["workflow_id"]
         listen_graph = {
@@ -624,7 +620,6 @@ def test_watchlist_replace_abc_to_bcd_manual_and_snapshot_only_events(tmp_path) 
         assert saved_listen.status_code == 200, saved_listen.text
         assert client.post(f"/api/workbench/workflows/{wid_listen}/resume").status_code == 200
 
-        # Snapshot-only update of [B, C] must NOT emit any event
         market_cap.prices[SEC_B] = Decimal("22.00")
         r_upd = client.post(
             f"/api/workbench/watchlists/{wl_id}/members",
@@ -634,7 +629,6 @@ def test_watchlist_replace_abc_to_bcd_manual_and_snapshot_only_events(tmp_path) 
         assert client.get(f"/api/workbench/workflows/{wid_listen}/runs").json()["items"] == []
         assert client.get(f"/api/workbench/workflows/{wid_listen}/entries/t_join/events").json()["items"] == []
 
-        # Workflow write: replace [A, B, C] -> [B, C, D]
         wf_writer = client.post("/api/workbench/workflows", json={"name": "覆盖写池流"}).json()
         wid_writer = wf_writer["workflow_id"]
         writer_graph = {
@@ -705,7 +699,6 @@ def test_watchlist_replace_abc_to_bcd_manual_and_snapshot_only_events(tmp_path) 
         by_entry = {r["entry_id"]: r for r in done_runs}
         assert set(by_entry) == {"t_join", "t_remove"}
 
-        # t_join delivered D via out and merged with B via start -> union has {B, D}
         join_out = client.get(
             f"/api/workbench/runs/{by_entry['t_join']['run_id']}/nodes/t_join/ports/out/members"
         ).json()["items"]
@@ -715,20 +708,17 @@ def test_watchlist_replace_abc_to_bcd_manual_and_snapshot_only_events(tmp_path) 
         ).json()["items"]
         assert {m["subject"]["code"] for m in union_out} == {SEC_B.code, SEC_D.code}
 
-        # t_remove delivered A
         rem_out = client.get(
             f"/api/workbench/runs/{by_entry['t_remove']['run_id']}/nodes/remove_take/ports/out/members"
         ).json()["items"]
         assert [m["subject"]["code"] for m in rem_out] == [SEC_A.code]
 
-        # Public events API shows dispatched records
         join_events = client.get(f"/api/workbench/workflows/{wid_listen}/entries/t_join/events").json()["items"]
         assert len(join_events) == 1
         assert join_events[0]["status"] == "dispatched"
         assert join_events[0]["run_id"] == by_entry["t_join"]["run_id"]
         assert [s["code"] for s in join_events[0]["securities"]] == [SEC_D.code]
 
-        # Manual maintenance add A and remove D both trigger
         r_m_add = client.post(
             f"/api/workbench/watchlists/{wl_id}/members",
             json={"securities": [_sec_dict(SEC_A)]},
@@ -844,7 +834,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         assert saved.status_code == 200, saved.text
         assert client.post(f"/api/workbench/workflows/{wid}/entries/t_join/resume").status_code == 200
 
-        # Block source read so Run 1 stays busy
         sources_cap.gate.clear()
         sources_cap.entered.clear()
         assert (
@@ -856,7 +845,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         )
         assert sources_cap.entered.wait(timeout=5.0)
 
-        # Event 2 arrives while Run 1 is busy at t+5s with SEC_B entry_price=20.00
         clock.advance(5)
         event2_time = clock.now()
         assert (
@@ -867,7 +855,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
             == 200
         )
 
-        # Verify Event 2 is queued and EntryOverview reports queued_event_count=1
         evts = client.get(f"/api/workbench/workflows/{wid}/entries/t_join/events").json()["items"]
         queued_evts = [e for e in evts if e["status"] == "queued"]
         assert len(queued_evts) == 1
@@ -875,11 +862,9 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         overview = client.get(f"/api/workbench/workflows/{wid}/entries").json()["items"][0]
         assert overview["queued_event_count"] == 1
 
-        # Advance clock past the 5s quote cache TTL and raise SEC_B LIVE price to 25.00 BEFORE Event 2 runs
         clock.advance(6)
         market_cap.prices[SEC_B] = Decimal("25.00")
 
-        # Release gate so Run 1 completes and Event 2 drains automatically
         sources_cap.gate.set()
 
         def two_runs_succeeded():
@@ -898,11 +883,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         live_delta = next(f for f in comp_members[0]["computed_fields"] if f["name"] == "live_minus_entry")
         assert abs(live_delta["value"] - 5.0) < 1e-6
 
-        # Test TTL expiration while busy: lock gate, add SEC_C (Run 3), add SEC_D (queued), advance past 60s
-        # Remove SEC_A so source needs a fresh read? Note: source caches per day once complete, so use a fresh
-        # entry with a new strategy or test pause & restart expiration cleanly with a second gated run!
-        # Let's test pause expiration directly by locking a second entry/workflow or removing & checking:
-        # First let's test paused entry ignoring new events without backfill
         assert client.post(f"/api/workbench/workflows/{wid}/entries/t_join/pause").status_code == 200
         clock.advance(5)
         assert (
@@ -918,13 +898,19 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         assert len(expired_pause) == 1
         assert "暂停" in (expired_pause[0]["reason"] or "")
 
-        # Resume must NOT backfill the expired event
         assert client.post(f"/api/workbench/workflows/{wid}/entries/t_join/resume").status_code == 200
+        clock.advance(1)
+        sync_target = clock.now().isoformat()
         scheduler_wake.set()
-        sleep(0.1)
+        _wait_until(
+            lambda: any(
+                svc["service"] == "scheduler" and (svc.get("checked_at") or "") >= sync_target
+                for svc in client.get("/api/workbench/status").json()
+            ),
+            desc="scheduler tick synchronized after resume",
+        )
         assert len(client.get(f"/api/workbench/workflows/{wid}/runs").json()["items"]) == 2
 
-        # Test TTL expiration & restart expiration using a fresh uncached source strategy on a new trading day
         clock.set(datetime(2026, 11, 23, 9, 35, tzinfo=BEIJING))
         sources_cap.gate.clear()
         sources_cap.entered.clear()
@@ -937,7 +923,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         )
         assert sources_cap.entered.wait(timeout=5.0)
 
-        # Queue another event at t+5s (remove SEC_A and re-add SEC_A)
         clock.advance(5)
         assert (
             client.request(
@@ -959,7 +944,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         ).json()["items"]
         assert len(queued_before_ttl) == 1
 
-        # Advance past run_seconds (60s) -> wake scheduler -> queued event expires and Run 3 times out
         clock.advance(70)
         sources_cap.gate.set()
         scheduler_wake.set()
@@ -974,7 +958,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         assert "过期" in (ttl_hits[0]["reason"] or "")
         assert ttl_hits[0]["run_id"] is None
 
-        # Next trading day: queue an event while busy, then REOPEN workbench to verify restart expiration!
         clock.set(datetime(2026, 11, 24, 9, 35, tzinfo=BEIJING))
         sources_cap.gate.clear()
         sources_cap.entered.clear()
@@ -1011,7 +994,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         runs_before_restart = len(client.get(f"/api/workbench/workflows/{wid}/runs").json()["items"])
         sources_cap.gate.set()
 
-    # Reopen workbench -> queued event must be marked expired with restart reason and never dispatched
     with (
         _setup_workbench(tmp_path, clock, market_cap, sources_cap=sources_cap, init_dir=False) as app2,
         TestClient(
@@ -1153,7 +1135,6 @@ def test_mutual_watchlist_write_anti_loop_and_high_frequency_guard(tmp_path) -> 
         assert saved.status_code == 200, saved.text
         assert client.post(f"/api/workbench/workflows/{wid}/resume").status_code == 200
 
-        # Manually add SEC_A to wl_a -> e_a writes SEC_B to wl_b -> e_b writes SEC_C to wl_a -> e_a MUST be loop_blocked!
         assert (
             client.post(
                 f"/api/workbench/watchlists/{wl_a}/members",
@@ -1176,7 +1157,6 @@ def test_mutual_watchlist_write_anti_loop_and_high_frequency_guard(tmp_path) -> 
         assert blocked[0]["chain_path"][-1] == f"{wid}:e_a"
         assert "防循环" in (blocked[0]["reason"] or "")
 
-        # Wait for both runs (e_a and e_b) to finish and confirm NO third run ever starts
         def two_runs_finished():
             runs = client.get(f"/api/workbench/workflows/{wid}/runs").json()["items"]
             done = [r for r in runs if r["status"] == "succeeded"]
@@ -1187,7 +1167,6 @@ def test_mutual_watchlist_write_anti_loop_and_high_frequency_guard(tmp_path) -> 
         entries_info = {e["entry_id"]: e for e in client.get(f"/api/workbench/workflows/{wid}/entries").json()["items"]}
         assert entries_info["e_a"]["loop_blocked_event_count"] == 1
 
-        # High-frequency guard: rapidly add/remove >20 times on wl_c within 10s
         wl_c = client.post("/api/workbench/watchlists", json={"name": "高频池", "lifetime": "permanent"}).json()[
             "watchlist_id"
         ]
@@ -1620,7 +1599,6 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
             == 200
         )
 
-        # Second workflow testing scope isolation: current_workflow (must NOT fire) vs units (MUST fire)
         wf2 = client.post("/api/workbench/workflows", json={"name": "跨工作流范围检验"}).json()
         wid2 = wf2["workflow_id"]
         g2 = {
@@ -1702,7 +1680,6 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
             assert conf.status_code == 200, conf.text
             return conf.json()["order_id"]
 
-        # Order 1: unknown send outcome -> NO terminal event!
         order1 = _create_order("order-1")
         clock.advance(1)
         assert (
@@ -1726,7 +1703,6 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
         )
         assert client.get(f"/api/workbench/workflows/{wid}/entries/e_any/events").json()["items"] == []
 
-        # Fill 1 (100 shares @ 9.80 = 980.00)
         clock.advance(1)
         assert (
             client.post(
@@ -1778,7 +1754,6 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
         assert abs(vals_1["fs"] - 100.0) < 1e-6
         assert abs(vals_1["fa"] - 980.0) < 1e-6
 
-        # Duplicate notification for Fill 1 (new evidence_id, same fill_id F1) -> strictly deduplicated!
         clock.advance(1)
         assert (
             client.post(
@@ -1814,7 +1789,6 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
         assert each_evts[0]["dedup_count"] >= 1
         assert len(_entry_runs(wid, "e_each")) == 1
 
-        # Fill 2 (300 shares @ 10.00 = 3000.00) + all_filled (total 400, amount 3980, avg 9.95)
         clock.advance(1)
         assert (
             client.post(
@@ -1860,7 +1834,6 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
         assert abs(vals_all["cum_a"] - 3980.0) < 1e-6
         assert abs(vals_all["avg_p"] - 9.95) < 1e-6
 
-        # Order 2: rejected (0 filled) -> rejected_or_unsent + any_terminal, average_fill_price is None / incomputable!
         order2 = _create_order("order-2")
         clock.advance(1)
         assert (
@@ -1899,7 +1872,6 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
         assert avg_field["value"] is None
         assert "均价" in (avg_field["problem"]["message"] or "")
 
-        # Order 3: partial fill 100 @ 10.00 + remainder_cancelled (300)
         order3 = _create_order("order-3")
         clock.advance(1)
         assert (
@@ -2080,7 +2052,6 @@ def test_simulated_order_events_partial_fill_and_cancel(tmp_path) -> None:
             == 200
         )
 
-        # Set ask to 10.05 at submit time so order rests open, then drop ask to 10.00 x 100 for partial fill!
         market_cap.custom_asks[SEC_A] = (BookLevel(1, Decimal("10.05"), Decimal(1000)),)
 
         run_id = client.post(
@@ -2097,7 +2068,6 @@ def test_simulated_order_events_partial_fill_and_cancel(tmp_path) -> None:
         order = client.post(f"/api/workbench/plans/{plans[0]['plan_id']}/confirm").json()
         order_id = order["order_id"]
 
-        # Advance clock past market quote cache + enable 100-share ask @ 10.00 -> partial simulated fill!
         market_cap.custom_asks[SEC_A] = (BookLevel(1, Decimal("10.00"), Decimal(100)),)
         clock.advance(6)
         scheduler_wake.set()
@@ -2116,7 +2086,6 @@ def test_simulated_order_events_partial_fill_and_cancel(tmp_path) -> None:
         assert fill_members[0]["order_event"]["fill_shares"] == 100
         assert Decimal(str(fill_members[0]["order_event"]["fill_price"])) == Decimal("10.00")
 
-        # Cancel simulated remainder -> cancelled_remainder event with cumulative 100 shares @ 10.00
         clock.advance(1)
         cancel_resp = client.post(
             f"/api/workbench/orders/{order_id}/cancel",
