@@ -25,7 +25,7 @@ export function SheetContent({ className, ...props }: DrawerPrimitive.Popup.Prop
         <DrawerPrimitive.Popup
           className={cnState(
             className,
-            "pointer-events-auto fixed inset-y-0 flex h-full w-[min(780px,88vw)] flex-col bg-card text-card-foreground shadow-popover focus:outline-none",
+            "pointer-events-auto fixed inset-y-0 flex h-full w-[min(780px,88vw)] flex-col overflow-hidden bg-card text-card-foreground shadow-popover focus:outline-none",
             "data-[swipe-direction=right]:right-0 data-[swipe-direction=right]:border-l data-[swipe-direction=right]:[--slide-out:100%]",
             "data-[swipe-direction=left]:left-0 data-[swipe-direction=left]:border-r data-[swipe-direction=left]:[--slide-out:-100%]",
             "[transform:translateX(var(--drawer-swipe-movement-x))] transition-transform duration-200 data-swiping:select-none data-swiping:transition-none motion-reduce:transition-none",

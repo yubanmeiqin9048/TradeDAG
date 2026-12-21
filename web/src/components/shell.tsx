@@ -272,13 +272,13 @@ export function Shell({
           aria-label="主导航侧栏"
           data-collapsed={collapsed ? "true" : undefined}
           className={cn(
-            "flex flex-none flex-col py-3 transition-[width,padding] duration-150",
+            "flex h-full min-h-0 flex-none flex-col overflow-hidden py-3 transition-[width,padding] duration-150",
             collapsed ? "w-[56px] items-center px-2" : "w-[220px] px-3",
           )}
         >
           <div
             className={cn(
-              "flex w-full items-center",
+              "flex w-full flex-none items-center",
               collapsed ? "flex-col gap-2" : "justify-between gap-2 px-1.5 py-0.5",
             )}
           >
@@ -312,12 +312,15 @@ export function Shell({
 
           <nav
             aria-label="工作台导航"
-            className={cn("mt-5 flex w-full flex-col", collapsed ? "items-center gap-2.5" : "gap-4")}
+            className={cn(
+              "mt-3 flex min-h-0 w-full flex-1 flex-col overflow-x-hidden overflow-y-auto py-1",
+              collapsed ? "items-center gap-2" : "gap-3.5",
+            )}
           >
             {NAV_GROUPS.map((group, index) => (
               <div
                 key={group.id}
-                className={cn("flex w-full flex-col gap-1", collapsed && "items-center")}
+                className={cn("flex w-full flex-none flex-col gap-1", collapsed && "items-center")}
               >
                 {collapsed ? (
                   index > 0 && <span aria-hidden className="mb-1 h-px w-5 bg-border/70" />
@@ -335,7 +338,7 @@ export function Shell({
 
           <div
             className={cn(
-              "mt-auto flex w-full flex-col gap-2 border-t border-border/70 pt-3",
+              "flex w-full flex-none flex-col gap-2 border-t border-border/70 pt-2.5",
               collapsed && "items-center",
             )}
           >
@@ -364,8 +367,8 @@ export function Shell({
 
       {mobile && (
         <Sheet side="left" open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent className="w-[252px] bg-sidebar p-3">
-            <SheetHeader className="border-b border-border/70 px-1.5 pt-1 pb-3">
+          <SheetContent className="w-[min(252px,86vw)] overflow-hidden bg-sidebar p-3">
+            <SheetHeader className="flex-none border-b border-border/70 px-1.5 pt-1 pb-2.5">
               <div className="flex items-center gap-2.5">
                 <div className="grid size-7 flex-none place-items-center rounded-lg bg-primary text-primary-foreground shadow-control">
                   <TrendingUp className="size-3.5" strokeWidth={2.2} />
@@ -376,19 +379,21 @@ export function Shell({
                 </div>
               </div>
             </SheetHeader>
-            <nav aria-label="工作台导航" className="mt-4 flex flex-col gap-4">
-              {NAV_GROUPS.map((group) => (
-                <div key={group.id} className="flex flex-col gap-1">
-                  <span className="px-2.5 pb-0.5 text-[11px] font-medium tracking-[0.02em] text-faint">
-                    {group.label}
-                  </span>
-                  {group.items.map((item) =>
-                    renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined, true),
-                  )}
-                </div>
-              ))}
+            <nav aria-label="工作台导航" className="min-h-0 flex-1 overflow-y-auto py-3">
+              <div className="flex flex-col gap-3.5">
+                {NAV_GROUPS.map((group) => (
+                  <div key={group.id} className="flex flex-col gap-1">
+                    <span className="px-2.5 pb-0.5 text-[11px] font-medium tracking-[0.02em] text-faint">
+                      {group.label}
+                    </span>
+                    {group.items.map((item) =>
+                      renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined, true),
+                    )}
+                  </div>
+                ))}
+              </div>
             </nav>
-            <div className="mt-auto flex flex-col gap-2 border-t border-border/70 pt-3">
+            <div className="flex flex-none flex-col gap-2 border-t border-border/70 pt-2.5">
               {renderNavItem(SETTINGS_NAV, undefined, true)}
               <ThemeSwitch value={theme.preference} onChange={theme.setPreference} />
             </div>

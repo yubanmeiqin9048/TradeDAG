@@ -199,13 +199,13 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
         <DialogContent
           showClose={false}
           initialFocus={inputRef}
-          className="top-[18%] max-w-lg translate-y-0 gap-0 overflow-hidden p-0"
+          className="top-[min(18%,10vh)] flex max-h-[calc(100dvh-2rem)] max-w-lg translate-y-0 flex-col gap-0 overflow-hidden p-0"
           onKeyDown={handleKeyDown}
         >
           <DialogTitle className="sr-only">快速切换工作流与页面</DialogTitle>
           <DialogDescription className="sr-only">输入名称搜索并回车跳转至工作流或工作台页面</DialogDescription>
 
-          <div className="flex h-11 items-center gap-2.5 border-b border-border-soft px-3.5">
+          <div className="flex h-11 flex-none items-center gap-2.5 border-b border-border-soft px-3.5">
             <Search aria-hidden className="size-4 flex-none text-faint" />
             <input
               ref={inputRef}
@@ -224,7 +224,7 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
             </kbd>
           </div>
 
-          <div className="max-h-[360px] overflow-y-auto py-1.5">
+          <div className="min-h-0 max-h-[360px] flex-1 overflow-y-auto py-1.5">
             <div className="px-3 py-1 text-[11px] font-medium text-faint">
               工作流{workflows.data ? `（${matchedWorkflows.length}）` : ""}
             </div>
@@ -352,7 +352,7 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/60 px-3.5 py-2 text-[11px] text-faint">
+          <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset/60 px-3.5 py-2 text-[11px] text-faint">
             <span className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1">
                 <kbd className="rounded border border-border-soft bg-card px-1 font-mono text-[10px]">↑↓</kbd>

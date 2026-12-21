@@ -217,3 +217,56 @@ it("带多子视图切页时顶栏支持窄屏折行展示且不隐藏滚动裁�
   expect(within(nav).getByRole("link", { name: "未分配资产" })).toHaveAttribute("aria-current", "page");
   expect(within(nav).getByRole("link", { name: "交易费率" })).toHaveAttribute("href", "/#/units/fee-rule");
 });
+
+it("桌面与移动端侧栏主导航均可独立纵向滚动，矮窗口下底部设置与主题切换始终固定可见", async () => {
+  mockShellApis();
+  const { unmount } = render(
+    <TooltipProvider>
+      <LiveProvider source={fakeEventSource}>
+        <Shell route="units">
+          <div>正文</div>
+        </Shell>
+      </LiveProvider>
+    </TooltipProvider>,
+  );
+
+  const sidebar = await screen.findByRole("complementary", { name: "主导航侧栏" });
+  expect(sidebar.className).toContain("overflow-hidden");
+  const desktopNav = within(sidebar).getByRole("navigation", { name: "工作台导航" });
+  expect(desktopNav.className).toContain("min-h-0");
+  expect(desktopNav.className).toContain("flex-1");
+  expect(desktopNav.className).toContain("overflow-y-auto");
+  expect(within(sidebar).getByRole("link", { name: "设置" }).parentElement?.className).toContain("flex-none");
+  unmount();
+
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query.includes("639px") || query.includes("1080px"),
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+  try {
+    render(
+      <TooltipProvider>
+        <LiveProvider source={fakeEventSource}>
+          <Shell route="units">
+            <div>移动端正文</div>
+          </Shell>
+        </LiveProvider>
+      </TooltipProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "打开导航菜单" }));
+    const mobileNav = await screen.findByRole("navigation", { name: "工作台导航" });
+    expect(mobileNav.className).toContain("min-h-0");
+    expect(mobileNav.className).toContain("flex-1");
+    expect(mobileNav.className).toContain("overflow-y-auto");
+    expect(screen.getByRole("link", { name: "设置" }).parentElement?.className).toContain("flex-none");
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});

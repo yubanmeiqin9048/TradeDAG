@@ -215,26 +215,12 @@ export function ExecutionPage() {
           />
 
           <div className="flex-none space-y-2 border-b border-border-soft p-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <EnvironmentFilterControl
-                value={envFilter}
-                size="compact"
-                onChange={setEnvFilter}
-              />
-              {hasScopedQuery && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-1.5 text-2xs"
-                  onClick={() => {
-                    void navigate({ to: "/execution", search: { env: query.env, from: query.from }, replace: true });
-                  }}
-                >
-                  <X className="size-3" />
-                  清除周期
-                </Button>
-              )}
-            </div>
+            <EnvironmentFilterControl
+              value={envFilter}
+              size="compact"
+              fullWidth
+              onChange={setEnvFilter}
+            />
             {hasScopedQuery && (
               <div className="flex flex-wrap items-center gap-1 text-2xs">
                 {scopedUnitId && (
@@ -243,6 +229,17 @@ export function ExecutionPage() {
                   </Badge>
                 )}
                 {scopedCycleId && <Badge tone="warn">周期：{shortId(scopedCycleId, "C-")}</Badge>}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto h-6 px-1.5 text-2xs"
+                  onClick={() => {
+                    void navigate({ to: "/execution", search: { env: query.env, from: query.from }, replace: true });
+                  }}
+                >
+                  <X className="size-3" />
+                  清除周期
+                </Button>
               </div>
             )}
 

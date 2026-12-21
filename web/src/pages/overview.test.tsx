@@ -332,7 +332,7 @@ it("默认入口落入交易数据分析看板，展示核心绩效 KPI、收益
   expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("aria-current", "page");
 
   const kpiSection = await screen.findByRole("region", { name: "核心交易绩效" });
-  expect(within(kpiSection).getByText("+885.50")).toBeInTheDocument();
+  expect(await within(kpiSection).findByText("+885.50")).toBeInTheDocument();
   expect(within(kpiSection).getByText("50.00%")).toBeInTheDocument();
   expect(within(kpiSection).getByText("+320.25")).toBeInTheDocument();
   expect(within(kpiSection).getByText("3.56")).toBeInTheDocument();
