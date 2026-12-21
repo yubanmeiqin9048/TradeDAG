@@ -3,51 +3,70 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
+  Briefcase,
   Clock,
+  Download,
+  Filter,
+  GitBranch,
   Layers,
   Receipt,
+  Search,
   Send,
   TrendingUp,
   Workflow as WorkflowIcon,
+  X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   api,
+  type OverviewAttributionDimension,
+  type OverviewAttributionRow,
   type OverviewBuyPerformance,
   type OverviewClosedTrade,
+  type OverviewOpenPosition,
   type OverviewRange,
-  type OverviewSecurityPerformance,
-  type OverviewUnitPerformance,
+  type Page,
 } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { EnvironmentPill } from "@/components/environment-pill";
-import { PnlChart, type PnlChartMode } from "@/components/pnl-chart";
+import {
+  CalendarHeatmapPanel,
+  DistributionPanel,
+  ExecutionFunnelPanel,
+} from "@/components/overview-analytics-panels";
+import { PnlChart } from "@/components/pnl-chart";
 import { PeekLink } from "@/components/quick-peek";
 import { SecurityLabel } from "@/components/security-label";
 import { Badge } from "@/components/ui/badge";
 import { ErrorBanner } from "@/components/ui/banner";
-import { ButtonLink } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { CountBadge } from "@/components/ui/count-badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
 import { RefreshButton } from "@/components/ui/refresh-button";
-import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
+import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { usePoll } from "@/hooks/use-poll";
 import { Link, linkOptions, useSearch } from "@tanstack/react-router";
-import { compareDecimal, isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
+import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
 import { decimal, shares, shortId, yuan } from "@/lib/format";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 const OVERVIEW_CHANGES = {
-  topics: ["account", "plans", "orders", "workflows", "runs", "status"],
+  topics: ["account", "plans", "orders", "workflows", "runs"],
+} as const;
+
+const DETAIL_CHANGES = {
+  topics: ["account", "orders"],
 } as const;
 
 const RANGE_OPTIONS: { value: OverviewRange; label: string }[] = [
@@ -57,10 +76,29 @@ const RANGE_OPTIONS: { value: OverviewRange; label: string }[] = [
   { value: "all", label: "全部" },
 ];
 
-type DetailTab = "buys" | "closed" | "attribution";
+const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
+
+type ChartViewMode = "cumulative" | "daily" | "drawdown" | "distributions" | "calendar";
+type DetailTab = "positions" | "buys" | "closed" | "attribution" | "funnel";
+type DetailPollResult =
+  | { tab: "positions"; page: Page<OverviewOpenPosition> }
+  | { tab: "buys"; page: Page<OverviewBuyPerformance> }
+  | { tab: "closed"; page: Page<OverviewClosedTrade> }
+  | { tab: "attribution"; page: Page<OverviewAttributionRow> }
+  | { tab: "funnel"; page: null };
+type PositionSortKey = "market_value" | "unrealized_pnl" | "unrealized_pct" | "today_pnl" | "holding_days";
 type BuyStatusFilter = "all" | "open" | "closed";
 type BuySortKey = "date" | "pnl" | "pct";
-type ClosedSortKey = "date" | "best" | "worst";
+type ClosedSortKey = "date" | "best" | "worst" | "return_pct";
+type AttributionSortKey = "total_pnl" | "realized_pnl" | "win_rate" | "trade_count";
+
+const ATTRIBUTION_DIMENSIONS: { value: OverviewAttributionDimension; label: string }[] = [
+  { value: "unit", label: "交易单元" },
+  { value: "workflow", label: "工作流" },
+  { value: "node", label: "交易节点" },
+  { value: "security", label: "证券标的" },
+  { value: "board", label: "市场板块" },
+];
 
 function pulseLinks(from: string) {
   return linkOptions([
@@ -89,73 +127,354 @@ function buyStatusBadge(status: OverviewBuyPerformance["status"]): { label: stri
   return { label: "已清仓", tone: "mute" };
 }
 
+function formatHoldingLabel(tradingDays: number | null | undefined, calendarDays: number | null | undefined): string {
+  if (tradingDays != null) return `${tradingDays} 交易日`;
+  if (calendarDays != null) return `${calendarDays} 天`;
+  return "—";
+}
+
+function csvCell(val: string | number | null | undefined): string {
+  const raw = val == null ? "" : String(val);
+  if (/[",\r\n]/.test(raw)) return `"${raw.replace(/"/g, '""')}"`;
+  return raw;
+}
+
+function downloadCsv(filename: string, headers: string[], rows: (string | number | null | undefined)[][]) {
+  const lines = [headers.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))];
+  const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
 export function OverviewPage() {
   const query = useSearch({ from: "/" });
   const { filter, environment, setFilter } = useEnvironmentFilter(query.env);
   const from = useOrigin();
   const [running, pending, openOrders, attention] = pulseLinks(from);
+
   const [range, setRange] = useState<OverviewRange>("all");
-  const [chartMode, setChartMode] = useState<PnlChartMode>("cumulative");
+  const [unitId, setUnitId] = useState<string | null>(null);
+  const [workflowId, setWorkflowId] = useState<string | null>(null);
+  const [tradingDate, setTradingDate] = useState<string | null>(null);
+
+  const [chartView, setChartView] = useState<ChartViewMode>("cumulative");
   const [detailTab, setDetailTab] = useState<DetailTab>("buys");
+
+  const [posSort, setPosSort] = useState<PositionSortKey>("market_value");
   const [buyStatus, setBuyStatus] = useState<BuyStatusFilter>("all");
   const [buySort, setBuySort] = useState<BuySortKey>("date");
   const [closedSort, setClosedSort] = useState<ClosedSortKey>("date");
+  const [attrDimension, setAttrDimension] = useState<OverviewAttributionDimension>("unit");
+  const [attrSort, setAttrSort] = useState<AttributionSortKey>("total_pnl");
+
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [pageSize, setPageSize] = useState<number>(20);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(searchInput.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    setUnitId(null);
+  }, [environment]);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [
+    environment,
+    range,
+    unitId,
+    workflowId,
+    tradingDate,
+    detailTab,
+    posSort,
+    buyStatus,
+    buySort,
+    closedSort,
+    attrDimension,
+    attrSort,
+    search,
+    pageSize,
+  ]);
 
   const overview = usePoll(
-    (signal) => api.overview({ ...(environment ? { environment } : {}), range }, signal),
-    [environment, range],
+    (signal) =>
+      api.overview(
+        {
+          ...(environment ? { environment } : {}),
+          range,
+          ...(unitId ? { unit_id: unitId } : {}),
+          ...(workflowId ? { workflow_id: workflowId } : {}),
+          ...(tradingDate ? { trading_date: tradingDate } : {}),
+        },
+        signal,
+      ),
+    [environment, range, unitId, workflowId, tradingDate],
     OVERVIEW_CHANGES,
+  );
+
+  const detail = usePoll<DetailPollResult>(
+    async (signal) => {
+      if (detailTab === "funnel") return { tab: "funnel", page: null };
+      const baseScope = {
+        ...(environment ? { environment } : {}),
+        ...(unitId ? { unit_id: unitId } : {}),
+        ...(workflowId ? { workflow_id: workflowId } : {}),
+        ...(search ? { search } : {}),
+        offset,
+        limit: pageSize,
+      };
+      if (detailTab === "positions") {
+        return { tab: "positions", page: await api.overviewPositions({ ...baseScope, sort: posSort }, signal) };
+      }
+      if (detailTab === "buys") {
+        return {
+          tab: "buys",
+          page: await api.overviewBuys(
+            {
+              ...baseScope,
+              range,
+              ...(tradingDate ? { trading_date: tradingDate } : {}),
+              status: buyStatus,
+              sort: buySort,
+            },
+            signal,
+          ),
+        };
+      }
+      if (detailTab === "closed") {
+        return {
+          tab: "closed",
+          page: await api.overviewClosedTrades(
+            {
+              ...baseScope,
+              range,
+              ...(tradingDate ? { trading_date: tradingDate } : {}),
+              sort: closedSort,
+            },
+            signal,
+          ),
+        };
+      }
+      return {
+        tab: "attribution",
+        page: await api.overviewAttributions(
+          {
+            ...baseScope,
+            dimension: attrDimension,
+            range,
+            ...(tradingDate ? { trading_date: tradingDate } : {}),
+            sort: attrSort,
+          },
+          signal,
+        ),
+      };
+    },
+    [
+      detailTab,
+      environment,
+      range,
+      unitId,
+      workflowId,
+      tradingDate,
+      posSort,
+      buyStatus,
+      buySort,
+      closedSort,
+      attrDimension,
+      attrSort,
+      search,
+      offset,
+      pageSize,
+    ],
+    DETAIL_CHANGES,
   );
 
   const data = overview.data;
   const counts = data?.counts;
   const summary = data?.summary;
   const curve = data?.equity_curve ?? [];
-  const rawBuys = data?.buy_records ?? [];
-  const rawClosed = data?.closed_trades ?? [];
-  const unitStats = data?.unit_stats ?? [];
-  const securityStats = data?.security_stats ?? [];
+  const distributions = data?.distributions;
+  const funnel = data?.execution_funnel;
+  const totals = data?.detail_totals;
+  const filterOptions = data?.filters;
   const initialLoading = overview.loading && !data;
 
-  const buys = useMemo(() => {
-    const filtered =
-      buyStatus === "all"
-        ? rawBuys
-        : buyStatus === "closed"
-          ? rawBuys.filter((b) => b.status === "closed")
-          : rawBuys.filter((b) => b.status !== "closed");
-    const list = [...filtered];
-    if (buySort === "date") return list;
-    list.sort((a, b) => {
-      const av = buySort === "pnl" ? a.total_pnl : a.return_pct;
-      const bv = buySort === "pnl" ? b.total_pnl : b.return_pct;
-      if (av == null && bv == null) return 0;
-      if (av == null) return 1;
-      if (bv == null) return -1;
-      return compareDecimal(bv, av);
-    });
-    return list;
-  }, [rawBuys, buyStatus, buySort]);
-
-  const closedTrades = useMemo(() => {
-    const list = [...rawClosed];
-    if (closedSort === "date") return list;
-    list.sort((a, b) =>
-      closedSort === "best"
-        ? compareDecimal(b.realized_pnl, a.realized_pnl)
-        : compareDecimal(a.realized_pnl, b.realized_pnl),
-    );
-    return list;
-  }, [rawClosed, closedSort]);
+  const unitItems = useMemo(
+    () => [
+      { value: null, label: "全部单元" },
+      ...(filterOptions?.units.map((u) => ({ value: u.id, label: u.name })) ?? []),
+    ],
+    [filterOptions?.units],
+  );
+  const wfItems = useMemo(
+    () => [
+      { value: null, label: "全部工作流" },
+      ...(filterOptions?.workflows.map((w) => ({ value: w.id, label: w.name })) ?? []),
+    ],
+    [filterOptions?.workflows],
+  );
 
   const winRatio =
     summary && summary.sell_count > 0 ? Math.round((summary.win_count / summary.sell_count) * 100) : 0;
   const lossRatio =
     summary && summary.sell_count > 0 ? Math.round((summary.loss_count / summary.sell_count) * 100) : 0;
+  const posRatioBar =
+    summary?.position_ratio_pct != null ? Math.min(100, Math.max(0, Math.round(Number(summary.position_ratio_pct)))) : 0;
+
+  const toggleDateFilter = (day: string) => {
+    setTradingDate((prev) => (prev === day ? null : day));
+  };
+
+  const matchedDetail = detail.data?.tab === detailTab ? detail.data : null;
+  const detailPage = matchedDetail && matchedDetail.tab !== "funnel" ? matchedDetail.page : null;
+  const detailItems = detailPage?.items ?? [];
+  const detailTotal = detailPage?.total ?? 0;
+
+  const handleExportCsv = () => {
+    if (!matchedDetail || matchedDetail.tab === "funnel" || !matchedDetail.page.items.length) return;
+    if (matchedDetail.tab === "positions") {
+      const list = matchedDetail.page.items;
+      downloadCsv(
+        "tradedag-positions.csv",
+        ["证券代码", "证券名称", "板块", "交易单元", "环境", "持仓股数", "可卖股数", "含费成本价", "现价", "市值", "占比%", "今日盈亏", "浮盈亏", "浮盈%", "持有交易日"],
+        list.map((p) => [
+          `${p.security.market}${p.security.code}`,
+          p.security.name ?? "",
+          p.board,
+          p.unit_name,
+          p.environment,
+          p.shares,
+          p.sellable_shares,
+          p.cost_price,
+          p.last_price,
+          p.market_value,
+          p.position_weight_pct,
+          p.today_pnl,
+          p.unrealized_pnl,
+          p.unrealized_pnl_pct,
+          p.holding_trading_days ?? p.holding_days,
+        ]),
+      );
+      return;
+    }
+    if (matchedDetail.tab === "buys") {
+      const list = matchedDetail.page.items;
+      downloadCsv(
+        "tradedag-buys.csv",
+        ["买入日期", "证券代码", "证券名称", "板块", "交易单元", "来源工作流", "状态", "买均价", "股数", "含费成本", "已实现", "浮盈亏", "总收益", "收益率%", "持有交易日"],
+        list.map((b) => [
+          b.bought_date,
+          `${b.security.market}${b.security.code}`,
+          b.security.name ?? "",
+          b.board,
+          b.unit_name,
+          b.workflow_name ?? "",
+          b.status,
+          b.avg_buy_price,
+          b.bought_shares,
+          b.bought_cost,
+          b.realized_pnl,
+          b.unrealized_pnl,
+          b.total_pnl,
+          b.return_pct,
+          b.holding_trading_days ?? b.holding_days,
+        ]),
+      );
+      return;
+    }
+    if (matchedDetail.tab === "closed") {
+      const list = matchedDetail.page.items;
+      downloadCsv(
+        "tradedag-closed-trades.csv",
+        ["卖出日期", "买入日期", "证券代码", "证券名称", "板块", "交易单元", "买入工作流", "卖出工作流", "卖出节点", "股数", "成本", "净卖额", "卖费", "净收益", "收益率%", "持有交易日"],
+        list.map((t) => [
+          t.trading_date,
+          t.buy_date ?? "",
+          `${t.security.market}${t.security.code}`,
+          t.security.name ?? "",
+          t.board,
+          t.unit_name,
+          t.buy_workflow_name ?? "",
+          t.sell_workflow_name ?? "",
+          t.sell_node_name ?? "",
+          t.shares,
+          t.cost,
+          t.proceeds,
+          t.fee,
+          t.realized_pnl,
+          t.return_pct,
+          t.holding_trading_days ?? t.holding_days,
+        ]),
+      );
+      return;
+    }
+    if (matchedDetail.tab === "attribution") {
+      const list = matchedDetail.page.items;
+      downloadCsv(
+        `tradedag-attribution-${attrDimension}.csv`,
+        ["维度", "名称", "说明", "买入笔数", "平仓笔数", "胜率%", "利润因子", "均收益率%", "成交额", "费用", "已实现", "浮盈", "总收益"],
+        list.map((a) => [
+          a.dimension,
+          a.label,
+          a.sublabel ?? "",
+          a.buy_count,
+          a.sell_count,
+          a.win_rate_pct,
+          a.profit_factor,
+          a.avg_return_pct,
+          a.turnover,
+          a.total_fees,
+          a.realized_pnl,
+          a.unrealized_pnl,
+          a.total_pnl,
+        ]),
+      );
+    }
+  };
+
+  const chartTitle =
+    chartView === "cumulative"
+      ? "累计已实现收益曲线"
+      : chartView === "daily"
+        ? "每日已实现盈亏分布"
+        : chartView === "drawdown"
+          ? "累计收益水下回撤"
+          : chartView === "distributions"
+            ? "多维行为与周期分布"
+            : "交易日盈亏热力日历";
+
+  const chartHint =
+    chartView === "distributions"
+      ? "按收益率区间、持有交易日、买入时段、星期与自然月剖析交易结构"
+      : chartView === "calendar"
+        ? "按交易日着色展示已实现盈亏，点击日期格可下钻查看当日明细"
+        : "按平仓卖出交易日汇总已实现净收益（已扣买卖费用、排除资金调整；点击日期可下钻）";
+
+  const attrCountForTab =
+    totals == null
+      ? undefined
+      : attrDimension === "unit"
+        ? totals.units
+        : attrDimension === "workflow"
+          ? totals.workflows
+          : attrDimension === "node"
+            ? totals.nodes
+            : attrDimension === "security"
+              ? totals.securities
+              : totals.boards;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-3 sm:px-6 sm:py-5">
       {overview.error && <ErrorBanner error={overview.error} />}
+      {detail.error && <ErrorBanner error={detail.error} />}
 
       <section
         aria-label="分析筛选与运行脉搏"
@@ -167,7 +486,10 @@ export function OverviewPage() {
             value={[range]}
             onValueChange={(next) => {
               const picked = next[0] as OverviewRange | undefined;
-              if (picked) setRange(picked);
+              if (picked) {
+                setRange(picked);
+                setTradingDate(null);
+              }
             }}
             aria-label="统计时间范围"
           >
@@ -177,15 +499,79 @@ export function OverviewPage() {
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
+
+          {filterOptions && filterOptions.units.length > 0 && (
+            <Select
+              value={unitId}
+              items={unitItems}
+              onValueChange={(next) => setUnitId(next ?? null)}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="按交易单元筛选"
+                className={cn(
+                  "h-7 w-auto min-w-[110px] max-w-[168px]",
+                  unitId && "border-ring/50 bg-inset font-medium",
+                )}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" className="min-w-[180px] max-w-[260px]">
+                <SelectItem value={null}>全部单元</SelectItem>
+                {filterOptions.units.map((u) => (
+                  <SelectItem key={u.id} value={u.id}>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {u.environment && <StatusDot tone={u.environment === "live" ? "live" : "warn"} />}
+                      <span className="truncate">{u.name}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
+          {filterOptions && filterOptions.workflows.length > 0 && (
+            <Select
+              value={workflowId}
+              items={wfItems}
+              onValueChange={(next) => setWorkflowId(next ?? null)}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="按工作流筛选"
+                className={cn(
+                  "h-7 w-auto min-w-[110px] max-w-[168px]",
+                  workflowId && "border-ring/50 bg-inset font-medium",
+                )}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" className="min-w-[180px] max-w-[260px]">
+                <SelectItem value={null}>全部工作流</SelectItem>
+                {filterOptions.workflows.map((w) => (
+                  <SelectItem key={w.id} value={w.id}>
+                    {w.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
+          {tradingDate && (
+            <button
+              type="button"
+              onClick={() => setTradingDate(null)}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-ring/40 bg-inset px-2 font-mono text-2xs font-medium text-foreground transition-colors hover:bg-accent"
+            >
+              <Filter className="size-3 text-info-fg" />
+              <span>日期 {tradingDate}</span>
+              <X className="size-3 text-faint" />
+            </button>
+          )}
         </div>
 
         <nav aria-label="运行脉搏快捷入口" className="flex flex-wrap items-center gap-1.5">
-          <PulsePill
-            target={running}
-            icon={WorkflowIcon}
-            label="运行工作流"
-            count={counts?.running_workflows}
-          />
+          <PulsePill target={running} icon={WorkflowIcon} label="运行工作流" count={counts?.running_workflows} />
           <PulsePill
             target={pending}
             icon={Clock}
@@ -193,12 +579,7 @@ export function OverviewPage() {
             count={counts?.pending_plans}
             tone={counts && counts.pending_plans > 0 ? "warn" : undefined}
           />
-          <PulsePill
-            target={openOrders}
-            icon={Send}
-            label="在途委托"
-            count={counts?.open_orders}
-          />
+          <PulsePill target={openOrders} icon={Send} label="在途委托" count={counts?.open_orders} />
           <PulsePill
             target={attention}
             icon={AlertTriangle}
@@ -209,8 +590,11 @@ export function OverviewPage() {
           <RefreshButton
             tip="刷新分析看板"
             aria-label="刷新分析看板"
-            refreshing={overview.refreshing}
-            onRefresh={() => overview.reload()}
+            refreshing={overview.refreshing || detail.refreshing}
+            onRefresh={() => {
+              void overview.reload();
+              if (detailTab !== "funnel") void detail.reload();
+            }}
           />
         </nav>
       </section>
@@ -218,9 +602,9 @@ export function OverviewPage() {
       <section aria-label="核心交易绩效">
         <Card className="overflow-hidden">
           {initialLoading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1 [&>*:nth-child(n+2)]:border-t [&>*:nth-child(n+2)]:border-border-soft [&>*:nth-child(3)]:border-l [&>*:nth-child(3)]:border-border-soft [&>*:nth-child(5)]:border-l [&>*:nth-child(5)]:border-border-soft sm:[&>*:nth-child(2)]:border-t-0 sm:[&>*:nth-child(2)]:border-l sm:[&>*:nth-child(2)]:border-border-soft sm:[&>*:nth-child(3)]:border-t-0 lg:[&>*:nth-child(n+2)]:border-t-0 lg:[&>*:nth-child(n+2)]:border-l lg:[&>*:nth-child(n+2)]:border-border-soft">
-              {Array.from({ length: 5 }, (_, idx) => (
-                <div key={idx} className="space-y-2 px-4 py-3.5 sm:px-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 divide-border-soft">
+              {Array.from({ length: 6 }, (_, idx) => (
+                <div key={idx} className="space-y-2 border-b border-r border-border-soft px-4 py-3.5 sm:px-5">
                   <Skeleton className="h-3.5 w-20" />
                   <Skeleton className="h-7 w-28" />
                   <Skeleton className="h-3 w-24" />
@@ -228,11 +612,17 @@ export function OverviewPage() {
               ))}
             </div>
           ) : summary ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1 [&>*:nth-child(n+2)]:border-t [&>*:nth-child(n+2)]:border-border-soft [&>*:nth-child(3)]:border-l [&>*:nth-child(3)]:border-border-soft [&>*:nth-child(5)]:border-l [&>*:nth-child(5)]:border-border-soft sm:[&>*:nth-child(2)]:border-t-0 sm:[&>*:nth-child(2)]:border-l sm:[&>*:nth-child(2)]:border-border-soft sm:[&>*:nth-child(3)]:border-t-0 lg:[&>*:nth-child(n+2)]:border-t-0 lg:[&>*:nth-child(n+2)]:border-l lg:[&>*:nth-child(n+2)]:border-border-soft">
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t xl:[&>*:nth-child(n+2)]:border-t-0 [&>*:nth-child(even)]:border-l sm:[&>*:nth-child(even)]:border-l-0 sm:[&>*:nth-child(3n+2)]:border-l sm:[&>*:nth-child(3n+3)]:border-l xl:[&>*:nth-child(n+2)]:border-l">
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>综合净收益</span>
-                  {summary.total_pnl == null && <Badge tone="warn">浮盈未知</Badge>}
+                  {summary.total_pnl == null ? (
+                    <Badge tone="warn">浮盈未知</Badge>
+                  ) : summary.cumulative_return_pct ? (
+                    <span className={cn("font-mono text-2xs tabular-nums", pnlToneClass(summary.cumulative_return_pct))}>
+                      {signedPct(summary.cumulative_return_pct)}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="mt-0.5 flex items-baseline gap-1.5">
                   <span
@@ -249,6 +639,64 @@ export function OverviewPage() {
                   已实现 {signedYuan(summary.realized_pnl)} · 浮盈{" "}
                   {summary.unrealized_pnl != null ? signedYuan(summary.unrealized_pnl) : "未知"}
                 </p>
+              </div>
+
+              <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
+                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                  <Tip content="今日盈亏 = 今日平仓已实现 + 昨仓按昨收计算的当日涨跌 + 今买按含费成本计算的当日浮盈">
+                    <span>今日盈亏</span>
+                  </Tip>
+                  {summary.today_pnl == null && (
+                    <Tip content={summary.today_pnl_reason ?? "部分持仓缺少有效现价或昨收"}>
+                      <Badge tone="warn">未知</Badge>
+                    </Tip>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-1.5">
+                  <span
+                    className={cn(
+                      "font-mono text-xl leading-none font-semibold tracking-tight tabular-nums",
+                      summary.today_pnl != null ? pnlToneClass(summary.today_pnl) : "text-faint",
+                    )}
+                  >
+                    {summary.today_pnl != null ? signedYuan(summary.today_pnl) : "—"}
+                  </span>
+                  {summary.today_pnl != null && <span className="text-2xs text-faint">元</span>}
+                </div>
+                <p className="truncate font-mono text-2xs text-faint tabular-nums">
+                  今平 {signedYuan(summary.today_realized_pnl)} · 持仓{" "}
+                  {summary.today_holding_pnl != null ? signedYuan(summary.today_holding_pnl) : "未知"}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
+                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                  <span>仓位与资产</span>
+                  {summary.mixed_environments ? (
+                    <Tip content="当前筛选同时包含实盘与模拟活跃单元；切换单一环境查看独立资金">
+                      <span className="font-mono text-2xs text-faint">双环境</span>
+                    </Tip>
+                  ) : (
+                    <span className="font-mono text-2xs text-faint tabular-nums">
+                      名额 {summary.occupied_holding_quota}/{summary.max_holding_quota}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-1.5">
+                  <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
+                    {summary.position_ratio_pct != null ? `${decimal(summary.position_ratio_pct, 1)}%` : "—"}
+                  </span>
+                  <span className="text-2xs text-faint">仓位</span>
+                </div>
+                <div className="space-y-1">
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                    <div className="h-full rounded-full bg-info/80" style={{ width: `${posRatioBar}%` }} />
+                  </div>
+                  <p className="truncate font-mono text-2xs text-faint tabular-nums">
+                    资产 {summary.total_equity != null ? yuan(summary.total_equity) : "未知"} · 现金{" "}
+                    {yuan(summary.total_cash)}
+                  </p>
+                </div>
               </div>
 
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
@@ -271,7 +719,11 @@ export function OverviewPage() {
                     </div>
                     <p className="truncate font-mono text-2xs text-faint tabular-nums">
                       {summary.win_count} 盈 · {summary.loss_count} 亏
-                      {summary.flat_count > 0 ? ` · ${summary.flat_count} 平` : ""}
+                      {summary.current_streak > 0
+                        ? ` · ${summary.current_streak}连盈`
+                        : summary.current_streak < 0
+                          ? ` · ${Math.abs(summary.current_streak)}连亏`
+                          : ""}
                     </p>
                   </div>
                 ) : (
@@ -282,6 +734,7 @@ export function OverviewPage() {
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>每笔平均收益</span>
+                  <span className="font-mono text-2xs text-faint tabular-nums">{summary.trade_count} 笔</span>
                 </div>
                 <div className="mt-0.5 flex items-baseline gap-1.5">
                   <span
@@ -296,16 +749,18 @@ export function OverviewPage() {
                 </div>
                 <p className="truncate font-mono text-2xs text-faint tabular-nums">
                   {summary.avg_trade_return_pct != null
-                    ? `每笔均收益率 ${signedPct(summary.avg_trade_return_pct)}`
-                    : "平仓后自动统计期望值"}
+                    ? `均收益率 ${signedPct(summary.avg_trade_return_pct)} · 买${summary.buy_count}/平${summary.sell_count}`
+                    : `买 ${summary.buy_count} · 平 ${summary.sell_count} · 费 ${yuan(summary.total_fees)}`}
                 </p>
               </div>
 
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <span>盈亏比</span>
-                  <Tip content="利润因子 = 总盈利额 ÷ 总亏损额绝对值">
-                    <span className="text-2xs text-faint">PF</span>
+                  <span>利润因子 / 赔率</span>
+                  <Tip content="利润因子 PF = 总盈利 ÷ |总亏损|；赔率 = 单笔均盈 ÷ |单笔均亏|">
+                    <span className="font-mono text-2xs text-faint">
+                      赔率 {summary.payoff_ratio != null ? decimal(summary.payoff_ratio, 2) : "—"}
+                    </span>
                   </Tip>
                 </div>
                 <div className="mt-0.5 flex items-baseline gap-1.5">
@@ -316,26 +771,12 @@ export function OverviewPage() {
                         ? "∞"
                         : "—"}
                   </span>
+                  <span className="text-2xs text-faint">PF</span>
                 </div>
                 <p className="truncate font-mono text-2xs text-faint tabular-nums">
                   {summary.avg_win != null || summary.avg_loss != null
                     ? `均盈 ${summary.avg_win != null ? signedYuan(summary.avg_win) : "—"} · 均亏 ${summary.avg_loss != null ? signedYuan(summary.avg_loss) : "—"}`
                     : "需同时含盈利与亏损平仓"}
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
-                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <span>交易笔数</span>
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
-                  <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
-                    {summary.trade_count}
-                  </span>
-                  <span className="text-2xs text-faint">笔</span>
-                </div>
-                <p className="truncate font-mono text-2xs text-faint tabular-nums">
-                  买 {summary.buy_count} · 平 {summary.sell_count} · 费 {yuan(summary.total_fees)} 元
                 </p>
               </div>
             </div>
@@ -351,16 +792,16 @@ export function OverviewPage() {
             title={
               <>
                 <BarChart3 aria-hidden className="size-4 text-muted-foreground" />
-                <span>{chartMode === "cumulative" ? "累计已实现收益曲线" : "每日已实现盈亏分布"}</span>
+                <span>{chartTitle}</span>
               </>
             }
-            hint="按平仓卖出交易日汇总已实现净收益（已扣买卖费用、排除资金调整）"
+            hint={chartHint}
             aside={
               <ToggleGroup
-                value={[chartMode]}
+                value={[chartView]}
                 onValueChange={(next) => {
-                  const picked = next[0] as PnlChartMode | undefined;
-                  if (picked) setChartMode(picked);
+                  const picked = next[0] as ChartViewMode | undefined;
+                  if (picked) setChartView(picked);
                 }}
                 aria-label="收益图表模式"
               >
@@ -370,6 +811,15 @@ export function OverviewPage() {
                 <ToggleGroupItem value="daily" className="h-6 px-2 text-2xs">
                   每日盈亏
                 </ToggleGroupItem>
+                <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
+                  水下回撤
+                </ToggleGroupItem>
+                <ToggleGroupItem value="distributions" className="h-6 px-2 text-2xs">
+                  行为分布
+                </ToggleGroupItem>
+                <ToggleGroupItem value="calendar" className="h-6 px-2 text-2xs">
+                  盈亏日历
+                </ToggleGroupItem>
               </ToggleGroup>
             }
           />
@@ -378,8 +828,17 @@ export function OverviewPage() {
               <Skeleton className="h-6 w-2/3" />
               <Skeleton className="h-[200px] w-full" />
             </div>
+          ) : chartView === "distributions" && distributions ? (
+            <DistributionPanel distributions={distributions} />
+          ) : chartView === "calendar" ? (
+            <CalendarHeatmapPanel data={curve} selectedDate={tradingDate} onSelectDate={toggleDateFilter} />
           ) : (
-            <PnlChart data={curve} mode={chartMode} />
+            <PnlChart
+              data={curve}
+              mode={chartView === "daily" ? "daily" : chartView === "drawdown" ? "drawdown" : "cumulative"}
+              selectedDate={tradingDate}
+              onSelectDate={toggleDateFilter}
+            />
           )}
         </Card>
 
@@ -400,30 +859,66 @@ export function OverviewPage() {
           />
           {initialLoading ? (
             <div className="space-y-3 p-4">
-              {Array.from({ length: 6 }, (_, idx) => (
+              {Array.from({ length: 7 }, (_, idx) => (
                 <Skeleton key={idx} className="h-6 w-full" />
               ))}
             </div>
           ) : summary ? (
             <dl className="divide-y divide-border-soft text-xs">
               <RiskRow
-                label="单笔最大盈利"
-                value={summary.best_trade_pnl != null ? `${signedYuan(summary.best_trade_pnl)} 元` : "—"}
-                toneClass={pnlToneClass(summary.best_trade_pnl)}
-              />
-              <RiskRow
-                label="单笔最大亏损"
-                value={summary.worst_trade_pnl != null ? `${signedYuan(summary.worst_trade_pnl)} 元` : "—"}
-                toneClass={pnlToneClass(summary.worst_trade_pnl)}
+                label="单笔最大盈利 / 亏损"
+                value={
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={pnlToneClass(summary.best_trade_pnl)}>
+                      {summary.best_trade_pnl != null ? signedYuan(summary.best_trade_pnl) : "—"}
+                    </span>
+                    <span className="text-faint">/</span>
+                    <span className={pnlToneClass(summary.worst_trade_pnl)}>
+                      {summary.worst_trade_pnl != null ? signedYuan(summary.worst_trade_pnl) : "—"}
+                    </span>
+                  </span>
+                }
               />
               <RiskRow
                 label="累计曲线最大回撤"
-                value={isNonZeroDecimal(summary.max_drawdown) ? `-${yuan(summary.max_drawdown)} 元` : "0.00 元"}
+                value={
+                  <span className="inline-flex items-baseline gap-1.5">
+                    <span>
+                      {isNonZeroDecimal(summary.max_drawdown) ? `-${yuan(summary.max_drawdown)} 元` : "0.00 元"}
+                    </span>
+                    {summary.max_drawdown_pct && isNonZeroDecimal(summary.max_drawdown_pct) && (
+                      <span className="text-2xs">(-{decimal(summary.max_drawdown_pct, 2)}%)</span>
+                    )}
+                    {summary.max_drawdown_days > 0 && (
+                      <span className="text-2xs text-faint">{summary.max_drawdown_days}日</span>
+                    )}
+                  </span>
+                }
                 toneClass={isNonZeroDecimal(summary.max_drawdown) ? "text-loss-fg" : "text-muted-foreground"}
               />
               <RiskRow
-                label="平仓平均持有天数"
-                value={summary.avg_holding_days != null ? `${decimal(summary.avg_holding_days, 1)} 天` : "—"}
+                label="最大连盈 / 最大连亏"
+                value={
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={summary.max_win_streak > 0 ? "text-gain-fg" : "text-muted-foreground"}>
+                      {summary.max_win_streak} 连盈
+                    </span>
+                    <span className="text-faint">/</span>
+                    <span className={summary.max_loss_streak > 0 ? "text-loss-fg" : "text-muted-foreground"}>
+                      {summary.max_loss_streak} 连亏
+                    </span>
+                  </span>
+                }
+              />
+              <RiskRow
+                label="平仓平均持有周期"
+                value={
+                  summary.avg_holding_trading_days != null
+                    ? `${decimal(summary.avg_holding_trading_days, 1)} 交易日`
+                    : summary.avg_holding_days != null
+                      ? `${decimal(summary.avg_holding_days, 1)} 天`
+                      : "—"
+                }
               />
               <RiskRow
                 label={`当前持仓浮盈（${summary.open_holding_count} 只）`}
@@ -444,14 +939,42 @@ export function OverviewPage() {
                 toneClass={pnlToneClass(summary.unrealized_pnl)}
               />
               <RiskRow
-                label="当前持仓成本 / 市值"
+                label="持仓成本 / 市值 · 前3集中度"
                 value={
-                  summary.open_market_value != null
-                    ? `${yuan(summary.open_cost)} / ${yuan(summary.open_market_value)} 元`
-                    : `${yuan(summary.open_cost)} / 未知`
+                  <span className="inline-flex items-baseline gap-1.5">
+                    <span>
+                      {summary.open_market_value != null
+                        ? `${yuan(summary.open_cost)} / ${yuan(summary.open_market_value)}`
+                        : `${yuan(summary.open_cost)} / 未知`}
+                    </span>
+                    {summary.top3_concentration_pct && (
+                      <span className="text-2xs text-faint">Top3 {decimal(summary.top3_concentration_pct, 0)}%</span>
+                    )}
+                  </span>
                 }
               />
-              <RiskRow label="选定范围累计费用" value={`${yuan(summary.total_fees)} 元`} />
+              <RiskRow
+                label="累计费用 · 侵蚀 / 摩擦"
+                value={
+                  <Tip
+                    content={`累计成交额 ${yuan(summary.total_turnover)} 元${
+                      summary.min_commission_ratio_pct != null
+                        ? ` · 触发最低佣金占比 ${decimal(summary.min_commission_ratio_pct, 1)}%`
+                        : ""
+                    }`}
+                  >
+                    <span className="inline-flex items-baseline gap-1.5">
+                      <span>{yuan(summary.total_fees)} 元</span>
+                      {summary.fee_drag_pct != null && (
+                        <span className="text-2xs text-faint">侵蚀 {decimal(summary.fee_drag_pct, 1)}%</span>
+                      )}
+                      {summary.fee_turnover_bps != null && (
+                        <span className="text-2xs text-faint">{decimal(summary.fee_turnover_bps, 1)}bps</span>
+                      )}
+                    </span>
+                  </Tip>
+                }
+              />
             </dl>
           ) : null}
         </Card>
@@ -462,22 +985,80 @@ export function OverviewPage() {
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-soft px-4 py-2.5 sm:px-5">
             <Tabs value={detailTab} onValueChange={(next) => setDetailTab(next as DetailTab)} className="max-w-full">
               <TabsList aria-label="分析明细视图" className="max-w-full flex-wrap">
+                <TabsTrigger value="positions" className="gap-1.5">
+                  当前持仓
+                  {totals && <CountBadge value={totals.open_positions} />}
+                </TabsTrigger>
                 <TabsTrigger value="buys" className="gap-1.5">
                   历史买入收益
-                  {data && <CountBadge value={rawBuys.length} />}
+                  {totals && <CountBadge value={totals.buy_records} />}
                 </TabsTrigger>
                 <TabsTrigger value="closed" className="gap-1.5">
                   每笔平仓收益
-                  {data && <CountBadge value={rawClosed.length} />}
+                  {totals && <CountBadge value={totals.closed_trades} />}
                 </TabsTrigger>
                 <TabsTrigger value="attribution" className="gap-1.5">
-                  单元与标的归因
-                  {data && <CountBadge value={unitStats.length} />}
+                  多维归因
+                  {attrCountForTab != null && <CountBadge value={attrCountForTab} />}
+                </TabsTrigger>
+                <TabsTrigger value="funnel" className="gap-1.5">
+                  执行漏斗
+                  {funnel && <CountBadge value={funnel.plan_count} />}
                 </TabsTrigger>
               </TabsList>
             </Tabs>
 
             <div className="flex flex-wrap items-center gap-2">
+              {detailTab !== "funnel" && (
+                <div className="relative w-40 sm:w-48">
+                  <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
+                  <Input
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder="搜索代码 / 名称 / 单元..."
+                    aria-label="搜索明细"
+                    className="h-7 pr-6 pl-7 text-xs"
+                  />
+                  {searchInput && (
+                    <button
+                      type="button"
+                      aria-label="清空搜索"
+                      onClick={() => {
+                        setSearchInput("");
+                        setSearch("");
+                      }}
+                      className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer text-faint hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {detailTab === "positions" && (
+                <ToggleGroup
+                  value={[posSort]}
+                  onValueChange={(next) => {
+                    const picked = next[0] as PositionSortKey | undefined;
+                    if (picked) setPosSort(picked);
+                  }}
+                  aria-label="持仓排序"
+                >
+                  <ToggleGroupItem value="market_value" className="h-6 px-2 text-2xs">
+                    按市值
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="unrealized_pnl" className="h-6 px-2 text-2xs">
+                    按浮盈额
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="unrealized_pct" className="h-6 px-2 text-2xs">
+                    按浮盈率
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="today_pnl" className="h-6 px-2 text-2xs">
+                    按今日
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              )}
+
               {detailTab === "buys" && (
                 <>
                   <ToggleGroup
@@ -537,7 +1118,41 @@ export function OverviewPage() {
                   <ToggleGroupItem value="worst" className="h-6 px-2 text-2xs">
                     亏损最大
                   </ToggleGroupItem>
+                  <ToggleGroupItem value="return_pct" className="h-6 px-2 text-2xs">
+                    收益率最高
+                  </ToggleGroupItem>
                 </ToggleGroup>
+              )}
+
+              {detailTab === "attribution" && (
+                <ToggleGroup
+                  value={[attrSort]}
+                  onValueChange={(next) => {
+                    const picked = next[0] as AttributionSortKey | undefined;
+                    if (picked) setAttrSort(picked);
+                  }}
+                  aria-label="归因排序"
+                >
+                  <ToggleGroupItem value="total_pnl" className="h-6 px-2 text-2xs">
+                    按总收益
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
+                    按已实现
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="win_rate" className="h-6 px-2 text-2xs">
+                    按胜率
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="trade_count" className="h-6 px-2 text-2xs">
+                    按笔数
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              )}
+
+              {detailTab !== "funnel" && detailItems.length > 0 && (
+                <Button size="sm" variant="secondary" onClick={handleExportCsv} className="h-7 gap-1 px-2 text-2xs">
+                  <Download className="size-3" />
+                  导出当前页
+                </Button>
               )}
 
               <ButtonLink to="/fills" search={{ from }} size="sm" variant="ghost" className="gap-1">
@@ -547,18 +1162,120 @@ export function OverviewPage() {
             </div>
           </div>
 
-          {initialLoading ? (
+          {detailTab === "attribution" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/35 px-4 py-2 sm:px-5">
+              <ToggleGroup
+                value={[attrDimension]}
+                onValueChange={(next) => {
+                  const picked = next[0] as OverviewAttributionDimension | undefined;
+                  if (picked) setAttrDimension(picked);
+                }}
+                aria-label="归因维度"
+              >
+                {ATTRIBUTION_DIMENSIONS.map((dim) => {
+                  const cnt =
+                    totals == null
+                      ? undefined
+                      : dim.value === "unit"
+                        ? totals.units
+                        : dim.value === "workflow"
+                          ? totals.workflows
+                          : dim.value === "node"
+                            ? totals.nodes
+                            : dim.value === "security"
+                              ? totals.securities
+                              : totals.boards;
+                  return (
+                    <ToggleGroupItem key={dim.value} value={dim.value} className="h-6 gap-1 px-2 text-2xs">
+                      <span>{dim.label}</span>
+                      {cnt != null && <span className="font-mono text-[10px] opacity-70">{cnt}</span>}
+                    </ToggleGroupItem>
+                  );
+                })}
+              </ToggleGroup>
+              <span className="text-2xs text-faint">点击单元或工作流可一键下钻全页筛选</span>
+            </div>
+          )}
+
+          {detailTab === "funnel" ? (
+            initialLoading || !funnel ? (
+              <div className="space-y-2.5 p-5">
+                <Skeleton className="h-16 w-full" />
+                <Skeleton className="h-24 w-full" />
+              </div>
+            ) : (
+              <ExecutionFunnelPanel funnel={funnel} />
+            )
+          ) : !matchedDetail || matchedDetail.tab === "funnel" ? (
             <div className="space-y-2.5 p-5">
               <Skeleton className="h-9 w-full" />
               <Skeleton className="h-9 w-full" />
               <Skeleton className="h-9 w-5/6" />
             </div>
-          ) : detailTab === "buys" ? (
-            <BuyPerformanceTable items={buys} />
-          ) : detailTab === "closed" ? (
-            <ClosedTradesTable items={closedTrades} />
+          ) : matchedDetail.tab === "positions" ? (
+            <OpenPositionsTable items={matchedDetail.page.items} />
+          ) : matchedDetail.tab === "buys" ? (
+            <BuyPerformanceTable items={matchedDetail.page.items} />
+          ) : matchedDetail.tab === "closed" ? (
+            <ClosedTradesTable items={matchedDetail.page.items} />
           ) : (
-            <AttributionTables units={unitStats} securities={securityStats} />
+            <AttributionTable
+              dimension={attrDimension}
+              items={matchedDetail.page.items}
+              activeUnitId={unitId}
+              activeWorkflowId={workflowId}
+              onDrillUnit={(id) => setUnitId((prev) => (prev === id ? null : id))}
+              onDrillWorkflow={(id) => setWorkflowId((prev) => (prev === id ? null : id))}
+            />
+          )}
+
+          {detailTab !== "funnel" && detailPage && (detailTotal > 0 || offset > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-overlay/[.018] px-4 py-2.5 text-2xs text-faint sm:px-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <span>
+                  第 <b className="font-mono font-medium text-body">{detailTotal === 0 ? 0 : offset + 1}</b>–
+                  <b className="font-mono font-medium text-body">
+                    {Math.min(offset + detailItems.length, detailTotal)}
+                  </b>{" "}
+                  条，共 <b className="font-mono font-medium text-body">{detailTotal}</b> 条
+                </span>
+                <div className="inline-flex items-center gap-1">
+                  <span>每页</span>
+                  <ToggleGroup
+                    value={[String(pageSize)]}
+                    onValueChange={(next) => {
+                      const picked = Number(next[0]);
+                      if (picked > 0) setPageSize(picked);
+                    }}
+                    aria-label="每页条数"
+                  >
+                    {PAGE_SIZE_OPTIONS.map((sz) => (
+                      <ToggleGroupItem key={sz} value={String(sz)} className="h-5 px-1.5 font-mono text-[10px]">
+                        {sz}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={offset === 0}
+                  onClick={() => setOffset(Math.max(0, offset - pageSize))}
+                >
+                  上一页
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={offset + pageSize >= detailTotal}
+                  onClick={() => setOffset(offset + pageSize)}
+                >
+                  下一页
+                </Button>
+              </div>
+            </div>
           )}
         </Card>
       </section>
@@ -611,6 +1328,133 @@ function RiskRow({
   );
 }
 
+function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] }) {
+  if (!items.length) {
+    return (
+      <EmptyState
+        compact
+        icon={Briefcase}
+        title="当前条件下暂无活跃持仓"
+        description="买入成交后，同一交易单元下同一证券的多个批次会在此合并展示实时市值、占比、今日盈亏与累计浮盈"
+      />
+    );
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <DataTable>
+        <DataTableHeader sticky={false}>
+          <tr>
+            <DataTableHead>证券 / 板块</DataTableHead>
+            <DataTableHead>交易单元</DataTableHead>
+            <DataTableHead>来源工作流</DataTableHead>
+            <DataTableHead numeric>持仓 / 可卖</DataTableHead>
+            <DataTableHead numeric>成本价 → 现价</DataTableHead>
+            <DataTableHead numeric>市值 / 占比</DataTableHead>
+            <DataTableHead numeric>今日盈亏</DataTableHead>
+            <DataTableHead numeric>累计浮盈亏</DataTableHead>
+            <DataTableHead numeric>持有</DataTableHead>
+          </tr>
+        </DataTableHeader>
+        <DataTableBody>
+          {items.map((pos) => (
+            <tr
+              key={`${pos.unit_id}:${pos.security.market}:${pos.security.code}`}
+              className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+            >
+              <td className="whitespace-nowrap">
+                <div className="inline-flex items-center gap-1.5">
+                  <SecurityLabel security={pos.security} />
+                  <span className="text-2xs text-faint">{pos.board}</span>
+                </div>
+              </td>
+              <td className="whitespace-nowrap">
+                <div className="inline-flex items-center gap-1.5">
+                  <PeekLink
+                    target={{ kind: "unit", id: pos.unit_id }}
+                    className="font-medium text-foreground hover:underline"
+                  >
+                    {pos.unit_name}
+                  </PeekLink>
+                  <EnvironmentPill environment={pos.environment} />
+                </div>
+              </td>
+              <td className="max-w-[140px] truncate text-2xs text-muted-foreground">
+                {pos.workflow_name ?? "外部归属"}
+              </td>
+              <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                <span className="text-foreground">{shares(pos.shares)}</span>
+                <span className="mx-1 text-faint">/</span>
+                <span className="text-muted-foreground">{shares(pos.sellable_shares)}</span>
+              </td>
+              <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                <span className="text-muted-foreground">{decimal(pos.cost_price, 3)}</span>
+                <span className="mx-1 text-faint">→</span>
+                {pos.last_price != null ? (
+                  <>
+                    <span className="text-foreground">{decimal(pos.last_price, 2)}</span>
+                    {pos.change_pct != null && (
+                      <span className={cn("ml-1 text-2xs", pnlToneClass(pos.change_pct))}>
+                        {signedPct(pos.change_pct)}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <Tip content={pos.valuation_reason ?? "缺少有效现价"}>
+                    <span className="text-warn-fg">未知</span>
+                  </Tip>
+                )}
+              </td>
+              <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                {pos.market_value != null ? (
+                  <>
+                    <span className="text-foreground">{yuan(pos.market_value)}</span>
+                    {pos.position_weight_pct != null && (
+                      <span className="ml-1 text-2xs text-faint">{decimal(pos.position_weight_pct, 1)}%</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-warn-fg">未知</span>
+                )}
+              </td>
+              <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                {pos.today_pnl != null ? (
+                  <span className={cn("font-medium", pnlToneClass(pos.today_pnl))}>
+                    {signedYuan(pos.today_pnl)}
+                  </span>
+                ) : (
+                  <span className="text-warn-fg">未知</span>
+                )}
+              </td>
+              <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                {pos.unrealized_pnl != null ? (
+                  <span className="inline-flex items-baseline gap-1.5">
+                    <span className={cn("font-semibold", pnlToneClass(pos.unrealized_pnl))}>
+                      {signedYuan(pos.unrealized_pnl)}
+                    </span>
+                    {pos.unrealized_pnl_pct && (
+                      <span className={cn("text-2xs", pnlToneClass(pos.unrealized_pnl_pct))}>
+                        {signedPct(pos.unrealized_pnl_pct)}
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <Tip content={pos.valuation_reason ?? "缺少有效现价"}>
+                    <Badge tone="warn">未知</Badge>
+                  </Tip>
+                )}
+              </td>
+              <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
+                {formatHoldingLabel(pos.holding_trading_days, pos.holding_days)}
+              </td>
+            </tr>
+          ))}
+        </DataTableBody>
+      </DataTable>
+    </div>
+  );
+}
+
 function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance[] }) {
   if (!items.length) {
     return (
@@ -618,7 +1462,7 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
         compact
         icon={TrendingUp}
         title="当前条件下暂无历史买入记录"
-        description="执行买入成交后，系统会自动按 FIFO 追踪每笔买入的落袋收益、剩余持仓浮盈亏与持有天数"
+        description="执行买入成交后，系统会自动按 FIFO 追踪每笔买入的落袋收益、剩余持仓浮盈亏与持有交易日"
       />
     );
   }
@@ -631,6 +1475,7 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
             <DataTableHead>买入日期</DataTableHead>
             <DataTableHead>证券</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
+            <DataTableHead>来源工作流</DataTableHead>
             <DataTableHead>状态</DataTableHead>
             <DataTableHead numeric>买均价 × 股数</DataTableHead>
             <DataTableHead numeric>已卖 / 现价</DataTableHead>
@@ -647,11 +1492,12 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
                 key={item.fill_id}
                 className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
               >
-                <td className="font-mono whitespace-nowrap text-muted-foreground tabular-nums">
-                  {item.bought_date}
-                </td>
+                <td className="font-mono whitespace-nowrap text-muted-foreground tabular-nums">{item.bought_date}</td>
                 <td className="whitespace-nowrap">
-                  <SecurityLabel security={item.security} />
+                  <div className="inline-flex items-center gap-1.5">
+                    <SecurityLabel security={item.security} />
+                    {item.board && <span className="text-2xs text-faint">{item.board}</span>}
+                  </div>
                 </td>
                 <td className="whitespace-nowrap">
                   <div className="inline-flex items-center gap-1.5">
@@ -663,6 +1509,9 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
                     </PeekLink>
                     <EnvironmentPill environment={item.environment} />
                   </div>
+                </td>
+                <td className="max-w-[140px] truncate text-2xs text-muted-foreground">
+                  {item.workflow_name ?? "—"}
                 </td>
                 <td className="whitespace-nowrap">
                   <Badge tone={st.tone}>{st.label}</Badge>
@@ -691,7 +1540,7 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
                   )}
                 </td>
                 <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
-                  {item.holding_days} 天
+                  {formatHoldingLabel(item.holding_trading_days, item.holding_days)}
                 </td>
                 <td className="text-right font-mono whitespace-nowrap tabular-nums">
                   {item.total_pnl != null ? (
@@ -744,7 +1593,7 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
         compact
         icon={Receipt}
         title="当前条件下暂无已平仓交易"
-        description="卖出成交入账后，这里会按每笔平仓呈现精确 FIFO 成本、费用、净收益与收益率"
+        description="卖出成交入账后，这里会按每笔平仓呈现精确 FIFO 成本、费用、净收益、收益率与来源工作流节点"
       />
     );
   }
@@ -757,6 +1606,7 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
             <DataTableHead>卖出日期</DataTableHead>
             <DataTableHead>证券</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
+            <DataTableHead>买 / 卖来源</DataTableHead>
             <DataTableHead numeric>卖出股数</DataTableHead>
             <DataTableHead numeric>成本 → 净卖额</DataTableHead>
             <DataTableHead numeric>卖费</DataTableHead>
@@ -771,11 +1621,12 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
               key={trade.fill_id}
               className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
             >
-              <td className="font-mono whitespace-nowrap text-muted-foreground tabular-nums">
-                {trade.trading_date}
-              </td>
+              <td className="font-mono whitespace-nowrap text-muted-foreground tabular-nums">{trade.trading_date}</td>
               <td className="whitespace-nowrap">
-                <SecurityLabel security={trade.security} />
+                <div className="inline-flex items-center gap-1.5">
+                  <SecurityLabel security={trade.security} />
+                  {trade.board && <span className="text-2xs text-faint">{trade.board}</span>}
+                </div>
               </td>
               <td className="whitespace-nowrap">
                 <div className="inline-flex items-center gap-1.5">
@@ -788,6 +1639,15 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
                   <EnvironmentPill environment={trade.environment} />
                 </div>
               </td>
+              <td className="max-w-[180px] truncate text-2xs text-muted-foreground">
+                <Tip
+                  content={`买：${trade.buy_workflow_name ?? "外部归属"} · 卖：${trade.sell_workflow_name ?? "—"} (${trade.sell_node_name ?? "—"})`}
+                >
+                  <span>
+                    {trade.buy_workflow_name ?? "外部"} → {trade.sell_workflow_name ?? "—"}
+                  </span>
+                </Tip>
+              </td>
               <td className="text-right font-mono text-foreground tabular-nums">{shares(trade.shares)}</td>
               <td className="text-right font-mono whitespace-nowrap tabular-nums">
                 <span className="text-muted-foreground">{yuan(trade.cost)}</span>
@@ -796,7 +1656,7 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
               </td>
               <td className="text-right font-mono text-muted-foreground tabular-nums">{yuan(trade.fee)}</td>
               <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
-                {trade.holding_days != null ? `${trade.holding_days} 天` : "—"}
+                {formatHoldingLabel(trade.holding_trading_days, trade.holding_days)}
               </td>
               <td className="text-right font-mono whitespace-nowrap tabular-nums">
                 <span className="inline-flex items-baseline gap-1.5">
@@ -827,145 +1687,156 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
   );
 }
 
-function AttributionTables({
-  units,
-  securities,
+function AttributionTable({
+  dimension,
+  items,
+  activeUnitId,
+  activeWorkflowId,
+  onDrillUnit,
+  onDrillWorkflow,
 }: {
-  units: readonly OverviewUnitPerformance[];
-  securities: readonly OverviewSecurityPerformance[];
+  dimension: OverviewAttributionDimension;
+  items: readonly OverviewAttributionRow[];
+  activeUnitId: string | null;
+  activeWorkflowId: string | null;
+  onDrillUnit: (id: string) => void;
+  onDrillWorkflow: (id: string) => void;
 }) {
-  if (!units.length && !securities.length) {
+  if (!items.length) {
     return (
       <EmptyState
         compact
-        icon={Layers}
-        title="尚无归因统计数据"
-        description="新建交易单元并产生交易后，可在此对比各单元与各标的的胜率与收益贡献"
+        icon={dimension === "node" ? GitBranch : Layers}
+        title="尚无该维度归因统计数据"
+        description="产生交易后，可按交易单元、工作流、交易节点、证券标的或市场板块横向对比胜率、利润因子与收益贡献"
       />
     );
   }
 
+  const headLabel =
+    dimension === "unit"
+      ? "交易单元"
+      : dimension === "workflow"
+        ? "工作流"
+        : dimension === "node"
+          ? "交易节点"
+          : dimension === "security"
+            ? "证券标的"
+            : "市场板块";
+
   return (
-    <div className="grid grid-cols-1 divide-y divide-border-soft xl:grid-cols-2 xl:divide-x xl:divide-y-0">
-      <div className="min-w-0">
-        <div className="flex items-center justify-between border-b border-border-soft bg-overlay/[.018] px-5 py-2 text-2xs font-medium text-muted-foreground">
-          <span>按交易单元归因</span>
-          <span className="font-mono text-faint">{units.length} 个活跃单元</span>
-        </div>
-        {units.length > 0 ? (
-          <div className="overflow-x-auto">
-            <DataTable>
-              <DataTableHeader sticky={false}>
-                <tr>
-                  <DataTableHead className="px-3">交易单元</DataTableHead>
-                  <DataTableHead numeric className="px-3">买/平</DataTableHead>
-                  <DataTableHead numeric className="px-3">胜率</DataTableHead>
-                  <DataTableHead numeric className="px-3">已实现</DataTableHead>
-                  <DataTableHead numeric className="px-3">总收益</DataTableHead>
-                </tr>
-              </DataTableHeader>
-              <DataTableBody>
-                {units.map((u) => (
-                  <tr
-                    key={u.unit_id}
-                    className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
-                  >
-                    <td className="whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
+    <div className="overflow-x-auto">
+      <DataTable>
+        <DataTableHeader sticky={false}>
+          <tr>
+            <DataTableHead>{headLabel}</DataTableHead>
+            <DataTableHead numeric>买/平 (持仓)</DataTableHead>
+            <DataTableHead numeric>胜率</DataTableHead>
+            <DataTableHead numeric>PF</DataTableHead>
+            <DataTableHead numeric>均收益率</DataTableHead>
+            <DataTableHead numeric>成交额 / 费用</DataTableHead>
+            <DataTableHead numeric>已实现</DataTableHead>
+            <DataTableHead numeric>浮盈</DataTableHead>
+            <DataTableHead numeric>总收益</DataTableHead>
+          </tr>
+        </DataTableHeader>
+        <DataTableBody>
+          {items.map((row) => {
+            const isDrilled =
+              (dimension === "unit" && row.unit_id && activeUnitId === row.unit_id) ||
+              (dimension === "workflow" && row.workflow_id && activeWorkflowId === row.workflow_id);
+            return (
+              <tr
+                key={row.key}
+                className={cn(
+                  "transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5",
+                  isDrilled && "bg-inset/50",
+                )}
+              >
+                <td className="whitespace-nowrap">
+                  <div className="inline-flex items-center gap-1.5">
+                    {row.dimension === "security" && row.security ? (
+                      <SecurityLabel security={row.security} />
+                    ) : row.dimension === "unit" && row.unit_id ? (
+                      <>
                         <PeekLink
-                          target={{ kind: "unit", id: u.unit_id }}
+                          target={{ kind: "unit", id: row.unit_id }}
                           className="font-medium text-foreground hover:underline"
                         >
-                          {u.name}
+                          {row.label}
                         </PeekLink>
-                        <EnvironmentPill environment={u.environment} />
-                      </div>
-                    </td>
-                    <td className="text-right font-mono text-muted-foreground tabular-nums">
-                      {u.buy_count}/{u.sell_count}
-                    </td>
-                    <td className="text-right font-mono text-muted-foreground tabular-nums">
-                      {u.win_rate_pct != null ? `${decimal(u.win_rate_pct, 1)}%` : "—"}
-                    </td>
-                    <td className={cn("text-right font-mono tabular-nums", pnlToneClass(u.realized_pnl))}>
-                      {signedYuan(u.realized_pnl)}
-                    </td>
-                    <td className="text-right font-mono tabular-nums">
-                      {u.total_pnl != null ? (
-                        <span className={cn("font-semibold", pnlToneClass(u.total_pnl))}>
-                          {signedYuan(u.total_pnl)}
-                        </span>
-                      ) : (
-                        <Tip content={u.valuation_reason ?? "部分持仓缺少有效现价"}>
-                          <Badge tone="warn">未知</Badge>
-                        </Tip>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </DataTableBody>
-            </DataTable>
-          </div>
-        ) : (
-          <p className="px-5 py-6 text-center text-xs text-faint">暂无活跃交易单元</p>
-        )}
-      </div>
-
-      <div className="min-w-0">
-        <div className="flex items-center justify-between border-b border-border-soft bg-overlay/[.018] px-5 py-2 text-2xs font-medium text-muted-foreground">
-          <span>按证券标的归因</span>
-          <span className="font-mono text-faint">{securities.length} 只标的</span>
-        </div>
-        {securities.length > 0 ? (
-          <div className="overflow-x-auto">
-            <DataTable>
-              <DataTableHeader sticky={false}>
-                <tr>
-                  <DataTableHead className="px-3">证券</DataTableHead>
-                  <DataTableHead numeric className="px-3">买/平</DataTableHead>
-                  <DataTableHead numeric className="px-3">胜率</DataTableHead>
-                  <DataTableHead numeric className="px-3">已实现</DataTableHead>
-                  <DataTableHead numeric className="px-3">总收益</DataTableHead>
-                </tr>
-              </DataTableHeader>
-              <DataTableBody>
-                {securities.map((s) => (
-                  <tr
-                    key={`${s.security.market}:${s.security.code}`}
-                    className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
-                  >
-                    <td className="whitespace-nowrap">
-                      <SecurityLabel security={s.security} />
-                    </td>
-                    <td className="text-right font-mono text-muted-foreground tabular-nums">
-                      {s.buy_count}/{s.sell_count}
-                    </td>
-                    <td className="text-right font-mono text-muted-foreground tabular-nums">
-                      {s.win_rate_pct != null ? `${decimal(s.win_rate_pct, 1)}%` : "—"}
-                    </td>
-                    <td className={cn("text-right font-mono tabular-nums", pnlToneClass(s.realized_pnl))}>
-                      {signedYuan(s.realized_pnl)}
-                    </td>
-                    <td className="text-right font-mono tabular-nums">
-                      {s.total_pnl != null ? (
-                        <span className={cn("font-semibold", pnlToneClass(s.total_pnl))}>
-                          {signedYuan(s.total_pnl)}
-                        </span>
-                      ) : (
-                        <Tip content={s.valuation_reason ?? "部分持仓缺少有效现价"}>
-                          <Badge tone="warn">未知</Badge>
-                        </Tip>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </DataTableBody>
-            </DataTable>
-          </div>
-        ) : (
-          <p className="px-5 py-6 text-center text-xs text-faint">暂无证券交易记录</p>
-        )}
-      </div>
+                        {row.environment && <EnvironmentPill environment={row.environment} />}
+                        <button
+                          type="button"
+                          onClick={() => onDrillUnit(row.unit_id!)}
+                          className="cursor-pointer rounded border border-border-soft bg-card px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-ring/50 hover:text-foreground"
+                        >
+                          {isDrilled ? "取消筛选" : "筛选"}
+                        </button>
+                      </>
+                    ) : row.dimension === "workflow" && row.workflow_id ? (
+                      <>
+                        <span className="font-medium text-foreground">{row.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => onDrillWorkflow(row.workflow_id!)}
+                          className="cursor-pointer rounded border border-border-soft bg-card px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-ring/50 hover:text-foreground"
+                        >
+                          {isDrilled ? "取消筛选" : "筛选"}
+                        </button>
+                      </>
+                    ) : (
+                      <span className="font-medium text-foreground">{row.label}</span>
+                    )}
+                    {row.sublabel && <span className="text-2xs text-faint">{row.sublabel}</span>}
+                  </div>
+                </td>
+                <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
+                  {row.buy_count}/{row.sell_count}
+                  {row.open_positions > 0 && <span className="ml-1 text-2xs text-faint">({row.open_positions})</span>}
+                </td>
+                <td className="text-right font-mono text-muted-foreground tabular-nums">
+                  {row.win_rate_pct != null ? `${decimal(row.win_rate_pct, 1)}%` : "—"}
+                </td>
+                <td className="text-right font-mono text-muted-foreground tabular-nums">
+                  {row.profit_factor != null ? decimal(row.profit_factor, 2) : row.win_count > 0 ? "∞" : "—"}
+                </td>
+                <td className={cn("text-right font-mono tabular-nums", pnlToneClass(row.avg_return_pct))}>
+                  {row.avg_return_pct != null ? signedPct(row.avg_return_pct) : "—"}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
+                  <span>{yuan(row.turnover)}</span>
+                  <span className="mx-1 text-faint">/</span>
+                  <span className="text-faint">{yuan(row.total_fees)}</span>
+                </td>
+                <td className={cn("text-right font-mono tabular-nums", pnlToneClass(row.realized_pnl))}>
+                  {signedYuan(row.realized_pnl)}
+                </td>
+                <td className="text-right font-mono tabular-nums">
+                  {row.unrealized_pnl != null ? (
+                    <span className={pnlToneClass(row.unrealized_pnl)}>{signedYuan(row.unrealized_pnl)}</span>
+                  ) : (
+                    <Tip content={row.valuation_reason ?? "部分持仓缺少有效现价"}>
+                      <span className="text-warn-fg">未知</span>
+                    </Tip>
+                  )}
+                </td>
+                <td className="text-right font-mono tabular-nums">
+                  {row.total_pnl != null ? (
+                    <span className={cn("font-semibold", pnlToneClass(row.total_pnl))}>
+                      {signedYuan(row.total_pnl)}
+                    </span>
+                  ) : (
+                    <Tip content={row.valuation_reason ?? "部分持仓缺少有效现价"}>
+                      <Badge tone="warn">未知</Badge>
+                    </Tip>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </DataTableBody>
+      </DataTable>
     </div>
   );
 }

@@ -92,13 +92,15 @@ def pending_overview(
         )
         active_unit_cash = sum((u.cash for u in cash_units), _ZERO)
 
-        all_failed = workflows.runs_in_tx(tx, status="failed", limit=None)
-        all_timed_out = workflows.runs_in_tx(tx, status="timed_out", limit=None)
         if environment is None:
-            scoped_failed = all_failed
-            scoped_timed_out = all_timed_out
+            scoped_failed = workflows.runs_in_tx(tx, status="failed", limit=FAILED_RUN_LIMIT)
+            scoped_timed_out = workflows.runs_in_tx(tx, status="timed_out", limit=FAILED_RUN_LIMIT)
             recent_runs = workflows.runs_in_tx(tx, limit=RECENT_RUN_LIMIT)
+            today_failed_total = workflows.count_runs_on_date_in_tx(tx, trading_date=today, status="failed")
+            today_timed_out_total = workflows.count_runs_on_date_in_tx(tx, trading_date=today, status="timed_out")
         else:
+            all_failed = workflows.runs_in_tx(tx, status="failed", limit=None)
+            all_timed_out = workflows.runs_in_tx(tx, status="timed_out", limit=None)
             all_recent = workflows.runs_in_tx(tx, limit=None)
             combined_runs: list[Run] = list(all_failed) + list(all_timed_out) + list(all_recent)
             run_envs = workflows.run_environments_in_tx(tx, combined_runs, unit_env)
@@ -107,9 +109,8 @@ def pending_overview(
             recent_runs = tuple(r for r in all_recent if environment in run_envs.get(r.run_id, frozenset()))[
                 :RECENT_RUN_LIMIT
             ]
-
-        today_failed_total = sum(1 for r in scoped_failed if r.started_at.astimezone(BEIJING).date() == today)
-        today_timed_out_total = sum(1 for r in scoped_timed_out if r.started_at.astimezone(BEIJING).date() == today)
+            today_failed_total = sum(1 for r in scoped_failed if r.started_at.astimezone(BEIJING).date() == today)
+            today_timed_out_total = sum(1 for r in scoped_timed_out if r.started_at.astimezone(BEIJING).date() == today)
 
         workflow_list = workflows.workflows_in_tx(tx, limit=QUEUE_LIMIT)
         active_workflows, running_workflows = workflows.workflow_activity_counts_in_tx(tx)

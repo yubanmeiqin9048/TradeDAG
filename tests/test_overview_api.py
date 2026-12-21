@@ -17,6 +17,7 @@ from tests.test_trading_journeys import source
 
 BEIJING = timezone(timedelta(hours=8))
 STOCK2 = Security("SH", "600001")
+STOCK3 = Security("SZ", "300001")
 
 
 def _d(value: str | int | Decimal) -> Decimal:
@@ -101,6 +102,7 @@ def test_overview_empty_returns_zero_counts_and_null_trade_ratios(tmp_path: Path
         assert _d(summary["realized_pnl"]) == Decimal(0)
         assert _d(summary["unrealized_pnl"]) == Decimal(0)
         assert _d(summary["total_pnl"]) == Decimal(0)
+        assert _d(summary["today_pnl"]) == Decimal(0)
         assert _d(summary["total_fees"]) == Decimal(0)
         assert summary["buy_count"] == 0
         assert summary["sell_count"] == 0
@@ -108,20 +110,36 @@ def test_overview_empty_returns_zero_counts_and_null_trade_ratios(tmp_path: Path
         assert summary["win_rate_pct"] is None
         assert summary["avg_trade_pnl"] is None
         assert summary["profit_factor"] is None
+        assert summary["payoff_ratio"] is None
         assert summary["best_trade_pnl"] is None
         assert summary["worst_trade_pnl"] is None
         assert _d(summary["max_drawdown"]) == Decimal(0)
+        assert summary["max_win_streak"] == 0
+        assert summary["max_loss_streak"] == 0
         assert summary["open_holding_count"] == 0
         assert overview["equity_curve"] == []
-        assert overview["closed_trades"] == []
-        assert overview["buy_records"] == []
-        assert overview["unit_stats"] == []
-        assert overview["security_stats"] == []
+        assert overview["distributions"]["monthly_pnl"] == []
+        assert overview["execution_funnel"]["plan_count"] == 0
+        assert overview["detail_totals"] == {
+            "open_positions": 0,
+            "buy_records": 0,
+            "closed_trades": 0,
+            "units": 0,
+            "workflows": 0,
+            "nodes": 0,
+            "securities": 0,
+            "boards": 0,
+        }
         assert overview["environment"] is None
         assert overview["range"] == "all"
 
+        for sub in ("overview/positions", "overview/buys", "overview/closed-trades", "overview/attributions"):
+            page = s.call("GET", sub)
+            assert page["items"] == []
+            assert page["total"] == 0
 
-def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and_reset(tmp_path: Path) -> None:
+
+def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp_path: Path) -> None:
     scene = MatchingScene(tmp_path / "overview_analytics_sim")
     fee_rule = {
         "commission_rate": "0.00025",
@@ -130,7 +148,7 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         "stamp_tax_rate": "0.0005",
     }
     with scene.open_sim(plugin_available=False) as s:
-        unit = _create_sim_unit(s, "模拟分析仓", initial_cash="10000", max_holdings=2, fee_rule=fee_rule)
+        unit = _create_sim_unit(s, "模拟分析仓", initial_cash="10000", max_holdings=3, fee_rule=fee_rule)
         uid = unit["unit_id"]
 
         w_buy, rev_buy = _make_buy_workflow(s, "买入流程", [uid], price="10.00")
@@ -146,7 +164,7 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         (plan_b1,) = s.call("GET", f"plans?batch_id={batch_b1['batch_id']}")["items"]
         b1_shares = int(plan_b1["shares"])
         buy_o1 = s.call("POST", f"plans/{plan_b1['plan_id']}/confirm")
-        _match_sim_order(s, STOCK, asks=(BookLevel(1, Decimal("10.00"), Decimal(10000)),))
+        _match_sim_order(s, STOCK, asks=(BookLevel(1, Decimal("9.98"), Decimal(10000)),))
         buy_o1_done = s.call("GET", f"orders/{buy_o1['order_id']}")
         assert buy_o1_done["reconciliation"] == "reconciled"
         b1_cost = _d(buy_o1_done["filled_amount"]) + _d(buy_o1_done["calculated_fee"])
@@ -162,9 +180,25 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         assert open_ov["summary"]["sell_count"] == 0
         assert open_ov["summary"]["win_rate_pct"] is None
         assert _d(open_ov["summary"]["unrealized_pnl"]) == expected_open_unreal
-        assert len(open_ov["buy_records"]) == 1
-        assert open_ov["buy_records"][0]["status"] == "open"
-        assert _d(open_ov["buy_records"][0]["total_pnl"]) == expected_open_unreal
+        assert _d(open_ov["summary"]["today_pnl"]) == expected_open_unreal
+        assert _d(open_ov["summary"]["position_ratio_pct"]) > Decimal(0)
+        assert open_ov["summary"]["occupied_holding_quota"] == 1
+        assert open_ov["summary"]["max_holding_quota"] == 3
+        assert open_ov["summary"]["cumulative_return_pct"] is not None
+        assert open_ov["detail_totals"]["open_positions"] == 1
+        assert open_ov["detail_totals"]["buy_records"] == 1
+
+        pos_page = s.call("GET", "overview/positions?offset=0&limit=10")
+        assert pos_page["total"] == 1
+        assert pos_page["items"][0]["security"]["code"] == "000001"
+        assert pos_page["items"][0]["board"] == "深市主板"
+        assert _d(pos_page["items"][0]["today_pnl"]) == expected_open_unreal
+        assert pos_page["items"][0]["workflow_id"] == w_buy
+
+        buys_page = s.call("GET", "overview/buys?offset=0&limit=10")
+        assert buys_page["total"] == 1
+        assert buys_page["items"][0]["status"] == "open"
+        assert _d(buys_page["items"][0]["total_pnl"]) == expected_open_unreal
 
         s.clock.at = datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING)
         s.last_price[STOCK] = Decimal("11.00")
@@ -197,6 +231,14 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         _match_sim_order(s, STOCK2, bids=(BookLevel(1, Decimal("9.20"), Decimal(10000)),))
         assert s.call("GET", f"orders/{sell_o2['order_id']}")["reconciliation"] == "reconciled"
 
+        s.clock.at += timedelta(seconds=10)
+        s.auction_codes = ["300001"]
+        s.last_price[STOCK3] = Decimal("10.00")
+        run_b3 = s.run(w_buy, rev_buy)
+        (batch_b3,) = s.call("GET", f"batches?run_id={run_b3}")["items"]
+        (plan_b3,) = s.call("GET", f"plans?batch_id={batch_b3['batch_id']}")["items"]
+        s.call("POST", f"plans/{plan_b3['plan_id']}/cancel")
+
         final_ov = s.call("GET", "overview")
         summary = final_ov["summary"]
         assert summary["buy_count"] == 2
@@ -208,36 +250,101 @@ def test_overview_tracks_closed_trades_buy_attribution_equity_curve_drawdown_and
         assert _d(summary["best_trade_pnl"]) == win_pnl
         assert _d(summary["worst_trade_pnl"]) < Decimal(0)
         assert _d(summary["profit_factor"]) > Decimal(0)
+        assert _d(summary["payoff_ratio"]) > Decimal(0)
         assert _d(summary["max_drawdown"]) == abs(_d(summary["worst_trade_pnl"]))
+        assert summary["max_drawdown_pct"] is not None
+        assert summary["max_drawdown_days"] == 1
+        assert summary["max_win_streak"] == 1
+        assert summary["max_loss_streak"] == 1
+        assert summary["current_streak"] == -1
         assert _d(summary["avg_holding_days"]) == Decimal("2.0")
+        assert _d(summary["avg_holding_trading_days"]) == Decimal("1.0")
         assert _d(summary["unrealized_pnl"]) == Decimal(0)
         assert _d(summary["total_pnl"]) == _d(summary["realized_pnl"])
+        assert summary["fee_drag_pct"] is not None
+        assert summary["fee_turnover_bps"] is not None
 
         curve = final_ov["equity_curve"]
         assert [c["trading_date"] for c in curve] == ["2026-11-20", "2026-11-23", "2026-11-24"]
         assert _d(curve[1]["cumulative_pnl"]) == win_pnl
         assert _d(curve[2]["cumulative_pnl"]) == _d(summary["realized_pnl"])
         assert _d(curve[2]["drawdown"]) == _d(summary["max_drawdown"])
+        assert curve[2]["drawdown_pct"] is not None
 
-        assert len(final_ov["buy_records"]) == 2
-        assert all(b["status"] == "closed" for b in final_ov["buy_records"])
-        buy_by_code = {b["security"]["code"]: b for b in final_ov["buy_records"]}
-        assert _d(buy_by_code["000001"]["total_pnl"]) == win_pnl
-        assert buy_by_code["000001"]["holding_days"] == 3
-        assert _d(buy_by_code["600001"]["total_pnl"]) == _d(summary["worst_trade_pnl"])
-        assert buy_by_code["600001"]["holding_days"] == 1
+        dists = final_ov["distributions"]
+        assert sum(b["count"] for b in dists["return_buckets"]) == 2
+        assert sum(b["count"] for b in dists["holding_days_buckets"]) == 2
+        assert sum(b["count"] for b in dists["session_buckets"]) == 2
+        assert sum(b["count"] for b in dists["weekday_buckets"]) == 2
+        assert len(dists["monthly_pnl"]) == 1
+        assert dists["monthly_pnl"][0]["month"] == "2026-11"
 
-        assert len(final_ov["closed_trades"]) == 2
-        assert len(final_ov["unit_stats"]) == 1
-        assert _d(final_ov["unit_stats"][0]["win_rate_pct"]) == Decimal("50.00")
-        assert len(final_ov["security_stats"]) == 2
+        funnel = final_ov["execution_funnel"]
+        assert funnel["intent_count"] == 5
+        assert funnel["plan_count"] == 5
+        assert funnel["cancelled_plan_count"] == 1
+        assert funnel["submitted_order_count"] == 4
+        assert funnel["filled_order_count"] == 4
+        assert _d(funnel["fill_rate_pct"]) == Decimal("100.00")
+        assert funnel["slippage_sample_count"] == 4
+        assert _d(funnel["buy_slippage_bps"]) < Decimal(0)
+        assert any(c["mode"] == "manual" and c["plan_count"] == 5 for c in funnel["confirmation_stats"])
+
+        buys_p1 = s.call("GET", "overview/buys?offset=0&limit=1")
+        buys_p2 = s.call("GET", "overview/buys?offset=1&limit=1")
+        assert buys_p1["total"] == 2 and len(buys_p1["items"]) == 1
+        assert buys_p2["total"] == 2 and len(buys_p2["items"]) == 1
+        assert buys_p1["items"][0]["fill_id"] != buys_p2["items"][0]["fill_id"]
+
+        closed_best = s.call("GET", "overview/closed-trades?sort=best&offset=0&limit=1")
+        closed_worst = s.call("GET", "overview/closed-trades?sort=worst&offset=0&limit=1")
+        assert closed_best["total"] == 2
+        assert _d(closed_best["items"][0]["realized_pnl"]) == win_pnl
+        assert closed_best["items"][0]["buy_workflow_id"] == w_buy
+        assert closed_best["items"][0]["sell_workflow_id"] == w_sell_win
+        assert _d(closed_worst["items"][0]["realized_pnl"]) == _d(summary["worst_trade_pnl"])
+
+        closed_search = s.call("GET", "overview/closed-trades?search=600001")
+        assert closed_search["total"] == 1
+        assert closed_search["items"][0]["security"]["code"] == "600001"
+
+        attr_units = s.call("GET", "overview/attributions?dimension=unit")
+        assert attr_units["total"] == 1
+        assert _d(attr_units["items"][0]["win_rate_pct"]) == Decimal("50.00")
+
+        attr_wf = s.call("GET", "overview/attributions?dimension=workflow")
+        assert attr_wf["total"] == 3
+        wf_by_id = {r["workflow_id"]: r for r in attr_wf["items"]}
+        assert _d(wf_by_id[w_sell_win]["realized_pnl"]) == win_pnl
+        assert _d(wf_by_id[w_sell_loss]["realized_pnl"]) < Decimal(0)
+
+        attr_nodes = s.call("GET", "overview/attributions?dimension=node")
+        assert attr_nodes["total"] == 3
+
+        attr_boards = s.call("GET", "overview/attributions?dimension=board")
+        assert attr_boards["total"] == 2
+        board_labels = {r["label"] for r in attr_boards["items"]}
+        assert board_labels == {"沪市主板", "深市主板"}
+
+        attr_sec = s.call("GET", "overview/attributions?dimension=security&offset=0&limit=1")
+        assert attr_sec["total"] == 2 and len(attr_sec["items"]) == 1
+
+        wf_filtered = s.call("GET", f"overview?workflow_id={w_sell_win}")
+        assert wf_filtered["summary"]["sell_count"] == 1
+        assert _d(wf_filtered["summary"]["realized_pnl"]) == win_pnl
+
+        day_filtered = s.call("GET", "overview?trading_date=2026-11-23")
+        assert day_filtered["summary"]["sell_count"] == 1
+        assert _d(day_filtered["summary"]["realized_pnl"]) == win_pnl
 
         s.call("POST", f"units/{uid}/reset", {"cycle_id": unit_now["cycle_id"], "initial_cash": "10000.00"})
         reset_ov = s.call("GET", "overview")
         assert reset_ov["summary"]["trade_count"] == 0
         assert _d(reset_ov["summary"]["realized_pnl"]) == Decimal(0)
-        assert reset_ov["closed_trades"] == []
-        assert reset_ov["buy_records"] == []
+        assert reset_ov["detail_totals"]["closed_trades"] == 0
+        assert reset_ov["detail_totals"]["buy_records"] == 0
+        assert s.call("GET", "overview/closed-trades")["total"] == 0
+        assert s.call("GET", "overview/buys")["total"] == 0
 
 
 def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tmp_path: Path) -> None:
@@ -270,21 +377,53 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
 
         assert ov_7d["range"] == "7d"
         assert ov_7d["summary"]["buy_count"] == 0
-        assert ov_7d["buy_records"] == []
+        assert ov_7d["detail_totals"]["buy_records"] == 0
         assert ov_7d["summary"]["open_holding_count"] == 1
         assert _d(ov_7d["summary"]["unrealized_pnl"]) > Decimal(0)
 
         assert ov_30d["summary"]["buy_count"] == 1
-        assert len(ov_30d["buy_records"]) == 1
+        assert ov_30d["detail_totals"]["buy_records"] == 1
         assert ov_live["environment"] == "live"
-        assert len(ov_live["unit_stats"]) == 1 and ov_live["unit_stats"][0]["unit_id"] == live_uid
+        assert ov_live["detail_totals"]["units"] == 1
+        live_units = s.call("GET", "overview/attributions?dimension=unit&environment=live")
+        assert live_units["total"] == 1 and live_units["items"][0]["unit_id"] == live_uid
         assert ov_live["summary"]["buy_count"] == 0
         assert ov_sim["environment"] == "simulated"
-        assert len(ov_sim["unit_stats"]) == 1 and ov_sim["unit_stats"][0]["unit_id"] == sim_uid
+        sim_units = s.call("GET", "overview/attributions?dimension=unit&environment=simulated")
+        assert sim_units["total"] == 1 and sim_units["items"][0]["unit_id"] == sim_uid
+
+        def missing_prev_close(sec: Security, deadline: datetime) -> Quote:
+            now = s.clock.now()
+            st = Stamp(uuid4().hex, now, None, date(2026, 12, 11), "offline_market")
+            return Quote(
+                security=sec,
+                stamp=st,
+                last=Decimal("10.80"),
+                open=Decimal("10.50"),
+                previous_close=None,
+                change_pct=None,
+                upper_limit=Decimal("11.00"),
+                lower_limit=Decimal("9.00"),
+                bids=(),
+                asks=(),
+                book_stamp=st,
+                high=None,
+                volume_shares=Decimal(1000),
+                amount=Decimal(10000),
+                low=None,
+                problems=(),
+            )
+
+        s.clock.at = datetime(2026, 12, 11, 10, 0, tzinfo=BEIJING)
+        s.quote_override = missing_prev_close
+        no_prev_ov = s.call("GET", "overview")
+        assert no_prev_ov["summary"]["unrealized_pnl"] is not None
+        assert no_prev_ov["summary"]["today_pnl"] is None
+        assert no_prev_ov["summary"]["today_pnl_reason"]
 
         def missing_last(sec: Security, deadline: datetime) -> Quote:
             now = s.clock.now()
-            st = Stamp(uuid4().hex, now, None, date(2026, 12, 10), "offline_market")
+            st = Stamp(uuid4().hex, now, None, date(2026, 12, 11), "offline_market")
             return Quote(
                 security=sec,
                 stamp=st,
@@ -309,11 +448,14 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
         missing_ov = s.call("GET", "overview")
         assert missing_ov["summary"]["unrealized_pnl"] is None
         assert missing_ov["summary"]["total_pnl"] is None
+        assert missing_ov["summary"]["today_pnl"] is None
         assert missing_ov["summary"]["open_market_value"] is None
+        assert missing_ov["summary"]["total_equity"] is None
         assert missing_ov["summary"]["valuation_reason"]
-        assert missing_ov["buy_records"][0]["unrealized_pnl"] is None
-        assert missing_ov["buy_records"][0]["total_pnl"] is None
-        assert missing_ov["buy_records"][0]["valuation_reason"]
+        missing_buys = s.call("GET", "overview/buys")
+        assert missing_buys["items"][0]["unrealized_pnl"] is None
+        assert missing_buys["items"][0]["total_pnl"] is None
+        assert missing_buys["items"][0]["valuation_reason"]
 
 
 def test_overview_makes_zero_terminal_calls_and_counts_anomalies(

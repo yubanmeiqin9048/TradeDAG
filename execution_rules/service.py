@@ -18,6 +18,7 @@ from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import (
     Batch,
     BookedFill,
+    ExecutionFunnelRaw,
     FillRecord,
     Intent,
     OpenOrderSnapshot,
@@ -479,6 +480,36 @@ class WorkbenchExecution(Planner):
             return tuple(sorted(newest_first, key=lambda p: p.deadline, reverse=True))
         return plans
 
+    def plans_page_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        batch_id: str | None = None,
+        unit_id: str | None = None,
+        cycle_id: str | None = None,
+        status: PlanStatus | None = None,
+        expired: bool = False,
+        environment: TradingEnvironment | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[tuple[Plan, ...], int]:
+        """
+        在调用方只读事务快照内分页查询固定计划及总数，避免全表反序列化。
+        """
+        effective_status: PlanStatus | None = "invalid" if expired else status
+        reason = EXPIRED_REASON if expired else None
+        return self.store.list_plans_page(
+            tx,
+            batch_id=batch_id,
+            unit_id=unit_id,
+            cycle_id=cycle_id,
+            status=effective_status,
+            reason=reason,
+            environment=environment,
+            offset=offset,
+            limit=limit,
+        )
+
     def get_order_in_tx(self, tx: ReadTx, order_id: str) -> Order:
         """
         在调用方只读事务快照内按身份读取原单。
@@ -533,6 +564,36 @@ class WorkbenchExecution(Planner):
             send_state=send_state,
             environment=environment,
             open_only=open_only,
+        )
+
+    def orders_page_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        plan_id: str | None = None,
+        unit_id: str | None = None,
+        cycle_id: str | None = None,
+        reconciliation: ReconciliationStatus | None = None,
+        send_state: SendState | None = None,
+        environment: TradingEnvironment | None = None,
+        open_only: bool = False,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[tuple[Order, ...], int]:
+        """
+        在调用方只读事务快照内分页查询原单及匹配总数。
+        """
+        return self.store.list_orders_page(
+            tx,
+            plan_id=plan_id,
+            unit_id=unit_id,
+            cycle_id=cycle_id,
+            reconciliation=reconciliation,
+            send_state=send_state,
+            environment=environment,
+            open_only=open_only,
+            offset=offset,
+            limit=limit,
         )
 
     def order_summary_in_tx(
@@ -646,6 +707,109 @@ class WorkbenchExecution(Planner):
                 )
             )
         return tuple(records)
+
+    def list_fill_records_page_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        fee_lookup: Callable[[Sequence[str]], Mapping[str, Decimal]],
+        environment: TradingEnvironment | None = None,
+        unit_id: str | None = None,
+        order_id: str | None = None,
+        cycle_id: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[tuple[FillRecord, ...], int]:
+        """
+        在调用方只读事务快照内按入账倒序分页组装全局成交视图，仅按当前页读取费用与撮合时间。
+        """
+        rows, total = self.store.list_fill_records_page(
+            tx,
+            environment=environment,
+            unit_id=unit_id,
+            order_id=order_id,
+            cycle_id=cycle_id,
+            offset=offset,
+            limit=limit,
+        )
+        if not rows:
+            return (), total
+        fee_by_fill = fee_lookup(tuple(row.fill.fill_id for row in rows))
+        zero = Decimal(0)
+        cent = Decimal("0.01")
+        price_step = Decimal("0.0001")
+        records: list[FillRecord] = []
+        for row in rows:
+            fill = row.fill
+            exact = fill.amount / Decimal(fill.shares) if fill.shares > 0 else zero
+            rounded_cent = exact.quantize(cent, rounding=ROUND_HALF_UP)
+            price = rounded_cent if exact == rounded_cent else exact.quantize(price_step, rounding=ROUND_HALF_UP)
+            records.append(
+                FillRecord(
+                    fill_id=fill.fill_id,
+                    broker_fill_id=fill.broker_fill_id,
+                    order_id=row.order.order_id,
+                    plan_id=row.plan.plan_id,
+                    batch_id=row.batch.batch_id,
+                    workflow_id=row.batch.workflow_id,
+                    run_id=row.batch.run_id,
+                    main_node_id=row.plan.main_node_id,
+                    cycle_id=row.plan.cycle_id,
+                    environment=row.order.environment,
+                    position=row.plan.position,
+                    side=row.plan.side,
+                    trading_date=fill.trading_date,
+                    filled_at=row.filled_at,
+                    shares=fill.shares,
+                    price=price,
+                    amount=fill.amount,
+                    fee=fee_by_fill.get(fill.fill_id, zero),
+                )
+            )
+        return tuple(records), total
+
+    def batch_workflows_in_tx(self, tx: ReadTx, batch_ids: Sequence[str] = ()) -> dict[str, str]:
+        """
+        在调用方只读事务快照内轻量读取批次到工作流身份映射。
+        """
+        return self.store.list_batch_workflows(tx, batch_ids)
+
+    def fill_timestamps_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        sim_order_ids: Sequence[str] = (),
+        live_order_ids: Sequence[str] = (),
+    ) -> tuple[dict[str, datetime], dict[tuple[str, str, str], datetime]]:
+        """
+        在调用方只读事务快照内轻量解析成交发生时刻。
+        """
+        return self.store.list_fill_timestamps(tx, sim_order_ids=sim_order_ids, live_order_ids=live_order_ids)
+
+    def execution_funnel_raw_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        unit_ids: tuple[str, ...],
+        workflow_id: str | None = None,
+        active_cycles: Mapping[str, str | None] | None = None,
+        cycle_started_by_unit: Mapping[str, datetime] | None = None,
+        cutoff_date: date | None = None,
+        target_date: date | None = None,
+    ) -> ExecutionFunnelRaw:
+        """
+        在调用方只读事务快照内聚合总览执行漏斗与滑点分析所需的原始记录。
+        """
+        return self.store.list_execution_funnel_raw(
+            tx,
+            unit_ids=unit_ids,
+            workflow_id=workflow_id,
+            active_cycles=active_cycles,
+            cycle_started_by_unit=cycle_started_by_unit,
+            cutoff_date=cutoff_date,
+            target_date=target_date,
+            planned_reason=PLANNED_REASON,
+        )
 
     def list_order_evidence_in_tx(self, tx: ReadTx, order_id: str) -> tuple[OrderEvidence, ...]:
         """

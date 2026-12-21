@@ -1342,7 +1342,7 @@
           "P08"
         ],
         "summary": "Workbench Overview",
-        "description": "聚合总览交易数据分析看板快照：全范围工作状态脉搏计数、核心交易绩效 KPI、\n收益曲线与每日盈亏、每笔平仓收益明细、历史买入归因收益及单元/标的归因排行。\n普通只读访问绝不触发外部终端连接或账户刷新，行情缺失时严格返回空值与中文原因。\n\n:param execution: 交易执行服务，提供计划与原单只读计数。\n:param workflows: 工作流服务，提供运行中工作流与当日异常轮次统计。\n:param ledger: 资产账本服务，提供交易单元、活动持仓批次与按入账次序排列的成交记账。\n:param market: 共享行情服务，用于当前未平仓持仓现价估值。\n:param clock: 工作台统一时钟。\n:param environment: 可选交易环境筛选（live 或 simulated）；为空时统计全部活跃单元。\n:param range: 统计时间范围（7d、30d、90d 或 all，默认 all）。\n:return: 单一快照一致的交易数据分析总览视图。",
+        "description": "聚合总览交易数据分析看板轻量快照：全范围工作脉搏、核心绩效与今日盈亏、仓位结构、\n收益与回撤曲线、收益/持有期/时段/星期/月度分布、执行转化漏斗、下钻筛选项与各分页视图总数。\n普通只读访问绝不触发外部终端连接或账户刷新，行情缺失时严格返回空值与中文原因。",
         "operationId": "workbench_overview",
         "parameters": [
           {
@@ -1376,6 +1376,55 @@
               "default": "all",
               "title": "Range"
             }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "trading_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trading Date"
+            }
           }
         ],
         "responses": {
@@ -1385,6 +1434,925 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkbenchOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/overview/positions": {
+      "get": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Overview Positions",
+        "description": "分页查询当前筛选范围内的合并活跃持仓实时估值、今日盈亏与仓位占比。",
+        "operationId": "overview_positions",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "market_value",
+                "unrealized_pnl",
+                "unrealized_pct",
+                "today_pnl",
+                "holding_days"
+              ],
+              "type": "string",
+              "default": "market_value",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_OverviewOpenPosition_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/overview/buys": {
+      "get": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Overview Buys",
+        "description": "分页查询历史买入批次归因收益，支持按状态、关键字、日期与排序方式在服务端过滤与切片。",
+        "operationId": "overview_buys",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "7d",
+                "30d",
+                "90d",
+                "all"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "trading_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trading Date"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "open",
+                "closed"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "date",
+                "pnl",
+                "pct"
+              ],
+              "type": "string",
+              "default": "date",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_OverviewBuyPerformance_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/overview/closed-trades": {
+      "get": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Overview Closed Trades",
+        "description": "分页查询每笔卖出平仓的 FIFO 精确净收益、持有交易日与来源工作流节点；纯本地账本查询，不访问行情服务。",
+        "operationId": "overview_closed_trades",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "7d",
+                "30d",
+                "90d",
+                "all"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "trading_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trading Date"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "date",
+                "best",
+                "worst",
+                "return_pct"
+              ],
+              "type": "string",
+              "default": "date",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_OverviewClosedTrade_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/overview/attributions": {
+      "get": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Overview Attributions",
+        "description": "按交易单元、工作流、交易节点、证券标的或市场板块分页查询多维收益归因排行。",
+        "operationId": "overview_attributions",
+        "parameters": [
+          {
+            "name": "dimension",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "unit",
+                "workflow",
+                "node",
+                "security",
+                "board"
+              ],
+              "type": "string",
+              "default": "unit",
+              "title": "Dimension"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TradingEnvironment"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "7d",
+                "30d",
+                "90d",
+                "all"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "trading_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trading Date"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "total_pnl",
+                "realized_pnl",
+                "win_rate",
+                "trade_count"
+              ],
+              "type": "string",
+              "default": "total_pnl",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_OverviewAttributionRow_"
                 }
               }
             }
@@ -22426,6 +23394,313 @@
         "title": "Output",
         "description": "多输出按名称选择，信号仅允许 0 或 1。"
       },
+      "OverviewAttributionRow": {
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "enum": [
+              "unit",
+              "workflow",
+              "node",
+              "security",
+              "board"
+            ],
+            "title": "Dimension",
+            "description": "归因维度"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "归因项稳定唯一键"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "归因项主展示名称"
+          },
+          "sublabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sublabel",
+            "description": "归因项辅助说明（如所属工作流、板块涨跌幅或代码）"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id",
+            "description": "关联交易单元身份（unit 维度）"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "关联工作流身份（workflow/node 维度）"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id",
+            "description": "关联节点标识（node 维度）"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TradingEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "交易环境（unit 维度）"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关联证券标的（security 维度）"
+          },
+          "buy_count": {
+            "type": "integer",
+            "title": "Buy Count",
+            "description": "选定范围内买入笔数"
+          },
+          "sell_count": {
+            "type": "integer",
+            "title": "Sell Count",
+            "description": "选定范围内平仓卖出笔数"
+          },
+          "win_count": {
+            "type": "integer",
+            "title": "Win Count",
+            "description": "盈利平仓笔数"
+          },
+          "loss_count": {
+            "type": "integer",
+            "title": "Loss Count",
+            "description": "亏损平仓笔数"
+          },
+          "win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate Pct",
+            "description": "平仓胜率（%）；无平仓时为空"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor",
+            "description": "利润因子；无亏损样本时为空"
+          },
+          "avg_return_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Return Pct",
+            "description": "平仓平均收益率（%）"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl",
+            "description": "已实现净收益（元）"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Pnl",
+            "description": "当前持仓浮动盈亏（元）；缺行情或不适用时为空"
+          },
+          "total_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Pnl",
+            "description": "综合收益（元）；缺行情时为空"
+          },
+          "total_fees": {
+            "type": "string",
+            "title": "Total Fees",
+            "description": "累计交易费用（元）"
+          },
+          "turnover": {
+            "type": "string",
+            "title": "Turnover",
+            "description": "累计成交金额（元）"
+          },
+          "open_positions": {
+            "type": "integer",
+            "title": "Open Positions",
+            "description": "当前活跃持仓只数"
+          },
+          "valuation_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuation Reason",
+            "description": "因缺行情导致浮盈亏未知时的中文原因"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dimension",
+          "key",
+          "label",
+          "buy_count",
+          "sell_count",
+          "win_count",
+          "loss_count",
+          "realized_pnl",
+          "total_fees",
+          "turnover",
+          "open_positions"
+        ],
+        "title": "OverviewAttributionRow",
+        "description": "统一的多维收益归因行（支持按交易单元、工作流、交易节点、证券标的、市场板块聚合）。"
+      },
+      "OverviewBucketStat": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "分桶稳定标识"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "分桶中文展示标签"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "该分桶内平仓样本笔数"
+          },
+          "win_count": {
+            "type": "integer",
+            "title": "Win Count",
+            "description": "盈利笔数"
+          },
+          "loss_count": {
+            "type": "integer",
+            "title": "Loss Count",
+            "description": "亏损笔数"
+          },
+          "win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate Pct",
+            "description": "胜率（%）；无样本时为空"
+          },
+          "total_pnl": {
+            "type": "string",
+            "title": "Total Pnl",
+            "description": "该分桶累计已实现净收益（元）"
+          },
+          "avg_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Pnl",
+            "description": "该分桶单笔平均净收益（元）"
+          },
+          "avg_return_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Return Pct",
+            "description": "该分桶单笔平均收益率（%）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "count",
+          "win_count",
+          "loss_count",
+          "total_pnl"
+        ],
+        "title": "OverviewBucketStat",
+        "description": "单一分桶维度（收益率区间、持有交易日、买卖时段、星期）的交易统计。"
+      },
       "OverviewBuyPerformance": {
         "properties": {
           "fill_id": {
@@ -22460,6 +23735,60 @@
           "security": {
             "$ref": "#/components/schemas/Security-Output",
             "description": "买入证券"
+          },
+          "board": {
+            "type": "string",
+            "title": "Board",
+            "description": "所属市场板块中文名",
+            "default": ""
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "来源工作流身份"
+          },
+          "workflow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Name",
+            "description": "来源工作流名称"
+          },
+          "main_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Node Id",
+            "description": "来源买入节点标识"
+          },
+          "main_node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Node Name",
+            "description": "来源买入节点名称"
           },
           "bought_date": {
             "type": "string",
@@ -22518,6 +23847,18 @@
             "type": "integer",
             "title": "Holding Days",
             "description": "持有自然日天数（已清仓计至最后卖出日，未清仓计至今日）"
+          },
+          "holding_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Trading Days",
+            "description": "持有交易日数（按 XSHG 日历）"
           },
           "realized_pnl": {
             "type": "string",
@@ -22594,7 +23935,7 @@
           "realized_pnl"
         ],
         "title": "OverviewBuyPerformance",
-        "description": "历史买入批次的完整归因收益视图；追踪每笔买入的已卖出落袋收益、剩余持仓浮盈亏、总收益与持有天数。"
+        "description": "历史买入批次的完整归因收益视图；追踪每笔买入的已卖出落袋收益、剩余持仓浮盈亏、总收益、持有交易日与来源工作流。"
       },
       "OverviewClosedTrade": {
         "properties": {
@@ -22631,6 +23972,12 @@
             "$ref": "#/components/schemas/Security-Output",
             "description": "成交证券"
           },
+          "board": {
+            "type": "string",
+            "title": "Board",
+            "description": "所属市场板块中文名",
+            "default": ""
+          },
           "trading_date": {
             "type": "string",
             "format": "date",
@@ -22661,6 +24008,90 @@
             ],
             "title": "Holding Days",
             "description": "持有自然日天数；无买入日时为空"
+          },
+          "holding_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Trading Days",
+            "description": "持有交易日数（按 XSHG 日历）；不可计算时为空"
+          },
+          "buy_workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Workflow Id",
+            "description": "对应最早 FIFO 买入批次的来源工作流身份"
+          },
+          "buy_workflow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Workflow Name",
+            "description": "对应买入来源工作流名称"
+          },
+          "sell_workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sell Workflow Id",
+            "description": "触发卖出的工作流身份"
+          },
+          "sell_workflow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sell Workflow Name",
+            "description": "触发卖出的工作流名称"
+          },
+          "sell_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sell Node Id",
+            "description": "触发卖出的主交易节点标识"
+          },
+          "sell_node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sell Node Name",
+            "description": "触发卖出的主交易节点名称"
           },
           "shares": {
             "type": "integer",
@@ -22718,7 +24149,69 @@
           "realized_pnl"
         ],
         "title": "OverviewClosedTrade",
-        "description": "单笔卖出平仓收益明细；按 FIFO 成本精确核算净收益、收益率与持有天数。"
+        "description": "单笔卖出平仓收益明细；按 FIFO 成本精确核算净收益、收益率、持有交易日与来源工作流节点。"
+      },
+      "OverviewConfirmationStat": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "auto"
+            ],
+            "title": "Mode",
+            "description": "确认方式：manual 人工确认，auto 自动确认"
+          },
+          "plan_count": {
+            "type": "integer",
+            "title": "Plan Count",
+            "description": "生成的固定计划数"
+          },
+          "submitted_count": {
+            "type": "integer",
+            "title": "Submitted Count",
+            "description": "提交形成原单数"
+          },
+          "filled_order_count": {
+            "type": "integer",
+            "title": "Filled Order Count",
+            "description": "有实际成交的原单数"
+          },
+          "closed_trade_count": {
+            "type": "integer",
+            "title": "Closed Trade Count",
+            "description": "归属该确认方式的平仓笔数"
+          },
+          "win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate Pct",
+            "description": "平仓胜率（%）"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl",
+            "description": "归属已实现净收益（元）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "plan_count",
+          "submitted_count",
+          "filled_order_count",
+          "closed_trade_count",
+          "realized_pnl"
+        ],
+        "title": "OverviewConfirmationStat",
+        "description": "人工确认与自动确认两类计划的执行与平仓绩效对比。"
       },
       "OverviewCounts": {
         "properties": {
@@ -22807,6 +24300,30 @@
             "title": "Drawdown",
             "description": "截至当日距历史峰值的回撤金额（元，非负）"
           },
+          "drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown Pct",
+            "description": "截至当日距峰回撤率（%，具备明确本金基准时计算）"
+          },
+          "cumulative_return_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Return Pct",
+            "description": "截至当日累计已实现收益率（%，具备明确本金基准时计算）"
+          },
           "buy_count": {
             "type": "integer",
             "title": "Buy Count",
@@ -22816,6 +24333,24 @@
             "type": "integer",
             "title": "Sell Count",
             "description": "当日平仓卖出笔数"
+          },
+          "win_count": {
+            "type": "integer",
+            "title": "Win Count",
+            "description": "当日盈利平仓笔数",
+            "default": 0
+          },
+          "loss_count": {
+            "type": "integer",
+            "title": "Loss Count",
+            "description": "当日亏损平仓笔数",
+            "default": 0
+          },
+          "turnover": {
+            "type": "string",
+            "title": "Turnover",
+            "description": "当日买卖总成交额（元）",
+            "default": "0"
           },
           "fees": {
             "type": "string",
@@ -22835,7 +24370,636 @@
           "fees"
         ],
         "title": "OverviewDailyPnl",
-        "description": "按交易日聚合的已实现盈亏、累计收益曲线与回撤节点。"
+        "description": "按交易日聚合的已实现盈亏、累计收益曲线、回撤与成交活跃度节点。"
+      },
+      "OverviewDetailTotals": {
+        "properties": {
+          "open_positions": {
+            "type": "integer",
+            "title": "Open Positions",
+            "description": "当前合并活跃持仓总数"
+          },
+          "buy_records": {
+            "type": "integer",
+            "title": "Buy Records",
+            "description": "选定范围内历史买入记录总数"
+          },
+          "closed_trades": {
+            "type": "integer",
+            "title": "Closed Trades",
+            "description": "选定范围内平仓交易记录总数"
+          },
+          "units": {
+            "type": "integer",
+            "title": "Units",
+            "description": "交易单元归因条目总数"
+          },
+          "workflows": {
+            "type": "integer",
+            "title": "Workflows",
+            "description": "工作流归因条目总数"
+          },
+          "nodes": {
+            "type": "integer",
+            "title": "Nodes",
+            "description": "交易节点归因条目总数"
+          },
+          "securities": {
+            "type": "integer",
+            "title": "Securities",
+            "description": "证券标的归因条目总数"
+          },
+          "boards": {
+            "type": "integer",
+            "title": "Boards",
+            "description": "市场板块归因条目总数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "open_positions",
+          "buy_records",
+          "closed_trades",
+          "units",
+          "workflows",
+          "nodes",
+          "securities",
+          "boards"
+        ],
+        "title": "OverviewDetailTotals",
+        "description": "总览各分页明细视图在当前筛选条件下的完整记录总数，供前端标签角标展示而不加载全量行。"
+      },
+      "OverviewDistributions": {
+        "properties": {
+          "return_buckets": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewBucketStat"
+            },
+            "type": "array",
+            "title": "Return Buckets",
+            "description": "单笔平仓收益率区间分布"
+          },
+          "holding_days_buckets": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewBucketStat"
+            },
+            "type": "array",
+            "title": "Holding Days Buckets",
+            "description": "按持有交易日数分桶表现"
+          },
+          "session_buckets": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewBucketStat"
+            },
+            "type": "array",
+            "title": "Session Buckets",
+            "description": "按买入成交时段分桶表现"
+          },
+          "weekday_buckets": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewBucketStat"
+            },
+            "type": "array",
+            "title": "Weekday Buckets",
+            "description": "按买入星期（周一至周五）表现"
+          },
+          "monthly_pnl": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewMonthlyPnl"
+            },
+            "type": "array",
+            "title": "Monthly Pnl",
+            "description": "按月份升序排列的盈亏汇总"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "return_buckets",
+          "holding_days_buckets",
+          "session_buckets",
+          "weekday_buckets",
+          "monthly_pnl"
+        ],
+        "title": "OverviewDistributions",
+        "description": "总览二阶段多维行为与时间分布汇总（收益率直方图、持有期分桶、买入时段、星期与月度汇总）。"
+      },
+      "OverviewExecutionFunnel": {
+        "properties": {
+          "intent_count": {
+            "type": "integer",
+            "title": "Intent Count",
+            "description": "工作流产生的交易意图总数"
+          },
+          "skipped_intent_count": {
+            "type": "integer",
+            "title": "Skipped Intent Count",
+            "description": "规划阶段跳过未生成计划的意图数"
+          },
+          "plan_count": {
+            "type": "integer",
+            "title": "Plan Count",
+            "description": "生成的固定计划总数"
+          },
+          "pending_plan_count": {
+            "type": "integer",
+            "title": "Pending Plan Count",
+            "description": "当前仍待确认或等待证据的未发计划数"
+          },
+          "expired_plan_count": {
+            "type": "integer",
+            "title": "Expired Plan Count",
+            "description": "超期失效计划数"
+          },
+          "cancelled_plan_count": {
+            "type": "integer",
+            "title": "Cancelled Plan Count",
+            "description": "人工取消计划数"
+          },
+          "replaced_plan_count": {
+            "type": "integer",
+            "title": "Replaced Plan Count",
+            "description": "被同来源新目标替换的旧计划数"
+          },
+          "other_invalid_plan_count": {
+            "type": "integer",
+            "title": "Other Invalid Plan Count",
+            "description": "其他原因失效计划数"
+          },
+          "submitted_order_count": {
+            "type": "integer",
+            "title": "Submitted Order Count",
+            "description": "已提交形成原单总数"
+          },
+          "filled_order_count": {
+            "type": "integer",
+            "title": "Filled Order Count",
+            "description": "全部成交原单数"
+          },
+          "partial_cancelled_order_count": {
+            "type": "integer",
+            "title": "Partial Cancelled Order Count",
+            "description": "部分成交且余量已撤原单数"
+          },
+          "rejected_order_count": {
+            "type": "integer",
+            "title": "Rejected Order Count",
+            "description": "废单、拒单或确认未发原单数"
+          },
+          "open_order_count": {
+            "type": "integer",
+            "title": "Open Order Count",
+            "description": "仍在途或尚未核清原单数"
+          },
+          "fill_rate_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Rate Pct",
+            "description": "已提交原单总股数成交率（%）"
+          },
+          "avg_slippage_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Slippage Bps",
+            "description": "平均成交滑点（bps，正数表示不利滑点，负数表示优于限价改善）"
+          },
+          "buy_slippage_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Slippage Bps",
+            "description": "买入平均成交滑点（bps）"
+          },
+          "sell_slippage_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sell Slippage Bps",
+            "description": "卖出平均成交滑点（bps）"
+          },
+          "slippage_sample_count": {
+            "type": "integer",
+            "title": "Slippage Sample Count",
+            "description": "参与滑点统计的有成交原单数"
+          },
+          "top_skip_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewSkipReasonStat"
+            },
+            "type": "array",
+            "title": "Top Skip Reasons",
+            "description": "规划跳过原因 Top 排行"
+          },
+          "confirmation_stats": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewConfirmationStat"
+            },
+            "type": "array",
+            "title": "Confirmation Stats",
+            "description": "人工确认与自动确认执行对比"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "intent_count",
+          "skipped_intent_count",
+          "plan_count",
+          "pending_plan_count",
+          "expired_plan_count",
+          "cancelled_plan_count",
+          "replaced_plan_count",
+          "other_invalid_plan_count",
+          "submitted_order_count",
+          "filled_order_count",
+          "partial_cancelled_order_count",
+          "rejected_order_count",
+          "open_order_count",
+          "slippage_sample_count",
+          "top_skip_reasons",
+          "confirmation_stats"
+        ],
+        "title": "OverviewExecutionFunnel",
+        "description": "信号意图到固定计划、原单提交与最终成交的执行转化漏斗及滑点质量统计。"
+      },
+      "OverviewFilterOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "筛选对象稳定身份"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "展示名称"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TradingEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "交易单元所属环境；工作流为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "OverviewFilterOption",
+        "description": "总览下钻筛选下拉项（活跃交易单元或工作流）。"
+      },
+      "OverviewFilterOptions": {
+        "properties": {
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewFilterOption"
+            },
+            "type": "array",
+            "title": "Units",
+            "description": "当前环境范围内活跃交易单元列表"
+          },
+          "workflows": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewFilterOption"
+            },
+            "type": "array",
+            "title": "Workflows",
+            "description": "可选工作流列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "units",
+          "workflows"
+        ],
+        "title": "OverviewFilterOptions",
+        "description": "总览当前可选的下钻筛选目录。"
+      },
+      "OverviewMonthlyPnl": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "description": "统计月份（YYYY-MM）"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl",
+            "description": "当月已实现净收益（元）"
+          },
+          "fees": {
+            "type": "string",
+            "title": "Fees",
+            "description": "当月累计交易费用（元）"
+          },
+          "buy_count": {
+            "type": "integer",
+            "title": "Buy Count",
+            "description": "当月买入笔数"
+          },
+          "sell_count": {
+            "type": "integer",
+            "title": "Sell Count",
+            "description": "当月平仓卖出笔数"
+          },
+          "win_count": {
+            "type": "integer",
+            "title": "Win Count",
+            "description": "当月盈利平仓笔数"
+          },
+          "loss_count": {
+            "type": "integer",
+            "title": "Loss Count",
+            "description": "当月亏损平仓笔数"
+          },
+          "win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate Pct",
+            "description": "当月平仓胜率（%）"
+          },
+          "turnover": {
+            "type": "string",
+            "title": "Turnover",
+            "description": "当月买卖总成交额（元）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "month",
+          "realized_pnl",
+          "fees",
+          "buy_count",
+          "sell_count",
+          "win_count",
+          "loss_count",
+          "turnover"
+        ],
+        "title": "OverviewMonthlyPnl",
+        "description": "按自然月汇总的已实现盈亏、胜率、成交额与费用。"
+      },
+      "OverviewOpenPosition": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "所属交易单元身份"
+          },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name",
+            "description": "所属交易单元名称"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "交易环境：live（实盘）或 simulated（模拟）"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "持仓证券"
+          },
+          "board": {
+            "type": "string",
+            "title": "Board",
+            "description": "所属市场板块中文名"
+          },
+          "shares": {
+            "type": "integer",
+            "title": "Shares",
+            "description": "当前总持仓股数"
+          },
+          "sellable_shares": {
+            "type": "integer",
+            "title": "Sellable Shares",
+            "description": "当前可卖股数（扣除 T+1 当日买入与在途卖单预占）"
+          },
+          "cost_price": {
+            "type": "string",
+            "title": "Cost Price",
+            "description": "含费加权持仓成本价（元/股，三位小数）"
+          },
+          "cost": {
+            "type": "string",
+            "title": "Cost",
+            "description": "含费总持仓成本（元）"
+          },
+          "last_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Price",
+            "description": "最新行情价（元）；缺行情时为空"
+          },
+          "previous_close": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Close",
+            "description": "有效昨收参考价（元）；缺行情时为空"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct",
+            "description": "当日涨跌幅（%）；缺行情时为空"
+          },
+          "market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Value",
+            "description": "当前持仓市值（元）；缺行情时为空"
+          },
+          "position_weight_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Weight Pct",
+            "description": "占当前筛选范围总持仓市值比例（%）；缺行情时为空"
+          },
+          "today_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today Pnl",
+            "description": "该持仓今日盈亏（元）；缺现价或昨收时为空"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Pnl",
+            "description": "该持仓累计浮动盈亏（元）；缺行情时为空"
+          },
+          "unrealized_pnl_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Pnl Pct",
+            "description": "该持仓累计浮动收益率（%）；缺行情时为空"
+          },
+          "earliest_bought_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Earliest Bought Date",
+            "description": "尚有剩余份额的最早买入交易日"
+          },
+          "holding_days": {
+            "type": "integer",
+            "title": "Holding Days",
+            "description": "自然日持有天数"
+          },
+          "holding_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Trading Days",
+            "description": "交易日持有天数（按 XSHG 日历）"
+          },
+          "lot_count": {
+            "type": "integer",
+            "title": "Lot Count",
+            "description": "合并包含的活动持仓批次数"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "最近买入来源工作流身份；外部分配持仓为空"
+          },
+          "workflow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Name",
+            "description": "最近买入来源工作流名称"
+          },
+          "valuation_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuation Reason",
+            "description": "缺行情导致估值未知时的中文原因"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit_id",
+          "unit_name",
+          "environment",
+          "security",
+          "board",
+          "shares",
+          "sellable_shares",
+          "cost_price",
+          "cost",
+          "earliest_bought_date",
+          "holding_days",
+          "lot_count"
+        ],
+        "title": "OverviewOpenPosition",
+        "description": "按交易单元与证券合并的当前活跃持仓实时估值与今日盈亏明细。"
       },
       "OverviewPerformanceSummary": {
         "properties": {
@@ -22880,10 +25044,148 @@
             "title": "Total Pnl",
             "description": "综合总收益（已实现加当前浮盈亏，元）；缺行情时为空"
           },
+          "today_realized_pnl": {
+            "type": "string",
+            "title": "Today Realized Pnl",
+            "description": "北京时间今日平仓已实现净收益（元）",
+            "default": "0"
+          },
+          "today_holding_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today Holding Pnl",
+            "description": "当前活跃持仓今日盈亏（元，昨仓按现价减昨收计算，今买按现价减含费成本计算）；无持仓为 0，缺行情或昨收时为空"
+          },
+          "today_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today Pnl",
+            "description": "北京时间今日盈亏合计（今日平仓已实现加当前持仓今日盈亏，元）；缺行情或昨收时为空"
+          },
+          "today_pnl_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today Pnl Reason",
+            "description": "今日盈亏不可计算时的中文原因"
+          },
+          "total_cash": {
+            "type": "string",
+            "title": "Total Cash",
+            "description": "当前筛选范围内活跃交易单元现金合计（元）",
+            "default": "0"
+          },
+          "reserved_cash": {
+            "type": "string",
+            "title": "Reserved Cash",
+            "description": "当前筛选范围内在途买单预占现金合计（元）",
+            "default": "0"
+          },
+          "total_equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Equity",
+            "description": "当前筛选范围内总资产（总现金加当前持仓市值，元）；缺行情时为空"
+          },
+          "position_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Ratio Pct",
+            "description": "整体仓位占比（当前持仓总市值除以总资产，%）；缺行情或零资产时为空"
+          },
+          "occupied_holding_quota": {
+            "type": "integer",
+            "title": "Occupied Holding Quota",
+            "description": "当前筛选范围内已占用持股名额合计",
+            "default": 0
+          },
+          "max_holding_quota": {
+            "type": "integer",
+            "title": "Max Holding Quota",
+            "description": "当前筛选范围内持股名额上限合计",
+            "default": 0
+          },
+          "quota_utilization_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota Utilization Pct",
+            "description": "持股名额占用率（%）；无名额上限时为空"
+          },
+          "top3_concentration_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top3 Concentration Pct",
+            "description": "前三大持仓市值占当前持仓总市值比例（%）；无持仓或缺行情时为空"
+          },
+          "mixed_environments": {
+            "type": "boolean",
+            "title": "Mixed Environments",
+            "description": "当前筛选范围是否同时包含实盘与模拟活跃单元",
+            "default": false
+          },
+          "cumulative_return_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Return Pct",
+            "description": "累计收益率（%，仅在筛选范围具备明确周期本金基准时计算）"
+          },
           "total_fees": {
             "type": "string",
             "title": "Total Fees",
             "description": "选定范围内累计交易费用（元）"
+          },
+          "total_turnover": {
+            "type": "string",
+            "title": "Total Turnover",
+            "description": "选定范围内买卖总成交金额（元）",
+            "default": "0"
           },
           "buy_count": {
             "type": "integer",
@@ -22961,7 +25263,19 @@
               }
             ],
             "title": "Profit Factor",
-            "description": "盈亏比/利润因子（总盈利除以总亏损绝对值）；无亏损平仓时为空"
+            "description": "利润因子（总盈利额除以总亏损额绝对值）；无亏损平仓时为空"
+          },
+          "payoff_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoff Ratio",
+            "description": "单笔赔率（单笔均盈除以单笔均亏绝对值）；缺少盈利或亏损样本时为空"
           },
           "avg_win": {
             "anyOf": [
@@ -22986,6 +25300,42 @@
             ],
             "title": "Avg Loss",
             "description": "单笔亏损平仓平均亏损（元，负数）；无亏损平仓时为空"
+          },
+          "avg_win_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Win Pct",
+            "description": "盈利平仓平均收益率（%）；无盈利样本时为空"
+          },
+          "avg_loss_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Loss Pct",
+            "description": "亏损平仓平均收益率（%，负数）；无亏损样本时为空"
+          },
+          "expectancy_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy Pct",
+            "description": "单笔期望收益率（%）；无可计算平仓时为空"
           },
           "best_trade_pnl": {
             "anyOf": [
@@ -23016,6 +25366,48 @@
             "title": "Max Drawdown",
             "description": "选定范围内累计已实现收益曲线最大回撤金额（元，非负）"
           },
+          "max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct",
+            "description": "累计已实现收益曲线最大回撤率（%，需具备明确周期本金基准）"
+          },
+          "max_drawdown_days": {
+            "type": "integer",
+            "title": "Max Drawdown Days",
+            "description": "最大回撤持续交易点数（从峰值至谷底或尚未修复）",
+            "default": 0
+          },
+          "current_drawdown": {
+            "type": "string",
+            "title": "Current Drawdown",
+            "description": "当前距历史峰值的回撤金额（元，0 表示创新高或无回撤）",
+            "default": "0"
+          },
+          "max_win_streak": {
+            "type": "integer",
+            "title": "Max Win Streak",
+            "description": "最大连续盈利平仓笔数",
+            "default": 0
+          },
+          "max_loss_streak": {
+            "type": "integer",
+            "title": "Max Loss Streak",
+            "description": "最大连续亏损平仓笔数",
+            "default": 0
+          },
+          "current_streak": {
+            "type": "integer",
+            "title": "Current Streak",
+            "description": "当前连续盈亏状态（正数为连盈，负数为连亏，0 为无或持平）",
+            "default": 0
+          },
           "avg_holding_days": {
             "anyOf": [
               {
@@ -23027,6 +25419,54 @@
             ],
             "title": "Avg Holding Days",
             "description": "已平仓平均持有自然日天数；无可用记录时为空"
+          },
+          "avg_holding_trading_days": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Holding Trading Days",
+            "description": "已平仓平均持有交易日数（按 XSHG 交易日历）；无可用记录时为空"
+          },
+          "fee_drag_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Drag Pct",
+            "description": "费用侵蚀率（累计费用除以毛盈利额，%）；无正向毛盈利时为空"
+          },
+          "fee_turnover_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Turnover Bps",
+            "description": "综合成交摩擦费率（累计费用除以总成交额的万分比 bps）；零成交额时为空"
+          },
+          "min_commission_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Commission Ratio Pct",
+            "description": "触及最低佣金门槛的成交笔数占比（%）；无成交时为空"
           },
           "open_holding_count": {
             "type": "integer",
@@ -23079,193 +25519,35 @@
           "open_cost"
         ],
         "title": "OverviewPerformanceSummary",
-        "description": "总览交易数据分析核心绩效汇总；涵盖收益、胜率、盈亏比、每笔均收益、最大回撤、交易笔数与当前持仓浮盈亏。"
+        "description": "总览交易数据分析核心绩效汇总；涵盖综合收益、今日盈亏、资金仓位结构、胜率、赔率与盈亏比、回撤、连胜连亏与费用效率。"
       },
-      "OverviewSecurityPerformance": {
+      "OverviewSkipReasonStat": {
         "properties": {
-          "security": {
-            "$ref": "#/components/schemas/Security-Output",
-            "description": "证券标的"
-          },
-          "buy_count": {
-            "type": "integer",
-            "title": "Buy Count",
-            "description": "选定范围内买入笔数"
-          },
-          "sell_count": {
-            "type": "integer",
-            "title": "Sell Count",
-            "description": "选定范围内平仓卖出笔数"
-          },
-          "win_rate_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Win Rate Pct",
-            "description": "平仓胜率（%）；无平仓时为空"
-          },
-          "realized_pnl": {
+          "reason": {
             "type": "string",
-            "title": "Realized Pnl",
-            "description": "已实现净收益（元）"
+            "title": "Reason",
+            "description": "未生成固定计划的原因说明"
           },
-          "unrealized_pnl": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unrealized Pnl",
-            "description": "当前持仓浮动盈亏（元）；缺行情时为空"
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "该原因跳过次数"
           },
-          "total_pnl": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Pnl",
-            "description": "综合收益（元）；缺行情时为空"
-          },
-          "valuation_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Valuation Reason",
-            "description": "因缺行情导致浮盈亏未知时的中文原因"
+          "share_pct": {
+            "type": "string",
+            "title": "Share Pct",
+            "description": "占全部跳过意图次数的百分比（%）"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "security",
-          "buy_count",
-          "sell_count",
-          "realized_pnl"
+          "reason",
+          "count",
+          "share_pct"
         ],
-        "title": "OverviewSecurityPerformance",
-        "description": "按证券标的汇总的收益排行与交易统计。"
-      },
-      "OverviewUnitPerformance": {
-        "properties": {
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id",
-            "description": "交易单元稳定身份"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name",
-            "description": "交易单元名称"
-          },
-          "environment": {
-            "$ref": "#/components/schemas/TradingEnvironment",
-            "description": "交易环境：live（实盘）或 simulated（模拟）"
-          },
-          "buy_count": {
-            "type": "integer",
-            "title": "Buy Count",
-            "description": "选定范围内买入笔数"
-          },
-          "sell_count": {
-            "type": "integer",
-            "title": "Sell Count",
-            "description": "选定范围内平仓卖出笔数"
-          },
-          "win_rate_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Win Rate Pct",
-            "description": "平仓胜率（%）；无平仓时为空"
-          },
-          "realized_pnl": {
-            "type": "string",
-            "title": "Realized Pnl",
-            "description": "已实现净收益（元）"
-          },
-          "unrealized_pnl": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unrealized Pnl",
-            "description": "当前持仓浮动盈亏（元）；缺行情时为空"
-          },
-          "total_pnl": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Pnl",
-            "description": "综合收益（元）；缺行情时为空"
-          },
-          "total_fees": {
-            "type": "string",
-            "title": "Total Fees",
-            "description": "选定范围内累计费用（元）"
-          },
-          "open_positions": {
-            "type": "integer",
-            "title": "Open Positions",
-            "description": "当前活跃持仓只数"
-          },
-          "valuation_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Valuation Reason",
-            "description": "因缺行情导致浮盈亏未知时的中文原因"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "unit_id",
-          "name",
-          "environment",
-          "buy_count",
-          "sell_count",
-          "realized_pnl",
-          "total_fees",
-          "open_positions"
-        ],
-        "title": "OverviewUnitPerformance",
-        "description": "按交易单元汇总的收益归因与交易统计。"
+        "title": "OverviewSkipReasonStat",
+        "description": "规划阶段交易意图跳过原因统计项。"
       },
       "Page_BackupEntry_": {
         "properties": {
@@ -23608,6 +25890,118 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Order"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
+      "Page_OverviewAttributionRow_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewAttributionRow"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
+      "Page_OverviewBuyPerformance_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewBuyPerformance"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
+      "Page_OverviewClosedTrade_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewClosedTrade"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
+      },
+      "Page_OverviewOpenPosition_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewOpenPosition"
             },
             "type": "array",
             "title": "Items"
@@ -31215,7 +33609,7 @@
           },
           "summary": {
             "$ref": "#/components/schemas/OverviewPerformanceSummary",
-            "description": "当前筛选范围内的核心交易绩效指标汇总"
+            "description": "当前筛选范围内的核心交易绩效、今日盈亏与仓位结构汇总"
           },
           "equity_curve": {
             "items": {
@@ -31223,39 +33617,23 @@
             },
             "type": "array",
             "title": "Equity Curve",
-            "description": "按交易日升序排列的每日盈亏与累计收益曲线"
+            "description": "按交易日升序排列的每日盈亏、回撤与累计收益曲线"
           },
-          "closed_trades": {
-            "items": {
-              "$ref": "#/components/schemas/OverviewClosedTrade"
-            },
-            "type": "array",
-            "title": "Closed Trades",
-            "description": "按卖出日倒序排列的每笔平仓收益明细"
+          "distributions": {
+            "$ref": "#/components/schemas/OverviewDistributions",
+            "description": "单笔收益、持有交易日、买入时段、星期与月度分布统计"
           },
-          "buy_records": {
-            "items": {
-              "$ref": "#/components/schemas/OverviewBuyPerformance"
-            },
-            "type": "array",
-            "title": "Buy Records",
-            "description": "按买入日倒序排列的历史买入归因收益明细"
+          "execution_funnel": {
+            "$ref": "#/components/schemas/OverviewExecutionFunnel",
+            "description": "交易意图至成交的执行转化漏斗与滑点分析"
           },
-          "unit_stats": {
-            "items": {
-              "$ref": "#/components/schemas/OverviewUnitPerformance"
-            },
-            "type": "array",
-            "title": "Unit Stats",
-            "description": "按交易单元汇总的收益归因排行"
+          "filters": {
+            "$ref": "#/components/schemas/OverviewFilterOptions",
+            "description": "当前可选的下钻筛选交易单元与工作流目录"
           },
-          "security_stats": {
-            "items": {
-              "$ref": "#/components/schemas/OverviewSecurityPerformance"
-            },
-            "type": "array",
-            "title": "Security Stats",
-            "description": "按证券标的汇总的收益归因排行"
+          "detail_totals": {
+            "$ref": "#/components/schemas/OverviewDetailTotals",
+            "description": "各分页明细视图在当前筛选条件下的完整记录总数"
           },
           "environment": {
             "anyOf": [
@@ -31280,6 +33658,43 @@
             "description": "统计时间范围：7d、30d、90d 或 all",
             "default": "all"
           },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id",
+            "description": "可选交易单元下钻筛选"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "可选工作流下钻筛选"
+          },
+          "trading_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Date",
+            "description": "可选单交易日下钻筛选"
+          },
           "refreshed_at": {
             "type": "string",
             "format": "date-time",
@@ -31293,14 +33708,14 @@
           "counts",
           "summary",
           "equity_curve",
-          "closed_trades",
-          "buy_records",
-          "unit_stats",
-          "security_stats",
+          "distributions",
+          "execution_funnel",
+          "filters",
+          "detail_totals",
           "refreshed_at"
         ],
         "title": "WorkbenchOverview",
-        "description": "总览交易数据分析看板聚合快照：核心绩效 KPI、收益曲线与每日盈亏、每笔平仓收益、历史买入收益与单元/标的归因。"
+        "description": "总览交易数据分析看板轻量聚合快照：工作脉搏、核心绩效与仓位汇总、每日曲线、行为分布、执行漏斗、下钻筛选项与明细总数；\n大表（当前持仓、历史买入、每笔平仓、多维归因）通过独立分页端点按需拉取，避免单次返回全量明细。"
       },
       "Workflow": {
         "properties": {

@@ -4,10 +4,10 @@ import { useId, useMemo, useState } from "react";
 import type { OverviewDailyPnl } from "@/api/resources";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
-import { yuan } from "@/lib/format";
+import { decimal, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export type PnlChartMode = "cumulative" | "daily";
+export type PnlChartMode = "cumulative" | "daily" | "drawdown";
 
 const VIEW_W = 680;
 const VIEW_H = 224;
@@ -37,12 +37,23 @@ function pnlClass(value: string): string {
   return isPositiveDecimal(value) ? "text-gain-fg" : "text-loss-fg";
 }
 
+function signedPct(value: string): string {
+  const trimmed = value.trim();
+  const formatted = decimal(trimmed, 2);
+  if (!isNonZeroDecimal(trimmed)) return `${formatted}%`;
+  return trimmed.startsWith("-") ? `${formatted}%` : `+${formatted}%`;
+}
+
 export function PnlChart({
   data,
   mode,
+  selectedDate,
+  onSelectDate,
 }: {
   data: readonly OverviewDailyPnl[];
   mode: PnlChartMode;
+  selectedDate?: string | null;
+  onSelectDate?: (tradingDate: string) => void;
 }) {
   const gradId = useId();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -53,6 +64,7 @@ export function PnlChart({
         raw: d,
         cum: Number(d.cumulative_pnl),
         day: Number(d.realized_pnl),
+        dd: -Math.abs(Number(d.drawdown)),
       })),
     [data],
   );
@@ -63,19 +75,19 @@ export function PnlChart({
         compact
         icon={BarChart3}
         title="选定范围内尚无成交记录"
-        description="产生买入或平仓卖出后，这里会按交易日绘制累计已实现收益曲线与每日盈亏分布"
+        description="产生买入或平仓卖出后，这里会按交易日绘制累计已实现收益曲线、每日盈亏分布与水下回撤"
         className="min-h-[248px]"
       />
     );
   }
 
-  const values = points.map((p) => (mode === "cumulative" ? p.cum : p.day));
+  const values = points.map((p) => (mode === "cumulative" ? p.cum : mode === "daily" ? p.day : p.dd));
   const rawMin = Math.min(0, ...values);
-  const rawMax = Math.max(0, ...values);
+  const rawMax = mode === "drawdown" ? 0 : Math.max(0, ...values);
   const span = rawMax - rawMin || 100;
   const pad = span * 0.14;
   const yMin = rawMin - (rawMin < 0 ? pad : span * 0.08);
-  const yMax = rawMax + (rawMax > 0 ? pad : span * 0.08);
+  const yMax = mode === "drawdown" ? span * 0.04 : rawMax + (rawMax > 0 ? pad : span * 0.08);
   const ySpan = yMax - yMin || 1;
 
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * PLOT_H;
@@ -84,25 +96,42 @@ export function PnlChart({
     points.length === 1 ? PAD_L + PLOT_W / 2 : PAD_L + (idx / (points.length - 1)) * PLOT_W;
 
   const lastCum = points[points.length - 1]!.cum;
-  const lineColor = lastCum > 0 ? "var(--gain)" : lastCum < 0 ? "var(--loss)" : "var(--muted-foreground)";
+  const lineColor =
+    mode === "drawdown"
+      ? "var(--loss)"
+      : lastCum > 0
+        ? "var(--gain)"
+        : lastCum < 0
+          ? "var(--loss)"
+          : "var(--muted-foreground)";
 
-  const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.cum).toFixed(1)}`).join(" ");
+  const seriesY = (p: (typeof points)[number]) => (mode === "drawdown" ? yOf(p.dd) : yOf(p.cum));
+  const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${seriesY(p).toFixed(1)}`).join(" ");
   const areaPath =
     points.length > 1
       ? `${linePath} L ${xOf(points.length - 1).toFixed(1)} ${zeroY.toFixed(1)} L ${xOf(0).toFixed(1)} ${zeroY.toFixed(1)} Z`
       : "";
 
-  const yTicks = [yMax, 0, yMin].filter((val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.12) === idx);
+  const yTicks = [yMax, 0, yMin].filter(
+    (val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.12) === idx,
+  );
   const xLabelIndices =
-    points.length <= 5
-      ? points.map((_, i) => i)
-      : [0, Math.floor((points.length - 1) / 2), points.length - 1];
+    points.length <= 5 ? points.map((_, i) => i) : [0, Math.floor((points.length - 1) / 2), points.length - 1];
 
-  const activeIdx = hoveredIdx !== null && hoveredIdx < points.length ? hoveredIdx : points.length - 1;
+  const selectedIdx = selectedDate ? points.findIndex((p) => p.raw.trading_date === selectedDate) : -1;
+  const activeIdx =
+    hoveredIdx !== null && hoveredIdx < points.length
+      ? hoveredIdx
+      : selectedIdx >= 0
+        ? selectedIdx
+        : points.length - 1;
   const active = points[activeIdx]!.raw;
 
   const barStep = PLOT_W / Math.max(points.length, 1);
   const barWidth = Math.max(4, Math.min(28, barStep * 0.56));
+
+  const ariaLabel =
+    mode === "cumulative" ? "累计已实现收益曲线" : mode === "daily" ? "每日已实现盈亏柱状图" : "累计收益水下回撤曲线";
 
   return (
     <div className="flex flex-col">
@@ -114,33 +143,45 @@ export function PnlChart({
             <b className={cn("font-semibold", pnlClass(active.realized_pnl))}>{signedYuan(active.realized_pnl)}</b> 元
           </span>
           <span className="text-faint">
-            累计已实现{" "}
-            <b className={cn("font-semibold", pnlClass(active.cumulative_pnl))}>{signedYuan(active.cumulative_pnl)}</b> 元
+            累计{" "}
+            <b className={cn("font-semibold", pnlClass(active.cumulative_pnl))}>{signedYuan(active.cumulative_pnl)}</b>{" "}
+            元
+            {active.cumulative_return_pct && (
+              <span className={cn("ml-1", pnlClass(active.cumulative_return_pct))}>
+                ({signedPct(active.cumulative_return_pct)})
+              </span>
+            )}
           </span>
           {isNonZeroDecimal(active.drawdown) && (
             <span className="text-faint">
               距峰回撤 <b className="font-semibold text-loss-fg">-{yuan(active.drawdown)}</b> 元
+              {active.drawdown_pct && (
+                <span className="ml-1 text-loss-fg">(-{decimal(active.drawdown_pct, 2)}%)</span>
+              )}
             </span>
           )}
         </div>
         <div className="flex items-center gap-3 font-mono text-faint tabular-nums">
-          <span>买 {active.buy_count} · 平 {active.sell_count}</span>
-          <span>费 {yuan(active.fees)} 元</span>
+          <span>
+            买 {active.buy_count} · 平 {active.sell_count}
+          </span>
+          <span>额 {yuan(active.turnover)}</span>
+          <span>费 {yuan(active.fees)}</span>
         </div>
       </div>
 
       <div className="px-2 py-2.5 sm:px-3">
         <svg
           role="img"
-          aria-label={mode === "cumulative" ? "累计已实现收益曲线" : "每日已实现盈亏柱状图"}
+          aria-label={ariaLabel}
           viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
           className="h-[224px] w-full select-none overflow-visible"
           onMouseLeave={() => setHoveredIdx(null)}
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={lineColor} stopOpacity="0.16" />
-              <stop offset="100%" stopColor={lineColor} stopOpacity="0.01" />
+              <stop offset="0%" stopColor={lineColor} stopOpacity={mode === "drawdown" ? "0.02" : "0.16"} />
+              <stop offset="100%" stopColor={lineColor} stopOpacity={mode === "drawdown" ? "0.18" : "0.01"} />
             </linearGradient>
           </defs>
 
@@ -172,7 +213,7 @@ export function PnlChart({
             );
           })}
 
-          {mode === "cumulative" ? (
+          {mode !== "daily" ? (
             <>
               {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
               {points.length > 1 && (
@@ -201,7 +242,7 @@ export function PnlChart({
                   <circle
                     key={p.raw.trading_date}
                     cx={xOf(idx)}
-                    cy={yOf(p.cum)}
+                    cy={seriesY(p)}
                     r={isAct ? 4 : 2.2}
                     fill={isAct ? lineColor : "var(--card)"}
                     stroke={lineColor}
@@ -217,8 +258,7 @@ export function PnlChart({
               const barH = Math.max(Math.abs(y - zeroY), p.day === 0 ? 1.5 : 2.5);
               const barY = p.day >= 0 ? Math.min(y, zeroY - barH) : zeroY;
               const isAct = idx === activeIdx;
-              const fill =
-                p.day > 0 ? "var(--gain)" : p.day < 0 ? "var(--loss)" : "var(--border)";
+              const fill = p.day > 0 ? "var(--gain)" : p.day < 0 ? "var(--loss)" : "var(--border)";
               return (
                 <rect
                   key={p.raw.trading_date}
@@ -241,7 +281,8 @@ export function PnlChart({
                   ? PAD_L + PLOT_W / 2
                   : PAD_L + barStep * idx + barStep / 2
                 : xOf(idx);
-            const hitW = points.length === 1 ? PLOT_W : PLOT_W / Math.max(points.length - (mode === "daily" ? 0 : 1), 1);
+            const hitW =
+              points.length === 1 ? PLOT_W : PLOT_W / Math.max(points.length - (mode === "daily" ? 0 : 1), 1);
             return (
               <rect
                 key={`hit-${p.raw.trading_date}`}
@@ -250,9 +291,12 @@ export function PnlChart({
                 width={hitW}
                 height={PLOT_H}
                 fill="transparent"
-                className="cursor-crosshair"
+                className="cursor-pointer"
                 onMouseEnter={() => setHoveredIdx(idx)}
-                onClick={() => setHoveredIdx(idx)}
+                onClick={() => {
+                  setHoveredIdx(idx);
+                  onSelectDate?.(p.raw.trading_date);
+                }}
               />
             );
           })}
@@ -270,7 +314,13 @@ export function PnlChart({
                 key={`x-${p.raw.trading_date}`}
                 x={cx}
                 y={VIEW_H - 6}
-                textAnchor={idx === 0 && points.length > 1 ? "start" : idx === points.length - 1 && points.length > 1 ? "end" : "middle"}
+                textAnchor={
+                  idx === 0 && points.length > 1
+                    ? "start"
+                    : idx === points.length - 1 && points.length > 1
+                      ? "end"
+                      : "middle"
+                }
                 fill="var(--faint)"
                 fontSize="10"
                 fontFamily="var(--font-mono)"

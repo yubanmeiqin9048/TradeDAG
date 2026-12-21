@@ -9,13 +9,23 @@ type S = components["schemas"];
 export type ServiceStatus = S["ServiceStatus"];
 export type WorkbenchOverview = S["WorkbenchOverview"];
 export type OverviewRange = "7d" | "30d" | "90d" | "all";
+export type OverviewAttributionDimension = "unit" | "workflow" | "node" | "security" | "board";
 export type OverviewCounts = S["OverviewCounts"];
 export type OverviewPerformanceSummary = S["OverviewPerformanceSummary"];
 export type OverviewDailyPnl = S["OverviewDailyPnl"];
+export type OverviewBucketStat = S["OverviewBucketStat"];
+export type OverviewMonthlyPnl = S["OverviewMonthlyPnl"];
+export type OverviewDistributions = S["OverviewDistributions"];
+export type OverviewSkipReasonStat = S["OverviewSkipReasonStat"];
+export type OverviewConfirmationStat = S["OverviewConfirmationStat"];
+export type OverviewExecutionFunnel = S["OverviewExecutionFunnel"];
+export type OverviewFilterOption = S["OverviewFilterOption"];
+export type OverviewFilterOptions = S["OverviewFilterOptions"];
+export type OverviewDetailTotals = S["OverviewDetailTotals"];
+export type OverviewOpenPosition = S["OverviewOpenPosition"];
 export type OverviewClosedTrade = S["OverviewClosedTrade"];
 export type OverviewBuyPerformance = S["OverviewBuyPerformance"];
-export type OverviewUnitPerformance = S["OverviewUnitPerformance"];
-export type OverviewSecurityPerformance = S["OverviewSecurityPerformance"];
+export type OverviewAttributionRow = S["OverviewAttributionRow"];
 export type PendingCounts = S["PendingCounts"];
 export type PendingOverview = S["PendingOverview"];
 export type Plan = S["Plan"];
@@ -173,8 +183,64 @@ export const api = {
   selectCapabilityPlugins: (capabilityId: string, body: CapabilitySelectionBody) =>
     write<CapabilitySummaryView>("PUT", `/plugins/capabilities/${seg(capabilityId)}`, body),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
-  overview: (q?: { environment?: TradingEnvironment; range?: OverviewRange }, signal?: AbortSignal) =>
-    get<WorkbenchOverview>("/overview", q, signal),
+  overview: (
+    q?: {
+      environment?: TradingEnvironment;
+      range?: OverviewRange;
+      unit_id?: string;
+      workflow_id?: string;
+      trading_date?: string;
+    },
+    signal?: AbortSignal,
+  ) => get<WorkbenchOverview>("/overview", q, signal),
+  overviewPositions: (
+    q: Paging & {
+      environment?: TradingEnvironment;
+      unit_id?: string;
+      workflow_id?: string;
+      sort?: "market_value" | "unrealized_pnl" | "unrealized_pct" | "today_pnl" | "holding_days";
+      search?: string;
+    },
+    signal?: AbortSignal,
+  ) => get<Page<OverviewOpenPosition>>("/overview/positions", q, signal),
+  overviewBuys: (
+    q: Paging & {
+      environment?: TradingEnvironment;
+      range?: OverviewRange;
+      unit_id?: string;
+      workflow_id?: string;
+      trading_date?: string;
+      status?: "all" | "open" | "closed";
+      sort?: "date" | "pnl" | "pct";
+      search?: string;
+    },
+    signal?: AbortSignal,
+  ) => get<Page<OverviewBuyPerformance>>("/overview/buys", q, signal),
+  overviewClosedTrades: (
+    q: Paging & {
+      environment?: TradingEnvironment;
+      range?: OverviewRange;
+      unit_id?: string;
+      workflow_id?: string;
+      trading_date?: string;
+      sort?: "date" | "best" | "worst" | "return_pct";
+      search?: string;
+    },
+    signal?: AbortSignal,
+  ) => get<Page<OverviewClosedTrade>>("/overview/closed-trades", q, signal),
+  overviewAttributions: (
+    q: Paging & {
+      dimension?: OverviewAttributionDimension;
+      environment?: TradingEnvironment;
+      range?: OverviewRange;
+      unit_id?: string;
+      workflow_id?: string;
+      trading_date?: string;
+      sort?: "total_pnl" | "realized_pnl" | "win_rate" | "trade_count";
+      search?: string;
+    },
+    signal?: AbortSignal,
+  ) => get<Page<OverviewAttributionRow>>("/overview/attributions", q, signal),
   pending: (q?: { environment?: TradingEnvironment }, signal?: AbortSignal) =>
     get<PendingOverview>("/pending", q, signal),
   plans: (

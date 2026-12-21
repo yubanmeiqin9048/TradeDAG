@@ -9,7 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, market_for
+from contracts.common import BEIJING, ChangeTopic, Clock, PositionKey, Problem, Rejected, Security, market_for
 from contracts.data import MarketData
 from contracts.execution import Plan
 from contracts.ledger import (
@@ -33,7 +33,7 @@ from contracts.ledger import (
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workbench import Allocation, AllocationView, Unassigned
 from storage.account_state import bump_resource_revision
-from storage.portfolio import ExternalLotDeduction, LedgerPosting, PortfolioStore
+from storage.portfolio import ActiveCycleBaseline, ExternalLotDeduction, LedgerPosting, PortfolioStore
 
 from .book import ZERO
 from .external import ExternalSettlement
@@ -89,8 +89,8 @@ class WorkbenchLedger(ExternalSettlement):
         blockers = self.store.list_unit_differences(tx)
         for lot in self.lots(tx, scoped_ids):
             holdings[lot.position.unit_id].add(lot.position.security)
-        for r in self.reservations(tx, scoped_ids):
-            if r.status == "active" and r.cash:
+        for r in self.store.list_active_unit_reservations(tx, scoped_ids):
+            if r.cash:
                 holdings[r.position.unit_id].add(r.position.security)
                 reserved[r.position.unit_id] += r.cash
         return tuple(
@@ -129,6 +129,31 @@ class WorkbenchLedger(ExternalSettlement):
         :return: 按入账先后排序的 LedgerPosting 元组。
         """
         return self.store.list_ledger_postings(tx, unit_ids)
+
+    def active_cycle_baselines_in_tx(self, tx: ReadTx, unit_ids: Sequence[str] = ()) -> dict[str, ActiveCycleBaseline]:
+        """
+        在调用方只读事务快照内读取虚拟单元当前活动周期的本金基准。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param unit_ids: 可选单元身份过滤序列；为空时返回全部虚拟单元活动周期。
+        :return: unit_id 到 ActiveCycleBaseline 的映射。
+        """
+        return self.store.list_active_cycle_baselines(tx, unit_ids)
+
+    def active_unit_reservations_in_tx(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Reservation, ...]:
+        """
+        在调用方只读事务快照内读取活动状态的在途预占记录。
+        """
+        return self.store.list_active_unit_reservations(tx, unit_ids)
+
+    def change_revisions_in_tx(self, tx: ReadTx) -> dict[ChangeTopic, int]:
+        """
+        在调用方只读事务快照内读取工作台主题变更版本号。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :return: 变更主题到整数版本号的映射。
+        """
+        return self.store.read_change_revisions(tx)
 
     def get_unit(self, tx: ReadTx, unit_id: str) -> Unit:
         """

@@ -5,20 +5,24 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from sqlite3 import Connection, IntegrityError
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import TypeAdapter
 
-from contracts.common import Problem, Rejected, Security, Side
+from contracts.common import BEIJING, Problem, Rejected, Security, Side
 from contracts.data import BookLevel
 from contracts.execution import (
     Batch,
     BookedFill,
+    ExecutionFunnelRaw,
+    FunnelPlanRow,
     OpenOrderSnapshot,
     Order,
     OrderEvidence,
@@ -402,6 +406,68 @@ class ExecutionStore:
         rows = _read_conn(tx).execute(f"SELECT body FROM ex_plan WHERE {where} ORDER BY rowid", args)
         return tuple(_PLAN.validate_json(row[0]) for row in rows)
 
+    def list_plans_page(
+        self,
+        tx: ReadTx,
+        *,
+        batch_id: str | None = None,
+        unit_id: str | None = None,
+        cycle_id: str | None = None,
+        status: PlanStatus | None = None,
+        reason: str | None = None,
+        environment: TradingEnvironment | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[tuple[Plan, ...], int]:
+        """
+        分页查询固定计划及匹配总数；非失效状态在 SQL 层直接分页，避免全表反序列化。
+        """
+        clauses: list[str] = []
+        args: list[str | int] = []
+        if batch_id is not None:
+            clauses.append("json_extract(body,'$.batch_id')=?")
+            args.append(batch_id)
+        if unit_id is not None:
+            clauses.append("json_extract(body,'$.position.unit_id')=?")
+            args.append(unit_id)
+        if cycle_id is not None:
+            clauses.append("json_extract(body,'$.cycle_id')=?")
+            args.append(cycle_id)
+        if status is not None:
+            clauses.append("json_extract(body,'$.status')=?")
+            args.append(status)
+        if reason is not None:
+            clauses.append("json_extract(body,'$.reason')=?")
+            args.append(reason)
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(body,'$.environment'),'live')=?")
+            args.append(environment)
+        where = " AND ".join(clauses) if clauses else "1"
+        conn = _read_conn(tx)
+        total = int(conn.execute(f"SELECT COUNT(*) FROM ex_plan WHERE {where}", args).fetchone()[0])
+        if total == 0 or offset >= total:
+            return (), total
+        if status == "invalid":
+            rows = conn.execute(
+                f"SELECT id, json_extract(body,'$.deadline') FROM ex_plan WHERE {where} ORDER BY rowid DESC",
+                args,
+            ).fetchall()
+            rows.sort(key=lambda item: datetime.fromisoformat(str(item[1])), reverse=True)
+            page_ids = tuple(str(pid) for pid, _ in rows[offset : offset + limit])
+            if not page_ids:
+                return (), total
+            placeholders = ",".join("?" for _ in page_ids)
+            body_by_id = {
+                str(pid): _PLAN.validate_json(body)
+                for pid, body in conn.execute(f"SELECT id, body FROM ex_plan WHERE id IN ({placeholders})", page_ids)
+            }
+            return tuple(body_by_id[pid] for pid in page_ids if pid in body_by_id), total
+        rows = conn.execute(
+            f"SELECT body FROM ex_plan WHERE {where} ORDER BY rowid LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        )
+        return tuple(_PLAN.validate_json(row[0]) for row in rows), total
+
     def list_unsent_plans(self, tx: ReadTx) -> tuple[Plan, ...]:
         """
         查询全部尚未提交为原单的活跃计划（先 pending 后 authorized，同类内保持插入次序）。
@@ -529,6 +595,59 @@ class ExecutionStore:
             f"SELECT o.body FROM ex_order o{join} WHERE {where} ORDER BY o.rowid{limit_sql}", args
         )
         return tuple(_ORDER.validate_json(row[0]) for row in rows)
+
+    def list_orders_page(
+        self,
+        tx: ReadTx,
+        *,
+        plan_id: str | None = None,
+        unit_id: str | None = None,
+        cycle_id: str | None = None,
+        reconciliation: ReconciliationStatus | None = None,
+        send_state: SendState | None = None,
+        environment: TradingEnvironment | None = None,
+        open_only: bool = False,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[tuple[Order, ...], int]:
+        """
+        在 SQL 层按过滤条件计数并分页读取原单，避免全表反序列化。
+        """
+        clauses: list[str] = []
+        args: list[str | int] = []
+        if plan_id is not None:
+            clauses.append("json_extract(o.body,'$.plan_id')=?")
+            args.append(plan_id)
+        if reconciliation is not None:
+            clauses.append("json_extract(o.body,'$.reconciliation')=?")
+            args.append(reconciliation)
+        if open_only:
+            clauses.append("json_extract(o.body,'$.reconciliation')<>'reconciled'")
+        if send_state is not None:
+            clauses.append("json_extract(o.body,'$.send_state')=?")
+            args.append(send_state)
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(o.body,'$.environment'),'live')=?")
+            args.append(environment)
+        join = ""
+        if unit_id is not None or cycle_id is not None:
+            join = " JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id')"
+            if unit_id is not None:
+                clauses.append("json_extract(p.body,'$.position.unit_id')=?")
+                args.append(unit_id)
+            if cycle_id is not None:
+                clauses.append("json_extract(p.body,'$.cycle_id')=?")
+                args.append(cycle_id)
+        where = " AND ".join(clauses) if clauses else "1"
+        conn = _read_conn(tx)
+        total = int(conn.execute(f"SELECT COUNT(*) FROM ex_order o{join} WHERE {where}", args).fetchone()[0])
+        if total == 0 or offset >= total:
+            return (), total
+        rows = conn.execute(
+            f"SELECT o.body FROM ex_order o{join} WHERE {where} ORDER BY o.rowid LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        )
+        return tuple(_ORDER.validate_json(row[0]) for row in rows), total
 
     def list_open_orders(
         self,
@@ -1003,6 +1122,266 @@ class ExecutionStore:
                 )
             results.append(FillRecordRow(fill=fill, order=order, plan=plan, batch=batch, filled_at=filled_at))
         return tuple(results)
+
+    def list_fill_records_page(
+        self,
+        tx: ReadTx,
+        *,
+        environment: TradingEnvironment | None = None,
+        unit_id: str | None = None,
+        order_id: str | None = None,
+        cycle_id: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[tuple[FillRecordRow, ...], int]:
+        """
+        在 SQL 层按入账倒序计数并分页联查已入账成交，仅对当前页加载撮合依据与实盘证据时间。
+        """
+        clauses: list[str] = []
+        args: list[str | int] = []
+        if environment is not None:
+            clauses.append("COALESCE(json_extract(o.body,'$.environment'),'live')=?")
+            args.append(environment)
+        if unit_id is not None:
+            clauses.append("json_extract(p.body,'$.position.unit_id')=?")
+            args.append(unit_id)
+        if order_id is not None:
+            clauses.append("o.id=?")
+            args.append(order_id)
+        if cycle_id is not None:
+            clauses.append("json_extract(p.body,'$.cycle_id')=?")
+            args.append(cycle_id)
+        where = " AND ".join(clauses) if clauses else "1"
+        conn = _read_conn(tx)
+        join_sql = (
+            "FROM ex_fill f "
+            "JOIN ex_order o ON o.id=json_extract(f.body,'$.order_id') "
+            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+            "JOIN ex_batch b ON b.id=json_extract(p.body,'$.batch_id') "
+        )
+        total = int(conn.execute(f"SELECT COUNT(*) {join_sql}WHERE {where}", args).fetchone()[0])
+        if total == 0 or offset >= total:
+            return (), total
+        raw_rows = conn.execute(
+            f"SELECT f.body, o.body, p.body, b.body {join_sql}WHERE {where} ORDER BY f.rowid DESC LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        ).fetchall()
+        decoded = [
+            (_FILL.validate_json(fb), _ORDER.validate_json(ob), _PLAN.validate_json(pb), _BATCH.validate_json(bb))
+            for fb, ob, pb, bb in raw_rows
+        ]
+        sim_order_ids = tuple(dict.fromkeys(o.order_id for _, o, _, _ in decoded if o.environment == "simulated"))
+        live_order_ids = tuple(dict.fromkeys(o.order_id for _, o, _, _ in decoded if o.environment == "live"))
+        sim_times, live_times = self.list_fill_timestamps(
+            tx, sim_order_ids=sim_order_ids, live_order_ids=live_order_ids
+        )
+        results: list[FillRecordRow] = []
+        for fill, order, plan, batch in decoded:
+            if order.environment == "simulated":
+                filled_at = sim_times.get(fill.fill_id)
+            else:
+                filled_at = fill.occurred_at or live_times.get(
+                    (order.order_id, fill.trading_date.isoformat(), fill.broker_fill_id)
+                )
+            results.append(FillRecordRow(fill=fill, order=order, plan=plan, batch=batch, filled_at=filled_at))
+        return tuple(results), total
+
+    def list_batch_workflows(self, tx: ReadTx, batch_ids: Sequence[str] = ()) -> dict[str, str]:
+        """
+        轻量读取交易批次对应的来源工作流身份映射，不反序列化批次意图列表。
+        """
+        conn = _read_conn(tx)
+        if not batch_ids:
+            rows = conn.execute("SELECT id, json_extract(body,'$.workflow_id') FROM ex_batch")
+        else:
+            unique = tuple(dict.fromkeys(batch_ids))
+            placeholders = ",".join("?" for _ in unique)
+            rows = conn.execute(
+                f"SELECT id, json_extract(body,'$.workflow_id') FROM ex_batch WHERE id IN ({placeholders})",
+                unique,
+            )
+        return {str(bid): str(wid) for bid, wid in rows if wid}
+
+    def list_fill_timestamps(
+        self,
+        tx: ReadTx,
+        *,
+        sim_order_ids: Sequence[str] = (),
+        live_order_ids: Sequence[str] = (),
+    ) -> tuple[dict[str, datetime], dict[tuple[str, str, str], datetime]]:
+        """
+        轻量解析模拟撮合与实盘证据中的成交发生时刻，用于分时段统计与成交列表时间戳补齐。
+        """
+        conn = _read_conn(tx)
+        sim_times: dict[str, datetime] = {}
+        if sim_order_ids:
+            unique_sim = tuple(dict.fromkeys(sim_order_ids))
+            placeholders = ",".join("?" for _ in unique_sim)
+            for (raw_match,) in conn.execute(
+                f"SELECT body FROM ex_sim_match WHERE order_id IN ({placeholders}) ORDER BY rowid",
+                unique_sim,
+            ):
+                match = json.loads(raw_match)
+                observed = datetime.fromisoformat(str(match["observed_at"]))
+                for level in match.get("levels") or ():
+                    fid = level.get("fill_id")
+                    if fid:
+                        sim_times.setdefault(str(fid), observed)
+                if (
+                    match.get("mode") in ("open_auction", "close_auction")
+                    and int(match.get("filled_shares") or 0) > 0
+                    and match.get("update_id")
+                ):
+                    auction_fid = uuid5(
+                        NAMESPACE_URL,
+                        json.dumps(["sim_fill", str(match["order_id"]), str(match["update_id"]), "auction"]),
+                    ).hex
+                    sim_times.setdefault(auction_fid, observed)
+
+        live_times: dict[tuple[str, str, str], datetime] = {}
+        if live_order_ids:
+            unique_live = tuple(dict.fromkeys(live_order_ids))
+            placeholders = ",".join("?" for _ in unique_live)
+            for (raw_ev,) in conn.execute(
+                f"SELECT body FROM ex_evidence WHERE json_extract(body,'$.order_id') IN ({placeholders}) "
+                "ORDER BY rowid",
+                unique_live,
+            ):
+                ev = json.loads(raw_ev)
+                oid = str(ev["order_id"])
+                observed = datetime.fromisoformat(str(ev["observed_at"]))
+                for item in ev.get("fills") or ():
+                    occurred_raw = item.get("occurred_at")
+                    ts = datetime.fromisoformat(str(occurred_raw)) if occurred_raw else observed
+                    live_times.setdefault((oid, str(item["trading_date"]), str(item["fill_id"])), ts)
+        return sim_times, live_times
+
+    def list_execution_funnel_raw(
+        self,
+        tx: ReadTx,
+        *,
+        unit_ids: tuple[str, ...],
+        workflow_id: str | None = None,
+        active_cycles: Mapping[str, str | None] | None = None,
+        cycle_started_by_unit: Mapping[str, datetime] | None = None,
+        cutoff_date: date | None = None,
+        target_date: date | None = None,
+        planned_reason: str = "已规划",
+    ) -> ExecutionFunnelRaw:
+        """
+        轻量单次扫描筛选范围内的交易批次、跳过裁决、固定计划与原单进度，供总览执行转化漏斗与滑点统计使用。
+        """
+        if not unit_ids:
+            return ExecutionFunnelRaw(0, 0, (), ())
+        conn = _read_conn(tx)
+        unit_set = set(unit_ids)
+        cycles = active_cycles or {}
+        cycle_starts = cycle_started_by_unit or {}
+
+        plan_args: list[str] = list(unit_ids)
+        unit_placeholders = ",".join("?" for _ in unit_ids)
+        wf_clause = ""
+        if workflow_id is not None:
+            wf_clause = " AND json_extract(b.body,'$.workflow_id')=?"
+            plan_args.append(workflow_id)
+        raw_plan_rows = conn.execute(
+            "SELECT p.id, p.body, b.id, json_extract(b.body,'$.workflow_id'), o.id, o.body "
+            "FROM ex_plan p "
+            "JOIN ex_batch b ON b.id=json_extract(p.body,'$.batch_id') "
+            "LEFT JOIN ex_order o ON json_extract(o.body,'$.plan_id')=p.id "
+            f"WHERE json_extract(p.body,'$.position.unit_id') IN ({unit_placeholders}){wf_clause} "
+            "ORDER BY p.rowid",
+            plan_args,
+        ).fetchall()
+
+        plan_rows: list[FunnelPlanRow] = []
+        plan_batch_dates: dict[str, date] = {}
+        for pid, raw_plan, bid, wid, oid, raw_order in raw_plan_rows:
+            plan_data = json.loads(raw_plan)
+            uid = str(plan_data["position"]["unit_id"])
+            cid_raw = plan_data.get("cycle_id")
+            cid = str(cid_raw) if cid_raw is not None else None
+            if uid in cycles and cycles[uid] is not None and cid != cycles[uid]:
+                continue
+            gen_at = datetime.fromisoformat(str(plan_data["generated_at"]))
+            gen_day = gen_at.astimezone(BEIJING).date()
+            plan_batch_dates.setdefault(str(bid), gen_day)
+            if cutoff_date is not None and gen_day < cutoff_date:
+                continue
+            if target_date is not None and gen_day != target_date:
+                continue
+            rule_data = plan_data.get("rule") or {}
+            conf_raw = rule_data.get("confirmation", "manual")
+            confirmation: Literal["manual", "auto"] = "auto" if conf_raw == "auto" else "manual"
+            order_data = json.loads(raw_order) if raw_order else None
+            plan_rows.append(
+                FunnelPlanRow(
+                    plan_id=str(pid),
+                    batch_id=str(bid),
+                    workflow_id=str(wid or ""),
+                    unit_id=uid,
+                    cycle_id=cid,
+                    side=plan_data["side"],
+                    status=plan_data["status"],
+                    reason=plan_data.get("reason"),
+                    replaced_by_plan_id=plan_data.get("replaced_by_plan_id"),
+                    confirmation=confirmation,
+                    limit_price=Decimal(str(plan_data["limit_price"])),
+                    shares=int(plan_data["shares"]),
+                    generated_at=gen_at,
+                    order_id=str(oid) if oid is not None else None,
+                    order_termination=str(order_data["termination"]) if order_data else None,
+                    order_reconciliation=str(order_data["reconciliation"]) if order_data else None,
+                    order_filled_shares=int(order_data.get("filled_shares") or 0) if order_data else 0,
+                    order_filled_amount=Decimal(str(order_data.get("filled_amount") or "0"))
+                    if order_data
+                    else Decimal(0),
+                )
+            )
+
+        batch_args: list[str] = []
+        batch_where = ""
+        if workflow_id is not None:
+            batch_where = " WHERE json_extract(body,'$.workflow_id')=?"
+            batch_args.append(workflow_id)
+        decision_by_key: dict[tuple[str, str], str] = {
+            (str(bid), str(iid)): str(reason)
+            for bid, iid, reason in conn.execute("SELECT batch_id, intent_id, reason FROM ex_decision")
+        }
+        intent_count = 0
+        skipped_count = 0
+        skip_reasons: Counter[str] = Counter()
+        for bid, raw_batch in conn.execute(f"SELECT id, body FROM ex_batch{batch_where} ORDER BY rowid", batch_args):
+            batch_data = json.loads(raw_batch)
+            intents = batch_data.get("intents") or ()
+            if not intents:
+                continue
+            bid_str = str(bid)
+            for intent in intents:
+                uid = str(intent["position"]["unit_id"])
+                if uid not in unit_set:
+                    continue
+                deadline_at = datetime.fromisoformat(str(intent["deadline"]))
+                cycle_start = cycle_starts.get(uid)
+                if cycle_start is not None and deadline_at < cycle_start:
+                    continue
+                intent_day = plan_batch_dates.get(bid_str) or deadline_at.astimezone(BEIJING).date()
+                if cutoff_date is not None and intent_day < cutoff_date:
+                    continue
+                if target_date is not None and intent_day != target_date:
+                    continue
+                intent_count += 1
+                reason = decision_by_key.get((bid_str, str(intent["intent_id"])))
+                if reason is not None and reason != planned_reason:
+                    skipped_count += 1
+                    skip_reasons[reason] += 1
+
+        return ExecutionFunnelRaw(
+            intent_count=intent_count,
+            skipped_intent_count=skipped_count,
+            skip_reason_counts=tuple(skip_reasons.most_common(8)),
+            plans=tuple(plan_rows),
+        )
 
     def save_evidence(self, tx: WriteTx, evidence: OrderEvidence) -> None:
         """

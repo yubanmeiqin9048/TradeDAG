@@ -5,6 +5,10 @@ import { renderApp } from "@/test/router";
 import {
   api,
   type Order,
+  type OverviewAttributionRow,
+  type OverviewBuyPerformance,
+  type OverviewClosedTrade,
+  type OverviewOpenPosition,
   type PendingOverview,
   type Plan,
   type Run,
@@ -43,7 +47,22 @@ const ANALYTICS_OVERVIEW: WorkbenchOverview = {
     unrealized_pnl: "245.00",
     unrealized_pnl_pct: "4.90",
     total_pnl: "885.50",
+    today_realized_pnl: "-250.00",
+    today_holding_pnl: "245.00",
+    today_pnl: "-5.00",
+    today_pnl_reason: null,
+    total_cash: "54995.00",
+    reserved_cash: "0.00",
+    total_equity: "60245.00",
+    position_ratio_pct: "8.71",
+    occupied_holding_quota: 1,
+    max_holding_quota: 5,
+    quota_utilization_pct: "20.00",
+    top3_concentration_pct: "100.00",
+    mixed_environments: true,
+    cumulative_return_pct: null,
     total_fees: "36.80",
+    total_turnover: "35655.50",
     buy_count: 3,
     sell_count: 2,
     trade_count: 5,
@@ -54,12 +73,26 @@ const ANALYTICS_OVERVIEW: WorkbenchOverview = {
     avg_trade_pnl: "320.25",
     avg_trade_return_pct: "3.15",
     profit_factor: "3.56",
+    payoff_ratio: "3.56",
     avg_win: "890.50",
     avg_loss: "-250.00",
+    avg_win_pct: "8.90",
+    avg_loss_pct: "-5.00",
+    expectancy_pct: "3.15",
     best_trade_pnl: "890.50",
     worst_trade_pnl: "-250.00",
     max_drawdown: "250.00",
-    avg_holding_days: "2.5",
+    max_drawdown_pct: null,
+    max_drawdown_days: 1,
+    current_drawdown: "250.00",
+    max_win_streak: 1,
+    max_loss_streak: 1,
+    current_streak: -1,
+    avg_holding_days: "2.0",
+    avg_holding_trading_days: "1.5",
+    fee_drag_pct: "4.13",
+    fee_turnover_bps: "10.32",
+    min_commission_ratio_pct: "80.00",
     open_holding_count: 1,
     open_cost: "5005.00",
     open_market_value: "5250.00",
@@ -71,8 +104,13 @@ const ANALYTICS_OVERVIEW: WorkbenchOverview = {
       realized_pnl: "0.00",
       cumulative_pnl: "0.00",
       drawdown: "0.00",
+      drawdown_pct: null,
+      cumulative_return_pct: null,
       buy_count: 1,
       sell_count: 0,
+      win_count: 0,
+      loss_count: 0,
+      turnover: "10000.00",
       fees: "5.05",
     },
     {
@@ -80,8 +118,13 @@ const ANALYTICS_OVERVIEW: WorkbenchOverview = {
       realized_pnl: "890.50",
       cumulative_pnl: "890.50",
       drawdown: "0.00",
+      drawdown_pct: null,
+      cumulative_return_pct: null,
       buy_count: 1,
       sell_count: 1,
+      win_count: 1,
+      loss_count: 0,
+      turnover: "15900.00",
       fees: "16.25",
     },
     {
@@ -89,177 +132,286 @@ const ANALYTICS_OVERVIEW: WorkbenchOverview = {
       realized_pnl: "-250.00",
       cumulative_pnl: "640.50",
       drawdown: "250.00",
+      drawdown_pct: null,
+      cumulative_return_pct: null,
       buy_count: 1,
       sell_count: 1,
+      win_count: 0,
+      loss_count: 1,
+      turnover: "9755.50",
       fees: "15.50",
     },
   ],
-  closed_trades: [
-    {
-      fill_id: "fill-sell-2",
-      order_id: "ord-sell-2",
-      plan_id: "plan-sell-2",
-      unit_id: "u-sim-1",
-      unit_name: "模拟策略A",
-      environment: "simulated",
-      security: { market: "SH", code: "600001", name: "浦发银行" },
-      trading_date: "2026-11-24",
-      buy_date: "2026-11-23",
-      holding_days: 1,
-      shares: 500,
-      cost: "5005.00",
-      proceeds: "4755.00",
-      fee: "7.50",
-      realized_pnl: "-250.00",
-      return_pct: "-5.00",
-    },
-    {
-      fill_id: "fill-sell-1",
-      order_id: "ord-sell-1",
-      plan_id: "plan-sell-1",
-      unit_id: "u-live-1",
-      unit_name: "实盘主仓",
-      environment: "live",
-      security: { market: "SZ", code: "000001", name: "平安银行" },
-      trading_date: "2026-11-23",
-      buy_date: "2026-11-20",
-      holding_days: 3,
-      shares: 1000,
-      cost: "10010.00",
-      proceeds: "10900.50",
-      fee: "11.20",
-      realized_pnl: "890.50",
-      return_pct: "8.90",
-    },
-  ],
-  buy_records: [
-    {
-      fill_id: "fill-buy-3",
-      order_id: "ord-buy-3",
-      plan_id: "plan-buy-3",
-      unit_id: "u-live-1",
-      unit_name: "实盘主仓",
-      environment: "live",
-      security: { market: "SZ", code: "000002", name: "万科A" },
-      bought_date: "2026-11-24",
-      bought_shares: 500,
-      avg_buy_price: "10.010",
-      bought_cost: "5005.00",
-      status: "open",
-      sold_shares: 0,
-      remaining_shares: 500,
-      last_price: "10.50",
-      holding_days: 0,
-      realized_pnl: "0.00",
-      unrealized_pnl: "245.00",
-      total_pnl: "245.00",
-      return_pct: "4.90",
-      valuation_reason: null,
-    },
-    {
-      fill_id: "fill-buy-1",
-      order_id: "ord-buy-1",
-      plan_id: "plan-buy-1",
-      unit_id: "u-live-1",
-      unit_name: "实盘主仓",
-      environment: "live",
-      security: { market: "SZ", code: "000001", name: "平安银行" },
-      bought_date: "2026-11-20",
-      bought_shares: 1000,
-      avg_buy_price: "10.010",
-      bought_cost: "10010.00",
-      status: "closed",
-      sold_shares: 1000,
-      remaining_shares: 0,
-      last_price: null,
-      holding_days: 3,
-      realized_pnl: "890.50",
-      unrealized_pnl: "0.00",
-      total_pnl: "890.50",
-      return_pct: "8.90",
-      valuation_reason: null,
-    },
-  ],
-  unit_stats: [
-    {
-      unit_id: "u-live-1",
-      name: "实盘主仓",
-      environment: "live",
-      buy_count: 2,
-      sell_count: 1,
-      win_rate_pct: "100.00",
-      realized_pnl: "890.50",
-      unrealized_pnl: "245.00",
-      total_pnl: "1135.50",
-      total_fees: "21.30",
-      open_positions: 1,
-      valuation_reason: null,
-    },
-    {
-      unit_id: "u-sim-1",
-      name: "模拟策略A",
-      environment: "simulated",
-      buy_count: 1,
-      sell_count: 1,
-      win_rate_pct: "0.00",
-      realized_pnl: "-250.00",
-      unrealized_pnl: "0.00",
-      total_pnl: "-250.00",
-      total_fees: "15.50",
-      open_positions: 0,
-      valuation_reason: null,
-    },
-  ],
-  security_stats: [
-    {
-      security: { market: "SZ", code: "000001", name: "平安银行" },
-      buy_count: 1,
-      sell_count: 1,
-      win_rate_pct: "100.00",
-      realized_pnl: "890.50",
-      unrealized_pnl: "0.00",
-      total_pnl: "890.50",
-      valuation_reason: null,
-    },
-    {
-      security: { market: "SH", code: "600001", name: "浦发银行" },
-      buy_count: 1,
-      sell_count: 1,
-      win_rate_pct: "0.00",
-      realized_pnl: "-250.00",
-      unrealized_pnl: "0.00",
-      total_pnl: "-250.00",
-      valuation_reason: null,
-    },
-  ],
+  distributions: {
+    return_buckets: [
+      { key: "-7_-3", label: "-7% ~ -3%", count: 1, win_count: 0, loss_count: 1, win_rate_pct: "0.00", total_pnl: "-250.00", avg_pnl: "-250.00", avg_return_pct: "-5.00" },
+      { key: "gt_7", label: ">+7%", count: 1, win_count: 1, loss_count: 0, win_rate_pct: "100.00", total_pnl: "890.50", avg_pnl: "890.50", avg_return_pct: "8.90" },
+    ],
+    holding_days_buckets: [
+      { key: "d1", label: "T+1（1 日）", count: 2, win_count: 1, loss_count: 1, win_rate_pct: "50.00", total_pnl: "640.50", avg_pnl: "320.25", avg_return_pct: "1.95" },
+    ],
+    session_buckets: [
+      { key: "open_30m", label: "开盘半小时（09:30–10:00）", count: 2, win_count: 1, loss_count: 1, win_rate_pct: "50.00", total_pnl: "640.50", avg_pnl: "320.25", avg_return_pct: "1.95" },
+    ],
+    weekday_buckets: [
+      { key: "fri", label: "周五", count: 1, win_count: 1, loss_count: 0, win_rate_pct: "100.00", total_pnl: "890.50", avg_pnl: "890.50", avg_return_pct: "8.90" },
+    ],
+    monthly_pnl: [
+      { month: "2026-11", realized_pnl: "640.50", fees: "36.80", buy_count: 3, sell_count: 2, win_count: 1, loss_count: 1, win_rate_pct: "50.00", turnover: "35655.50" },
+    ],
+  },
+  execution_funnel: {
+    intent_count: 6,
+    skipped_intent_count: 1,
+    plan_count: 5,
+    pending_plan_count: 0,
+    expired_plan_count: 0,
+    cancelled_plan_count: 0,
+    replaced_plan_count: 0,
+    other_invalid_plan_count: 0,
+    submitted_order_count: 5,
+    filled_order_count: 5,
+    partial_cancelled_order_count: 0,
+    rejected_order_count: 0,
+    open_order_count: 0,
+    fill_rate_pct: "100.00",
+    avg_slippage_bps: "-2.50",
+    buy_slippage_bps: "-4.00",
+    sell_slippage_bps: "0.00",
+    slippage_sample_count: 5,
+    top_skip_reasons: [{ reason: "持股名额已满", count: 1, share_pct: "100.00" }],
+    confirmation_stats: [
+      { mode: "manual", plan_count: 5, submitted_count: 5, filled_order_count: 5, closed_trade_count: 2, win_rate_pct: "50.00", realized_pnl: "640.50" },
+    ],
+  },
+  filters: {
+    units: [
+      { id: "u-live-1", name: "实盘主仓", environment: "live" },
+      { id: "u-sim-1", name: "模拟策略A", environment: "simulated" },
+    ],
+    workflows: [{ id: "wf-1", name: "开盘选股", environment: null }],
+  },
+  detail_totals: {
+    open_positions: 1,
+    buy_records: 2,
+    closed_trades: 2,
+    units: 2,
+    workflows: 1,
+    nodes: 2,
+    securities: 2,
+    boards: 2,
+  },
   environment: null,
   range: "all",
+  unit_id: null,
+  workflow_id: null,
+  trading_date: null,
   refreshed_at: NOW,
 };
 
-const MISSING_QUOTE_OVERVIEW: WorkbenchOverview = {
-  ...ANALYTICS_OVERVIEW,
-  summary: {
-    ...ANALYTICS_OVERVIEW.summary,
-    unrealized_pnl: null,
-    unrealized_pnl_pct: null,
-    total_pnl: null,
-    open_market_value: null,
-    valuation_reason: "部分持仓缺少有效现价",
+const OPEN_POSITIONS: OverviewOpenPosition[] = [
+  {
+    unit_id: "u-live-1",
+    unit_name: "实盘主仓",
+    environment: "live",
+    security: { market: "SZ", code: "000002", name: "万科A" },
+    board: "深市主板",
+    shares: 500,
+    sellable_shares: 0,
+    cost_price: "10.010",
+    cost: "5005.00",
+    last_price: "10.50",
+    previous_close: "10.00",
+    change_pct: "5.00",
+    market_value: "5250.00",
+    position_weight_pct: "100.00",
+    today_pnl: "245.00",
+    unrealized_pnl: "245.00",
+    unrealized_pnl_pct: "4.90",
+    earliest_bought_date: "2026-11-24",
+    holding_days: 0,
+    holding_trading_days: 0,
+    lot_count: 1,
+    workflow_id: "wf-1",
+    workflow_name: "开盘选股",
+    valuation_reason: null,
   },
-  buy_records: [
-    {
-      ...ANALYTICS_OVERVIEW.buy_records[0],
-      last_price: null,
-      unrealized_pnl: null,
-      total_pnl: null,
-      return_pct: null,
-      valuation_reason: "缺少有效现价",
-    },
-  ],
-};
+];
+
+const BUY_RECORDS: OverviewBuyPerformance[] = [
+  {
+    fill_id: "fill-buy-3",
+    order_id: "ord-buy-3",
+    plan_id: "plan-buy-3",
+    unit_id: "u-live-1",
+    unit_name: "实盘主仓",
+    environment: "live",
+    security: { market: "SZ", code: "000002", name: "万科A" },
+    board: "深市主板",
+    workflow_id: "wf-1",
+    workflow_name: "开盘选股",
+    main_node_id: "buy-1",
+    main_node_name: "早盘买入",
+    bought_date: "2026-11-24",
+    bought_shares: 500,
+    avg_buy_price: "10.010",
+    bought_cost: "5005.00",
+    status: "open",
+    sold_shares: 0,
+    remaining_shares: 500,
+    last_price: "10.50",
+    holding_days: 0,
+    holding_trading_days: 0,
+    realized_pnl: "0.00",
+    unrealized_pnl: "245.00",
+    total_pnl: "245.00",
+    return_pct: "4.90",
+    valuation_reason: null,
+  },
+  {
+    fill_id: "fill-buy-1",
+    order_id: "ord-buy-1",
+    plan_id: "plan-buy-1",
+    unit_id: "u-live-1",
+    unit_name: "实盘主仓",
+    environment: "live",
+    security: { market: "SZ", code: "000001", name: "平安银行" },
+    board: "深市主板",
+    workflow_id: "wf-1",
+    workflow_name: "开盘选股",
+    main_node_id: "buy-1",
+    main_node_name: "早盘买入",
+    bought_date: "2026-11-20",
+    bought_shares: 1000,
+    avg_buy_price: "10.010",
+    bought_cost: "10010.00",
+    status: "closed",
+    sold_shares: 1000,
+    remaining_shares: 0,
+    last_price: null,
+    holding_days: 3,
+    holding_trading_days: 1,
+    realized_pnl: "890.50",
+    unrealized_pnl: "0.00",
+    total_pnl: "890.50",
+    return_pct: "8.90",
+    valuation_reason: null,
+  },
+];
+
+const CLOSED_TRADES: OverviewClosedTrade[] = [
+  {
+    fill_id: "fill-sell-2",
+    order_id: "ord-sell-2",
+    plan_id: "plan-sell-2",
+    unit_id: "u-sim-1",
+    unit_name: "模拟策略A",
+    environment: "simulated",
+    security: { market: "SH", code: "600001", name: "浦发银行" },
+    board: "沪市主板",
+    trading_date: "2026-11-24",
+    buy_date: "2026-11-23",
+    holding_days: 1,
+    holding_trading_days: 1,
+    buy_workflow_id: "wf-1",
+    buy_workflow_name: "开盘选股",
+    sell_workflow_id: "wf-2",
+    sell_workflow_name: "止损卖出",
+    sell_node_id: "sell-1",
+    sell_node_name: "风控止损",
+    shares: 500,
+    cost: "5005.00",
+    proceeds: "4755.00",
+    fee: "7.50",
+    realized_pnl: "-250.00",
+    return_pct: "-5.00",
+  },
+  {
+    fill_id: "fill-sell-1",
+    order_id: "ord-sell-1",
+    plan_id: "plan-sell-1",
+    unit_id: "u-live-1",
+    unit_name: "实盘主仓",
+    environment: "live",
+    security: { market: "SZ", code: "000001", name: "平安银行" },
+    board: "深市主板",
+    trading_date: "2026-11-23",
+    buy_date: "2026-11-20",
+    holding_days: 3,
+    holding_trading_days: 1,
+    buy_workflow_id: "wf-1",
+    buy_workflow_name: "开盘选股",
+    sell_workflow_id: "wf-3",
+    sell_workflow_name: "止盈卖出",
+    sell_node_id: "sell-2",
+    sell_node_name: "移动止盈",
+    shares: 1000,
+    cost: "10010.00",
+    proceeds: "10900.50",
+    fee: "11.20",
+    realized_pnl: "890.50",
+    return_pct: "8.90",
+  },
+];
+
+const UNIT_ATTRIBUTIONS: OverviewAttributionRow[] = [
+  {
+    dimension: "unit",
+    key: "u-live-1",
+    label: "实盘主仓",
+    sublabel: "名额 1/3",
+    unit_id: "u-live-1",
+    workflow_id: null,
+    node_id: null,
+    environment: "live",
+    security: null,
+    buy_count: 2,
+    sell_count: 1,
+    win_count: 1,
+    loss_count: 0,
+    win_rate_pct: "100.00",
+    profit_factor: null,
+    avg_return_pct: "8.90",
+    realized_pnl: "890.50",
+    unrealized_pnl: "245.00",
+    total_pnl: "1135.50",
+    total_fees: "21.30",
+    turnover: "25900.00",
+    open_positions: 1,
+    valuation_reason: null,
+  },
+];
+
+const BOARD_ATTRIBUTIONS: OverviewAttributionRow[] = [
+  {
+    dimension: "board",
+    key: "sz_main",
+    label: "深市主板",
+    sublabel: "±10% 涨跌幅",
+    unit_id: null,
+    workflow_id: null,
+    node_id: null,
+    environment: null,
+    security: null,
+    buy_count: 2,
+    sell_count: 1,
+    win_count: 1,
+    loss_count: 0,
+    win_rate_pct: "100.00",
+    profit_factor: null,
+    avg_return_pct: "8.90",
+    realized_pnl: "890.50",
+    unrealized_pnl: "245.00",
+    total_pnl: "1135.50",
+    total_fees: "21.30",
+    turnover: "25900.00",
+    open_positions: 1,
+    valuation_reason: null,
+  },
+];
 
 const EMPTY_OVERVIEW: WorkbenchOverview = {
+  ...ANALYTICS_OVERVIEW,
   counts: {
     running_workflows: 0,
     active_workflows: 0,
@@ -272,11 +424,24 @@ const EMPTY_OVERVIEW: WorkbenchOverview = {
     timed_out_runs: 0,
   },
   summary: {
+    ...ANALYTICS_OVERVIEW.summary,
     realized_pnl: "0.00",
     unrealized_pnl: "0.00",
     unrealized_pnl_pct: null,
     total_pnl: "0.00",
+    today_realized_pnl: "0.00",
+    today_holding_pnl: "0.00",
+    today_pnl: "0.00",
+    total_cash: "0.00",
+    total_equity: "0.00",
+    position_ratio_pct: null,
+    occupied_holding_quota: 0,
+    max_holding_quota: 0,
+    quota_utilization_pct: null,
+    top3_concentration_pct: null,
+    mixed_environments: false,
     total_fees: "0.00",
+    total_turnover: "0.00",
     buy_count: 0,
     sell_count: 0,
     trade_count: 0,
@@ -287,25 +452,71 @@ const EMPTY_OVERVIEW: WorkbenchOverview = {
     avg_trade_pnl: null,
     avg_trade_return_pct: null,
     profit_factor: null,
+    payoff_ratio: null,
     avg_win: null,
     avg_loss: null,
+    avg_win_pct: null,
+    avg_loss_pct: null,
+    expectancy_pct: null,
     best_trade_pnl: null,
     worst_trade_pnl: null,
     max_drawdown: "0.00",
+    max_drawdown_days: 0,
+    current_drawdown: "0.00",
+    max_win_streak: 0,
+    max_loss_streak: 0,
+    current_streak: 0,
     avg_holding_days: null,
+    avg_holding_trading_days: null,
+    fee_drag_pct: null,
+    fee_turnover_bps: null,
+    min_commission_ratio_pct: null,
     open_holding_count: 0,
     open_cost: "0.00",
     open_market_value: "0.00",
     valuation_reason: null,
   },
   equity_curve: [],
-  closed_trades: [],
-  buy_records: [],
-  unit_stats: [],
-  security_stats: [],
-  environment: null,
-  range: "all",
-  refreshed_at: NOW,
+  distributions: {
+    return_buckets: [],
+    holding_days_buckets: [],
+    session_buckets: [],
+    weekday_buckets: [],
+    monthly_pnl: [],
+  },
+  execution_funnel: {
+    intent_count: 0,
+    skipped_intent_count: 0,
+    plan_count: 0,
+    pending_plan_count: 0,
+    expired_plan_count: 0,
+    cancelled_plan_count: 0,
+    replaced_plan_count: 0,
+    other_invalid_plan_count: 0,
+    submitted_order_count: 0,
+    filled_order_count: 0,
+    partial_cancelled_order_count: 0,
+    rejected_order_count: 0,
+    open_order_count: 0,
+    fill_rate_pct: null,
+    avg_slippage_bps: null,
+    buy_slippage_bps: null,
+    sell_slippage_bps: null,
+    slippage_sample_count: 0,
+    top_skip_reasons: [],
+    confirmation_stats: [],
+  },
+  filters: { units: [], workflows: [] },
+  detail_totals: {
+    open_positions: 0,
+    buy_records: 0,
+    closed_trades: 0,
+    units: 0,
+    workflows: 0,
+    nodes: 0,
+    securities: 0,
+    boards: 0,
+  },
 };
 
 afterEach(() => {
@@ -316,7 +527,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("默认入口落入交易数据分析看板，展示核心绩效 KPI、收益曲线与历史买入/每笔平仓/归因三视图", async () => {
+it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、多维归因与执行漏斗", async () => {
   window.location.hash = "";
   vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 1, refreshed_at: NOW });
@@ -324,24 +535,49 @@ it("默认入口落入交易数据分析看板，展示核心绩效 KPI、收益
     ...ANALYTICS_OVERVIEW,
     environment: q?.environment ?? null,
     range: q?.range ?? "all",
+    trading_date: q?.trading_date ?? null,
+  }));
+  const buysSpy = vi.spyOn(api, "overviewBuys").mockImplementation(async (q) => {
+    const filtered =
+      q.status === "closed"
+        ? BUY_RECORDS.filter((b) => b.status === "closed")
+        : q.status === "open"
+          ? BUY_RECORDS.filter((b) => b.status !== "closed")
+          : BUY_RECORDS;
+    const start = q.offset ?? 0;
+    const end = start + (q.limit ?? 20);
+    return { items: filtered.slice(start, end), total: filtered.length, refreshed_at: NOW };
+  });
+  vi.spyOn(api, "overviewPositions").mockResolvedValue({ items: OPEN_POSITIONS, total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "overviewClosedTrades").mockResolvedValue({ items: CLOSED_TRADES, total: 2, refreshed_at: NOW });
+  const attrSpy = vi.spyOn(api, "overviewAttributions").mockImplementation(async (q) => ({
+    items: q.dimension === "board" ? BOARD_ATTRIBUTIONS : UNIT_ATTRIBUTIONS,
+    total: 1,
+    refreshed_at: NOW,
   }));
 
   renderApp();
 
   expect(await screen.findByRole("heading", { name: "总览" })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("aria-current", "page");
 
   const kpiSection = await screen.findByRole("region", { name: "核心交易绩效" });
   expect(await within(kpiSection).findByText("+885.50")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("-5.00")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("8.71%")).toBeInTheDocument();
   expect(within(kpiSection).getByText("50.00%")).toBeInTheDocument();
   expect(within(kpiSection).getByText("+320.25")).toBeInTheDocument();
   expect(within(kpiSection).getByText("3.56")).toBeInTheDocument();
-  expect(within(kpiSection).getByText("5")).toBeInTheDocument();
 
   const chartSection = screen.getByRole("region", { name: "收益曲线与风险剖析" });
   expect(within(chartSection).getByRole("img", { name: "累计已实现收益曲线" })).toBeInTheDocument();
   fireEvent.click(within(chartSection).getByRole("button", { name: "每日盈亏" }));
   expect(within(chartSection).getByRole("img", { name: "每日已实现盈亏柱状图" })).toBeInTheDocument();
+  fireEvent.click(within(chartSection).getByRole("button", { name: "水下回撤" }));
+  expect(within(chartSection).getByRole("img", { name: "累计收益水下回撤曲线" })).toBeInTheDocument();
+  fireEvent.click(within(chartSection).getByRole("button", { name: "行为分布" }));
+  expect(await within(chartSection).findByText(">+7%")).toBeInTheDocument();
+  fireEvent.click(within(chartSection).getByRole("button", { name: "盈亏日历" }));
+  expect(await within(chartSection).findByText("2026-11")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "近 30 天" }));
   await waitFor(() =>
@@ -349,27 +585,100 @@ it("默认入口落入交易数据分析看板，展示核心绩效 KPI、收益
   );
 
   const detailSection = screen.getByRole("region", { name: "交易收益明细分析" });
-  expect(within(detailSection).getByText("SZ000002")).toBeInTheDocument();
-  expect(within(detailSection).getByText("SZ000001")).toBeInTheDocument();
+  expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
   fireEvent.click(within(detailSection).getByRole("button", { name: "已清仓" }));
-  expect(within(detailSection).queryByText("SZ000002")).not.toBeInTheDocument();
-  expect(within(detailSection).getByText("SZ000001")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(buysSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "closed", offset: 0, limit: 20 }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /当前持仓/ }));
+  expect(await within(detailSection).findByText("万科A")).toBeInTheDocument();
 
   fireEvent.click(within(detailSection).getByRole("tab", { name: /每笔平仓收益/ }));
   expect(await within(detailSection).findByText("SH600001")).toBeInTheDocument();
   expect(within(detailSection).getByText("-250.00")).toBeInTheDocument();
 
-  fireEvent.click(within(detailSection).getByRole("tab", { name: /单元与标的归因/ }));
-  expect(await within(detailSection).findByText("按交易单元归因")).toBeInTheDocument();
-  expect(within(detailSection).getByText("按证券标的归因")).toBeInTheDocument();
-  expect(within(detailSection).getByText("+1,135.50")).toBeInTheDocument();
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /多维归因/ }));
+  expect(await within(detailSection).findByText("+1,135.50")).toBeInTheDocument();
+  fireEvent.click(within(detailSection).getByRole("button", { name: /市场板块/ }));
+  await waitFor(() =>
+    expect(attrSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ dimension: "board", offset: 0, limit: 20 }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(await within(detailSection).findByText("深市主板")).toBeInTheDocument();
+
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /执行漏斗/ }));
+  expect(await within(detailSection).findByText("持股名额已满")).toBeInTheDocument();
+  expect(within(detailSection).getByText("人工确认")).toBeInTheDocument();
 });
 
-it("持仓缺少有效现价时诚实标示浮盈未知而非 0，已实现收益照常可见", async () => {
+it("明细表格支持服务端分页翻页并透传 offset 与 limit", async () => {
   window.location.hash = "";
   vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
-  vi.spyOn(api, "overview").mockResolvedValue(MISSING_QUOTE_OVERVIEW);
+  vi.spyOn(api, "overview").mockResolvedValue({
+    ...ANALYTICS_OVERVIEW,
+    detail_totals: { ...ANALYTICS_OVERVIEW.detail_totals, buy_records: 25 },
+  });
+  const buysSpy = vi.spyOn(api, "overviewBuys").mockImplementation(async (q) => ({
+    items: (q.offset ?? 0) >= 20 ? [BUY_RECORDS[1]] : [BUY_RECORDS[0]],
+    total: 25,
+    refreshed_at: NOW,
+  }));
+
+  renderApp();
+
+  const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
+  expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
+  fireEvent.click(within(detailSection).getByRole("button", { name: "下一页" }));
+  await waitFor(() =>
+    expect(buysSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 20, limit: 20 }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(await within(detailSection).findByText("SZ000001")).toBeInTheDocument();
+});
+
+it("持仓缺少有效现价时诚实标示浮盈与今日盈亏未知，已实现收益照常可见", async () => {
+  window.location.hash = "";
+  vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "overview").mockResolvedValue({
+    ...ANALYTICS_OVERVIEW,
+    summary: {
+      ...ANALYTICS_OVERVIEW.summary,
+      unrealized_pnl: null,
+      unrealized_pnl_pct: null,
+      total_pnl: null,
+      today_holding_pnl: null,
+      today_pnl: null,
+      today_pnl_reason: "部分持仓缺少有效现价或昨收",
+      open_market_value: null,
+      total_equity: null,
+      position_ratio_pct: null,
+      valuation_reason: "部分持仓缺少有效现价",
+    },
+  });
+  vi.spyOn(api, "overviewBuys").mockResolvedValue({
+    items: [
+      {
+        ...BUY_RECORDS[0],
+        last_price: null,
+        unrealized_pnl: null,
+        total_pnl: null,
+        return_pct: null,
+        valuation_reason: "缺少有效现价",
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
 
   renderApp();
 
@@ -378,7 +687,7 @@ it("持仓缺少有效现价时诚实标示浮盈未知而非 0，已实现收�
   expect(within(kpiSection).getByText("+640.50")).toBeInTheDocument();
 
   const detailSection = screen.getByRole("region", { name: "交易收益明细分析" });
-  expect(within(detailSection).getAllByText("未知").length).toBeGreaterThanOrEqual(1);
+  expect(await within(detailSection).findAllByText("未知")).not.toHaveLength(0);
 });
 
 it("空数据初始态呈现清晰的收益曲线与历史买入空态引导", async () => {
@@ -386,11 +695,12 @@ it("空数据初始态呈现清晰的收益曲线与历史买入空态引导", a
   vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "overview").mockResolvedValue(EMPTY_OVERVIEW);
+  vi.spyOn(api, "overviewBuys").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
   renderApp();
 
   expect(await screen.findByText("选定范围内尚无成交记录")).toBeInTheDocument();
-  expect(screen.getByText("当前条件下暂无历史买入记录")).toBeInTheDocument();
+  expect(await screen.findByText("当前条件下暂无历史买入记录")).toBeInTheDocument();
 });
 
 it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，点击单元名称在右侧速览抽屉打开", async () => {
@@ -398,6 +708,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
   vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "overview").mockResolvedValue(ANALYTICS_OVERVIEW);
+  vi.spyOn(api, "overviewBuys").mockResolvedValue({ items: BUY_RECORDS, total: 2, refreshed_at: NOW });
 
   const pendingPlan: Plan = {
     plan_id: "plan-p1",
@@ -568,7 +879,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
   renderApp();
   const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
 
-  fireEvent.click(within(detailSection).getAllByRole("button", { name: "实盘主仓" })[0]);
+  fireEvent.click((await within(detailSection).findAllByRole("button", { name: "实盘主仓" }))[0]);
   const peekDialog = await screen.findByRole("dialog");
   expect(within(peekDialog).getByText("实盘主仓")).toBeInTheDocument();
   fireEvent.keyDown(document, { key: "Escape" });

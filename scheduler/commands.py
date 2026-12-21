@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from pydantic import ValidationError
@@ -855,10 +855,36 @@ class WorkflowCommands:
         :param tx: 调用方提供的活动只读或可写短事务句柄。
         :return: `(未归档工作流数, 运行中工作流数)`。
         """
-        all_workflows = self.store.list_all_workflow_summaries(tx)
-        active = [w for w in all_workflows if not w.archived]
-        running = sum(1 for w in active if w.run_state != "paused")
-        return len(active), running
+        return self.store.count_active_and_running_workflows(tx)
+
+    def workflow_catalog_in_tx(self, tx: ReadTx) -> tuple[tuple[str, str, bool], ...]:
+        """
+        在已有只读事务内轻量读取全部工作流的名称与归档状态目录。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: `(workflow_id, name, archived)` 元组。
+        """
+        return self.store.list_workflow_catalog(tx)
+
+    def workflow_node_names_in_tx(self, tx: ReadTx) -> dict[tuple[str, str], str]:
+        """
+        在已有只读事务内读取全部工作流当前修订的节点展示名称映射。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: `(workflow_id, node_id) -> node_name` 映射。
+        """
+        return self.store.list_workflow_node_names(tx)
+
+    def count_runs_on_date_in_tx(self, tx: ReadTx, *, trading_date: date, status: str) -> int:
+        """
+        在已有只读事务内精确统计指定北京时间日期和状态的轮次总数。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param trading_date: 北京时间日期。
+        :param status: 轮次状态。
+        :return: 匹配轮次数量。
+        """
+        return self.store.count_runs_on_date(tx, trading_date=trading_date, status=status)
 
     def run_environments_in_tx(
         self,

@@ -112,7 +112,7 @@ def list_plans(
             return _page(execution, (), offset, limit)
         plan_status = status
     with execution.uow.read() as tx:
-        plans = execution.plans_in_tx(
+        plans, total = execution.plans_page_in_tx(
             tx,
             batch_id=batch_id,
             unit_id=unit_id,
@@ -120,8 +120,10 @@ def list_plans(
             status=plan_status,
             expired=expired,
             environment=environment,
+            offset=offset,
+            limit=limit,
         )
-        return _page(execution, plans, offset, limit)
+        return Page(plans, total, execution.clock.now())
 
 
 @router.get("/plans/{plan_id}", operation_id="get_plan")
@@ -165,7 +167,7 @@ def list_orders(
     if reconciliation is not None and reconciliation not in ("tracking", "needs_evidence", "reconciled"):
         return _page(execution, (), offset, limit)
     with execution.uow.read() as tx:
-        orders = execution.orders_in_tx(
+        orders, total = execution.orders_page_in_tx(
             tx,
             plan_id=plan_id,
             unit_id=unit_id,
@@ -173,8 +175,10 @@ def list_orders(
             reconciliation=reconciliation,
             environment=environment,
             open_only=open_only,
+            offset=offset,
+            limit=limit,
         )
-        return _page(execution, orders, offset, limit)
+        return Page(orders, total, execution.clock.now())
 
 
 @router.get("/orders/summary", operation_id="order_summary")
@@ -221,16 +225,17 @@ def list_fills(
     按入账倒序分页查询工作台已入账成交记录，支持按交易环境、交易单元、原单与模拟周期筛选，返回完整筛选范围计数与上游溯源身份。
     """
     with execution.uow.read() as tx:
-        fee_by_fill = ledger.fill_fees_in_tx(tx)
-        records = execution.list_fill_records_in_tx(
+        records, total = execution.list_fill_records_page_in_tx(
             tx,
-            fee_by_fill=fee_by_fill,
+            fee_lookup=lambda fill_ids: ledger.fill_fees_in_tx(tx, fill_ids),
             environment=environment,
             unit_id=unit_id,
             order_id=order_id,
             cycle_id=cycle_id,
+            offset=offset,
+            limit=limit,
         )
-        return _page(execution, records, offset, limit)
+        return Page(records, total, execution.clock.now())
 
 
 @router.get("/orders/{order_id}/fills", operation_id="order_fills")

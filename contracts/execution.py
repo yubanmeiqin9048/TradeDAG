@@ -435,6 +435,44 @@ class OpenOrderSnapshot:
 
 
 @dataclass(frozen=True)
+class FunnelPlanRow:
+    """
+    执行漏斗与滑点分析所需的精简固定计划及关联原单记录，避免全表反序列化。
+    """
+
+    plan_id: str
+    batch_id: str
+    workflow_id: str
+    unit_id: str
+    cycle_id: str | None
+    side: Side
+    status: Literal["preview", "pending", "authorized", "invalid", "submitted"]
+    reason: str | None
+    replaced_by_plan_id: str | None
+    confirmation: Literal["manual", "auto"]
+    limit_price: Decimal
+    shares: int
+    generated_at: datetime
+    order_id: str | None
+    order_termination: str | None
+    order_reconciliation: str | None
+    order_filled_shares: int
+    order_filled_amount: Decimal
+
+
+@dataclass(frozen=True)
+class ExecutionFunnelRaw:
+    """
+    执行转化漏斗与滑点统计的原始聚合数据集。
+    """
+
+    intent_count: int
+    skipped_intent_count: int
+    skip_reason_counts: tuple[tuple[str, int], ...]
+    plans: tuple[FunnelPlanRow, ...]
+
+
+@dataclass(frozen=True)
 class RunTradeEvidence:
     """
     指定工作流轮次在执行域中的只读交易证据聚合：供运行追溯回放与保留策略保护使用。

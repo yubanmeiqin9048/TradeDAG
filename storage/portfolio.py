@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from typing import Literal, cast
 
 from pydantic import TypeAdapter
 
-from contracts.common import PositionKey, Security, Side
+from contracts.common import ChangeTopic, PositionKey, Security, Side
 from contracts.execution import Fill, Plan
 from contracts.ledger import (
     AccountHolding,
@@ -39,7 +40,7 @@ from contracts.runtime import ReadTx, WriteTx
 from contracts.workbench import Allocation, AllocationView
 
 from ._codec import canonical_json
-from .change_tracking import ChangeRule
+from .change_tracking import ChangeRule, change_revisions
 from .schema import ResourceTrigger, SchemaComponent
 from .tx import _read_conn, _write_conn
 
@@ -157,6 +158,19 @@ class ExternalOrderFeeState:
 
 
 @dataclass(frozen=True)
+class ActiveCycleBaseline:
+    """
+    虚拟交易单元当前活动模拟周期的本金基准（起始时刻、初始资金与净追加调整，元）。
+    """
+
+    unit_id: str
+    cycle_id: str
+    started_at: datetime
+    initial_cash: Decimal
+    net_adjustment: Decimal
+
+
+@dataclass(frozen=True)
 class LedgerPosting:
     """
     已入账成交的账本原始记账记录；按入账次序供总览交易分析重放 FIFO 成本与归因收益。
@@ -175,6 +189,14 @@ class LedgerPosting:
     amount: Decimal
     fee: Decimal
     cost_removed: Decimal
+    batch_id: str = ""
+    main_node_id: str = ""
+    limit_price: Decimal = _ZERO
+    confirmation: Literal["manual", "auto"] = "manual"
+    commission_rate: Decimal = _ZERO
+    minimum_commission: Decimal = _ZERO
+    occurred_at: datetime | None = None
+    broker_fill_id: str = ""
 
 
 def install_portfolio_tables(conn: Connection) -> None:
@@ -589,21 +611,32 @@ class PortfolioStore:
         :return: 按入账先后排序的 LedgerPosting 元组。
         """
         conn = _read_conn(tx)
-        target = set(unit_ids)
+        args: list[str] = []
+        unit_clause = ""
+        if unit_ids:
+            unique_units = tuple(dict.fromkeys(unit_ids))
+            placeholders = ",".join("?" for _ in unique_units)
+            unit_clause = f" AND r.unit_id IN ({placeholders})"
+            args.extend(unique_units)
         rows = conn.execute(
             "SELECT p.fill_id, p.order_id, r.plan_id, r.unit_id, r.cycle_id, r.plan, p.evidence, p.fee, p.cost_removed "
             "FROM wb_posting p "
             "JOIN wb_reservation r ON r.order_id=p.order_id "
             "LEFT JOIN wb_cycle c ON c.id=r.cycle_id "
-            "WHERE r.cycle_id IS NULL OR c.ended IS NULL "
-            "ORDER BY p.rowid"
+            f"WHERE (r.cycle_id IS NULL OR c.ended IS NULL){unit_clause} "
+            "ORDER BY p.rowid",
+            args,
         )
         postings: list[LedgerPosting] = []
         for fill_id, order_id, plan_id, uid, cycle_id, raw_plan, raw_evidence, fee, removed in rows:
-            if target and uid not in target:
-                continue
-            plan = _PLAN.validate_json(raw_plan)
-            fill = _FILL.validate_json(raw_evidence)
+            plan_data = json.loads(raw_plan)
+            fill_data = json.loads(raw_evidence)
+            sec_data = plan_data["position"]["security"]
+            rule_data = plan_data.get("rule") or {}
+            fee_rule_data = plan_data.get("fee_rule") or {}
+            occurred_raw = fill_data.get("occurred_at")
+            confirmation_raw = rule_data.get("confirmation", "manual")
+            confirmation: Literal["manual", "auto"] = "auto" if confirmation_raw == "auto" else "manual"
             postings.append(
                 LedgerPosting(
                     fill_id=str(fill_id),
@@ -611,17 +644,79 @@ class PortfolioStore:
                     plan_id=str(plan_id),
                     unit_id=str(uid),
                     cycle_id=str(cycle_id) if cycle_id is not None else None,
-                    environment=plan.environment,
-                    security=plan.position.security,
-                    side=plan.side,
-                    trading_date=fill.trading_date,
-                    shares=fill.shares,
-                    amount=fill.amount,
-                    fee=Decimal(fee),
-                    cost_removed=Decimal(removed),
+                    environment=cast(TradingEnvironment, plan_data.get("environment", "live")),
+                    security=Security(
+                        cast(Literal["SH", "SZ"], sec_data["market"]),
+                        str(sec_data["code"]),
+                        sec_data.get("name"),
+                    ),
+                    side=cast(Side, plan_data["side"]),
+                    trading_date=date.fromisoformat(str(fill_data["trading_date"])),
+                    shares=int(fill_data["shares"]),
+                    amount=Decimal(str(fill_data["amount"])),
+                    fee=Decimal(str(fee)),
+                    cost_removed=Decimal(str(removed)),
+                    batch_id=str(plan_data.get("batch_id", "")),
+                    main_node_id=str(plan_data.get("main_node_id", "")),
+                    limit_price=Decimal(str(plan_data.get("limit_price", "0"))),
+                    confirmation=confirmation,
+                    commission_rate=Decimal(str(fee_rule_data.get("commission_rate", "0"))),
+                    minimum_commission=Decimal(str(fee_rule_data.get("minimum_commission", "0"))),
+                    occurred_at=datetime.fromisoformat(str(occurred_raw)) if occurred_raw else None,
+                    broker_fill_id=str(fill_data.get("broker_fill_id") or fill_data.get("fill_id") or ""),
                 )
             )
         return tuple(postings)
+
+    def list_active_cycle_baselines(self, tx: ReadTx, unit_ids: Sequence[str] = ()) -> dict[str, ActiveCycleBaseline]:
+        """
+        单次聚合读取虚拟单元当前未结束模拟周期的初始资金与净追加资金，用于计算净值与收益率基准。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param unit_ids: 可选单元身份过滤序列；为空时返回全部未结束模拟周期基准。
+        :return: unit_id 到 ActiveCycleBaseline 的映射。
+        """
+        conn = _read_conn(tx)
+        args: list[str] = []
+        unit_clause = ""
+        if unit_ids:
+            unique_units = tuple(dict.fromkeys(unit_ids))
+            placeholders = ",".join("?" for _ in unique_units)
+            unit_clause = f" AND c.unit_id IN ({placeholders})"
+            args.extend(unique_units)
+        cycles = conn.execute(
+            f"SELECT c.unit_id, c.id, c.started, c.initial_cash FROM wb_cycle c WHERE c.ended IS NULL{unit_clause}",
+            args,
+        ).fetchall()
+        if not cycles:
+            return {}
+        cycle_ids = tuple(str(cid) for _, cid, _, _ in cycles)
+        placeholders = ",".join("?" for _ in cycle_ids)
+        adj_totals: defaultdict[str, Decimal] = defaultdict(lambda: _ZERO)
+        for cid, amount in conn.execute(
+            f"SELECT cycle_id, amount FROM wb_adjustment WHERE cycle_id IN ({placeholders})",
+            cycle_ids,
+        ):
+            adj_totals[str(cid)] += Decimal(str(amount))
+        return {
+            str(uid): ActiveCycleBaseline(
+                unit_id=str(uid),
+                cycle_id=str(cid),
+                started_at=datetime.fromisoformat(str(started)),
+                initial_cash=Decimal(str(initial)),
+                net_adjustment=adj_totals[str(cid)],
+            )
+            for uid, cid, started, initial in cycles
+        }
+
+    def read_change_revisions(self, tx: ReadTx) -> dict[ChangeTopic, int]:
+        """
+        读取当前只读或写事务快照内的全部主题变更版本号，供上层分析快照一致性校验。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 变更主题到整数版本号的映射。
+        """
+        return change_revisions(_read_conn(tx))
 
     def list_active_lots(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Lot, ...]:
         """
@@ -647,6 +742,31 @@ class PortfolioStore:
                 "LEFT JOIN wb_cycle c ON c.id=r.cycle_id WHERE l.shares>0 AND c.ended IS NULL ORDER BY l.bought,l.rowid"
             )
             if not unit_ids or uid in unit_ids
+        )
+
+    def list_active_unit_reservations(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Reservation, ...]:
+        """
+        仅按索引条件查询状态为 active 的原单预占记录，避免扫描历史已消耗或已释放预占。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param unit_ids: 可选的单元身份过滤元组；空元组表示全部单元。
+        :return: 活动状态的 Reservation 元组。
+        """
+        conn = _read_conn(tx)
+        args: list[str] = []
+        unit_clause = ""
+        if unit_ids:
+            unique_units = tuple(dict.fromkeys(unit_ids))
+            placeholders = ",".join("?" for _ in unique_units)
+            unit_clause = f" AND unit_id IN ({placeholders})"
+            args.extend(unique_units)
+        return tuple(
+            Reservation(rid, order, PositionKey(uid, Security(market, code, name)), Decimal(cash), shares, status)
+            for rid, order, uid, market, code, name, cash, shares, status in conn.execute(
+                "SELECT id,order_id,unit_id,market,code,name,cash,shares,status "
+                f"FROM wb_reservation WHERE status='active'{unit_clause} ORDER BY rowid",
+                args,
+            )
         )
 
     def list_reservations(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Reservation, ...]:

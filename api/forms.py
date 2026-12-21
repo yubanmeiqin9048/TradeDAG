@@ -2,7 +2,7 @@
 工作台 HTTP 专用请求与响应模型。
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -16,13 +16,13 @@ from contracts.formulas import Definition, ExpressionValue, FieldNamespace, Form
 from contracts.ledger import TradingEnvironment, Unit
 from contracts.workbench import (
     Form,
-    OverviewBuyPerformance,
-    OverviewClosedTrade,
     OverviewDailyPnl,
+    OverviewDetailTotals,
+    OverviewDistributions,
+    OverviewExecutionFunnel,
+    OverviewFilterOptions,
     OverviewPerformanceSummary,
     OverviewRange,
-    OverviewSecurityPerformance,
-    OverviewUnitPerformance,
 )
 from contracts.workflows import (
     BuySizingMode,
@@ -583,16 +583,20 @@ class OverviewCounts(Form):
 
 class WorkbenchOverview(Form):
     """
-    总览交易数据分析看板聚合快照：核心绩效 KPI、收益曲线与每日盈亏、每笔平仓收益、历史买入收益与单元/标的归因。
+    总览交易数据分析看板轻量聚合快照：工作脉搏、核心绩效与仓位汇总、每日曲线、行为分布、执行漏斗、下钻筛选项与明细总数；
+    大表（当前持仓、历史买入、每笔平仓、多维归因）通过独立分页端点按需拉取，避免单次返回全量明细。
     """
 
     counts: OverviewCounts = Field(description="全范围工作状态计数（用于顶部紧凑待办脉搏）")
-    summary: OverviewPerformanceSummary = Field(description="当前筛选范围内的核心交易绩效指标汇总")
-    equity_curve: tuple[OverviewDailyPnl, ...] = Field(description="按交易日升序排列的每日盈亏与累计收益曲线")
-    closed_trades: tuple[OverviewClosedTrade, ...] = Field(description="按卖出日倒序排列的每笔平仓收益明细")
-    buy_records: tuple[OverviewBuyPerformance, ...] = Field(description="按买入日倒序排列的历史买入归因收益明细")
-    unit_stats: tuple[OverviewUnitPerformance, ...] = Field(description="按交易单元汇总的收益归因排行")
-    security_stats: tuple[OverviewSecurityPerformance, ...] = Field(description="按证券标的汇总的收益归因排行")
+    summary: OverviewPerformanceSummary = Field(description="当前筛选范围内的核心交易绩效、今日盈亏与仓位结构汇总")
+    equity_curve: tuple[OverviewDailyPnl, ...] = Field(description="按交易日升序排列的每日盈亏、回撤与累计收益曲线")
+    distributions: OverviewDistributions = Field(description="单笔收益、持有交易日、买入时段、星期与月度分布统计")
+    execution_funnel: OverviewExecutionFunnel = Field(description="交易意图至成交的执行转化漏斗与滑点分析")
+    filters: OverviewFilterOptions = Field(description="当前可选的下钻筛选交易单元与工作流目录")
+    detail_totals: OverviewDetailTotals = Field(description="各分页明细视图在当前筛选条件下的完整记录总数")
     environment: TradingEnvironment | None = Field(default=None, description="交易环境筛选；为空表示全部")
     range: OverviewRange = Field(default="all", description="统计时间范围：7d、30d、90d 或 all")
+    unit_id: str | None = Field(default=None, description="可选交易单元下钻筛选")
+    workflow_id: str | None = Field(default=None, description="可选工作流下钻筛选")
+    trading_date: date | None = Field(default=None, description="可选单交易日下钻筛选")
     refreshed_at: datetime = Field(description="本次聚合读取时刻")

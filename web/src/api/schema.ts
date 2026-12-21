@@ -223,20 +223,91 @@ export interface paths {
         };
         /**
          * Workbench Overview
-         * @description 聚合总览交易数据分析看板快照：全范围工作状态脉搏计数、核心交易绩效 KPI、
-         *     收益曲线与每日盈亏、每笔平仓收益明细、历史买入归因收益及单元/标的归因排行。
+         * @description 聚合总览交易数据分析看板轻量快照：全范围工作脉搏、核心绩效与今日盈亏、仓位结构、
+         *     收益与回撤曲线、收益/持有期/时段/星期/月度分布、执行转化漏斗、下钻筛选项与各分页视图总数。
          *     普通只读访问绝不触发外部终端连接或账户刷新，行情缺失时严格返回空值与中文原因。
-         *
-         *     :param execution: 交易执行服务，提供计划与原单只读计数。
-         *     :param workflows: 工作流服务，提供运行中工作流与当日异常轮次统计。
-         *     :param ledger: 资产账本服务，提供交易单元、活动持仓批次与按入账次序排列的成交记账。
-         *     :param market: 共享行情服务，用于当前未平仓持仓现价估值。
-         *     :param clock: 工作台统一时钟。
-         *     :param environment: 可选交易环境筛选（live 或 simulated）；为空时统计全部活跃单元。
-         *     :param range: 统计时间范围（7d、30d、90d 或 all，默认 all）。
-         *     :return: 单一快照一致的交易数据分析总览视图。
          */
         get: operations["workbench_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/overview/positions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overview Positions
+         * @description 分页查询当前筛选范围内的合并活跃持仓实时估值、今日盈亏与仓位占比。
+         */
+        get: operations["overview_positions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/overview/buys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overview Buys
+         * @description 分页查询历史买入批次归因收益，支持按状态、关键字、日期与排序方式在服务端过滤与切片。
+         */
+        get: operations["overview_buys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/overview/closed-trades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overview Closed Trades
+         * @description 分页查询每笔卖出平仓的 FIFO 精确净收益、持有交易日与来源工作流节点；纯本地账本查询，不访问行情服务。
+         */
+        get: operations["overview_closed_trades"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/overview/attributions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overview Attributions
+         * @description 按交易单元、工作流、交易节点、证券标的或市场板块分页查询多维收益归因排行。
+         */
+        get: operations["overview_attributions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6193,8 +6264,175 @@ export interface components {
             kind: "number" | "signal";
         };
         /**
+         * OverviewAttributionRow
+         * @description 统一的多维收益归因行（支持按交易单元、工作流、交易节点、证券标的、市场板块聚合）。
+         */
+        OverviewAttributionRow: {
+            /**
+             * Dimension
+             * @description 归因维度
+             * @enum {string}
+             */
+            dimension: "unit" | "workflow" | "node" | "security" | "board";
+            /**
+             * Key
+             * @description 归因项稳定唯一键
+             */
+            key: string;
+            /**
+             * Label
+             * @description 归因项主展示名称
+             */
+            label: string;
+            /**
+             * Sublabel
+             * @description 归因项辅助说明（如所属工作流、板块涨跌幅或代码）
+             */
+            sublabel?: string | null;
+            /**
+             * Unit Id
+             * @description 关联交易单元身份（unit 维度）
+             */
+            unit_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 关联工作流身份（workflow/node 维度）
+             */
+            workflow_id?: string | null;
+            /**
+             * Node Id
+             * @description 关联节点标识（node 维度）
+             */
+            node_id?: string | null;
+            /** @description 交易环境（unit 维度） */
+            environment?: components["schemas"]["TradingEnvironment"] | null;
+            /** @description 关联证券标的（security 维度） */
+            security?: components["schemas"]["Security-Output"] | null;
+            /**
+             * Buy Count
+             * @description 选定范围内买入笔数
+             */
+            buy_count: number;
+            /**
+             * Sell Count
+             * @description 选定范围内平仓卖出笔数
+             */
+            sell_count: number;
+            /**
+             * Win Count
+             * @description 盈利平仓笔数
+             */
+            win_count: number;
+            /**
+             * Loss Count
+             * @description 亏损平仓笔数
+             */
+            loss_count: number;
+            /**
+             * Win Rate Pct
+             * @description 平仓胜率（%）；无平仓时为空
+             */
+            win_rate_pct?: string | null;
+            /**
+             * Profit Factor
+             * @description 利润因子；无亏损样本时为空
+             */
+            profit_factor?: string | null;
+            /**
+             * Avg Return Pct
+             * @description 平仓平均收益率（%）
+             */
+            avg_return_pct?: string | null;
+            /**
+             * Realized Pnl
+             * @description 已实现净收益（元）
+             */
+            realized_pnl: string;
+            /**
+             * Unrealized Pnl
+             * @description 当前持仓浮动盈亏（元）；缺行情或不适用时为空
+             */
+            unrealized_pnl?: string | null;
+            /**
+             * Total Pnl
+             * @description 综合收益（元）；缺行情时为空
+             */
+            total_pnl?: string | null;
+            /**
+             * Total Fees
+             * @description 累计交易费用（元）
+             */
+            total_fees: string;
+            /**
+             * Turnover
+             * @description 累计成交金额（元）
+             */
+            turnover: string;
+            /**
+             * Open Positions
+             * @description 当前活跃持仓只数
+             */
+            open_positions: number;
+            /**
+             * Valuation Reason
+             * @description 因缺行情导致浮盈亏未知时的中文原因
+             */
+            valuation_reason?: string | null;
+        };
+        /**
+         * OverviewBucketStat
+         * @description 单一分桶维度（收益率区间、持有交易日、买卖时段、星期）的交易统计。
+         */
+        OverviewBucketStat: {
+            /**
+             * Key
+             * @description 分桶稳定标识
+             */
+            key: string;
+            /**
+             * Label
+             * @description 分桶中文展示标签
+             */
+            label: string;
+            /**
+             * Count
+             * @description 该分桶内平仓样本笔数
+             */
+            count: number;
+            /**
+             * Win Count
+             * @description 盈利笔数
+             */
+            win_count: number;
+            /**
+             * Loss Count
+             * @description 亏损笔数
+             */
+            loss_count: number;
+            /**
+             * Win Rate Pct
+             * @description 胜率（%）；无样本时为空
+             */
+            win_rate_pct?: string | null;
+            /**
+             * Total Pnl
+             * @description 该分桶累计已实现净收益（元）
+             */
+            total_pnl: string;
+            /**
+             * Avg Pnl
+             * @description 该分桶单笔平均净收益（元）
+             */
+            avg_pnl?: string | null;
+            /**
+             * Avg Return Pct
+             * @description 该分桶单笔平均收益率（%）
+             */
+            avg_return_pct?: string | null;
+        };
+        /**
          * OverviewBuyPerformance
-         * @description 历史买入批次的完整归因收益视图；追踪每笔买入的已卖出落袋收益、剩余持仓浮盈亏、总收益与持有天数。
+         * @description 历史买入批次的完整归因收益视图；追踪每笔买入的已卖出落袋收益、剩余持仓浮盈亏、总收益、持有交易日与来源工作流。
          */
         OverviewBuyPerformance: {
             /**
@@ -6226,6 +6464,32 @@ export interface components {
             environment: components["schemas"]["TradingEnvironment"];
             /** @description 买入证券 */
             security: components["schemas"]["Security-Output"];
+            /**
+             * Board
+             * @description 所属市场板块中文名
+             * @default
+             */
+            board: string;
+            /**
+             * Workflow Id
+             * @description 来源工作流身份
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Name
+             * @description 来源工作流名称
+             */
+            workflow_name?: string | null;
+            /**
+             * Main Node Id
+             * @description 来源买入节点标识
+             */
+            main_node_id?: string | null;
+            /**
+             * Main Node Name
+             * @description 来源买入节点名称
+             */
+            main_node_name?: string | null;
             /**
              * Bought Date
              * Format: date
@@ -6274,6 +6538,11 @@ export interface components {
              */
             holding_days: number;
             /**
+             * Holding Trading Days
+             * @description 持有交易日数（按 XSHG 日历）
+             */
+            holding_trading_days?: number | null;
+            /**
              * Realized Pnl
              * @description 已卖出部分落袋净收益（元）
              */
@@ -6301,7 +6570,7 @@ export interface components {
         };
         /**
          * OverviewClosedTrade
-         * @description 单笔卖出平仓收益明细；按 FIFO 成本精确核算净收益、收益率与持有天数。
+         * @description 单笔卖出平仓收益明细；按 FIFO 成本精确核算净收益、收益率、持有交易日与来源工作流节点。
          */
         OverviewClosedTrade: {
             /**
@@ -6334,6 +6603,12 @@ export interface components {
             /** @description 成交证券 */
             security: components["schemas"]["Security-Output"];
             /**
+             * Board
+             * @description 所属市场板块中文名
+             * @default
+             */
+            board: string;
+            /**
              * Trading Date
              * Format: date
              * @description 卖出成交交易日（北京时间）
@@ -6349,6 +6624,41 @@ export interface components {
              * @description 持有自然日天数；无买入日时为空
              */
             holding_days?: number | null;
+            /**
+             * Holding Trading Days
+             * @description 持有交易日数（按 XSHG 日历）；不可计算时为空
+             */
+            holding_trading_days?: number | null;
+            /**
+             * Buy Workflow Id
+             * @description 对应最早 FIFO 买入批次的来源工作流身份
+             */
+            buy_workflow_id?: string | null;
+            /**
+             * Buy Workflow Name
+             * @description 对应买入来源工作流名称
+             */
+            buy_workflow_name?: string | null;
+            /**
+             * Sell Workflow Id
+             * @description 触发卖出的工作流身份
+             */
+            sell_workflow_id?: string | null;
+            /**
+             * Sell Workflow Name
+             * @description 触发卖出的工作流名称
+             */
+            sell_workflow_name?: string | null;
+            /**
+             * Sell Node Id
+             * @description 触发卖出的主交易节点标识
+             */
+            sell_node_id?: string | null;
+            /**
+             * Sell Node Name
+             * @description 触发卖出的主交易节点名称
+             */
+            sell_node_name?: string | null;
             /**
              * Shares
              * @description 卖出股数
@@ -6379,6 +6689,48 @@ export interface components {
              * @description 本笔平仓收益率（%）；零成本时为空
              */
             return_pct?: string | null;
+        };
+        /**
+         * OverviewConfirmationStat
+         * @description 人工确认与自动确认两类计划的执行与平仓绩效对比。
+         */
+        OverviewConfirmationStat: {
+            /**
+             * Mode
+             * @description 确认方式：manual 人工确认，auto 自动确认
+             * @enum {string}
+             */
+            mode: "manual" | "auto";
+            /**
+             * Plan Count
+             * @description 生成的固定计划数
+             */
+            plan_count: number;
+            /**
+             * Submitted Count
+             * @description 提交形成原单数
+             */
+            submitted_count: number;
+            /**
+             * Filled Order Count
+             * @description 有实际成交的原单数
+             */
+            filled_order_count: number;
+            /**
+             * Closed Trade Count
+             * @description 归属该确认方式的平仓笔数
+             */
+            closed_trade_count: number;
+            /**
+             * Win Rate Pct
+             * @description 平仓胜率（%）
+             */
+            win_rate_pct?: string | null;
+            /**
+             * Realized Pnl
+             * @description 归属已实现净收益（元）
+             */
+            realized_pnl: string;
         };
         /**
          * OverviewCounts
@@ -6433,7 +6785,7 @@ export interface components {
         };
         /**
          * OverviewDailyPnl
-         * @description 按交易日聚合的已实现盈亏、累计收益曲线与回撤节点。
+         * @description 按交易日聚合的已实现盈亏、累计收益曲线、回撤与成交活跃度节点。
          */
         OverviewDailyPnl: {
             /**
@@ -6458,6 +6810,16 @@ export interface components {
              */
             drawdown: string;
             /**
+             * Drawdown Pct
+             * @description 截至当日距峰回撤率（%，具备明确本金基准时计算）
+             */
+            drawdown_pct?: string | null;
+            /**
+             * Cumulative Return Pct
+             * @description 截至当日累计已实现收益率（%，具备明确本金基准时计算）
+             */
+            cumulative_return_pct?: string | null;
+            /**
              * Buy Count
              * @description 当日买入笔数
              */
@@ -6468,14 +6830,421 @@ export interface components {
              */
             sell_count: number;
             /**
+             * Win Count
+             * @description 当日盈利平仓笔数
+             * @default 0
+             */
+            win_count: number;
+            /**
+             * Loss Count
+             * @description 当日亏损平仓笔数
+             * @default 0
+             */
+            loss_count: number;
+            /**
+             * Turnover
+             * @description 当日买卖总成交额（元）
+             * @default 0
+             */
+            turnover: string;
+            /**
              * Fees
              * @description 当日累计交易费用（元）
              */
             fees: string;
         };
         /**
+         * OverviewDetailTotals
+         * @description 总览各分页明细视图在当前筛选条件下的完整记录总数，供前端标签角标展示而不加载全量行。
+         */
+        OverviewDetailTotals: {
+            /**
+             * Open Positions
+             * @description 当前合并活跃持仓总数
+             */
+            open_positions: number;
+            /**
+             * Buy Records
+             * @description 选定范围内历史买入记录总数
+             */
+            buy_records: number;
+            /**
+             * Closed Trades
+             * @description 选定范围内平仓交易记录总数
+             */
+            closed_trades: number;
+            /**
+             * Units
+             * @description 交易单元归因条目总数
+             */
+            units: number;
+            /**
+             * Workflows
+             * @description 工作流归因条目总数
+             */
+            workflows: number;
+            /**
+             * Nodes
+             * @description 交易节点归因条目总数
+             */
+            nodes: number;
+            /**
+             * Securities
+             * @description 证券标的归因条目总数
+             */
+            securities: number;
+            /**
+             * Boards
+             * @description 市场板块归因条目总数
+             */
+            boards: number;
+        };
+        /**
+         * OverviewDistributions
+         * @description 总览二阶段多维行为与时间分布汇总（收益率直方图、持有期分桶、买入时段、星期与月度汇总）。
+         */
+        OverviewDistributions: {
+            /**
+             * Return Buckets
+             * @description 单笔平仓收益率区间分布
+             */
+            return_buckets: components["schemas"]["OverviewBucketStat"][];
+            /**
+             * Holding Days Buckets
+             * @description 按持有交易日数分桶表现
+             */
+            holding_days_buckets: components["schemas"]["OverviewBucketStat"][];
+            /**
+             * Session Buckets
+             * @description 按买入成交时段分桶表现
+             */
+            session_buckets: components["schemas"]["OverviewBucketStat"][];
+            /**
+             * Weekday Buckets
+             * @description 按买入星期（周一至周五）表现
+             */
+            weekday_buckets: components["schemas"]["OverviewBucketStat"][];
+            /**
+             * Monthly Pnl
+             * @description 按月份升序排列的盈亏汇总
+             */
+            monthly_pnl: components["schemas"]["OverviewMonthlyPnl"][];
+        };
+        /**
+         * OverviewExecutionFunnel
+         * @description 信号意图到固定计划、原单提交与最终成交的执行转化漏斗及滑点质量统计。
+         */
+        OverviewExecutionFunnel: {
+            /**
+             * Intent Count
+             * @description 工作流产生的交易意图总数
+             */
+            intent_count: number;
+            /**
+             * Skipped Intent Count
+             * @description 规划阶段跳过未生成计划的意图数
+             */
+            skipped_intent_count: number;
+            /**
+             * Plan Count
+             * @description 生成的固定计划总数
+             */
+            plan_count: number;
+            /**
+             * Pending Plan Count
+             * @description 当前仍待确认或等待证据的未发计划数
+             */
+            pending_plan_count: number;
+            /**
+             * Expired Plan Count
+             * @description 超期失效计划数
+             */
+            expired_plan_count: number;
+            /**
+             * Cancelled Plan Count
+             * @description 人工取消计划数
+             */
+            cancelled_plan_count: number;
+            /**
+             * Replaced Plan Count
+             * @description 被同来源新目标替换的旧计划数
+             */
+            replaced_plan_count: number;
+            /**
+             * Other Invalid Plan Count
+             * @description 其他原因失效计划数
+             */
+            other_invalid_plan_count: number;
+            /**
+             * Submitted Order Count
+             * @description 已提交形成原单总数
+             */
+            submitted_order_count: number;
+            /**
+             * Filled Order Count
+             * @description 全部成交原单数
+             */
+            filled_order_count: number;
+            /**
+             * Partial Cancelled Order Count
+             * @description 部分成交且余量已撤原单数
+             */
+            partial_cancelled_order_count: number;
+            /**
+             * Rejected Order Count
+             * @description 废单、拒单或确认未发原单数
+             */
+            rejected_order_count: number;
+            /**
+             * Open Order Count
+             * @description 仍在途或尚未核清原单数
+             */
+            open_order_count: number;
+            /**
+             * Fill Rate Pct
+             * @description 已提交原单总股数成交率（%）
+             */
+            fill_rate_pct?: string | null;
+            /**
+             * Avg Slippage Bps
+             * @description 平均成交滑点（bps，正数表示不利滑点，负数表示优于限价改善）
+             */
+            avg_slippage_bps?: string | null;
+            /**
+             * Buy Slippage Bps
+             * @description 买入平均成交滑点（bps）
+             */
+            buy_slippage_bps?: string | null;
+            /**
+             * Sell Slippage Bps
+             * @description 卖出平均成交滑点（bps）
+             */
+            sell_slippage_bps?: string | null;
+            /**
+             * Slippage Sample Count
+             * @description 参与滑点统计的有成交原单数
+             */
+            slippage_sample_count: number;
+            /**
+             * Top Skip Reasons
+             * @description 规划跳过原因 Top 排行
+             */
+            top_skip_reasons: components["schemas"]["OverviewSkipReasonStat"][];
+            /**
+             * Confirmation Stats
+             * @description 人工确认与自动确认执行对比
+             */
+            confirmation_stats: components["schemas"]["OverviewConfirmationStat"][];
+        };
+        /**
+         * OverviewFilterOption
+         * @description 总览下钻筛选下拉项（活跃交易单元或工作流）。
+         */
+        OverviewFilterOption: {
+            /**
+             * Id
+             * @description 筛选对象稳定身份
+             */
+            id: string;
+            /**
+             * Name
+             * @description 展示名称
+             */
+            name: string;
+            /** @description 交易单元所属环境；工作流为空 */
+            environment?: components["schemas"]["TradingEnvironment"] | null;
+        };
+        /**
+         * OverviewFilterOptions
+         * @description 总览当前可选的下钻筛选目录。
+         */
+        OverviewFilterOptions: {
+            /**
+             * Units
+             * @description 当前环境范围内活跃交易单元列表
+             */
+            units: components["schemas"]["OverviewFilterOption"][];
+            /**
+             * Workflows
+             * @description 可选工作流列表
+             */
+            workflows: components["schemas"]["OverviewFilterOption"][];
+        };
+        /**
+         * OverviewMonthlyPnl
+         * @description 按自然月汇总的已实现盈亏、胜率、成交额与费用。
+         */
+        OverviewMonthlyPnl: {
+            /**
+             * Month
+             * @description 统计月份（YYYY-MM）
+             */
+            month: string;
+            /**
+             * Realized Pnl
+             * @description 当月已实现净收益（元）
+             */
+            realized_pnl: string;
+            /**
+             * Fees
+             * @description 当月累计交易费用（元）
+             */
+            fees: string;
+            /**
+             * Buy Count
+             * @description 当月买入笔数
+             */
+            buy_count: number;
+            /**
+             * Sell Count
+             * @description 当月平仓卖出笔数
+             */
+            sell_count: number;
+            /**
+             * Win Count
+             * @description 当月盈利平仓笔数
+             */
+            win_count: number;
+            /**
+             * Loss Count
+             * @description 当月亏损平仓笔数
+             */
+            loss_count: number;
+            /**
+             * Win Rate Pct
+             * @description 当月平仓胜率（%）
+             */
+            win_rate_pct?: string | null;
+            /**
+             * Turnover
+             * @description 当月买卖总成交额（元）
+             */
+            turnover: string;
+        };
+        /**
+         * OverviewOpenPosition
+         * @description 按交易单元与证券合并的当前活跃持仓实时估值与今日盈亏明细。
+         */
+        OverviewOpenPosition: {
+            /**
+             * Unit Id
+             * @description 所属交易单元身份
+             */
+            unit_id: string;
+            /**
+             * Unit Name
+             * @description 所属交易单元名称
+             */
+            unit_name: string;
+            /** @description 交易环境：live（实盘）或 simulated（模拟） */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 持仓证券 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Board
+             * @description 所属市场板块中文名
+             */
+            board: string;
+            /**
+             * Shares
+             * @description 当前总持仓股数
+             */
+            shares: number;
+            /**
+             * Sellable Shares
+             * @description 当前可卖股数（扣除 T+1 当日买入与在途卖单预占）
+             */
+            sellable_shares: number;
+            /**
+             * Cost Price
+             * @description 含费加权持仓成本价（元/股，三位小数）
+             */
+            cost_price: string;
+            /**
+             * Cost
+             * @description 含费总持仓成本（元）
+             */
+            cost: string;
+            /**
+             * Last Price
+             * @description 最新行情价（元）；缺行情时为空
+             */
+            last_price?: string | null;
+            /**
+             * Previous Close
+             * @description 有效昨收参考价（元）；缺行情时为空
+             */
+            previous_close?: string | null;
+            /**
+             * Change Pct
+             * @description 当日涨跌幅（%）；缺行情时为空
+             */
+            change_pct?: string | null;
+            /**
+             * Market Value
+             * @description 当前持仓市值（元）；缺行情时为空
+             */
+            market_value?: string | null;
+            /**
+             * Position Weight Pct
+             * @description 占当前筛选范围总持仓市值比例（%）；缺行情时为空
+             */
+            position_weight_pct?: string | null;
+            /**
+             * Today Pnl
+             * @description 该持仓今日盈亏（元）；缺现价或昨收时为空
+             */
+            today_pnl?: string | null;
+            /**
+             * Unrealized Pnl
+             * @description 该持仓累计浮动盈亏（元）；缺行情时为空
+             */
+            unrealized_pnl?: string | null;
+            /**
+             * Unrealized Pnl Pct
+             * @description 该持仓累计浮动收益率（%）；缺行情时为空
+             */
+            unrealized_pnl_pct?: string | null;
+            /**
+             * Earliest Bought Date
+             * Format: date
+             * @description 尚有剩余份额的最早买入交易日
+             */
+            earliest_bought_date: string;
+            /**
+             * Holding Days
+             * @description 自然日持有天数
+             */
+            holding_days: number;
+            /**
+             * Holding Trading Days
+             * @description 交易日持有天数（按 XSHG 日历）
+             */
+            holding_trading_days?: number | null;
+            /**
+             * Lot Count
+             * @description 合并包含的活动持仓批次数
+             */
+            lot_count: number;
+            /**
+             * Workflow Id
+             * @description 最近买入来源工作流身份；外部分配持仓为空
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Name
+             * @description 最近买入来源工作流名称
+             */
+            workflow_name?: string | null;
+            /**
+             * Valuation Reason
+             * @description 缺行情导致估值未知时的中文原因
+             */
+            valuation_reason?: string | null;
+        };
+        /**
          * OverviewPerformanceSummary
-         * @description 总览交易数据分析核心绩效汇总；涵盖收益、胜率、盈亏比、每笔均收益、最大回撤、交易笔数与当前持仓浮盈亏。
+         * @description 总览交易数据分析核心绩效汇总；涵盖综合收益、今日盈亏、资金仓位结构、胜率、赔率与盈亏比、回撤、连胜连亏与费用效率。
          */
         OverviewPerformanceSummary: {
             /**
@@ -6499,10 +7268,92 @@ export interface components {
              */
             total_pnl?: string | null;
             /**
+             * Today Realized Pnl
+             * @description 北京时间今日平仓已实现净收益（元）
+             * @default 0
+             */
+            today_realized_pnl: string;
+            /**
+             * Today Holding Pnl
+             * @description 当前活跃持仓今日盈亏（元，昨仓按现价减昨收计算，今买按现价减含费成本计算）；无持仓为 0，缺行情或昨收时为空
+             */
+            today_holding_pnl?: string | null;
+            /**
+             * Today Pnl
+             * @description 北京时间今日盈亏合计（今日平仓已实现加当前持仓今日盈亏，元）；缺行情或昨收时为空
+             */
+            today_pnl?: string | null;
+            /**
+             * Today Pnl Reason
+             * @description 今日盈亏不可计算时的中文原因
+             */
+            today_pnl_reason?: string | null;
+            /**
+             * Total Cash
+             * @description 当前筛选范围内活跃交易单元现金合计（元）
+             * @default 0
+             */
+            total_cash: string;
+            /**
+             * Reserved Cash
+             * @description 当前筛选范围内在途买单预占现金合计（元）
+             * @default 0
+             */
+            reserved_cash: string;
+            /**
+             * Total Equity
+             * @description 当前筛选范围内总资产（总现金加当前持仓市值，元）；缺行情时为空
+             */
+            total_equity?: string | null;
+            /**
+             * Position Ratio Pct
+             * @description 整体仓位占比（当前持仓总市值除以总资产，%）；缺行情或零资产时为空
+             */
+            position_ratio_pct?: string | null;
+            /**
+             * Occupied Holding Quota
+             * @description 当前筛选范围内已占用持股名额合计
+             * @default 0
+             */
+            occupied_holding_quota: number;
+            /**
+             * Max Holding Quota
+             * @description 当前筛选范围内持股名额上限合计
+             * @default 0
+             */
+            max_holding_quota: number;
+            /**
+             * Quota Utilization Pct
+             * @description 持股名额占用率（%）；无名额上限时为空
+             */
+            quota_utilization_pct?: string | null;
+            /**
+             * Top3 Concentration Pct
+             * @description 前三大持仓市值占当前持仓总市值比例（%）；无持仓或缺行情时为空
+             */
+            top3_concentration_pct?: string | null;
+            /**
+             * Mixed Environments
+             * @description 当前筛选范围是否同时包含实盘与模拟活跃单元
+             * @default false
+             */
+            mixed_environments: boolean;
+            /**
+             * Cumulative Return Pct
+             * @description 累计收益率（%，仅在筛选范围具备明确周期本金基准时计算）
+             */
+            cumulative_return_pct?: string | null;
+            /**
              * Total Fees
              * @description 选定范围内累计交易费用（元）
              */
             total_fees: string;
+            /**
+             * Total Turnover
+             * @description 选定范围内买卖总成交金额（元）
+             * @default 0
+             */
+            total_turnover: string;
             /**
              * Buy Count
              * @description 选定范围内历史买入笔数
@@ -6550,9 +7401,14 @@ export interface components {
             avg_trade_return_pct?: string | null;
             /**
              * Profit Factor
-             * @description 盈亏比/利润因子（总盈利除以总亏损绝对值）；无亏损平仓时为空
+             * @description 利润因子（总盈利额除以总亏损额绝对值）；无亏损平仓时为空
              */
             profit_factor?: string | null;
+            /**
+             * Payoff Ratio
+             * @description 单笔赔率（单笔均盈除以单笔均亏绝对值）；缺少盈利或亏损样本时为空
+             */
+            payoff_ratio?: string | null;
             /**
              * Avg Win
              * @description 单笔盈利平仓平均收益（元）；无盈利平仓时为空
@@ -6563,6 +7419,21 @@ export interface components {
              * @description 单笔亏损平仓平均亏损（元，负数）；无亏损平仓时为空
              */
             avg_loss?: string | null;
+            /**
+             * Avg Win Pct
+             * @description 盈利平仓平均收益率（%）；无盈利样本时为空
+             */
+            avg_win_pct?: string | null;
+            /**
+             * Avg Loss Pct
+             * @description 亏损平仓平均收益率（%，负数）；无亏损样本时为空
+             */
+            avg_loss_pct?: string | null;
+            /**
+             * Expectancy Pct
+             * @description 单笔期望收益率（%）；无可计算平仓时为空
+             */
+            expectancy_pct?: string | null;
             /**
              * Best Trade Pnl
              * @description 单笔最大平仓收益（元）；无平仓时为空
@@ -6579,10 +7450,65 @@ export interface components {
              */
             max_drawdown: string;
             /**
+             * Max Drawdown Pct
+             * @description 累计已实现收益曲线最大回撤率（%，需具备明确周期本金基准）
+             */
+            max_drawdown_pct?: string | null;
+            /**
+             * Max Drawdown Days
+             * @description 最大回撤持续交易点数（从峰值至谷底或尚未修复）
+             * @default 0
+             */
+            max_drawdown_days: number;
+            /**
+             * Current Drawdown
+             * @description 当前距历史峰值的回撤金额（元，0 表示创新高或无回撤）
+             * @default 0
+             */
+            current_drawdown: string;
+            /**
+             * Max Win Streak
+             * @description 最大连续盈利平仓笔数
+             * @default 0
+             */
+            max_win_streak: number;
+            /**
+             * Max Loss Streak
+             * @description 最大连续亏损平仓笔数
+             * @default 0
+             */
+            max_loss_streak: number;
+            /**
+             * Current Streak
+             * @description 当前连续盈亏状态（正数为连盈，负数为连亏，0 为无或持平）
+             * @default 0
+             */
+            current_streak: number;
+            /**
              * Avg Holding Days
              * @description 已平仓平均持有自然日天数；无可用记录时为空
              */
             avg_holding_days?: string | null;
+            /**
+             * Avg Holding Trading Days
+             * @description 已平仓平均持有交易日数（按 XSHG 交易日历）；无可用记录时为空
+             */
+            avg_holding_trading_days?: string | null;
+            /**
+             * Fee Drag Pct
+             * @description 费用侵蚀率（累计费用除以毛盈利额，%）；无正向毛盈利时为空
+             */
+            fee_drag_pct?: string | null;
+            /**
+             * Fee Turnover Bps
+             * @description 综合成交摩擦费率（累计费用除以总成交额的万分比 bps）；零成交额时为空
+             */
+            fee_turnover_bps?: string | null;
+            /**
+             * Min Commission Ratio Pct
+             * @description 触及最低佣金门槛的成交笔数占比（%）；无成交时为空
+             */
+            min_commission_ratio_pct?: string | null;
             /**
              * Open Holding Count
              * @description 当前活跃持仓只数（按单元与证券去重）
@@ -6605,110 +7531,25 @@ export interface components {
             valuation_reason?: string | null;
         };
         /**
-         * OverviewSecurityPerformance
-         * @description 按证券标的汇总的收益排行与交易统计。
+         * OverviewSkipReasonStat
+         * @description 规划阶段交易意图跳过原因统计项。
          */
-        OverviewSecurityPerformance: {
-            /** @description 证券标的 */
-            security: components["schemas"]["Security-Output"];
+        OverviewSkipReasonStat: {
             /**
-             * Buy Count
-             * @description 选定范围内买入笔数
+             * Reason
+             * @description 未生成固定计划的原因说明
              */
-            buy_count: number;
+            reason: string;
             /**
-             * Sell Count
-             * @description 选定范围内平仓卖出笔数
+             * Count
+             * @description 该原因跳过次数
              */
-            sell_count: number;
+            count: number;
             /**
-             * Win Rate Pct
-             * @description 平仓胜率（%）；无平仓时为空
+             * Share Pct
+             * @description 占全部跳过意图次数的百分比（%）
              */
-            win_rate_pct?: string | null;
-            /**
-             * Realized Pnl
-             * @description 已实现净收益（元）
-             */
-            realized_pnl: string;
-            /**
-             * Unrealized Pnl
-             * @description 当前持仓浮动盈亏（元）；缺行情时为空
-             */
-            unrealized_pnl?: string | null;
-            /**
-             * Total Pnl
-             * @description 综合收益（元）；缺行情时为空
-             */
-            total_pnl?: string | null;
-            /**
-             * Valuation Reason
-             * @description 因缺行情导致浮盈亏未知时的中文原因
-             */
-            valuation_reason?: string | null;
-        };
-        /**
-         * OverviewUnitPerformance
-         * @description 按交易单元汇总的收益归因与交易统计。
-         */
-        OverviewUnitPerformance: {
-            /**
-             * Unit Id
-             * @description 交易单元稳定身份
-             */
-            unit_id: string;
-            /**
-             * Name
-             * @description 交易单元名称
-             */
-            name: string;
-            /** @description 交易环境：live（实盘）或 simulated（模拟） */
-            environment: components["schemas"]["TradingEnvironment"];
-            /**
-             * Buy Count
-             * @description 选定范围内买入笔数
-             */
-            buy_count: number;
-            /**
-             * Sell Count
-             * @description 选定范围内平仓卖出笔数
-             */
-            sell_count: number;
-            /**
-             * Win Rate Pct
-             * @description 平仓胜率（%）；无平仓时为空
-             */
-            win_rate_pct?: string | null;
-            /**
-             * Realized Pnl
-             * @description 已实现净收益（元）
-             */
-            realized_pnl: string;
-            /**
-             * Unrealized Pnl
-             * @description 当前持仓浮动盈亏（元）；缺行情时为空
-             */
-            unrealized_pnl?: string | null;
-            /**
-             * Total Pnl
-             * @description 综合收益（元）；缺行情时为空
-             */
-            total_pnl?: string | null;
-            /**
-             * Total Fees
-             * @description 选定范围内累计费用（元）
-             */
-            total_fees: string;
-            /**
-             * Open Positions
-             * @description 当前活跃持仓只数
-             */
-            open_positions: number;
-            /**
-             * Valuation Reason
-             * @description 因缺行情导致浮盈亏未知时的中文原因
-             */
-            valuation_reason?: string | null;
+            share_pct: string;
         };
         /**
          * Page
@@ -6897,6 +7738,66 @@ export interface components {
         Page_Order_: {
             /** Items */
             items: components["schemas"]["Order"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_OverviewAttributionRow_: {
+            /** Items */
+            items: components["schemas"]["OverviewAttributionRow"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_OverviewBuyPerformance_: {
+            /** Items */
+            items: components["schemas"]["OverviewBuyPerformance"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_OverviewClosedTrade_: {
+            /** Items */
+            items: components["schemas"]["OverviewClosedTrade"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_OverviewOpenPosition_: {
+            /** Items */
+            items: components["schemas"]["OverviewOpenPosition"][];
             /** Total */
             total: number;
             /**
@@ -10905,38 +11806,27 @@ export interface components {
         WatchlistWriteOperation: "add" | "replace" | "remove";
         /**
          * WorkbenchOverview
-         * @description 总览交易数据分析看板聚合快照：核心绩效 KPI、收益曲线与每日盈亏、每笔平仓收益、历史买入收益与单元/标的归因。
+         * @description 总览交易数据分析看板轻量聚合快照：工作脉搏、核心绩效与仓位汇总、每日曲线、行为分布、执行漏斗、下钻筛选项与明细总数；
+         *     大表（当前持仓、历史买入、每笔平仓、多维归因）通过独立分页端点按需拉取，避免单次返回全量明细。
          */
         WorkbenchOverview: {
             /** @description 全范围工作状态计数（用于顶部紧凑待办脉搏） */
             counts: components["schemas"]["OverviewCounts"];
-            /** @description 当前筛选范围内的核心交易绩效指标汇总 */
+            /** @description 当前筛选范围内的核心交易绩效、今日盈亏与仓位结构汇总 */
             summary: components["schemas"]["OverviewPerformanceSummary"];
             /**
              * Equity Curve
-             * @description 按交易日升序排列的每日盈亏与累计收益曲线
+             * @description 按交易日升序排列的每日盈亏、回撤与累计收益曲线
              */
             equity_curve: components["schemas"]["OverviewDailyPnl"][];
-            /**
-             * Closed Trades
-             * @description 按卖出日倒序排列的每笔平仓收益明细
-             */
-            closed_trades: components["schemas"]["OverviewClosedTrade"][];
-            /**
-             * Buy Records
-             * @description 按买入日倒序排列的历史买入归因收益明细
-             */
-            buy_records: components["schemas"]["OverviewBuyPerformance"][];
-            /**
-             * Unit Stats
-             * @description 按交易单元汇总的收益归因排行
-             */
-            unit_stats: components["schemas"]["OverviewUnitPerformance"][];
-            /**
-             * Security Stats
-             * @description 按证券标的汇总的收益归因排行
-             */
-            security_stats: components["schemas"]["OverviewSecurityPerformance"][];
+            /** @description 单笔收益、持有交易日、买入时段、星期与月度分布统计 */
+            distributions: components["schemas"]["OverviewDistributions"];
+            /** @description 交易意图至成交的执行转化漏斗与滑点分析 */
+            execution_funnel: components["schemas"]["OverviewExecutionFunnel"];
+            /** @description 当前可选的下钻筛选交易单元与工作流目录 */
+            filters: components["schemas"]["OverviewFilterOptions"];
+            /** @description 各分页明细视图在当前筛选条件下的完整记录总数 */
+            detail_totals: components["schemas"]["OverviewDetailTotals"];
             /** @description 交易环境筛选；为空表示全部 */
             environment?: components["schemas"]["TradingEnvironment"] | null;
             /**
@@ -10946,6 +11836,21 @@ export interface components {
              * @enum {string}
              */
             range: "7d" | "30d" | "90d" | "all";
+            /**
+             * Unit Id
+             * @description 可选交易单元下钻筛选
+             */
+            unit_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 可选工作流下钻筛选
+             */
+            workflow_id?: string | null;
+            /**
+             * Trading Date
+             * @description 可选单交易日下钻筛选
+             */
+            trading_date?: string | null;
             /**
              * Refreshed At
              * Format: date-time
@@ -12187,6 +13092,9 @@ export interface operations {
             query?: {
                 environment?: components["schemas"]["TradingEnvironment"] | null;
                 range?: "7d" | "30d" | "90d" | "all";
+                unit_id?: string | null;
+                workflow_id?: string | null;
+                trading_date?: string | null;
             };
             header?: never;
             path?: never;
@@ -12201,6 +13109,378 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkbenchOverview"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    overview_positions: {
+        parameters: {
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                unit_id?: string | null;
+                workflow_id?: string | null;
+                sort?: "market_value" | "unrealized_pnl" | "unrealized_pct" | "today_pnl" | "holding_days";
+                search?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_OverviewOpenPosition_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    overview_buys: {
+        parameters: {
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                range?: "7d" | "30d" | "90d" | "all";
+                unit_id?: string | null;
+                workflow_id?: string | null;
+                trading_date?: string | null;
+                status?: "all" | "open" | "closed";
+                sort?: "date" | "pnl" | "pct";
+                search?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_OverviewBuyPerformance_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    overview_closed_trades: {
+        parameters: {
+            query?: {
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                range?: "7d" | "30d" | "90d" | "all";
+                unit_id?: string | null;
+                workflow_id?: string | null;
+                trading_date?: string | null;
+                sort?: "date" | "best" | "worst" | "return_pct";
+                search?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_OverviewClosedTrade_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    overview_attributions: {
+        parameters: {
+            query?: {
+                dimension?: "unit" | "workflow" | "node" | "security" | "board";
+                environment?: components["schemas"]["TradingEnvironment"] | null;
+                range?: "7d" | "30d" | "90d" | "all";
+                unit_id?: string | null;
+                workflow_id?: string | null;
+                trading_date?: string | null;
+                sort?: "total_pnl" | "realized_pnl" | "win_rate" | "trade_count";
+                search?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_OverviewAttributionRow_"];
                 };
             };
             /** @description 正文无法解析 */

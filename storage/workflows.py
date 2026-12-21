@@ -4,14 +4,15 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from sqlite3 import Connection
 from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from contracts.common import PositionKey, Problem, Rejected, Security, Subject
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject
 from contracts.ledger import TradingEnvironment
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import (
@@ -287,6 +288,82 @@ class WorkflowStore:
             _read_conn(tx).execute(f"SELECT {_WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid").fetchall()
         )
         return tuple(_load(Workflow, row[0]) for row in rows)
+
+    def count_active_and_running_workflows(self, tx: ReadTx) -> tuple[int, int]:
+        """
+        以单次 SQL 聚合统计未归档工作流数与至少含一个运行中入口的工作流数，避免全表反序列化。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: `(未归档工作流数, 运行中工作流数)`。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT COUNT(*), "
+                "COALESCE(SUM(CASE WHEN EXISTS("
+                "SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.paused=0"
+                ") THEN 1 ELSE 0 END), 0) "
+                "FROM wf_workflows w WHERE json_extract(w.data,'$.archived')=0"
+            )
+            .fetchone()
+        )
+        if row is None:
+            return 0, 0
+        return int(row[0]), int(row[1])
+
+    def list_workflow_catalog(self, tx: ReadTx) -> tuple[tuple[str, str, bool], ...]:
+        """
+        轻量读取全部工作流的 `(workflow_id, name, archived)` 目录，不计算入口聚合子查询。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: 按创建顺序排列的 `(workflow_id, name, archived)` 元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT id, json_extract(data,'$.name'), json_extract(data,'$.archived') FROM wf_workflows ORDER BY rowid"
+        )
+        return tuple((str(wid), str(name or wid), bool(archived)) for wid, name, archived in rows)
+
+    def list_workflow_node_names(self, tx: ReadTx) -> dict[tuple[str, str], str]:
+        """
+        读取全部工作流当前修订中各节点的展示名称映射 `(workflow_id, node_id) -> node_name`。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: 节点展示名称映射。
+        """
+        rows = _read_conn(tx).execute("SELECT w.id, r.data FROM wf_workflows w JOIN wf_revisions r ON w.revision=r.id")
+        names: dict[tuple[str, str], str] = {}
+        for wid, raw_rev in rows:
+            rev = json.loads(raw_rev)
+            graph = rev.get("graph") or {}
+            for node in graph.get("nodes") or ():
+                nid = str(node.get("node_id") or "")
+                label = str(node.get("name") or nid)
+                if nid:
+                    names[(str(wid), nid)] = label
+        return names
+
+    def count_runs_on_date(self, tx: ReadTx, *, trading_date: date, status: str) -> int:
+        """
+        统计指定北京时间交易日及状态的轮次总数；先用前后一日窗口在 SQL 层收窄范围，再按北京时间精确核对日期。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param trading_date: 目标北京时间日期。
+        :param status: 目标轮次状态（如 failed、timed_out）。
+        :return: 匹配轮次总数。
+        """
+        lo = (trading_date - timedelta(days=1)).isoformat()
+        hi = (trading_date + timedelta(days=1)).isoformat()
+        rows = _read_conn(tx).execute(
+            "SELECT json_extract(data,'$.started_at') FROM wf_runs "
+            "WHERE json_extract(data,'$.status')=? "
+            "AND substr(json_extract(data,'$.started_at'),1,10) BETWEEN ? AND ?",
+            (status, lo, hi),
+        )
+        count = 0
+        for (raw_started,) in rows:
+            if raw_started and datetime.fromisoformat(str(raw_started)).astimezone(BEIJING).date() == trading_date:
+                count += 1
+        return count
 
     def insert_workflow(self, tx: WriteTx, workflow: Workflow) -> None:
         """
