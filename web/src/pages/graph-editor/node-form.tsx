@@ -328,15 +328,18 @@ function CompactSizingValue({
           onChange={onChange}
         />
       ) : (
-        <div className="flex items-center gap-1.5">
+        <div className="relative">
           <NumberInput
             aria-label={`${ariaPrefix} 数值`}
             integer={unit === "shares"}
+            className={cn(suffix && "pr-7")}
             value={toUnitDisplayValue(value.value, unit)}
             onChange={(display) => onChange(constantOperand(fromUnitDisplayValue(display, unit), unit))}
           />
           {suffix && (
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">{suffix}</span>
+            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-2xs text-faint">
+              {suffix}
+            </span>
           )}
         </div>
       )}
@@ -2057,6 +2060,9 @@ function TradeForm({
     });
   };
 
+  const [sizingDynamic, setSizingDynamic] = useState(() => currentValue.kind !== "constant");
+  const isSizingDynamic = sizingDynamic || currentValue.kind !== "constant";
+  const sizingSuffix = VALUE_UNIT_SUFFIX[sizingUnit];
   const minDeltaUnit = sizing.min_delta_unit ?? "amount";
   const minDeltaDefaultUnit: ValueUnit =
     minDeltaUnit === "shares" ? "shares" : minDeltaUnit === "weight_pct" ? "percent" : "yuan";
@@ -2093,6 +2099,7 @@ function TradeForm({
           ["rebalance", "调仓"],
         ]}
         onChange={(nextAction) => {
+          setSizingDynamic(false);
           const isDefaultPreviousClose =
             rule.pricing?.mode === "previous_close" &&
             (rule.pricing.offset_mode ?? "none") === "none";
@@ -2161,39 +2168,88 @@ function TradeForm({
       </Section>
 
       <Section title="委托参数" aside={priceSummary(p)}>
-        <Field
-          label={modeLabel}
-          tip={
-            sizing.mode === "remaining_quota"
-              ? "按单元可用资金除以剩余持股名额计算预算，仅为新开仓股票分配，已有持仓跳过。"
-              : undefined
-          }
+        <div
+          className={cn(
+            "grid gap-2",
+            needsValue && !isSizingDynamic && "grid-cols-2 items-start",
+          )}
         >
-          <Select
-            ariaLabel={modeLabel}
-            value={sizing.mode}
-            options={modeOptions}
-            onChange={(nextMode) =>
-              onChange({
-                ...c,
-                sizing: defaultSizingForMode(nextMode, sizing),
-              })
+          <Field
+            label={modeLabel}
+            tip={
+              sizing.mode === "remaining_quota"
+                ? "按单元可用资金除以剩余持股名额计算预算，仅为新开仓股票分配，已有持仓跳过。"
+                : undefined
             }
-          />
-        </Field>
-        {needsValue && (
-          <CompactSizingValue
-            key={`${c.action}:${sizing.mode}`}
-            label={valueMeta.label}
-            tip={valueMeta.hint || undefined}
-            value={currentValue}
-            unit={sizingUnit}
-            formulas={catalog.formulas}
-            fields={fields}
-            ariaPrefix="交易数量"
-            onChange={updateSizingValue}
-          />
-        )}
+          >
+            <Select
+              ariaLabel={modeLabel}
+              value={sizing.mode}
+              options={modeOptions}
+              onChange={(nextMode) => {
+                setSizingDynamic(false);
+                onChange({
+                  ...c,
+                  sizing: defaultSizingForMode(nextMode, sizing),
+                });
+              }}
+            />
+          </Field>
+          {needsValue && (
+            <Field
+              label={valueMeta.label}
+              tip={valueMeta.hint || undefined}
+              aside={
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSizingDynamic) {
+                      setSizingDynamic(false);
+                      if (currentValue.kind !== "constant") {
+                        updateSizingValue(constantOperand(0, sizingUnit));
+                      }
+                    } else {
+                      setSizingDynamic(true);
+                    }
+                  }}
+                  className="cursor-pointer font-sans text-2xs text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {isSizingDynamic ? "改为固定值" : "动态值"}
+                </button>
+              }
+            >
+              {isSizingDynamic ? (
+                <ValueSpecEditor
+                  value={currentValue}
+                  formulas={catalog.formulas}
+                  fields={fields}
+                  ariaPrefix="交易数量"
+                  defaultUnit={sizingUnit}
+                  lockUnit
+                  allowSignal={false}
+                  onChange={updateSizingValue}
+                />
+              ) : (
+                <div className="relative">
+                  <NumberInput
+                    aria-label="交易数量 数值"
+                    integer={sizingUnit === "shares"}
+                    className={cn(sizingSuffix && "pr-7")}
+                    value={toUnitDisplayValue(currentValue.value, sizingUnit)}
+                    onChange={(display) =>
+                      updateSizingValue(constantOperand(fromUnitDisplayValue(display, sizingUnit), sizingUnit))
+                    }
+                  />
+                  {sizingSuffix && (
+                    <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-2xs text-faint">
+                      {sizingSuffix}
+                    </span>
+                  )}
+                </div>
+              )}
+            </Field>
+          )}
+        </div>
         {c.action === "rebalance" && (
           <Field label="调仓方向" tip="仅处理输入名单内的证券，名单外持仓保持不动。">
             <Segmented
@@ -2215,9 +2271,33 @@ function TradeForm({
         )}
 
         <div className="flex flex-col gap-2.5 border-t border-border-soft pt-2.5">
-          <Field label="价格基准">
-            <Select ariaLabel="价格基准" value={p.mode} options={MODES} onChange={setPricingMode} />
-          </Field>
+          <div className={cn("grid gap-2", p.mode === "fixed" && "grid-cols-2 items-start")}>
+            <Field label="价格基准">
+              <Select ariaLabel="价格基准" value={p.mode} options={MODES} onChange={setPricingMode} />
+            </Field>
+            {p.mode === "fixed" && (
+              <Field label="委托价格">
+                <div className="relative">
+                  <Input
+                    aria-label="委托价格（元）"
+                    className="pr-7 font-mono"
+                    inputMode="decimal"
+                    placeholder="如 12.34"
+                    value={String(p.price ?? "")}
+                    onChange={(e) =>
+                      setRule({
+                        ...rule,
+                        pricing: { ...p, price: e.target.value.trim() },
+                      })
+                    }
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-2xs text-faint">
+                    元
+                  </span>
+                </div>
+              </Field>
+            )}
+          </div>
           {book && (
             <Field label="档位">
               <Segmented
@@ -2225,22 +2305,6 @@ function TradeForm({
                 value={String(p.rank ?? 1)}
                 options={["1", "2", "3", "4", "5"].map((r) => [r, `${r} 档`])}
                 onChange={(r) => setRule({ ...rule, pricing: { ...p, rank: Number(r) } })}
-              />
-            </Field>
-          )}
-          {p.mode === "fixed" && (
-            <Field label="委托价格（元）">
-              <Input
-                className="font-mono"
-                inputMode="decimal"
-                placeholder="例如 12.34"
-                value={String(p.price ?? "")}
-                onChange={(e) =>
-                  setRule({
-                    ...rule,
-                    pricing: { ...p, price: e.target.value.trim() },
-                  })
-                }
               />
             </Field>
           )}
@@ -2279,7 +2343,10 @@ function TradeForm({
         </div>
 
         <div className="flex flex-col gap-2 border-t border-border-soft pt-2.5">
-          <Field label="下单确认">
+          <Field
+            label="下单确认"
+            tip="人工确认：生成计划后由人工核对提交。自动确认：触发入口允许提交时自动发送原单，实时定价依据过期时自动放弃。"
+          >
             <Segmented
               label="确认方式"
               value={rule.confirmation ?? "manual"}
@@ -2290,11 +2357,6 @@ function TradeForm({
               onChange={(confirmation) => setRule({ ...rule, confirmation })}
             />
           </Field>
-          {rule.confirmation === "auto" && (
-            <Banner tone="warn" variant="inline" className="items-start rounded-lg px-2.5 py-1.5">
-              触发入口允许提交时将自动发送原单；实时定价依据过期时自动放弃。
-            </Banner>
-          )}
         </div>
       </Section>
 
