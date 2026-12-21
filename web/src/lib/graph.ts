@@ -1421,7 +1421,7 @@ const decimal = (v: unknown): number | null => {
 type FormulaCatalogEntry = Pick<Definition, "formula_id" | "outputs"> & Partial<Pick<Definition, "text">>;
 
 const DATA_SYMBOL_RE =
-  /(?:^|[^\p{L}\p{N}_])(?:C|CLOSE|L|LOW|H|HIGH|O|OPEN|VOL|V|AMOUNT|DYNAINFO|CAPITAL|TOTALCAPITAL|CODELIKE|NAMELIKE|NAMEINCLUDE|INBLOCK|BARSCOUNT)(?![\p{L}\p{N}_])|(?:持仓成本价|持仓收益率|持有交易日数)/iu;
+  /(?:^|[^\p{L}\p{N}_])(?:C|CLOSE|L|LOW|H|HIGH|O|OPEN|VOL|V|AMOUNT|DYNAINFO|FINANCE|CAPITAL|TOTALCAPITAL|CODELIKE|NAMELIKE|NAMEINCLUDE|INBLOCK|BARSCOUNT)(?![\p{L}\p{N}_])|(?:持仓成本价|持仓收益率|持有交易日数|买入以来最高价|竞价最终价|当日主力净流入|收盘封板|开板次数|收盘封单额|上榜)/iu;
 
 function exprHasMemberData(expr: string): boolean {
   const cleaned = expr.replace(/\{[^}]*\}/g, " ").replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, "''");
@@ -3203,21 +3203,28 @@ export function computeNodeEmittedFields(
 }
 
 const LOCAL_MARKET_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "market", field: "last", label: "最新价", category: "market", unit: "yuan", expression_token: "最新价", supports_security_override: true, description: "即时最新成交价（元）" },
-  { namespace: "market", field: "open", label: "开盘价", category: "market", unit: "yuan", expression_token: "开盘价", supports_security_override: true, description: "当日开盘价（元）" },
-  { namespace: "market", field: "high", label: "最高价", category: "market", unit: "yuan", expression_token: "最高价", supports_security_override: true, description: "当日最高价（元）" },
-  { namespace: "market", field: "low", label: "最低价", category: "market", unit: "yuan", expression_token: "最低价", supports_security_override: true, description: "当日最低价（元）" },
-  { namespace: "market", field: "previous_close", label: "昨收价", category: "market", unit: "yuan", expression_token: "昨收价", supports_security_override: true, description: "有效昨收价（元）" },
-  { namespace: "market", field: "change_pct", label: "涨跌幅", category: "market", unit: "percent", expression_token: "涨跌幅", supports_security_override: true, description: "当日涨跌幅比例（0.05 表示 5%）" },
-  { namespace: "market", field: "volume", label: "成交股数", category: "market", unit: "shares", expression_token: "成交股数", supports_security_override: true, description: "当日成交股数（股）" },
-  { namespace: "market", field: "amount", label: "成交额", category: "market", unit: "yuan", expression_token: "成交额", supports_security_override: true, description: "当日成交额（元）" },
-  { namespace: "market", field: "upper_limit", label: "涨停价", category: "market", unit: "yuan", expression_token: "涨停价", supports_security_override: true, description: "当日涨停价（元）" },
-  { namespace: "market", field: "lower_limit", label: "跌停价", category: "market", unit: "yuan", expression_token: "跌停价", supports_security_override: true, description: "当日跌停价（元）" },
-  { namespace: "market", field: "close", label: "收盘价(历史)", category: "market", unit: "yuan", expression_token: "C", supports_security_override: true, description: "历史 K 线收盘价" },
-  { namespace: "market", field: "float_shares", label: "流通股本", category: "market", unit: "shares", expression_token: "流通股本", supports_security_override: false, description: "流通股本（手）" },
-  { namespace: "market", field: "total_shares", label: "总股本", category: "market", unit: "shares", expression_token: "总股本", supports_security_override: false, description: "总股本（手）" },
-  { namespace: "market", field: "listing_age_days", label: "上市自然日数", category: "market", unit: "days", expression_token: "上市自然日数", supports_security_override: false, description: "上市日起算的自然日数" },
-  { namespace: "market", field: "main_net_inflow", label: "当日主力净流入", category: "market", unit: "yuan", expression_token: "当日主力净流入", supports_security_override: false, description: "当日主力净流入（元）" },
+  { namespace: "market", field: "bar_close", label: "收盘价(C)", category: "market", unit: "yuan", expression_token: "C", supports_security_override: true, description: "历史 K 线末根收盘价（元）" },
+  { namespace: "market", field: "bar_open", label: "开盘价(O)", category: "market", unit: "yuan", expression_token: "O", supports_security_override: true, description: "历史 K 线末根开盘价（元）" },
+  { namespace: "market", field: "bar_high", label: "最高价(H)", category: "market", unit: "yuan", expression_token: "H", supports_security_override: true, description: "历史 K 线末根最高价（元）" },
+  { namespace: "market", field: "bar_low", label: "最低价(L)", category: "market", unit: "yuan", expression_token: "L", supports_security_override: true, description: "历史 K 线末根最低价（元）" },
+  { namespace: "market", field: "bar_volume", label: "成交量(V)", category: "market", unit: "shares", expression_token: "V", supports_security_override: true, description: "历史 K 线末根成交量（股；表达式 V 单位手）" },
+  { namespace: "market", field: "bar_amount", label: "成交额(AMOUNT)", category: "market", unit: "yuan", expression_token: "AMOUNT", supports_security_override: true, description: "历史 K 线末根成交额（元）" },
+  { namespace: "market", field: "last", label: "最新价", category: "market", unit: "yuan", expression_token: "DYNAINFO(7)", supports_security_override: true, description: "当前最新成交价（元）" },
+  { namespace: "market", field: "open", label: "今开价", category: "market", unit: "yuan", expression_token: "DYNAINFO(4)", supports_security_override: true, description: "当日开盘价（元）" },
+  { namespace: "market", field: "high", label: "当日最高价", category: "market", unit: "yuan", expression_token: "DYNAINFO(5)", supports_security_override: true, description: "当日最高价（元）" },
+  { namespace: "market", field: "low", label: "当日最低价", category: "market", unit: "yuan", expression_token: "DYNAINFO(6)", supports_security_override: true, description: "当日最低价（元）" },
+  { namespace: "market", field: "previous_close", label: "昨收价", category: "market", unit: "yuan", expression_token: "DYNAINFO(3)", supports_security_override: true, description: "有效昨日收盘价（元）" },
+  { namespace: "market", field: "change_pct", label: "涨跌幅", category: "market", unit: "percent", expression_token: "DYNAINFO(14)", supports_security_override: true, description: "相对昨收涨跌幅（比例口径，0.05 表示 5%）" },
+  { namespace: "market", field: "volume_shares", label: "当日成交量", category: "market", unit: "shares", expression_token: "DYNAINFO(8)", supports_security_override: true, description: "当日累计成交股数（股；表达式 DYNAINFO(8) 单位手）" },
+  { namespace: "market", field: "amount", label: "当日成交额", category: "market", unit: "yuan", expression_token: "DYNAINFO(10)", supports_security_override: true, description: "当日累计成交额（元）" },
+  { namespace: "market", field: "upper_limit", label: "涨停价", category: "market", unit: "yuan", expression_token: "DYNAINFO(54)", supports_security_override: true, description: "当日涨停价（元，指数不适用）" },
+  { namespace: "market", field: "lower_limit", label: "跌停价", category: "market", unit: "yuan", expression_token: "DYNAINFO(55)", supports_security_override: true, description: "当日跌停价（元，指数不适用）" },
+  { namespace: "market", field: "auction_price", label: "竞价最终价", category: "market", unit: "yuan", expression_token: "竞价最终价", supports_security_override: true, description: "当日 09:25 最终集合竞价价格（元）" },
+  { namespace: "market", field: "auction_amount", label: "竞价成交额", category: "market", unit: "yuan", expression_token: "DYNAINFO(15)", supports_security_override: true, description: "当日 09:25 集合竞价成交额（元）" },
+  { namespace: "market", field: "main_net_inflow", label: "当日主力净流入", category: "market", unit: "yuan", expression_token: "当日主力净流入", supports_security_override: true, description: "当日主力资金净流入（元）" },
+  { namespace: "market", field: "circulating_shares", label: "流通股本", category: "market", unit: "shares", expression_token: "CAPITAL", supports_security_override: true, description: "当前流通股本（股；表达式 CAPITAL 单位手）" },
+  { namespace: "market", field: "total_shares", label: "总股本", category: "market", unit: "shares", expression_token: "TOTALCAPITAL", supports_security_override: true, description: "当前总股本（股；表达式 TOTALCAPITAL 单位手）" },
+  { namespace: "market", field: "listing_days", label: "上市自然日数", category: "market", unit: "days", expression_token: "FINANCE(42)", supports_security_override: true, description: "按自然日计算的上市天数，上市当日为 0" },
 ];
 
 const LOCAL_UNIT_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
@@ -3232,7 +3239,6 @@ const LOCAL_POSITION_FIELDS: readonly Omit<AvailableField, "display_label" | "di
   { namespace: "position", field: "shares", label: "持仓股数", category: "position", unit: "shares", expression_token: "持仓股数", supports_security_override: false, description: "当前持仓总股数（股）" },
   { namespace: "position", field: "sellable_shares", label: "可卖股数", category: "position", unit: "shares", expression_token: "可卖股数", supports_security_override: false, description: "扣除预占后的当前可卖股数（股）" },
   { namespace: "position", field: "cost_price", label: "持仓成本价", category: "position", unit: "yuan", expression_token: "持仓成本价", supports_security_override: false, description: "含费持仓成本价（元/股）" },
-  { namespace: "position", field: "market_value", label: "持仓市值", category: "position", unit: "yuan", expression_token: "持仓市值", supports_security_override: false, description: "该证券当前持仓股数乘最新价（元），空仓为 0" },
   { namespace: "position", field: "position_pct", label: "持仓占比", category: "position", unit: "percent", expression_token: "持仓占比", supports_security_override: false, description: "该证券持仓市值占单元总资产比例（0.2 表示 20%）" },
   { namespace: "position", field: "return_pct", label: "持仓收益率", category: "position", unit: "percent", expression_token: "持仓收益率", supports_security_override: false, description: "持仓收益率比例（0.2 表示 20%）" },
   { namespace: "position", field: "held_days", label: "持有交易日数", category: "position", unit: "days", expression_token: "持有交易日数", supports_security_override: false, description: "按最早剩余批次计算的交易日数" },
@@ -3258,15 +3264,12 @@ const LOCAL_TRADE_FIELDS: readonly Omit<AvailableField, "display_label" | "disam
 const LOCAL_OPEN_ORDER_SUMMARY_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
   { namespace: "open_order", field: "inflight_buy_shares", label: "在途买入股数", category: "open_order", unit: "shares", expression_token: "在途买入股数", supports_security_override: false, description: "当前未终结买单的未成交余量（股）" },
   { namespace: "open_order", field: "inflight_sell_shares", label: "在途卖出股数", category: "open_order", unit: "shares", expression_token: "在途卖出股数", supports_security_override: false, description: "当前未终结卖单的未成交余量（股）" },
-  { namespace: "open_order", field: "has_inflight_buy", label: "存在在途买单", category: "open_order", unit: "number", expression_token: "存在在途买单", supports_security_override: false, description: "是否存在未终结买单（1/0）" },
-  { namespace: "open_order", field: "has_inflight_sell", label: "存在在途卖单", category: "open_order", unit: "number", expression_token: "存在在途卖单", supports_security_override: false, description: "是否存在未终结卖单（1/0）" },
 ];
 
 const LOCAL_OPEN_ORDER_DETAIL_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
   { namespace: "open_order", field: "order_price", label: "委托限价", category: "open_order", unit: "yuan", expression_token: "委托限价", supports_security_override: false, description: "当前未终结委托限价（元/股）" },
   { namespace: "open_order", field: "order_shares", label: "委托申报股数", category: "open_order", unit: "shares", expression_token: "委托申报股数", supports_security_override: false, description: "当前未终结委托申报股数" },
   { namespace: "open_order", field: "filled_shares", label: "委托已成交股数", category: "open_order", unit: "shares", expression_token: "委托已成交股数", supports_security_override: false, description: "当前未终结委托已成交股数" },
-  { namespace: "open_order", field: "remaining_shares", label: "委托未成交股数", category: "open_order", unit: "shares", expression_token: "委托未成交股数", supports_security_override: false, description: "当前未终结委托未成交余量股数" },
   { namespace: "open_order", field: "wait_seconds", label: "委托等待秒数", category: "open_order", unit: "seconds", expression_token: "委托等待秒数", supports_security_override: false, description: "当前未终结委托自提交以来的等待秒数" },
 ];
 
@@ -3294,10 +3297,8 @@ export const FIELD_LABEL_BY_KEY: Record<string, string> = Object.fromEntries([
 const LOCAL_EVENT_FIELDS: Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
   { namespace: "event", field: "fill_price", label: "本笔成交价", category: "event", unit: "yuan", expression_token: "本笔成交价", supports_security_override: false, description: "本笔成交价格（元/股）" },
   { namespace: "event", field: "fill_shares", label: "本笔成交股数", category: "event", unit: "shares", expression_token: "本笔成交股数", supports_security_override: false, description: "本笔成交股数（股）" },
-  { namespace: "event", field: "fill_amount", label: "本笔成交金额", category: "event", unit: "yuan", expression_token: "本笔成交金额", supports_security_override: false, description: "本笔成交金额（元）" },
   { namespace: "event", field: "cumulative_filled_shares", label: "累计成交股数", category: "event", unit: "shares", expression_token: "累计成交股数", supports_security_override: false, description: "原单累计成交股数（股）" },
   { namespace: "event", field: "cumulative_filled_amount", label: "累计成交金额", category: "event", unit: "yuan", expression_token: "累计成交金额", supports_security_override: false, description: "原单累计成交金额（元）" },
-  { namespace: "event", field: "average_fill_price", label: "成交均价", category: "event", unit: "yuan", expression_token: "成交均价", supports_security_override: false, description: "原单累计成交均价（元/股）；零成交时不可计算" },
 ];
 
 /**

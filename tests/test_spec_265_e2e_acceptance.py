@@ -292,7 +292,7 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(tmp_path: 
                             {
                                 "kind": "field",
                                 "name": "早盘得分",
-                                "value": {"kind": "expression", "text": "成交额 / 100000"},
+                                "value": {"kind": "expression", "text": "DYNAINFO(10) / 100000"},
                                 "unit": "number",
                             }
                         ],
@@ -334,7 +334,7 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(tmp_path: 
                                 "name": "较入池偏离",
                                 "value": {
                                     "kind": "expression",
-                                    "text": "最新价 / 入池价格 - 1",
+                                    "text": "DYNAINFO(7) / 入池价格 - 1",
                                 },
                                 "unit": "percent",
                             }

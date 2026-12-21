@@ -205,7 +205,7 @@ def test_http_fixed_per_stock_budget_immutable_on_suspension_and_formula_sizing(
             {
                 "formula_id": "f-budget-tier",
                 "name": "按价定额",
-                "text": "BUDGET: IF(最新价 <= 10, 6000, IF(最新价 <= 20, 3000, 1000));",
+                "text": "BUDGET: IF(DYNAINFO(7) <= 10, 6000, IF(DYNAINFO(7) <= 20, 3000, 1000));",
                 "parameters": [],
                 "outputs": [{"name": "BUDGET", "kind": "number"}],
             },

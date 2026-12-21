@@ -253,7 +253,7 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
                                 "kind": "field",
                                 "name": "个股市值",
                                 "unit": "yuan",
-                                "value": {"kind": "field", "namespace": "position", "field": "market_value"},
+                                "value": {"kind": "expression", "text": "持仓股数 * DYNAINFO(7)"},
                             },
                             {
                                 "kind": "field",
@@ -374,11 +374,12 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
         assert ("unit", "total_assets") in field_keys
         assert ("unit", "remaining_holding_quota") in field_keys
         assert ("position", "day_start_shares") in field_keys
-        assert ("position", "market_value") in field_keys
+        assert ("position", "market_value") not in field_keys
         assert ("position", "position_pct") in field_keys
         assert ("trade", "today_sell_count") in field_keys
         assert ("trade", "last_sell_price") in field_keys
-        assert ("open_order", "has_inflight_buy") in field_keys
+        assert ("open_order", "inflight_buy_shares") in field_keys
+        assert ("open_order", "has_inflight_buy") not in field_keys
 
         rev2 = s.call(
             "POST",
@@ -617,14 +618,11 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
         assert {
             "inflight_buy_shares",
             "inflight_sell_shares",
-            "has_inflight_buy",
-            "has_inflight_sell",
             "order_price",
             "order_shares",
             "filled_shares",
-            "remaining_shares",
             "wait_seconds",
-        } <= oo_keys
+        } == oo_keys
 
         rev1 = s.call(
             "POST",
@@ -870,11 +868,11 @@ def test_simulated_cancel_preview_vs_confirm_and_route_sort_using_trading_facts(
                                             "left": {
                                                 "kind": "field",
                                                 "namespace": "open_order",
-                                                "field": "has_inflight_buy",
+                                                "field": "inflight_buy_shares",
                                             },
                                             "comparison": {
                                                 "operator": "eq",
-                                                "threshold": {"kind": "constant", "value": 0, "unit": "number"},
+                                                "threshold": {"kind": "constant", "value": 0, "unit": "shares"},
                                             },
                                         },
                                     ],

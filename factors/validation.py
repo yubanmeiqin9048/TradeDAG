@@ -92,7 +92,7 @@ def _compile(
         where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
         if node.op in HISTORY or node.op in EVENT_FIELDS:
             shape, bars = "series", 1
-        elif node.op == "上市自然日数":
+        elif node.op == "FINANCE(42)":
             shape = "snapshot"
         elif node.op in FACTS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
             # 通达信当前股本及名称/代码匹配在本次输入窗口中为常量，不代表逐日历史资料。

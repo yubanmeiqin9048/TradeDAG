@@ -128,20 +128,8 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
         (
             ComputedField("五日均线", ExpressionValue("MA(CLOSE, 5)", SPEC)),
             ComputedFormulaOutputs(ma_use, aliases={"偏离率": "均线偏离"}),
-            ComputedField(
-                "相对沪深300",
-                ExpressionValue("涨跌幅 - 基准涨幅", SPEC),
-                unit="percent",
-            ),
-        ),
-    )
-    compute_cfg = ComputeNode(
-        "compute",
-        (
-            ComputedField("五日均线", ExpressionValue("MA(CLOSE, 5)", SPEC)),
-            ComputedFormulaOutputs(ma_use, aliases={"偏离率": "均线偏离"}),
             ComputedField("基准涨幅", FieldRefValue("market", "change_pct", security=HS300), unit="percent"),
-            ComputedField("超额涨幅", ExpressionValue("涨跌幅 - 基准涨幅", SPEC), unit="percent"),
+            ComputedField("超额涨幅", ExpressionValue("DYNAINFO(14) - 基准涨幅", SPEC), unit="percent"),
         ),
     )
     quotes = {
@@ -371,3 +359,38 @@ def test_explicit_fallback_handles_missing_field_while_public_failure_propagates
             lambda: None,
         )
     assert public_err.value.problem.code == "read_failed"
+
+
+def test_compute_node_evaluates_kline_bar_market_fields() -> None:
+    compute_cfg = ComputeNode(
+        "compute",
+        (
+            ComputedField("K收", FieldRefValue("market", "bar_close", input_spec=SPEC)),
+            ComputedField("K开", FieldRefValue("market", "bar_open", input_spec=SPEC)),
+            ComputedField("K高", FieldRefValue("market", "bar_high", input_spec=SPEC)),
+            ComputedField("K低", FieldRefValue("market", "bar_low", input_spec=SPEC)),
+            ComputedField("K量", FieldRefValue("market", "bar_volume", input_spec=SPEC)),
+            ComputedField("K额", FieldRefValue("market", "bar_amount", input_spec=SPEC)),
+        ),
+    )
+    histories = {SEC_A: _history(SEC_A, [10.0, 11.5])}
+    service = _mock_service({}, histories)
+    computed = calculate_compute(
+        service,
+        "c-kline",
+        "K线字段",
+        compute_cfg,
+        (Member(SEC_A, (), {}, (), None, None, None, None),),
+        {},
+        RoundCache(),
+        Evidence(NOW + timedelta(minutes=1)),
+        60,
+        lambda: None,
+    )
+    vals = {cv.name: cv.value for cv in computed[0].computed_fields}
+    assert vals["K收"] == pytest.approx(11.5)
+    assert vals["K开"] == pytest.approx(11.5)
+    assert vals["K高"] == pytest.approx(11.5)
+    assert vals["K低"] == pytest.approx(11.5)
+    assert vals["K量"] == pytest.approx(10000.0)
+    assert vals["K额"] == pytest.approx(100000.0)

@@ -761,6 +761,8 @@ def _validate_operand(
                 invalid(f"不支持的行情字段 {op.field}", "field", node_id, port=port_id)
             if op.unit_scope != "current" or op.unit_id is not None:
                 invalid("行情字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if op.input_spec is not None and op.input_spec.window < 1:
+                invalid("历史行情字段 K 线窗口至少为 1 根", "inputs", node_id, port=port_id)
         elif op.namespace == "source":
             if op.field not in SOURCE_FIELDS_BY_NAME:
                 invalid(f"不支持的来源字段 {op.field}", "field", node_id, port=port_id)
@@ -886,9 +888,7 @@ def _validate_operand(
         if has_watchlist:
             available_builtin_vars.update({"入池价格", "入池名次", "入池评分", "入池天数", "入池经过秒数"})
         if has_order_event:
-            available_builtin_vars.update(
-                {"本笔成交价", "本笔成交股数", "本笔成交金额", "累计成交股数", "累计成交金额", "成交均价"}
-            )
+            available_builtin_vars.update({"本笔成交价", "本笔成交股数", "累计成交股数", "累计成交金额"})
         if ranked:
             available_builtin_vars.add("排序名次")
         if scored:

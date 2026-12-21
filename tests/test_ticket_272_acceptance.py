@@ -674,7 +674,7 @@ def test_http_morning_write_permission_off_intraday_read_fields_and_delete_guard
                                 "name": "gain_since_entry",
                                 "value": {
                                     "kind": "expression",
-                                    "text": "(最新价 - COALESCE(入池价格, 10)) / COALESCE(入池价格, 10)",
+                                    "text": "(DYNAINFO(7) - COALESCE(入池价格, 10)) / COALESCE(入池价格, 10)",
                                 },
                                 "unit": "percent",
                             },

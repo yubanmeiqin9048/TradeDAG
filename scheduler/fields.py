@@ -59,6 +59,7 @@ class StaticFieldSpec:
     description: str = ""
     quote_field: str | None = None
     fact_field: str | None = None
+    history_field: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,22 +97,82 @@ class AvailableFieldInfo:
 
 MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec(
-        "market", "last", "最新价", "market", "yuan", "最新价", True, "当前最新成交价（元）", quote_field="last"
+        "market",
+        "bar_close",
+        "收盘价(C)",
+        "market",
+        "yuan",
+        "C",
+        True,
+        "历史 K 线末根收盘价（元）",
+        history_field="close",
     ),
     StaticFieldSpec(
-        "market", "open", "开盘价", "market", "yuan", "开盘价", True, "当日开盘价（元）", quote_field="open"
+        "market",
+        "bar_open",
+        "开盘价(O)",
+        "market",
+        "yuan",
+        "O",
+        True,
+        "历史 K 线末根开盘价（元）",
+        history_field="open",
     ),
     StaticFieldSpec(
-        "market", "high", "最高价", "market", "yuan", "最高价", True, "当日最高价（元）", quote_field="high"
+        "market",
+        "bar_high",
+        "最高价(H)",
+        "market",
+        "yuan",
+        "H",
+        True,
+        "历史 K 线末根最高价（元）",
+        history_field="high",
     ),
-    StaticFieldSpec("market", "low", "最低价", "market", "yuan", "最低价", True, "当日最低价（元）", quote_field="low"),
+    StaticFieldSpec(
+        "market", "bar_low", "最低价(L)", "market", "yuan", "L", True, "历史 K 线末根最低价（元）", history_field="low"
+    ),
+    StaticFieldSpec(
+        "market",
+        "bar_volume",
+        "成交量(V)",
+        "market",
+        "shares",
+        "V",
+        True,
+        "历史 K 线末根成交量（股；表达式 V 单位手）",
+        history_field="volume_shares",
+    ),
+    StaticFieldSpec(
+        "market",
+        "bar_amount",
+        "成交额(AMOUNT)",
+        "market",
+        "yuan",
+        "AMOUNT",
+        True,
+        "历史 K 线末根成交额（元）",
+        history_field="amount",
+    ),
+    StaticFieldSpec(
+        "market", "last", "最新价", "market", "yuan", "DYNAINFO(7)", True, "当前最新成交价（元）", quote_field="last"
+    ),
+    StaticFieldSpec(
+        "market", "open", "今开价", "market", "yuan", "DYNAINFO(4)", True, "当日开盘价（元）", quote_field="open"
+    ),
+    StaticFieldSpec(
+        "market", "high", "当日最高价", "market", "yuan", "DYNAINFO(5)", True, "当日最高价（元）", quote_field="high"
+    ),
+    StaticFieldSpec(
+        "market", "low", "当日最低价", "market", "yuan", "DYNAINFO(6)", True, "当日最低价（元）", quote_field="low"
+    ),
     StaticFieldSpec(
         "market",
         "previous_close",
         "昨收价",
         "market",
         "yuan",
-        "昨收价",
+        "DYNAINFO(3)",
         True,
         "有效昨日收盘价（元）",
         quote_field="previous_close",
@@ -122,7 +183,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "涨跌幅",
         "market",
         "percent",
-        "涨跌幅",
+        "DYNAINFO(14)",
         True,
         "相对昨收涨跌幅（比例口径，0.05 表示 5%）",
         quote_field="change_pct",
@@ -130,16 +191,24 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec(
         "market",
         "volume_shares",
-        "成交量",
+        "当日成交量",
         "market",
         "shares",
-        "成交股数",
+        "DYNAINFO(8)",
         True,
-        "当日累计成交股数（股）",
+        "当日累计成交股数（股；表达式 DYNAINFO(8) 单位手）",
         quote_field="volume_shares",
     ),
     StaticFieldSpec(
-        "market", "amount", "成交额", "market", "yuan", "成交额", True, "当日累计成交额（元）", quote_field="amount"
+        "market",
+        "amount",
+        "当日成交额",
+        "market",
+        "yuan",
+        "DYNAINFO(10)",
+        True,
+        "当日累计成交额（元）",
+        quote_field="amount",
     ),
     StaticFieldSpec(
         "market",
@@ -147,7 +216,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "涨停价",
         "market",
         "yuan",
-        "涨停价",
+        "DYNAINFO(54)",
         True,
         "当日涨停价（元，指数不适用）",
         quote_field="upper_limit",
@@ -158,7 +227,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "跌停价",
         "market",
         "yuan",
-        "跌停价",
+        "DYNAINFO(55)",
         True,
         "当日跌停价（元，指数不适用）",
         quote_field="lower_limit",
@@ -180,7 +249,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "竞价成交额",
         "market",
         "yuan",
-        "竞价成交额",
+        "DYNAINFO(15)",
         True,
         "当日 09:25 集合竞价成交额（元）",
         quote_field="auction_amount",
@@ -202,9 +271,9 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "流通股本",
         "market",
         "shares",
-        "流通股本",
+        "CAPITAL",
         True,
-        "当前流通股本（股）",
+        "当前流通股本（股；表达式 CAPITAL 单位手）",
         fact_field="circulating_shares",
     ),
     StaticFieldSpec(
@@ -213,9 +282,9 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "总股本",
         "market",
         "shares",
-        "总股本",
+        "TOTALCAPITAL",
         True,
-        "当前总股本（股）",
+        "当前总股本（股；表达式 TOTALCAPITAL 单位手）",
         fact_field="total_shares",
     ),
     StaticFieldSpec(
@@ -224,7 +293,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "上市自然日数",
         "market",
         "days",
-        "上市自然日数",
+        "FINANCE(42)",
         True,
         "按自然日计算的上市天数，上市当日为 0",
         fact_field="listing_date",
@@ -364,16 +433,6 @@ POSITION_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
     StaticFieldSpec(
         "position", "cost_price", "持仓成本价", "position", "yuan", "持仓成本价", False, "剩余份额含费成本价（元/股）"
-    ),
-    StaticFieldSpec(
-        "position",
-        "market_value",
-        "持仓市值",
-        "position",
-        "yuan",
-        "持仓市值",
-        False,
-        "该证券当前持仓股数乘最新价（元），空仓为 0",
     ),
     StaticFieldSpec(
         "position",
@@ -571,26 +630,6 @@ OPEN_ORDER_SUMMARY_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         False,
         "该单元该证券当前未终结卖单的未成交余量（股）",
     ),
-    StaticFieldSpec(
-        "open_order",
-        "has_inflight_buy",
-        "存在在途买单",
-        "open_order",
-        "number",
-        "存在在途买单",
-        False,
-        "是否存在未终结买单（1 为存在，0 为不存在）",
-    ),
-    StaticFieldSpec(
-        "open_order",
-        "has_inflight_sell",
-        "存在在途卖单",
-        "open_order",
-        "number",
-        "存在在途卖单",
-        False,
-        "是否存在未终结卖单（1 为存在，0 为不存在）",
-    ),
 )
 
 OPEN_ORDER_DETAIL_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
@@ -626,16 +665,6 @@ OPEN_ORDER_DETAIL_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
     StaticFieldSpec(
         "open_order",
-        "remaining_shares",
-        "委托未成交股数",
-        "open_order",
-        "shares",
-        "委托未成交股数",
-        False,
-        "当前未终结委托未成交余量股数；无在途委托时不可计算",
-    ),
-    StaticFieldSpec(
-        "open_order",
         "wait_seconds",
         "委托等待秒数",
         "open_order",
@@ -664,9 +693,6 @@ EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "event", "fill_shares", "本笔成交股数", "event", "shares", "本笔成交股数", False, "本笔成交股数（股）"
     ),
     StaticFieldSpec(
-        "event", "fill_amount", "本笔成交金额", "event", "yuan", "本笔成交金额", False, "本笔成交金额（元）"
-    ),
-    StaticFieldSpec(
         "event",
         "cumulative_filled_shares",
         "累计成交股数",
@@ -685,16 +711,6 @@ EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "累计成交金额",
         False,
         "原单累计成交金额（元）",
-    ),
-    StaticFieldSpec(
-        "event",
-        "average_fill_price",
-        "成交均价",
-        "event",
-        "yuan",
-        "成交均价",
-        False,
-        "原单累计成交均价（元/股）；零成交时不可计算",
     ),
 )
 

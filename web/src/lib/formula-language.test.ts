@@ -85,9 +85,13 @@ describe("前端诊断", () => {
   it("参数个数", () => {
     expect(messages("X:MA(C);")).toEqual(["MA 需要 2 个参数，当前 1 个"]);
   });
-  it("DYNAINFO 编号", () => {
-    expect(messages("X:DYNAINFO(9);")).toEqual(["DYNAINFO 的编号只能是 3、4、5、6、7、8、10、14、26"]);
+  it("DYNAINFO 与 FINANCE 编号", () => {
+    expect(messages("X:DYNAINFO(9);")).toEqual(["DYNAINFO 的编号只能是 3、4、5、6、7、8、10、14、15、54、55"]);
+    expect(messages("X:DYNAINFO(26);")).toEqual(["DYNAINFO 的编号只能是 3、4、5、6、7、8、10、14、15、54、55"]);
+    expect(messages("X:DYNAINFO(54)+DYNAINFO(55)+DYNAINFO(15);")).toEqual([]);
     expect(messages("X:DYNAINFO(6);")).toEqual([]);
+    expect(messages("X:FINANCE(1);")).toEqual(["FINANCE 的编号只能是 42"]);
+    expect(messages("X:FINANCE(42);")).toEqual([]);
   });
   it("括号配对", () => {
     expect(messages("X:(C;")).toEqual(["括号未闭合"]);
@@ -121,6 +125,16 @@ describe("公式补全", () => {
   it("包含此前声明的名称与参数", () => {
     expect(labels("均线:MA(C,N);\nX:=均")).toEqual(["均线"]);
     expect(labels("X:=MA(C,PERIOD);\nY:=PER")).toEqual(["PERIOD"]);
+  });
+  it("支持按中文业务提示词检索并插入通达信基础字段与编号表达式", () => {
+    expect(labels("X:=上市")).toEqual(["FINANCE(42)"]);
+    expect(labels("X:=涨停")).toEqual(["DYNAINFO(54)"]);
+    expect(labels("X:=跌停")).toEqual(["DYNAINFO(55)"]);
+    expect(labels("X:=最新")).toEqual(["DYNAINFO(7)"]);
+    expect(labels("X:=流通股")).toEqual(["CAPITAL"]);
+    expect(labels("X:=总股本")).toEqual(["TOTALCAPITAL"]);
+    expect(labels("X:=竞价")).toEqual(["竞价最终价", "DYNAINFO(15)"]);
+    expect(labels("X:=收盘")).toEqual(["收盘封板", "收盘封单额", "C", "DYNAINFO(3)"]);
   });
   it("注释、文本内不弹出；空前缀只在强制时列出全部", () => {
     expect(labels("{MA")).toBeUndefined();
@@ -252,28 +266,28 @@ describe("内联表达式模式与上下文动态字段", () => {
   ];
 
   it("将上下文外部字段着色为 field 且无诊断，未知标识符报错而不视为公式参数", () => {
-    const ok = analyzeFormula("最新价 / 五日均线 - 1", { mode: "expression", externalFields });
+    const ok = analyzeFormula("DYNAINFO(7) / 五日均线 - 1", { mode: "expression", externalFields });
     expect(ok.diagnostics).toEqual([]);
     expect(ok.parameters).toEqual([]);
     expect(
       ok.tokens.filter((t) => t.text === "五日均线").map((t) => t.kind),
     ).toEqual(["field"]);
 
-    const bad = analyzeFormula("最新价 / 未知字段", { mode: "expression", externalFields });
+    const bad = analyzeFormula("DYNAINFO(7) / 未知字段", { mode: "expression", externalFields });
     expect(bad.parameters).toEqual([]);
     expect(bad.diagnostics.map((d) => d.message)).toEqual(["未识别的字段或变量「未知字段」"]);
   });
 
   it("提示内联表达式无需使用 名称: 输出声明，但允许中间变量", () => {
-    const withOutput = analyzeFormula("结果:最新价/五日均线", { mode: "expression", externalFields });
+    const withOutput = analyzeFormula("结果:DYNAINFO(7)/五日均线", { mode: "expression", externalFields });
     expect(withOutput.diagnostics.map((d) => d.message)).toContain("内联表达式无需使用「结果:」声明输出");
 
-    const withVar = analyzeFormula("基准:=五日均线;\n最新价/基准-1", { mode: "expression", externalFields });
+    const withVar = analyzeFormula("基准:=五日均线;\nDYNAINFO(7)/基准-1", { mode: "expression", externalFields });
     expect(withVar.diagnostics).toEqual([]);
   });
 
   it("补全候选包含上下文外部字段与通达信函数", () => {
-    const text = "最新价 / 五";
+    const text = "DYNAINFO(7) / 五";
     const opts = { mode: "expression" as const, externalFields };
     const analysis = analyzeFormula(text, opts);
     const ctx = completionContext(analysis, text, text.length)!;

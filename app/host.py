@@ -30,7 +30,7 @@ from contracts.workbench import ServiceStatus
 from diagnostics import logger
 from diagnostics.writer import workbench_logs
 from execution_rules.terminal import WorkbenchTerminal
-from factors.builtin_formulas import LIMIT_STATUS
+from factors.builtin_formulas import BUILTIN_FORMULAS
 from market.service import MarketService
 from market.updates import MarketUpdates
 from sources.service import MultiSourceService, SourcePluginEntry
@@ -180,8 +180,9 @@ def open_workbench(
         market_updates.bind(execution.market_demands, execution.consume_market_update)
         stack.callback(market_updates.close)
         with db.write() as tx:
-            if formulas.store.get_definition(tx, LIMIT_STATUS.formula_id) is None:
-                formulas.store.save_definition(tx, LIMIT_STATUS)
+            for builtin in BUILTIN_FORMULAS:
+                if formulas.store.get_definition(tx, builtin.formula_id) is None:
+                    formulas.store.save_definition(tx, builtin)
         workflows.recover()
         execution.recover()
         workflows.prune_expired_details(clock.now())

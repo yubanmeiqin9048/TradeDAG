@@ -37,7 +37,7 @@ CATALOG = {d.formula_id.removeprefix("builtin-"): d for d in BUILTIN_FORMULAS}
 
 
 def test_listing_age_is_in_calendar_days_and_missing_is_not_zero():
-    snapshot, inputs = expression("结果:上市自然日数;")
+    snapshot, inputs = expression("结果:FINANCE(42);")
     facts = SecurityFacts(replace(SECURITY, name="普通股"), STAMP, True, False, False, D(10000000), D(20000000), STAMP)
     with pytest.raises(Rejected) as failure:
         evaluate(snapshot, replace(inputs, facts=facts))
@@ -76,12 +76,12 @@ def prepared(key: str, output: str | None):
                 for index, day in enumerate(dates)
             ),
         )
-    if key.startswith("position-"):
+    if key == "high-drawdown" and output in {"自买入回撤", "日内高点浮盈"}:
         subject = PositionKey("unit", SECURITY)
         inputs = replace(
             inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D("0.2"), D(15))
         )
-    if key in {"limit-up-events", "limit-status", "seal", "seal-ratio"}:
+    if key in {"limit-up-events", "limit-status"}:
         dates = tuple(NOW.date() - timedelta(days=offset) for offset in (4, 3, 2, 1, 0))
         spec = InputSpec("day", "none", False, len(dates))
         history = replace(
@@ -169,7 +169,7 @@ def test_closing_limit_trial_and_exclusive_route_use_same_security_evidence(stat
 
 
 def test_price_comparison_does_not_fill_seal_amount_or_break_count():
-    for key, output in [("limit-up-events", "炸板次数"), ("seal", "封单额")]:
+    for key, output in [("limit-up-events", "炸板次数"), ("limit-status", "封单额")]:
         snapshot, inputs = prepared(key, output)
         window = inputs.limit_events
         event = LimitEvent(SECURITY, NOW.date(), "unsealed")
@@ -192,7 +192,7 @@ def test_resealed_days_contribute_breaks_and_missing_counts_are_unknown():
 
 
 def test_seal_ratio_uses_completed_daily_amount_not_live_quote():
-    snapshot, inputs = prepared("seal-ratio", "封成比")
+    snapshot, inputs = prepared("limit-status", "封成比")
     assert evaluate(snapshot, replace(inputs, current=None)) == {"封成比": pytest.approx(100 / 480000)}
 
 
@@ -248,23 +248,23 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
 @pytest.mark.parametrize(
     "key,output,expected",
     [
-        ("position-drawdown", "回撤率", 0.2),
-        ("seal", "封单额", 100),
-        ("seal-ratio", "封成比", 100 / 480000),
+        ("high-drawdown", "自买入回撤", 0.2),
+        ("limit-status", "封单额", 100),
+        ("limit-status", "封成比", 100 / 480000),
         ("limit-up-events", "涨停次数", 4),
         ("limit-up-events", "连板数", 1),
         ("limit-up-events", "炸板次数", 2),
-        ("open-auction", "涨幅", 0),
+        ("open-auction", "竞价涨幅", 0),
+        ("open-auction", "开盘涨幅", 0),
         ("range", "总市值", 240_000_000),
         ("range", "流通市值", 120_000_000),
-        ("range", "开盘涨幅", 0),
-        ("not-limit-up", "距涨停", -0.1),
+        ("limit-status", "距涨停", -0.1),
         ("vwap-deviation", "均价", 12),
         ("turnover-range", "实时换手", 0.02),
         ("turnover-range", "竞价换手率", 0.001),
         ("turnover-range", "末根换手", 0.004),
         ("turnover-range", "前期均值", 0.001),
-        ("turnover-surge", "倍数", 4),
+        ("turnover-range", "放量倍数", 4),
         ("n-day-change", "涨幅", 0.2),
         ("drawdown-from-n-high", "回撤", 0),
         ("ma-bull", "多头", 1),
@@ -272,11 +272,11 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
         ("kdj", "金叉", 1),
         ("rsi", "RSI", 100),
         ("boll-position", "位置", (1.9 + 2 * sqrt(0.2)) / (4 * sqrt(0.2)) * 100),
-        ("signal-ma-breakout", "突破", 1),
+        ("below-ma", "突破", 1),
         ("below-ma", "偏离", 12 / 10.4 - 1),
         ("price-deviation", "偏离率", 0.2),
-        ("intraday-drawdown", "回撤", 0.2),
-        ("position-intraday-drawdown", "高点浮盈", 0.5),
+        ("high-drawdown", "日内回撤", 0.2),
+        ("high-drawdown", "日内高点浮盈", 0.5),
     ],
 )
 def test_numeric_units_and_indicators(key, output, expected):
@@ -444,7 +444,7 @@ def test_vwap_deviation_workflow_can_select_both_sides(price, expected):
 
 @pytest.mark.parametrize("price,expected", [("14", (True, True)), ("14.01", (True, False)), ("13.99", (False, True))])
 def test_intraday_drawdown_workflow_can_limit_or_trigger_at_threshold(price, expected):
-    snapshot, inputs = prepared("intraday-drawdown", "回撤")
+    snapshot, inputs = prepared("high-drawdown", "日内回撤")
     inputs = replace(inputs, current=replace(inputs.current, high=D(16), last=D(price)))
     assert (
         _conditions(
@@ -468,14 +468,14 @@ def test_intraday_drawdown_workflow_can_limit_or_trigger_at_threshold(price, exp
 
 
 def test_position_intraday_drawdown_workflow_combines_peak_profit_and_drawdown():
-    snapshot, inputs = prepared("position-intraday-drawdown", "高点浮盈")
-    use = replace(snapshot.use, outputs=("高点浮盈", "回撤"))
+    snapshot, inputs = prepared("high-drawdown", "日内高点浮盈")
+    use = replace(snapshot.use, outputs=("日内高点浮盈", "日内回撤"))
     snapshot = replace(snapshot, use=use)
     condition = FormulaCondition(
         use,
         {
-            "高点浮盈": Comparison("ge", ConstantOperand(0.02), None),
-            "回撤": Comparison("ge", ConstantOperand(0.03), None),
+            "日内高点浮盈": Comparison("ge", ConstantOperand(0.02), None),
+            "日内回撤": Comparison("ge", ConstantOperand(0.03), None),
         },
         "all",
     )
@@ -493,9 +493,15 @@ def test_position_intraday_drawdown_workflow_combines_peak_profit_and_drawdown()
 def test_position_dependencies_and_context_validation(tmp_path):
     db = WorkbenchDatabase.initialize(tmp_path / "db")
     library = FormulaService(db, ReferencesView())
+    intraday, _ = prepared("high-drawdown", "日内回撤")
+    intraday_deps = dependencies(select(intraday.definition, intraday.use))
+    assert not intraday_deps.position_fields and not intraday_deps.minimum_bars
+    with db.read() as tx:
+        library.validate_use(tx, intraday.use, "candidate")
+        library.validate_use(tx, intraday.use, "position")
     for key, output in (
-        ("position-drawdown", "回撤率"),
-        ("position-intraday-drawdown", "高点浮盈"),
+        ("high-drawdown", "自买入回撤"),
+        ("high-drawdown", "日内高点浮盈"),
     ):
         snapshot, _ = prepared(key, output)
         deps = dependencies(select(snapshot.definition, snapshot.use))
@@ -508,7 +514,7 @@ def test_position_dependencies_and_context_validation(tmp_path):
 
 @pytest.mark.parametrize("close,expected", [(10, 0), (11, 1)])
 def test_ma_breakout_signal_boundaries(close, expected):
-    snapshot, inputs = prepared("signal-ma-breakout", "突破")
+    snapshot, inputs = prepared("below-ma", "突破")
     bars = (*inputs.history.bars[:-1], replace(inputs.history.bars[-1], close=D(close)))
     assert (
         next(iter(evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))).values())) == expected
@@ -517,7 +523,7 @@ def test_ma_breakout_signal_boundaries(close, expected):
 
 @pytest.mark.parametrize("period,expected", [(2, 1), (5, 0), (10, 0)])
 def test_ma_breakout_uses_selected_period(period, expected):
-    snapshot, inputs = prepared("signal-ma-breakout", "突破")
+    snapshot, inputs = prepared("below-ma", "突破")
     snapshot = replace(snapshot, use=replace(snapshot.use, parameters={"N": period}))
     bars = (
         *inputs.history.bars[:-2],
@@ -532,7 +538,7 @@ def test_ma_breakout_uses_selected_period(period, expected):
 
 @pytest.mark.parametrize("volume,expected", [(19999, False), (20000, True), (20001, True)])
 def test_volume_surge_is_turnover_surge_with_workflow_threshold(volume, expected):
-    snapshot, inputs = prepared("turnover-surge", "倍数")
+    snapshot, inputs = prepared("turnover-range", "放量倍数")
     assert snapshot.use.parameters == {"N": 5}
     bars = (*inputs.history.bars[:-1], replace(inputs.history.bars[-1], volume_shares=D(volume)))
     inputs = replace(inputs, history=replace(inputs.history, bars=bars))
@@ -569,10 +575,10 @@ def test_60_day_high_is_zero_drawdown_including_current_high(high, expected):
 
 
 def test_ma_signal_only_fires_on_cross_and_volume_needs_nonzero_average():
-    snapshot, inputs = prepared("signal-ma-breakout", "突破")
+    snapshot, inputs = prepared("below-ma", "突破")
     bars = (*inputs.history.bars[:-2], replace(inputs.history.bars[-2], close=D(11)), inputs.history.bars[-1])
     assert next(iter(evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))).values())) == 0
-    snapshot, inputs = prepared("turnover-surge", "倍数")
+    snapshot, inputs = prepared("turnover-range", "放量倍数")
     bars = tuple(replace(b, volume_shares=D(0)) for b in inputs.history.bars)
     with pytest.raises(Rejected) as caught:
         evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars)))
@@ -583,8 +589,8 @@ def test_ma_signal_only_fires_on_cross_and_volume_needs_nonzero_average():
     "key,output,field",
     [
         ("vwap-deviation", "均价", "volume_shares"),
-        ("intraday-drawdown", "回撤", "high"),
-        ("not-limit-up", "距涨停", "upper_limit"),
+        ("high-drawdown", "日内回撤", "high"),
+        ("limit-status", "距涨停", "upper_limit"),
     ],
 )
 def test_missing_current_fields_are_not_zero(key, output, field):
@@ -599,7 +605,7 @@ def test_zero_volume_flat_prices_and_signal_boundaries():
     with pytest.raises(Rejected) as caught:
         evaluate(snapshot, replace(inputs, current=replace(inputs.current, volume_shares=D(0))))
     assert caught.value.problem.code == "division_by_zero"
-    snapshot, inputs = prepared("not-limit-up", "距涨停")
+    snapshot, inputs = prepared("limit-status", "距涨停")
     assert next(
         iter(evaluate(snapshot, replace(inputs, current=replace(inputs.current, last=D("10.95")))).values())
     ) == pytest.approx(0.005)
@@ -726,13 +732,37 @@ def test_custom_fields_and_invalid_text_calls_are_rejected(text):
 
 
 def test_selected_output_only_requires_its_own_dependencies():
-    snapshot, _ = prepared("range", "开盘涨幅")
+    snapshot, _ = prepared("open-auction", "开盘涨幅")
     deps = dependencies(select(snapshot.definition, snapshot.use))
     assert set(deps.current_fields) == {"open", "previous_close"} and not deps.fact_fields and not deps.minimum_bars
     snapshot, _ = prepared("exclude-st", None)
     assert dependencies(select(snapshot.definition, snapshot.use)).fact_fields == ("name",)
     snapshot, _ = prepared("turnover-range", "实时换手")
     assert dependencies(select(snapshot.definition, snapshot.use)).minimum_bars == 0
+    snapshot, _ = prepared("turnover-range", "放量倍数")
+    deps = dependencies(select(snapshot.definition, snapshot.use))
+    assert not deps.fact_fields and not deps.current_fields and deps.minimum_bars == 6
+    snapshot, _ = prepared("below-ma", "突破")
+    deps = dependencies(select(snapshot.definition, snapshot.use))
+    assert not deps.current_fields and deps.minimum_bars == 6
+    snapshot, _ = prepared("below-ma", "均线")
+    deps = dependencies(select(snapshot.definition, snapshot.use))
+    assert not deps.current_fields and deps.minimum_bars == 5
+    snapshot, _ = prepared("limit-status", "距涨停")
+    deps = dependencies(select(snapshot.definition, snapshot.use))
+    assert (
+        deps.event_days == 0
+        and deps.minimum_bars == 0
+        and set(deps.current_fields)
+        == {
+            "last",
+            "previous_close",
+            "upper_limit",
+        }
+    )
+    snapshot, _ = prepared("limit-status", "封单额")
+    deps = dependencies(select(snapshot.definition, snapshot.use))
+    assert deps.event_days == 1 and not deps.history_fields and not deps.needs_sealed
 
 
 @pytest.mark.parametrize("key,output,financial", [("exclude-st", None, False), ("turnover-range", "前期均值", True)])

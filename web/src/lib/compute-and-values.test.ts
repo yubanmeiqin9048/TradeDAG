@@ -52,13 +52,13 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
     expect(operandText(constantOperand(0.05, "percent"))).toBe("5%");
   });
 
-  it("通达信子集支持百分号字面量、COALESCE、业务字段别名与末尾未命名信号", () => {
-    const a1 = analyzeFormula("MA5:MA(C,5); 涨跌幅>=5% AND C>MA5");
+  it("通达信子集支持百分号字面量、COALESCE、通达信行情字段与末尾未命名信号", () => {
+    const a1 = analyzeFormula("MA5:MA(C,5); DYNAINFO(14)>=5% AND C>MA5");
     expect(a1.diagnostics).toEqual([]);
     expect(a1.outputs).toEqual(["MA5"]);
     expect(a1.bareExpression).toBe(true);
 
-    const a2 = analyzeFormula("安全值:COALESCE(当日主力净流入, 成交额, 0);");
+    const a2 = analyzeFormula("安全值:COALESCE(当日主力净流入, DYNAINFO(10), 0);");
     expect(a2.diagnostics).toEqual([]);
     expect(a2.outputs).toEqual(["安全值"]);
   });
@@ -73,7 +73,7 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
         kind: "compute",
         fields: [
           { ...defaultComputedField("五日均线"), value: expressionOperand("MA(C,5)") },
-          { ...defaultComputedField("超额涨幅"), unit: "percent", value: expressionOperand("涨跌幅") },
+          { ...defaultComputedField("超额涨幅"), unit: "percent", value: expressionOperand("DYNAINFO(14)") },
         ],
       },
       { strategies: [], units: [] },
@@ -88,7 +88,7 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
       {
         kind: "compute",
         fields: [
-          { ...defaultComputedField("强度"), value: expressionOperand("涨跌幅") },
+          { ...defaultComputedField("强度"), value: expressionOperand("DYNAINFO(14)") },
           { ...defaultComputedField("二阶"), value: expressionOperand("强度 * 2") },
         ],
       },
@@ -159,7 +159,7 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
       nodes: [
         mkNode("src", { kind: "source", plugin_id: "p", strategy_id: "s" }),
         mkNode("c1", { kind: "compute", fields: [{ ...defaultComputedField("基准"), value: fieldRefOperand("market", "change_pct", { security: { market: "SH", code: "000300" } }) }] }, "A"),
-        mkNode("c2", { kind: "compute", fields: [{ ...defaultComputedField("基准"), value: expressionOperand("涨跌幅") }] }, "B"),
+        mkNode("c2", { kind: "compute", fields: [{ ...defaultComputedField("基准"), value: expressionOperand("DYNAINFO(14)") }] }, "B"),
         mkNode("u", { kind: "set", operation: "union" }),
         mkNode("c3", { kind: "compute", fields: [{ ...defaultComputedField("差值"), value: fieldRefOperand("computed", "基准") }] }),
       ],

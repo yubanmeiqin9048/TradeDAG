@@ -18,6 +18,8 @@ export interface FieldSpec {
   name: string;
   group: FieldGroup;
   summary: string;
+  /** 中文业务提示词（仅用于补全检索，不作为公式语言保留标识符） */
+  keywords?: readonly string[];
 }
 
 export interface ExternalFieldSpec {
@@ -56,7 +58,6 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "BETWEEN", params: ["A", "B", "C"], summary: "A 介于 B 和 C 之间，包含两端，顺序不限" },
   { name: "IF", params: ["条件", "A", "B"], summary: "条件非 0 取 A，否则取 B" },
   { name: "COALESCE", params: ["X", "Y"], minParams: 2, summary: "依次取首个非缺失输入；仅回退输入缺失，不掩盖行情读取故障" },
-  { name: "IFNULL", params: ["X", "替代值"], summary: "X 缺失时取替代值；不掩盖行情读取故障" },
   { name: "ABS", params: ["X"], summary: "绝对值" },
   { name: "MIN", params: ["A", "B"], summary: "较小值" },
   { name: "MAX", params: ["A", "B"], summary: "较大值" },
@@ -64,7 +65,12 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   {
     name: "DYNAINFO",
     params: ["N"],
-    summary: "即时行情，N 为固定编号：3 昨收、4 今开、5 最高、6 最低、7 现价、8 总量（手）、10 总金额（元）、14 涨跌幅比例（0.05 表示 5%）、26 涨停价",
+    summary: "即时行情，N 为固定编号：3 昨收、4 今开、5 最高、6 最低、7 现价、8 总量（手）、10 总金额（元）、14 涨跌幅比例（0.05 表示 5%）、15 开盘金额（元）、54 涨停价、55 跌停价",
+  },
+  {
+    name: "FINANCE",
+    params: ["N"],
+    summary: "证券资料，N 为固定编号：42 上市自然日数",
   },
   { name: "CODELIKE", params: ["'前缀'"], summary: "证券代码以该文本开头" },
   { name: "NAMELIKE", params: ["'前缀'"], summary: "证券名称以该文本开头" },
@@ -79,34 +85,20 @@ export const FIELDS: readonly FieldSpec[] = [
   { name: "收盘封单额", group: "extension", summary: "已收盘交易日封单额（元）" },
   { name: "买入以来最高价", group: "position", summary: "最早剩余买入批次起的不复权最高价" },
   { name: "竞价最终价", group: "facts", summary: "9:25 最终撮合价格" },
-  { name: "竞价成交额", group: "facts", summary: "9:25 最终成交额（元）" },
   { name: "当日主力净流入", group: "facts", summary: "当日主力净流入（元）" },
-  { name: "C", group: "history", summary: "收盘价" },
+  { name: "C", group: "history", summary: "收盘价", keywords: ["收盘价", "收盘"] },
   { name: "CLOSE", group: "history", summary: "收盘价" },
-  { name: "O", group: "history", summary: "开盘价" },
+  { name: "O", group: "history", summary: "开盘价", keywords: ["开盘价", "开盘"] },
   { name: "OPEN", group: "history", summary: "开盘价" },
-  { name: "H", group: "history", summary: "最高价" },
+  { name: "H", group: "history", summary: "最高价", keywords: ["最高价", "最高"] },
   { name: "HIGH", group: "history", summary: "最高价" },
-  { name: "L", group: "history", summary: "最低价" },
+  { name: "L", group: "history", summary: "最低价", keywords: ["最低价", "最低"] },
   { name: "LOW", group: "history", summary: "最低价" },
-  { name: "V", group: "history", summary: "成交量（手）" },
+  { name: "V", group: "history", summary: "成交量（手）", keywords: ["成交量", "成交股数"] },
   { name: "VOL", group: "history", summary: "成交量（手）" },
-  { name: "AMOUNT", group: "history", summary: "成交额（元）" },
-  { name: "最新价", group: "facts", summary: "即时最新成交价（元）" },
-  { name: "开盘价", group: "facts", summary: "当日开盘价（元）" },
-  { name: "最高价", group: "facts", summary: "当日最高价（元）" },
-  { name: "最低价", group: "facts", summary: "当日最低价（元）" },
-  { name: "昨收价", group: "facts", summary: "有效昨收价（元）" },
-  { name: "涨跌幅", group: "facts", summary: "当日涨跌幅比例（0.05 表示 5%）" },
-  { name: "成交股数", group: "facts", summary: "当日成交股数（股）" },
-  { name: "成交额", group: "facts", summary: "当日成交额（元）" },
-  { name: "涨停价", group: "facts", summary: "当日涨停价（元）" },
-  { name: "跌停价", group: "facts", summary: "当日跌停价（元）" },
-  { name: "流通股本", group: "facts", summary: "流通股本（手）" },
-  { name: "总股本", group: "facts", summary: "总股本（手）" },
-  { name: "CAPITAL", group: "facts", summary: "流通股本（手）" },
-  { name: "TOTALCAPITAL", group: "facts", summary: "总股本（手）" },
-  { name: "上市自然日数", group: "facts", summary: "上市日期起算的自然日数" },
+  { name: "AMOUNT", group: "history", summary: "成交额（元）", keywords: ["成交额"] },
+  { name: "CAPITAL", group: "facts", summary: "流通股本（手）", keywords: ["流通股本", "流通盘"] },
+  { name: "TOTALCAPITAL", group: "facts", summary: "总股本（手）", keywords: ["总股本"] },
   { name: "持仓成本价", group: "position", summary: "含费成本（元/股），仅持仓上下文" },
   { name: "持仓收益率", group: "position", summary: "比例口径（0.05 表示 5%，可用 5% 直接比较），仅持仓上下文" },
   { name: "持有交易日数", group: "position", summary: "买入当天为 0，仅持仓上下文" },
@@ -121,7 +113,31 @@ export const KEYWORDS: readonly { name: string; summary: string }[] = [
 export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = { history: "标准行情", position: "持仓上下文", facts: "证券资料", extension: "扩展行情" };
 
 /** 服务端 CURRENT 表支持的 DYNAINFO 编号 */
-export const DYNAINFO_CODES: readonly number[] = [3, 4, 5, 6, 7, 8, 10, 14, 26];
+export const DYNAINFO_CODES: readonly number[] = [3, 4, 5, 6, 7, 8, 10, 14, 15, 54, 55];
+/** 服务端 FACTS 表支持的 FINANCE 编号 */
+export const FINANCE_CODES: readonly number[] = [42];
+
+interface FieldSnippet {
+  label: string;
+  detail: string;
+  keywords: readonly string[];
+}
+
+/** 通达信带编号基础字段的补全项，支持按中文业务词检索并直接插入对应编号表达式 */
+const FIELD_SNIPPETS: readonly FieldSnippet[] = [
+  { label: "DYNAINFO(3)", detail: "即时行情 · 昨收价（元）", keywords: ["昨收价", "昨收", "前收盘价"] },
+  { label: "DYNAINFO(4)", detail: "即时行情 · 今开价（元）", keywords: ["今开价", "开盘价", "今开", "开盘"] },
+  { label: "DYNAINFO(5)", detail: "即时行情 · 当日最高价（元）", keywords: ["当日最高价", "最高价", "最高"] },
+  { label: "DYNAINFO(6)", detail: "即时行情 · 当日最低价（元）", keywords: ["当日最低价", "最低价", "最低"] },
+  { label: "DYNAINFO(7)", detail: "即时行情 · 最新价 / 现价（元）", keywords: ["最新价", "现价", "最新"] },
+  { label: "DYNAINFO(8)", detail: "即时行情 · 当日成交量（手）", keywords: ["当日成交量", "成交股数", "成交量", "总手"] },
+  { label: "DYNAINFO(10)", detail: "即时行情 · 当日成交额（元）", keywords: ["当日成交额", "成交额", "总额"] },
+  { label: "DYNAINFO(14)", detail: "即时行情 · 涨跌幅（比例口径，0.05 表示 5%）", keywords: ["涨跌幅", "涨幅"] },
+  { label: "DYNAINFO(15)", detail: "即时行情 · 竞价成交额 / 开盘金额（元）", keywords: ["竞价成交额", "开盘金额", "竞价金额", "竞价"] },
+  { label: "DYNAINFO(54)", detail: "即时行情 · 涨停价（元）", keywords: ["涨停价", "涨停"] },
+  { label: "DYNAINFO(55)", detail: "即时行情 · 跌停价（元）", keywords: ["跌停价", "跌停"] },
+  { label: "FINANCE(42)", detail: "证券资料 · 上市自然日数（上市当日为 0）", keywords: ["上市自然日数", "上市天数", "上市"] },
+];
 
 const up = (s: string) => s.toUpperCase();
 const FUNCTION_MAP = new Map(FUNCTIONS.map((spec) => [spec.name, spec]));
@@ -286,6 +302,12 @@ function reportCallClosing(
     const code = args.length === 1 && args[0]?.kind === "number" ? Number(args[0].text) : NaN;
     if (!DYNAINFO_CODES.includes(code)) {
       flag(call.name, `DYNAINFO 的编号只能是 ${DYNAINFO_CODES.join("、")}`);
+    }
+  } else if (spec.name === "FINANCE") {
+    const args = sig.slice(call.open + 1, closingIndex);
+    const code = args.length === 1 && args[0]?.kind === "number" ? Number(args[0].text) : NaN;
+    if (!FINANCE_CODES.includes(code)) {
+      flag(call.name, `FINANCE 的编号只能是 ${FINANCE_CODES.join("、")}`);
     }
   }
 }
@@ -472,7 +494,7 @@ export function completionsFor(
   options?: AnalyzeFormulaOptions,
 ): Completion[] {
   if (!context.prefix && !forced) return [];
-  const candidates: Completion[] = [];
+  const candidates: (Completion & { keywords?: readonly string[] })[] = [];
   for (const d of analysis.declarations) {
     if (d.start >= context.from) continue;
     candidates.push({ label: d.name, kind: d.kind, detail: d.kind === "output" ? "前文声明的输出" : "前文声明的中间变量", insert: d.name, caretOffset: 0 });
@@ -497,10 +519,28 @@ export function completionsFor(
       detail: detailParts.join(" · ") || "当前节点可用字段",
       insert: spec.name,
       caretOffset: 0,
+      keywords: spec.label && spec.label !== spec.name ? [spec.label] : undefined,
     });
   }
   for (const spec of FIELDS) {
-    candidates.push({ label: spec.name, kind: "field", detail: `${FIELD_GROUP_LABELS[spec.group]} · ${spec.summary}`, insert: spec.name, caretOffset: 0 });
+    candidates.push({
+      label: spec.name,
+      kind: "field",
+      detail: `${FIELD_GROUP_LABELS[spec.group]} · ${spec.summary}`,
+      insert: spec.name,
+      caretOffset: 0,
+      keywords: spec.keywords,
+    });
+  }
+  for (const snippet of FIELD_SNIPPETS) {
+    candidates.push({
+      label: snippet.label,
+      kind: "field",
+      detail: snippet.detail,
+      insert: snippet.label,
+      caretOffset: 0,
+      keywords: snippet.keywords,
+    });
   }
   for (const keyword of KEYWORDS) {
     candidates.push({ label: keyword.name, kind: "keyword", detail: keyword.summary, insert: `${keyword.name} `, caretOffset: 0 });
@@ -509,12 +549,19 @@ export function completionsFor(
   const prefix = up(context.prefix);
   const seen = new Set<string>();
   const ranked: { item: Completion; score: number }[] = [];
-  for (const item of candidates) {
-    const label = up(item.label);
-    if (seen.has(label) || (prefix && label === prefix && item.kind !== "function")) continue;
-    const score = label.startsWith(prefix) ? 0 : label.includes(prefix) ? 1 : -1;
+  for (const entry of candidates) {
+    const label = up(entry.label);
+    if (seen.has(label) || (prefix && label === prefix && entry.kind !== "function")) continue;
+    let score = -1;
+    if (label.startsWith(prefix)) score = 0;
+    else if (label.includes(prefix)) score = 1;
+    else if (prefix && entry.keywords) {
+      if (entry.keywords.some((kw) => up(kw).startsWith(prefix))) score = 2;
+      else if (entry.keywords.some((kw) => up(kw).includes(prefix))) score = 3;
+    }
     if (score < 0) continue;
     seen.add(label);
+    const { keywords: _keywords, ...item } = entry;
     ranked.push({ item, score });
   }
   ranked.sort(

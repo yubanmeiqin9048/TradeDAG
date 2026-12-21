@@ -1263,18 +1263,10 @@ def _member_expression_variables(
             variables["本笔成交价"] = float(oe.fill_price)
         if oe.fill_shares is not None:
             variables["本笔成交股数"] = float(oe.fill_shares)
-        if oe.fill_amount is not None:
-            variables["本笔成交金额"] = float(oe.fill_amount)
         if oe.cumulative_filled_shares is not None:
             variables["累计成交股数"] = float(oe.cumulative_filled_shares)
         if oe.cumulative_filled_amount is not None:
             variables["累计成交金额"] = float(oe.cumulative_filled_amount)
-        if oe.average_fill_price is not None:
-            variables["成交均价"] = float(oe.average_fill_price)
-        else:
-            variables["成交均价"] = Problem(
-                "missing_input", "零成交委托无成交均价", subject=member.subject, field="average_fill_price"
-            )
     if member.rank is not None:
         variables["排序名次"] = float(member.rank)
     if member.score is not None:
@@ -1476,10 +1468,8 @@ def _evaluate_field_ref(
             val_map: dict[str, tuple[Decimal | int | None, str]] = {
                 "fill_price": (oe.fill_price, "当前委托事件缺少本笔成交价"),
                 "fill_shares": (oe.fill_shares, "当前委托事件缺少本笔成交股数"),
-                "fill_amount": (oe.fill_amount, "当前委托事件缺少本笔成交金额"),
                 "cumulative_filled_shares": (oe.cumulative_filled_shares, "当前委托事件缺少累计成交股数"),
                 "cumulative_filled_amount": (oe.cumulative_filled_amount, "当前委托事件缺少累计成交金额"),
-                "average_fill_price": (oe.average_fill_price, "零成交委托无成交均价"),
             }
             if op.field not in val_map:
                 prob = Problem(
@@ -1595,6 +1585,67 @@ def _evaluate_field_ref(
             raise Rejected(
                 Problem("invalid", f"不支持的行情字段 {op.field}", node_id=evaluator.node_id, field=op.field)
             )
+        if spec.history_field is not None:
+            hf = spec.history_field
+            input_spec = op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC
+            for m in members:
+                updated = evaluator.resolved_member(m)
+                sec = op.security or m.security
+                try:
+                    history = evaluator._get_history(sec, input_spec, m)
+                except Rejected as exc:
+                    if exc.problem.code in _MEMBER_EVAL_ERROR_CODES or (
+                        exc.problem.code == "expired" and exc.problem.subject in (m.subject, sec)
+                    ):
+                        out[m.subject] = _OperandResult(
+                            updated,
+                            problem=replace(exc.problem, node_id=evaluator.node_id, subject=m.subject, field=hf),
+                        )
+                        continue
+                    raise Rejected(
+                        replace(exc.problem, node_id=evaluator.node_id, subject=m.subject, field=hf)
+                    ) from exc
+                if not history.bars:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "history_short",
+                            "历史 K 线为空",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=hf,
+                        ),
+                    )
+                    continue
+                if not input_spec.include_in_progress and any(not b.complete for b in history.bars):
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "窗口中存在未完成的 K 线",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=hf,
+                        ),
+                    )
+                    continue
+                v = getattr(history.bars[-1], hf)
+                if v is None or not math.isfinite(v):
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            f"历史行情字段 {spec.label} 缺失",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=hf,
+                        ),
+                    )
+                    continue
+                proof = evaluator.member_evidence[m.subject]
+                proof.add(history.stamp, evaluator.ttl if any(not b.complete for b in history.bars) else None)
+                out[m.subject] = _OperandResult(updated, value=float(v), data_backed=True)
+            return out
         if spec.quote_field is not None:
             qf = spec.quote_field
             evaluator._fetch_quotes_batch(members, (qf,), security_override=op.security)
@@ -1778,7 +1829,7 @@ def _evaluate_field_ref(
             raise Rejected(
                 Problem("invalid", f"不支持的持仓字段 {op.field}", node_id=evaluator.node_id, field=op.field)
             )
-        if op.field in ("return_pct", "market_value", "position_pct"):
+        if op.field in ("return_pct", "position_pct"):
             evaluator._fetch_quotes_batch(members, ("last",))
         for m in members:
             updated = evaluator.resolved_member(m)
@@ -1813,31 +1864,6 @@ def _evaluate_field_ref(
                 out[m.subject] = _OperandResult(
                     updated, value=float(pos.sellable_shares if pos is not None else 0), data_backed=True
                 )
-                continue
-            if op.field == "market_value":
-                if pos is None:
-                    out[m.subject] = _OperandResult(updated, value=0.0, data_backed=True)
-                    continue
-                q = evaluator._lookup_quote(m.security, frozenset(("last",)))
-                if isinstance(q, Problem):
-                    if q.code not in _MEMBER_EVAL_ERROR_CODES:
-                        raise Rejected(replace(q, node_id=evaluator.node_id, subject=m.subject, field="last"))
-                    out[m.subject] = _OperandResult(updated, problem=q)
-                    continue
-                if q is None or q.last is None or not q.last.is_finite() or q.last <= 0:
-                    out[m.subject] = _OperandResult(
-                        updated,
-                        problem=Problem(
-                            "missing_input",
-                            "缺少有效最新价，无法计算持仓市值",
-                            node_id=evaluator.node_id,
-                            subject=m.subject,
-                            field=op.field,
-                        ),
-                    )
-                    continue
-                proof.add(q.stamp, evaluator.ttl)
-                out[m.subject] = _OperandResult(updated, value=float(q.last * pos.shares), data_backed=True)
                 continue
             if op.field == "position_pct":
                 _mv, total_assets, prob = evaluator._compute_unit_valuation(pos_key.unit_id, proof)
@@ -2074,14 +2100,6 @@ def _evaluate_field_ref(
                     value=float(sum(o.remaining_shares for o in sec_orders if o.side == "sell")),
                     data_backed=True,
                 )
-            elif op.field == "has_inflight_buy":
-                out[m.subject] = _OperandResult(
-                    updated, value=1.0 if any(o.side == "buy" for o in sec_orders) else 0.0, data_backed=True
-                )
-            elif op.field == "has_inflight_sell":
-                out[m.subject] = _OperandResult(
-                    updated, value=1.0 if any(o.side == "sell" for o in sec_orders) else 0.0, data_backed=True
-                )
             else:
                 attached = (
                     next((o for o in m.open_orders if o.unit_id == pos_key.unit_id), None)
@@ -2106,10 +2124,6 @@ def _evaluate_field_ref(
                     out[m.subject] = _OperandResult(updated, value=float(active_order.order_shares), data_backed=True)
                 elif op.field == "filled_shares":
                     out[m.subject] = _OperandResult(updated, value=float(active_order.filled_shares), data_backed=True)
-                elif op.field == "remaining_shares":
-                    out[m.subject] = _OperandResult(
-                        updated, value=float(active_order.remaining_shares), data_backed=True
-                    )
                 else:
                     wait_s = (
                         active_order.wait_seconds
@@ -3527,8 +3541,16 @@ def _value_spec_is_realtime(
     if isinstance(spec, ConstantValue):
         return False
     if isinstance(spec, FieldRefValue):
-        if spec.namespace == "market" and spec.field in _LIVE_QUOTE_FIELDS:
-            return True
+        if spec.namespace == "market":
+            if spec.field in _LIVE_QUOTE_FIELDS:
+                return True
+            market_spec = MARKET_FIELDS_BY_NAME.get(spec.field)
+            if (
+                market_spec is not None
+                and market_spec.history_field is not None
+                and (spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC).include_in_progress
+            ):
+                return True
         if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
             return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
         return False

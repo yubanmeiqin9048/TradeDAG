@@ -68,11 +68,11 @@ def _quote(last: float = 10.0, prev: float = 10.0, *, problems: tuple[Problem, .
 
 
 def test_percent_literals_and_ratio_fields_evaluate_as_ratios() -> None:
-    sel = compile_expression("最新价 * 20%", SPEC)
+    sel = compile_expression("DYNAINFO(7) * 20%", SPEC)
     val = evaluate_expression(sel, SPEC, FormulaInputs(SEC, None, _quote(100.0), None))
     assert val == pytest.approx(20.0)
 
-    sel_pct = compile_expression("涨跌幅 >= 5%", SPEC)
+    sel_pct = compile_expression("DYNAINFO(14) >= 5%", SPEC)
     assert evaluate_expression(sel_pct, SPEC, FormulaInputs(SEC, None, _quote(10.5, 10.0), None)) == 1.0
     assert evaluate_expression(sel_pct, SPEC, FormulaInputs(SEC, None, _quote(10.4, 10.0), None)) == 0.0
 
@@ -83,7 +83,7 @@ def test_percent_literals_and_ratio_fields_evaluate_as_ratios() -> None:
 
 
 def test_auto_tail_mixes_history_and_snapshot_without_const_and_never_backfills_invalid_tail() -> None:
-    sel = compile_expression("最新价 < MA(CLOSE, 5) * 0.97", SPEC)
+    sel = compile_expression("DYNAINFO(7) < MA(CLOSE, 5) * 0.97", SPEC)
     hist = _bars([10, 10, 10, 10, 10, 10, 10, 10, 10, 10])
     assert evaluate_expression(sel, SPEC, FormulaInputs(SEC, hist, _quote(9.6), None)) == 1.0
     assert evaluate_expression(sel, SPEC, FormulaInputs(SEC, hist, _quote(9.8), None)) == 0.0
@@ -98,12 +98,12 @@ def test_auto_tail_mixes_history_and_snapshot_without_const_and_never_backfills_
     assert broadcast_err.value.problem.code == "invalid"
 
     with pytest.raises(Rejected) as ref_err:
-        compile_expression("REF(最新价, 1)", SPEC)
+        compile_expression("REF(DYNAINFO(7), 1)", SPEC)
     assert ref_err.value.problem.code == "invalid"
 
 
 def test_coalesce_falls_back_on_missing_input_only_and_never_masks_read_failed_or_warmup() -> None:
-    sel = compile_expression("COALESCE(竞价最终价, 昨收价)", SPEC)
+    sel = compile_expression("COALESCE(竞价最终价, DYNAINFO(3))", SPEC)
     q_missing_auction = replace(_quote(10.5, 10.0), auction_price=None)
     assert evaluate_expression(sel, SPEC, FormulaInputs(SEC, None, q_missing_auction, None)) == pytest.approx(10.0)
 
@@ -115,7 +115,7 @@ def test_coalesce_falls_back_on_missing_input_only_and_never_masks_read_failed_o
         evaluate_expression(sel, SPEC, FormulaInputs(SEC, None, q_read_failed, None))
     assert failed.value.problem.code == "read_failed"
 
-    sel_var = compile_expression("IFNULL(入池价, 昨收价)", SPEC, external_variables=frozenset({"入池价"}))
+    sel_var = compile_expression("COALESCE(入池价, DYNAINFO(3))", SPEC, external_variables=frozenset({"入池价"}))
     assert evaluate_expression(
         sel_var,
         SPEC,
@@ -127,7 +127,7 @@ def test_trailing_unnamed_condition_works_alongside_named_outputs() -> None:
     definition = Definition(
         "f-dual",
         "均线突破兼指标",
-        "均线:MA(C,N);\n偏离:最新价/均线-1;\n最新价>均线;",
+        "均线:MA(C,N);\n偏离:DYNAINFO(7)/均线-1;\nDYNAINFO(7)>均线;",
         (Parameter("N", "integer", 5, 1, 60),),
         (Output("均线", "number"), Output("偏离", "number")),
     )
@@ -151,7 +151,7 @@ def test_dynamic_value_spec_parameter_binding_in_formula_use() -> None:
     definition = Definition(
         "f-dev",
         "基准偏离率",
-        "偏离率:最新价/BASE-1;",
+        "偏离率:DYNAINFO(7)/BASE-1;",
         (Parameter("BASE", "number", 10.0, 0.0001, 100000.0),),
         (Output("偏离率", "number"),),
     )
@@ -189,12 +189,62 @@ def test_builtin_formulas_use_ratios_and_remove_trivial_field_wrappers() -> None
         "builtin-position-return",
         "builtin-position-held-days",
         "builtin-previous-volume-ratio",
+        "builtin-turnover-surge",
+        "builtin-signal-ma-breakout",
+        "builtin-not-limit-up",
+        "builtin-seal",
+        "builtin-seal-ratio",
+        "builtin-intraday-drawdown",
+        "builtin-position-drawdown",
+        "builtin-position-intraday-drawdown",
     ):
         assert removed not in ids
     assert "builtin-below-ma" in ids
     assert "builtin-price-deviation" in ids
+    assert "builtin-high-drawdown" in ids
     below_ma = next(d for d in BUILTIN_FORMULAS if d.formula_id == "builtin-below-ma")
     use = FormulaUse("builtin-below-ma", ("均线", "偏离"), {"N": ConstantValue(5)}, SPEC)
     snap = FormulaSnapshot("s-ma", "r1", below_ma, use)
     out = evaluate(snap, FormulaInputs(SEC, _bars([10] * 10), _quote(10.5), None))
     assert out["偏离"] == pytest.approx(0.05)
+
+
+def test_tongdaxin_codes_and_removed_aliases() -> None:
+    q = replace(
+        _quote(10.5, 10.0),
+        auction_amount=D(123456),
+        upper_limit=D(11),
+        lower_limit=D(9),
+    )
+    assert evaluate_expression(
+        compile_expression("DYNAINFO(15)", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
+    ) == pytest.approx(123456.0)
+    assert evaluate_expression(
+        compile_expression("DYNAINFO(54)", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
+    ) == pytest.approx(11.0)
+    assert evaluate_expression(
+        compile_expression("DYNAINFO(55)", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
+    ) == pytest.approx(9.0)
+
+    for removed in (
+        "最新价",
+        "开盘价",
+        "最高价",
+        "最低价",
+        "昨收价",
+        "涨跌幅",
+        "成交股数",
+        "成交额",
+        "涨停价",
+        "跌停价",
+        "竞价成交额",
+        "流通股本",
+        "总股本",
+        "上市自然日数",
+        "DYNAINFO(26)",
+        "FINANCE(1)",
+        "IFNULL(DYNAINFO(7), 0)",
+    ):
+        with pytest.raises(Rejected) as err:
+            compile_expression(removed, SPEC)
+        assert err.value.problem.code == "unsupported"

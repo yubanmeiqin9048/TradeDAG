@@ -123,10 +123,8 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
     expect(available.filter((f) => f.namespace === "event").map((f) => f.field)).toEqual([
       "fill_price",
       "fill_shares",
-      "fill_amount",
       "cumulative_filled_shares",
       "cumulative_filled_amount",
-      "average_fill_price",
     ]);
 
     // wlTrigger has no outgoing edge yet -> local validation reports missing outgoing edge

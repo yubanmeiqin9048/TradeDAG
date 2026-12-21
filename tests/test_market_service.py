@@ -396,10 +396,10 @@ def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str)
 
     assert trial(7) == 8.4
     if failure == "depth":
-        assert trial(26) == 8.8
+        assert trial(54) == 8.8
     else:
         with pytest.raises(Rejected) as caught:
-            trial(26)
+            trial(54)
         assert (caught.value.problem.code, caught.value.problem.field) == ("read_failed", "upper_limit")
 
 

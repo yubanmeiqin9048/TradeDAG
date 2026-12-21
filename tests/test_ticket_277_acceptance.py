@@ -424,10 +424,8 @@ def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
         assert event_fields == {
             "fill_price",
             "fill_shares",
-            "fill_amount",
             "cumulative_filled_shares",
             "cumulative_filled_amount",
-            "average_fill_price",
         }
 
         val_res = client.post(f"/api/workbench/workflows/{wid}/validate", json=graph_order)
@@ -801,7 +799,7 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
                             {
                                 "kind": "field",
                                 "name": "live_minus_entry",
-                                "value": {"kind": "expression", "text": "最新价 - 入池价格"},
+                                "value": {"kind": "expression", "text": "DYNAINFO(7) - 入池价格"},
                                 "unit": "yuan",
                             }
                         ],
@@ -1369,7 +1367,7 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
                             {
                                 "kind": "field",
                                 "name": "fa",
-                                "value": {"kind": "field", "namespace": "event", "field": "fill_amount"},
+                                "value": {"kind": "expression", "text": "本笔成交价 * 本笔成交股数"},
                                 "unit": "yuan",
                             },
                         ],
@@ -1430,7 +1428,7 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
                             {
                                 "kind": "field",
                                 "name": "avg_p",
-                                "value": {"kind": "field", "namespace": "event", "field": "average_fill_price"},
+                                "value": {"kind": "expression", "text": "累计成交金额 / 累计成交股数"},
                                 "unit": "yuan",
                             },
                         ],
@@ -1462,7 +1460,7 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
                             {
                                 "kind": "field",
                                 "name": "avg_p",
-                                "value": {"kind": "field", "namespace": "event", "field": "average_fill_price"},
+                                "value": {"kind": "expression", "text": "累计成交金额 / 累计成交股数"},
                                 "unit": "yuan",
                             }
                         ],
@@ -1494,7 +1492,7 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
                             {
                                 "kind": "field",
                                 "name": "avg_p",
-                                "value": {"kind": "field", "namespace": "event", "field": "average_fill_price"},
+                                "value": {"kind": "expression", "text": "累计成交金额 / 累计成交股数"},
                                 "unit": "yuan",
                             }
                         ],
@@ -1870,7 +1868,7 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
         assert len(rej_comp_members) == 1
         avg_field = next(f for f in rej_comp_members[0]["computed_fields"] if f["name"] == "avg_p")
         assert avg_field["value"] is None
-        assert "均价" in (avg_field["problem"]["message"] or "")
+        assert avg_field["problem"]["code"] == "division_by_zero"
 
         order3 = _create_order("order-3")
         clock.advance(1)

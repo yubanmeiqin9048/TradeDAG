@@ -106,7 +106,7 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
         return rolling(op, first, int(node.args[1].value or 0), where)
     if op == "LONGCROSS":
         return longcross(first, args[1], int(node.args[2].value or 0), where)
-    if op in {"COALESCE", "IFNULL"}:
+    if op == "COALESCE":
         out: list[Cell] = []
         for i in range(width):
             chosen: Cell = where
@@ -526,8 +526,7 @@ def _run_plans(
                 if shares is None or not math.isfinite(shares) or shares <= 0:
                     values = _Constant(replace(where, field=field), width)
                 else:
-                    divisor = 100 if node.op in {"CAPITAL", "TOTALCAPITAL"} else 1
-                    values = _Constant(float(shares / divisor), width)
+                    values = _Constant(float(shares / 100), width)
         elif node.op.partition(":")[0] in TEXT_FUNCTIONS:
             function, _, text = node.op.partition(":")
             if function == "CODELIKE":
@@ -564,7 +563,7 @@ def _run_plans(
                 if v is None or not math.isfinite(v):
                     values = _Constant(replace(where, field=field), width)
                 else:
-                    value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)", "涨跌幅"} else float(v)
+                    value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)"} else float(v)
                     values = _Constant(value, width)
         elif node.value is not None:
             values = _Constant(float(node.value), width)
@@ -572,7 +571,7 @@ def _run_plans(
             args = [series(arg) for arg in node.args]
             if node.op == "CONST":
                 values = _Constant(args[0][-1], width)
-            elif node.op in {*BINARY, *UNARY, "IF", "BETWEEN", "COALESCE", "IFNULL"} and all(
+            elif node.op in {*BINARY, *UNARY, "IF", "BETWEEN", "COALESCE"} and all(
                 isinstance(arg, _Constant) for arg in args
             ):
                 values = _Constant(_compute(node, [arg[:1] for arg in args], 1, where)[0], width)

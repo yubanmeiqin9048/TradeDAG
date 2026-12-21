@@ -99,13 +99,13 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
 
     assert trial(7) == 8.4
     if failure == "depth":
-        assert trial(26) == 8.8
+        assert trial(54) == 8.8
     else:
         with pytest.raises(Rejected) as caught:
-            trial(26)
+            trial(54)
         problem = caught.value.problem
         assert problem.code == ("read_failed" if failure == "limits_error" else "missing_input")
-        assert (problem.subject, problem.field, problem.function) == (STOCK, "upper_limit", "DYNAINFO(26)")
+        assert (problem.subject, problem.field, problem.function) == (STOCK, "upper_limit", "DYNAINFO(54)")
         assert (problem.formula_id, problem.output, problem.line, problem.column) == ("f", "结果", 1, 4)
 
 

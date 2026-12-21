@@ -32,18 +32,7 @@ HISTORY = {
 }
 CURRENT = {
     "竞价最终价": "auction_price",
-    "竞价成交额": "auction_amount",
     "当日主力净流入": "main_net_inflow",
-    "最新价": "last",
-    "开盘价": "open",
-    "最高价": "high",
-    "最低价": "low",
-    "昨收价": "previous_close",
-    "涨跌幅": "change_pct",
-    "成交股数": "volume_shares",
-    "成交额": "amount",
-    "涨停价": "upper_limit",
-    "跌停价": "lower_limit",
     "DYNAINFO(3)": "previous_close",
     "DYNAINFO(4)": "open",
     "DYNAINFO(5)": "high",
@@ -52,14 +41,14 @@ CURRENT = {
     "DYNAINFO(8)": "volume_shares",
     "DYNAINFO(10)": "amount",
     "DYNAINFO(14)": "change_pct",
-    "DYNAINFO(26)": "upper_limit",
+    "DYNAINFO(15)": "auction_amount",
+    "DYNAINFO(54)": "upper_limit",
+    "DYNAINFO(55)": "lower_limit",
 }
 FACTS = {
     "CAPITAL": "circulating_shares",
     "TOTALCAPITAL": "total_shares",
-    "流通股本": "circulating_shares",
-    "总股本": "total_shares",
-    "上市自然日数": "listing_date",
+    "FINANCE(42)": "listing_date",
 }
 TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE", "INBLOCK"}
 POSITION = {
@@ -89,9 +78,9 @@ ARITY = {
     "COUNT": 2,
     "BARSLASTCOUNT": 1,
     "DYNAINFO": 1,
+    "FINANCE": 1,
     "STD": 2,
     "COALESCE": 2,
-    "IFNULL": 2,
     "CODELIKE": 1,
     "NAMELIKE": 1,
     "NAMEINCLUDE": 1,
@@ -237,7 +226,15 @@ class _Parser:
                     raise self.fail(token, "DYNAINFO 编码必须是固定整数或本次标量参数")
                 field = f"DYNAINFO({int(code)})"
                 if field not in CURRENT:
-                    raise self.fail(token, "DYNAINFO 仅支持编码 3、4、5、6、7、8、10、14、26", unsupported=True)
+                    raise self.fail(token, "DYNAINFO 仅支持编码 3、4、5、6、7、8、10、14、15、54、55", unsupported=True)
+                node = Expr(token, field)
+            elif word == "FINANCE":
+                code = args[0].value
+                if code is None or not float(code).is_integer():
+                    raise self.fail(token, "FINANCE 编码必须是固定整数或本次标量参数")
+                field = f"FINANCE({int(code)})"
+                if field not in FACTS:
+                    raise self.fail(token, "FINANCE 仅支持编码 42", unsupported=True)
                 node = Expr(token, field)
             else:
                 node = Expr(token, word, tuple(args))

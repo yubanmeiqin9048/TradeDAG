@@ -211,12 +211,13 @@ describe("Ticket #276: open_orders, cancel forms & trading-fact namespaces", () 
     expect(keys.has("unit:total_assets")).toBe(true);
     expect(keys.has("unit:remaining_holding_quota")).toBe(true);
     expect(keys.has("position:day_start_shares")).toBe(true);
-    expect(keys.has("position:market_value")).toBe(true);
+    expect(keys.has("position:market_value")).toBe(false);
     expect(keys.has("position:position_pct")).toBe(true);
     expect(keys.has("trade:today_buy_count")).toBe(true);
     expect(keys.has("trade:last_fill_price")).toBe(true);
-    expect(keys.has("open_order:has_inflight_buy")).toBe(true);
+    expect(keys.has("open_order:inflight_buy_shares")).toBe(true);
+    expect(keys.has("open_order:has_inflight_buy")).toBe(false);
     expect(keys.has("open_order:wait_seconds")).toBe(true);
-    expect(keys.has("open_order:remaining_shares")).toBe(true);
+    expect(keys.has("open_order:remaining_shares")).toBe(false);
   });
 });

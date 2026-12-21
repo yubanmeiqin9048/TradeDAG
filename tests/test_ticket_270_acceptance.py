@@ -664,7 +664,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
             json={
                 "mode": "security",
                 "security": {"market": "SH", "code": "000300"},
-                "expression": {"kind": "expression", "text": "涨跌幅 * 100%"},
+                "expression": {"kind": "expression", "text": "DYNAINFO(14) * 100%"},
             },
         )
         assert trial_sec.status_code == 200, trial_sec.text
@@ -685,7 +685,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
                 "definition": {
                     "formula_id": "draft-sig",
                     "name": "均线信号",
-                    "text": "均线:MA(C,5);\n最新价>均线;",
+                    "text": "均线:MA(C,5);\nDYNAINFO(7)>均线;",
                     "parameters": [],
                     "outputs": [{"name": "均线", "kind": "number"}],
                 },
@@ -730,7 +730,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
             json={
                 "mode": "security",
                 "security": {"market": "SH", "code": "600519"},
-                "expression": {"kind": "expression", "text": "COALESCE(最新价, 10)"},
+                "expression": {"kind": "expression", "text": "COALESCE(DYNAINFO(7), 10)"},
             },
         )
         assert fail_trial.status_code >= 500
