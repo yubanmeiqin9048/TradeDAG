@@ -979,3 +979,90 @@ def test_auto_submit_odd_lot_sell_clearing_and_confirm_revalidation(tmp_path: Pa
         done = s.call("GET", f"orders/{soid}")
         assert done["filled_shares"] == 150 and done["termination"] == "filled"
         assert s.call("GET", f"positions?unit_id={uid_auto}")["total"] == 0
+
+
+def test_continuous_same_reason_waiting_matches_refresh_in_place_without_merging_transitions(tmp_path: Path) -> None:
+    scene = MatchingScene(tmp_path / "waiting_dedup")
+    with scene.open_sim(plugin_available=False) as s:
+        uid = _create_sim_unit(s, "等待合并单元")["unit_id"]
+        wf = s.call("POST", "workflows", {"name": "等待合并验证"})
+        wid, rev = wf["workflow_id"], wf["revision_id"]
+        saved = _save_graph(
+            s,
+            wid,
+            rev,
+            {
+                "src": source("auction_long"),
+                "buy": buy_node([uid], confirmation="manual", price="10.00"),
+            },
+            [("src", "buy")],
+            {"entry": ["src"]},
+        )
+        rev = saved["revision_id"]
+        s.call("POST", f"workflows/{wid}/resume")
+        s.call("POST", f"workflows/{wid}/entries/entry/resume")
+        s.call("PUT", f"workflows/{wid}/authorization", {"environment": "simulated", "authorized": True})
+
+        rid = s.run(wid, rev)
+        (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
+        (plan,) = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
+        oid = s.call("POST", f"plans/{plan['plan_id']}/confirm")["order_id"]
+
+        s.asks[STOCK] = (BookLevel(1, Decimal("10.02"), Decimal(1000)),)
+        s.tick_market()
+        first_page = s.call("GET", f"orders/{oid}/matches")
+        assert first_page["total"] == 1
+        first_match = first_page["items"][0]
+        assert first_match["outcome"] == "waiting"
+        assert "卖盘价格高于委托限价" in (first_match["waiting_reason"] or "")
+
+        s.asks[STOCK] = (BookLevel(1, Decimal("10.03"), Decimal(1200)),)
+        s.tick_market()
+        s.asks[STOCK] = (BookLevel(1, Decimal("10.04"), Decimal(1500)),)
+        s.tick_market()
+        refreshed_page = s.call("GET", f"orders/{oid}/matches")
+        assert refreshed_page["total"] == 1
+        refreshed = refreshed_page["items"][0]
+        assert refreshed["match_id"] == first_match["match_id"]
+        assert refreshed["update_id"] != first_match["update_id"]
+        assert (
+            datetime.fromisoformat(refreshed["observed_at"]).timestamp()
+            > datetime.fromisoformat(first_match["observed_at"]).timestamp()
+        )
+        assert (
+            datetime.fromisoformat(refreshed["quote_received_at"]).timestamp()
+            > datetime.fromisoformat(first_match["quote_received_at"]).timestamp()
+        )
+
+        s.asks[STOCK] = ()
+        s.tick_market()
+        reason_changed = s.call("GET", f"orders/{oid}/matches")
+        assert reason_changed["total"] == 2
+        assert "卖盘无可见对手盘" in (reason_changed["items"][1]["waiting_reason"] or "")
+
+        s.asks[STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(1000)),)
+        s.tick_market()
+        after_partial = s.call("GET", f"orders/{oid}/matches")
+        assert after_partial["total"] == 3
+        assert after_partial["items"][2]["outcome"] == "partial"
+        assert after_partial["items"][2]["filled_shares"] == 1000
+
+        s.asks[STOCK] = (BookLevel(1, Decimal("10.05"), Decimal(800)),)
+        s.tick_market()
+        after_partial_wait = s.call("GET", f"orders/{oid}/matches")
+        assert after_partial_wait["total"] == 4
+        post_partial_id = after_partial_wait["items"][3]["match_id"]
+        post_partial_obs = datetime.fromisoformat(after_partial_wait["items"][3]["observed_at"]).timestamp()
+
+        s.asks[STOCK] = (BookLevel(1, Decimal("10.06"), Decimal(900)),)
+        s.tick_market()
+        after_partial_wait_2 = s.call("GET", f"orders/{oid}/matches")
+        assert after_partial_wait_2["total"] == 4
+        assert after_partial_wait_2["items"][3]["match_id"] == post_partial_id
+        assert datetime.fromisoformat(after_partial_wait_2["items"][3]["observed_at"]).timestamp() > post_partial_obs
+
+        s.asks[STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(plan["shares"])),)
+        s.tick_market()
+        final_page = s.call("GET", f"orders/{oid}/matches")
+        assert final_page["total"] == 5
+        assert [m["outcome"] for m in final_page["items"]] == ["waiting", "waiting", "partial", "waiting", "filled"]

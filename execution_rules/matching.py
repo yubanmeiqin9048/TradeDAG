@@ -173,45 +173,55 @@ def _record_non_fill_match(
     update: MarketUpdate,
     effective_at: datetime,
     reason: str,
-    *,
-    match_id: str | None = None,
 ) -> None:
     stamp = update.stamp
+    next_received_at = stamp.received_at if stamp else None
+    next_source_time = stamp.source_time if stamp else None
+    next_sequence = stamp.sequence if stamp else None
     existing = store.list_sim_matches(tx, order_id=order.order_id)
-    if match_id is None and existing:
+    if existing:
         last = existing[-1]
         if (
             last.mode == "continuous"
             and last.outcome == "waiting"
-            and last.update_id == update.update_id
             and last.waiting_reason == reason
             and last.remaining_shares == remaining
+            and last.cumulative_filled_shares == order.filled_shares
         ):
-            if update.observed_at > last.observed_at:
+            if update.observed_at > last.observed_at or (
+                update.observed_at == last.observed_at
+                and (
+                    last.update_id != update.update_id
+                    or last.quote_received_at != next_received_at
+                    or last.quote_source_time != next_source_time
+                    or last.quote_sequence != next_sequence
+                )
+            ):
                 store.save_sim_match(
                     tx,
                     replace(
                         last,
+                        update_id=update.update_id,
                         observed_at=update.observed_at,
-                        quote_received_at=stamp.received_at if stamp else None,
-                        quote_source_time=stamp.source_time if stamp else None,
-                        quote_sequence=stamp.sequence if stamp else None,
+                        quote_received_at=next_received_at,
+                        quote_source_time=next_source_time,
+                        quote_sequence=next_sequence,
                     ),
                 )
             return
     store.save_sim_match(
         tx,
         SimulatedMatch(
-            match_id=match_id or uuid4().hex,
+            match_id=uuid4().hex,
             order_id=order.order_id,
             mode="continuous",
             outcome="waiting",
             update_id=update.update_id,
             effective_at=effective_at,
             observed_at=update.observed_at,
-            quote_received_at=stamp.received_at if stamp else None,
-            quote_source_time=stamp.source_time if stamp else None,
-            quote_sequence=stamp.sequence if stamp else None,
+            quote_received_at=next_received_at,
+            quote_source_time=next_source_time,
+            quote_sequence=next_sequence,
             levels=(),
             filled_shares=0,
             filled_amount=_ZERO,
@@ -373,7 +383,7 @@ def _match_order(
             )
         else:
             reason = "对手盘可见股数为零，继续挂单等待"
-        _record_non_fill_match(tx, store, order, remaining, update, effective_at, reason, match_id=match_id)
+        _record_non_fill_match(tx, store, order, remaining, update, effective_at, reason)
         if order.waiting_reason != reason:
             updated = replace(order, waiting_reason=reason)
             store.save_order(tx, updated)
@@ -543,6 +553,7 @@ def _record_recovery_note(
         and last.update_id is None
         and last.waiting_reason == reason
         and last.remaining_shares == remaining
+        and last.cumulative_filled_shares == order.filled_shares
     ):
         if observed_at > last.observed_at:
             store.save_sim_match(tx, replace(last, observed_at=observed_at))
