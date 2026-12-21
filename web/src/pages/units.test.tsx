@@ -110,16 +110,31 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
     return Response.json({ items: [], total: 0, refreshed_at: NOW });
   }));
   render(<UnitsPage embedded />);
-  const amount = await screen.findByLabelText("调整金额（元）");
+  expect(await screen.findByText(/佣金 0\.025%（最低 5\.00 元）/)).toBeInTheDocument();
+  // 资金调整表单不再常驻，当前周期默认折叠。
+  expect(screen.queryByLabelText("调整金额（元）")).toBeNull();
+  expect(screen.queryByRole("link", { name: "查看本周期委托" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "调整资金" }));
+  fireEvent.click(await screen.findByRole("button", { name: "减少资金" }));
+  const amount = screen.getByLabelText("调整金额（元）");
   fireEvent.change(amount, { target: { value: "300.01" } });
-  expect(screen.getByRole("button", { name: "减少资金" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "确认减少" })).toBeDisabled();
+  expect(screen.getByText(/减少金额不能超过当前未预占现金（300\.00 元）/)).toBeInTheDocument();
   fireEvent.change(amount, { target: { value: "300" } });
-  fireEvent.click(screen.getByRole("button", { name: "减少资金" }));
-  expect(await screen.findByText(/减少 300.00 元/)).toBeInTheDocument();
-  fireEvent.click(screen.getByText("单元费用规则"));
-  fireEvent.change(screen.getByLabelText(/最低佣金（元）/), { target: { value: "8" } });
+  fireEvent.click(screen.getByRole("button", { name: "确认减少" }));
+
+  await waitFor(() => expect(screen.queryByLabelText("调整金额（元）")).toBeNull());
+  const currentCycleTrigger = await screen.findByRole("button", { name: /当前.*已实现盈亏/ });
+  fireEvent.click(currentCycleTrigger);
+  expect(await screen.findByText(/减少 300\.00 元/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "修改费率" }));
+  fireEvent.change(await screen.findByLabelText(/最低佣金（元）/), { target: { value: "8" } });
   fireEvent.click(screen.getByRole("button", { name: "保存 A 股交易费用" }));
   await waitFor(() => expect(writes).toHaveLength(2));
+  expect(await screen.findByText(/最低 8\.00 元/)).toBeInTheDocument();
+
   fireEvent.click(screen.getByRole("button", { name: "重置周期" }));
   fireEvent.change(await screen.findByLabelText("新周期初始资金（元）"), { target: { value: "700" } });
   fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
@@ -769,6 +784,12 @@ it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持�
 
   await waitFor(() => expect(seenEnvParams).toContain("simulated"));
   expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
+
+  // 当前周期与历史周期均默认折叠，按需展开查看历史周期及深链。
+  const historyToggle = await screen.findByRole("button", { name: /历史周期/ });
+  expect(screen.queryByRole("link", { name: "查看本周期委托" })).toBeNull();
+  fireEvent.click(historyToggle);
+  fireEvent.click(await screen.findByRole("button", { name: /\+1,000\.00 元/ }));
 
   const orderCycleLinks = await screen.findAllByRole("link", { name: "查看本周期委托" });
   expect(orderCycleLinks.some((el) => el.getAttribute("href")?.startsWith("/#/execution?unit_id=sim&cycle_id=first"))).toBe(true);
